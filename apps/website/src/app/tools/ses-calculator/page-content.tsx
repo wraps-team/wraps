@@ -1,6 +1,5 @@
 "use client";
 
-import { Button } from "@wraps/ui/components/ui/button";
 import {
   Card,
   CardContent,
@@ -23,7 +22,6 @@ import {
 } from "@wraps/ui/components/ui/select";
 import { Switch } from "@wraps/ui/components/ui/switch";
 import {
-  ArrowRight,
   ChevronDown,
   DollarSign,
   Info,
@@ -41,6 +39,7 @@ import {
 } from "nuqs";
 import { Suspense } from "react";
 import { BillingToggle } from "@/app/landing/components/billing-toggle";
+import { ToolSignupBox } from "@/components/tool-signup-box";
 import type { BillingInterval } from "@/config/pricing";
 import {
   getCtaLink,
@@ -60,6 +59,7 @@ import {
   SES_PLAN_IDS,
   SES_PLANS,
 } from "@/lib/ses-cost";
+import { calculatorCta, TOOL_SIGNUP_URL } from "@/lib/tool-cta";
 import { cn } from "@/lib/utils";
 
 const BILLING_INTERVALS = ["monthly", "annual"] as const;
@@ -169,6 +169,13 @@ function SESCalculatorInner() {
     ...estimate.wraps,
     totalWrapsCost: estimate.wraps.total,
   };
+  const tier = PRICING_TIERS.find((t) => t.id === selectedTier);
+  const signupCta = calculatorCta({
+    planName: tier?.name ?? "Wraps",
+    signupHref: tier
+      ? getCtaLink(tier, billingInterval)
+      : `${TOOL_SIGNUP_URL}&plan=${selectedTier}`,
+  });
   const breakdown = estimate.aws.lines;
   const total = breakdown.reduce((sum, line) => sum + line.cost, 0);
 
@@ -712,6 +719,8 @@ function SESCalculatorInner() {
           </CardContent>
         </Card>
 
+        <ToolSignupBox cta={signupCta} tool="ses-calculator" />
+
         {/* Cost Breakdown */}
         <Card>
           <CardHeader>
@@ -853,28 +862,6 @@ function SESCalculatorInner() {
             </div>
           </CardContent>
         </Card>
-
-        {/* CTA */}
-        <div className="flex flex-col gap-3">
-          <Button asChild className="w-full" size="lg">
-            <a
-              href={(() => {
-                const tier = PRICING_TIERS.find((t) => t.id === selectedTier);
-                return tier
-                  ? getCtaLink(tier, billingInterval)
-                  : `https://app.wraps.dev/auth?mode=signup&plan=${selectedTier}`;
-              })()}
-            >
-              Get Started with{" "}
-              {PRICING_TIERS.find((t) => t.id === selectedTier)?.name ??
-                "Wraps"}
-              <ArrowRight aria-hidden="true" className="ml-2 size-4" />
-            </a>
-          </Button>
-          <Button asChild className="w-full" size="lg" variant="outline">
-            <Link href="/docs">Read Documentation</Link>
-          </Button>
-        </div>
       </div>
     </div>
   );
