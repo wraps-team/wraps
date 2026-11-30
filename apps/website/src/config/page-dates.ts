@@ -210,7 +210,7 @@ export const PAGE_DATES: Record<string, string> = {
   "/tools/dmarc-checker": "2026-11-25T11:15:34-07:00",
   "/tools/email-header-analyzer": "2026-11-25T11:15:34-07:00",
   "/tools/mx-lookup": "2026-11-25T11:15:34-07:00",
-  "/tools/ses-calculator": "2026-11-29T21:21:28-07:00",
+  "/tools/ses-calculator": "2026-11-29T21:40:31-07:00",
   "/tools/ses-production-access": "2026-11-25T11:15:34-07:00",
   "/tools/spf-builder": "2026-11-25T11:15:34-07:00",
   "/versus": "2026-11-25T11:15:34-07:00",
