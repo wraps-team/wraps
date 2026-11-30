@@ -34,7 +34,8 @@ export type ToolId =
   | "dmarc-builder"
   | "bounce-rate"
   | "header-analyzer"
-  | "better-auth-guide";
+  | "better-auth-guide"
+  | "ses-calculator";
 
 export type ToolCtaState =
   | "demo"
@@ -46,7 +47,8 @@ export type ToolCtaState =
   | "rates-ok"
   | "headers-fail"
   | "headers-ok"
-  | "guide";
+  | "guide"
+  | "calculator";
 
 export type ToolCta = {
   state: ToolCtaState;
@@ -230,6 +232,26 @@ export function ratesCta(statuses: RateStatus[]): ToolCta {
     body: "Wraps reads bounce and complaint rates from your own SES account and alerts you before AWS reviews or pauses sending.",
     primary: signup("Start free"),
     ...toConnect(),
+  };
+}
+
+// ── Cost calculator ─────────────────────────────────────────────────
+
+/**
+ * The SES cost calculator. The cost card above already shows the numbers, so this
+ * stays price-free and offers the deploy. The primary link keeps the plan and billing
+ * interval the visitor picked, so signup lands on that plan.
+ */
+export function calculatorCta(input: {
+  planName: string;
+  signupHref: string;
+}): ToolCta {
+  return {
+    state: "calculator",
+    headline: "Deploy this setup to your AWS account",
+    body: "Wraps deploys Amazon SES with event tracking in your own AWS account and sets up DKIM, SPF and DMARC. You pay AWS directly. It takes about two minutes.",
+    primary: { label: `Start with ${input.planName}`, href: input.signupHref },
+    ...toInit(),
   };
 }
 

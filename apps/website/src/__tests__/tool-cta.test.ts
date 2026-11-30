@@ -5,6 +5,7 @@ vi.mock("@/utils/analytics", () => ({ trackEvent }));
 
 import {
   builderCta,
+  calculatorCta,
   checkerCta,
   DEMO_DOMAINS,
   detectSes,
@@ -254,6 +255,22 @@ describe("guideCta", () => {
   });
 });
 
+describe("calculatorCta", () => {
+  const href = `${TOOL_SIGNUP_URL}&plan=pro&annual=true`;
+
+  it("keeps the plan name and signup link it is given", () => {
+    const cta = calculatorCta({ planName: "Pro", signupHref: href });
+    expect(cta.state).toBe("calculator");
+    expect(cta.primary.href).toBe(href);
+    expect(cta.primary.label).toBe("Start with Pro");
+  });
+
+  it("offers the init command", () => {
+    const cta = calculatorCta({ planName: "Pro", signupHref: href });
+    expect(cta.command).toBe("npx @wraps.dev/cli email init");
+  });
+});
+
 describe("every call to action", () => {
   const all = [
     checkerCta({ ...baseChecker, domain: "stripe.com" }),
@@ -266,11 +283,15 @@ describe("every call to action", () => {
     headersCta({ results: ["fail"], aligned: null }),
     headersCta({ results: ["pass"], aligned: null }),
     guideCta(),
+    calculatorCta({
+      planName: "Pro",
+      signupHref: `${TOOL_SIGNUP_URL}&plan=pro&annual=true`,
+    }),
   ];
 
   it("asks for signup, never an email address", () => {
     for (const cta of all) {
-      expect(cta.primary.href).toBe(TOOL_SIGNUP_URL);
+      expect(cta.primary.href.startsWith(TOOL_SIGNUP_URL)).toBe(true);
       expect(cta.primary.label.length).toBeGreaterThan(0);
       expect(cta.headline.length).toBeGreaterThan(0);
       expect(cta.body.length).toBeGreaterThan(0);
