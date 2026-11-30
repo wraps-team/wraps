@@ -719,7 +719,7 @@ function SESCalculatorInner() {
           </CardContent>
         </Card>
 
-        <ToolSignupBox cta={signupCta} tool="ses-calculator" />
+        <ToolSignupBox cta={signupCta} layout="stacked" tool="ses-calculator" />
 
         {/* Cost Breakdown */}
         <Card>
