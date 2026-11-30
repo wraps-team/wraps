@@ -113,6 +113,43 @@ export const Code = ({ children }: { children: ReactNode }) => (
 
 export const releases: Release[] = [
   {
+    slug: "destroy-and-restore-refuse-stale-local-state",
+    title: "Destroy and restore refuse stale local state",
+    date: "2026-11-13",
+    tags: ["cli"],
+    summary:
+      "Destroy and email restore stop instead of working from stale local Pulumi state, and the CLI refuses to deploy or destroy when this machine's Pulumi project doesn't match the account's.",
+    icon: HardDrive,
+    versions: ["CLI v3.21.1", "CLI v3.22.0"],
+    items: [
+      <>
+        Expect <Code>wraps email destroy</Code>, <Code>wraps sms destroy</Code>,{" "}
+        <Code>wraps cdn destroy</Code> and <Code>wraps email restore</Code> to
+        stop with <Code>STATE_BACKEND_UNREACHABLE</Code> when the S3 state
+        bucket can&apos;t be reached. Fix access to{" "}
+        <Code>wraps-state-&lt;account&gt;-&lt;region&gt;</Code> and run the same
+        command again. Set <Code>WRAPS_LOCAL_ONLY=1</Code> only for an account
+        that never used S3 state
+      </>,
+      <>
+        Upgrade to CLI v3.21.1 if <Code>wraps email restore</Code> could not
+        find your stack on an account that keeps its state in S3
+      </>,
+      <>
+        Set <Code>name</Code> in this machine&apos;s Pulumi project file to the
+        project the error names when you see{" "}
+        <Code>PULUMI_PROJECT_MISMATCH</Code>. On{" "}
+        <Code>STACK_PROJECT_CONFLICT</Code>, the account&apos;s state is split
+        across projects: don&apos;t deploy or destroy it, save a copy of the
+        stacks and contact support
+      </>,
+    ],
+    docs: "/docs/reference/errors#pulumi-project-mismatch-or-split",
+    alsoFixed: [
+      "A stale main entry in ~/.wraps/pulumi/Pulumi.yaml is repaired automatically.",
+    ],
+  },
+  {
     slug: "inbound-email-records-envelope-recipients",
     title: "Inbound email records who it was delivered to",
     date: "2026-11-11",
@@ -154,6 +191,7 @@ export const releases: Release[] = [
     docs: "/docs/cli-reference/email",
     alsoFixed: [
       "inbound init no longer emits a junk email.received event for SES's setup-notification test object.",
+      "Inbound email can be set up in every region with an SES email receiving endpoint.",
     ],
   },
   {
@@ -186,6 +224,35 @@ export const releases: Release[] = [
       </>,
     ],
     docs: "/docs/guides/aws-setup/permissions",
+  },
+  {
+    slug: "contact-updated-fires-on-email-status-changes",
+    title: "contact_updated fires on email status changes",
+    date: "2026-11-03",
+    tags: ["api", "dashboard"],
+    summary:
+      "Workflows on the contact_updated trigger start when a contact bounces, complains, is suppressed, unsubscribes or comes off the suppression list, and when it is edited in the dashboard.",
+    icon: Workflow,
+    items: [
+      <>
+        Branch on <Code>changeSource</Code> in the event data to tell an edit
+        from a delivery outcome: <Code>api</Code>, <Code>user</Code>,{" "}
+        <Code>bounce</Code>, <Code>complaint</Code>,{" "}
+        <Code>ses_suppression</Code> or <Code>unsubscribe</Code>. A status
+        change lists <Code>emailStatus</Code> in <Code>updatedFields</Code>
+      </>,
+      <>
+        Set <Code>reentryDelaySeconds</Code>, or add a condition on{" "}
+        <Code>changeSource</Code>, on any workflow that sends email from this
+        trigger, so a bounce or unsubscribe from its own email does not start it
+        again
+      </>,
+      <>
+        Expect imports (the dashboard CSV, <Code>POST /v1/contacts/import</Code>{" "}
+        and <Code>wraps contacts import</Code>) not to fire it
+      </>,
+    ],
+    docs: "/docs/guides/workflows",
   },
   {
     slug: "template-deletes-check-drafts-and-suppression-removal-restores-contacts",

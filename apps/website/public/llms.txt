@@ -172,16 +172,24 @@ returns is public product data; nothing it exposes can change anything.
 
 Manifest for both servers: https://wraps.dev/.well-known/mcp.json
 
-### Local: your own email stack (AWS credentials)
+### Local: your own email stack and Wraps data
 
-Wraps ships an MCP server, `@wraps.dev/mcp`, that exposes a deployed email
-stack as tools: `list_recent_sends`, `get_email_event_log`,
-`verify_domain_status`, `list_suppressions`, and `send_email` (disabled by
-default; guarded by allowlists and caps when enabled). It runs locally over
-stdio and resolves AWS credentials from the environment — no API key. Set
-`AWS_REGION` in the `env` block: the server reads the region from its own
-environment (`AWS_REGION` or `AWS_DEFAULT_REGION`), never from your AWS config
-file, and exits on startup without one.
+Wraps ships an MCP server, `@wraps.dev/mcp`, that runs locally over stdio and
+has two sets of tools:
+
+- AWS tools, using AWS credentials from the environment: `list_recent_sends`,
+  `get_email_event_log`, `verify_domain_status`, `list_suppressions`,
+  `get_setup_status`, `estimate_cost` and `send_email`.
+- Wraps API tools, which register only when a credential is present: a
+  `WRAPS_API_KEY` (`wraps_...`), or the session from `wraps auth login`. They
+  read and change contacts, segments, topics, templates, broadcasts, events,
+  workflows, suppressions, inbound email, brand kits, agents and account health.
+
+Write tools, `send_email` included, stay off until `WRAPS_WRITE_ENABLED=true`.
+Destructive tools also need `confirm: true` in the call. Set `AWS_REGION` in
+the `env` block: the server reads the region from its own environment
+(`AWS_REGION` or `AWS_DEFAULT_REGION`), never from your AWS config file, and
+exits on startup without one.
 
 ```json
 {
@@ -190,7 +198,8 @@ file, and exits on startup without one.
       "command": "npx",
       "args": ["-y", "@wraps.dev/mcp"],
       "env": {
-        "AWS_REGION": "us-east-1"
+        "AWS_REGION": "us-east-1",
+        "WRAPS_API_KEY": "wraps_..."
       }
     }
   }
