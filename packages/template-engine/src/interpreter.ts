@@ -135,13 +135,17 @@ export function CheckedTailwind(props: Record<string, unknown>): ReactNode {
     if (!isValidElement(n)) {
       continue;
     }
-    const p = n.props as {
-      children?: unknown;
-      dangerouslySetInnerHTML?: { __html?: unknown };
-    };
-    const css = p.dangerouslySetInnerHTML?.__html;
-    if (typeof css === "string" && css.includes("<")) {
-      throw new Error("Tailwind generated CSS containing <");
+    const p = n.props as Record<string, unknown>;
+    // Any raw-HTML prop (an object with a string `__html`), whatever its
+    // name: Tailwind uses one for the <style> it writes into the head.
+    for (const v of Object.values(p)) {
+      const raw =
+        typeof v === "object" && v !== null
+          ? (v as { __html?: unknown }).__html
+          : undefined;
+      if (typeof raw === "string" && raw.includes("<")) {
+        throw new Error("Tailwind generated CSS containing <");
+      }
     }
     stack.push(p.children);
   }
