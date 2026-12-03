@@ -37,12 +37,34 @@ const claudeDesktopConfig = `{
   }
 }`;
 
-function ConfigBlock({ filename, code }: { filename: string; code: string }) {
+const hostedClaudeCodeCommand = `claude mcp add --transport http wraps-hosted https://api.wraps.dev/mcp --header "Authorization: Bearer $WRAPS_API_KEY"`;
+
+const hostedConfig = `{
+  "mcpServers": {
+    "wraps-hosted": {
+      "type": "http",
+      "url": "https://api.wraps.dev/mcp",
+      "headers": {
+        "Authorization": "Bearer wraps_..."
+      }
+    }
+  }
+}`;
+
+function ConfigBlock({
+  filename,
+  code,
+  language = "json",
+}: {
+  filename: string;
+  code: string;
+  language?: string;
+}) {
   return (
     <CodeBlock
       className="h-auto"
-      data={[{ language: "json", filename, code }]}
-      defaultValue="json"
+      data={[{ language, filename, code }]}
+      defaultValue={language}
     >
       <CodeBlockHeader>
         <CodeBlockFiles>
@@ -77,12 +99,12 @@ export function McpSetupSection() {
       <div className="mx-auto max-w-6xl px-4 sm:px-6 lg:px-8">
         <div className="mb-12 max-w-3xl">
           <h2 className="mb-3 font-bold text-3xl tracking-tight sm:text-4xl">
-            One config block. No API key.
+            Local or hosted. One config block either way.
           </h2>
           <p className="text-lg text-muted-foreground">
-            The server resolves AWS credentials from your environment — the same
-            chain the AWS CLI uses. One difference from the CLI: the server
-            reads the region from its own environment, so set{" "}
+            The local server resolves AWS credentials from your environment, the
+            same chain the AWS CLI uses, and needs no API key. One difference
+            from the CLI: it reads the region from its own environment, so set{" "}
             <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-sm">
               AWS_REGION
             </code>{" "}
@@ -90,9 +112,13 @@ export function McpSetupSection() {
             <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-sm">
               AWS_DEFAULT_REGION
             </code>
-            ) in the MCP config or it won't start.
+            ) in the MCP config or the local server won't start.
           </p>
         </div>
+
+        <h3 className="mb-4 font-medium text-muted-foreground text-sm uppercase tracking-wide">
+          Local · npx -y @wraps.dev/mcp
+        </h3>
 
         <div className="grid gap-6 lg:grid-cols-2">
           <div>
@@ -149,6 +175,63 @@ export function McpSetupSection() {
                 wraps/docs
               </a>
               .
+            </p>
+          </div>
+        </div>
+
+        <div className="mt-14 mb-6 max-w-3xl">
+          <h3 className="mb-2 font-medium text-muted-foreground text-sm uppercase tracking-wide">
+            Hosted · api.wraps.dev/mcp
+          </h3>
+          <p className="text-muted-foreground">
+            Nothing to install and no AWS credentials. Send a Wraps API key as{" "}
+            <code className="bg-muted px-1.5 py-0.5 font-mono text-sm">
+              Authorization: Bearer wraps_...
+            </code>
+            ; a session token from{" "}
+            <code className="bg-muted px-1.5 py-0.5 font-mono text-sm">
+              wraps auth login
+            </code>{" "}
+            gets 401. The server is named{" "}
+            <code className="bg-muted px-1.5 py-0.5 font-mono text-sm">
+              wraps-hosted
+            </code>{" "}
+            so it can sit beside the local{" "}
+            <code className="bg-muted px-1.5 py-0.5 font-mono text-sm">
+              wraps
+            </code>{" "}
+            entry.
+          </p>
+        </div>
+
+        <div className="grid gap-6 lg:grid-cols-2">
+          <div>
+            <h4 className="mb-3 font-medium text-muted-foreground text-sm uppercase tracking-wide">
+              Claude Code
+            </h4>
+            <ConfigBlock
+              code={hostedClaudeCodeCommand}
+              filename="terminal"
+              language="bash"
+            />
+          </div>
+          <div>
+            <h4 className="mb-3 font-medium text-muted-foreground text-sm uppercase tracking-wide">
+              Clients that read an http entry
+            </h4>
+            <ConfigBlock code={hostedConfig} filename=".mcp.json" />
+            <p className="mt-3 text-muted-foreground text-sm">
+              Keep the key out of a config file you commit. Cursor takes the
+              entry without <code className="text-foreground">type</code>, in
+              your user-level{" "}
+              <code className="text-foreground">~/.cursor/mcp.json</code>. The{" "}
+              <Link
+                className="text-brand-text underline decoration-brand/30 underline-offset-4 hover:decoration-brand/60"
+                href="/docs/mcp-reference#hosted-mcp"
+              >
+                MCP reference
+              </Link>{" "}
+              covers the hosted server in full.
             </p>
           </div>
         </div>

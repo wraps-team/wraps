@@ -41,6 +41,8 @@ const agentPrompt = `Give this project's AI agent the ability to send email via 
 5. Add the Wraps MCP server to my agent config so I can inspect sends, events, and suppressions:
    { "command": "npx", "args": ["-y", "@wraps.dev/mcp"], "env": { "AWS_REGION": "us-east-1" } }
    Use the region my Wraps stack is deployed in. The server requires AWS_REGION (or AWS_DEFAULT_REGION) in its own environment and exits on startup without one.
+   For my Wraps account tools (contacts, templates, broadcasts) with no AWS credentials, also add the hosted server with a Wraps API key:
+   claude mcp add --transport http wraps-hosted https://api.wraps.dev/mcp --header "Authorization: Bearer $WRAPS_API_KEY"
 6. Do a test tool-call send and report the messageId.
 
 Full guide (agent-readable): fetch https://wraps.dev/docs/quickstart/email/agents with header "Accept: text/markdown".`;
@@ -94,6 +96,18 @@ const wrapsMcpConfig = `{
       "args": ["-y", "@wraps.dev/mcp"],
       "env": {
         "AWS_REGION": "us-east-1"
+      }
+    }
+  }
+}`;
+
+const wrapsHostedMcpConfig = `{
+  "mcpServers": {
+    "wraps-hosted": {
+      "type": "http",
+      "url": "https://api.wraps.dev/mcp",
+      "headers": {
+        "Authorization": "Bearer wraps_..."
       }
     }
   }
@@ -370,9 +384,10 @@ export default function AgentEmailQuickstartPageContent() {
         <p className="mb-4 text-muted-foreground">
           Context7 gives your editor the docs;{" "}
           <code className="rounded bg-muted px-1.5 py-0.5">@wraps.dev/mcp</code>{" "}
-          gives your agent the infrastructure itself. It exposes your send
-          history, delivery events, domain status, and suppression list as MCP
-          tools — plus guarded sending, disabled by default.
+          gives your agent the infrastructure itself. Run locally with your AWS
+          credentials, it exposes your send history, delivery events, domain
+          status, and suppression list as MCP tools — plus guarded sending,
+          disabled by default.
         </p>
         <CodeBlock
           className="mb-4 h-auto"
@@ -420,6 +435,51 @@ export default function AgentEmailQuickstartPageContent() {
           — and never from your AWS config file, so it exits on startup without
           one.
         </p>
+        <p className="mb-4 text-muted-foreground">
+          To work with your Wraps account instead (contacts, templates,
+          broadcasts, workflows), connect the hosted server at{" "}
+          <code className="bg-muted px-1.5 py-0.5">
+            https://api.wraps.dev/mcp
+          </code>
+          . It needs a Wraps API key, no AWS credentials and nothing to install,
+          and the key&apos;s scopes and your plan decide what the agent may
+          change. Keep the key out of a config file you commit.
+        </p>
+        <CodeBlock
+          className="mb-4 h-auto"
+          data={[
+            {
+              language: "json",
+              filename: ".mcp.json",
+              code: wrapsHostedMcpConfig,
+            },
+          ]}
+          defaultValue="json"
+        >
+          <CodeBlockHeader>
+            <CodeBlockFiles>
+              {(item) => (
+                <CodeBlockFilename key={item.language} value={item.language}>
+                  {item.filename}
+                </CodeBlockFilename>
+              )}
+            </CodeBlockFiles>
+            <CodeBlockCopyButton />
+          </CodeBlockHeader>
+          <CodeBlockBody>
+            {(item) => (
+              <CodeBlockItem
+                key={item.language}
+                lineNumbers={false}
+                value={item.language}
+              >
+                <CodeBlockContent language={item.language}>
+                  {item.code}
+                </CodeBlockContent>
+              </CodeBlockItem>
+            )}
+          </CodeBlockBody>
+        </CodeBlock>
         <p className="text-muted-foreground text-sm">
           Tools, configuration, and write-mode guardrails are covered{" "}
           <Link

@@ -46,9 +46,12 @@ export default function McpReferencePage() {
         <p>
           The Wraps MCP server (@wraps.dev/mcp) gives AI agents access to your
           AWS SES sending history, delivery events, domain status, and
-          suppression list — plus guarded email sending. It runs locally over
-          stdio; your AWS credentials never leave your machine.
+          suppression list — plus guarded email sending. The local server runs
+          over stdio and your AWS credentials never leave your machine; the
+          hosted endpoint at api.wraps.dev/mcp takes a Wraps API key.
         </p>
+        <h2>Hosted MCP</h2>
+        <h2>Docs server</h2>
         <h2>Tools</h2>
         <h2>Setup</h2>
         <h2>Configuration</h2>

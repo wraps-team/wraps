@@ -651,7 +651,7 @@ describe("MCP: /mcp serves the page to browsers and the protocol to clients", ()
   });
 });
 
-describe("the MCP manifest describes both servers", () => {
+describe("the MCP manifest describes every server", () => {
   it("gives the remote server a URL and transport, and the local one a package", async () => {
     const { GET } = await import("@/app/.well-known/mcp.json/route");
     const manifest = (await GET().json()) as {
@@ -675,6 +675,40 @@ describe("the MCP manifest describes both servers", () => {
     expect(remote?.authentication).toBe("none");
     expect(local?.package).toBe("@wraps.dev/mcp");
     expect(Object.keys(manifest.config.mcpServers)).toContain("wraps-docs");
+  });
+
+  it("lists the hosted API-key server after the docs server, with its auth stated", async () => {
+    const { GET } = await import("@/app/.well-known/mcp.json/route");
+    const manifest = (await GET().json()) as {
+      servers: Array<{
+        name: string;
+        transport: string;
+        url?: string;
+        authentication: string;
+      }>;
+      config: {
+        mcpServers: Record<string, { url?: string; headers?: unknown }>;
+      };
+    };
+
+    const names = manifest.servers.map((server) => server.name);
+    const hosted = manifest.servers.find(
+      (server) => server.name === "wraps-hosted"
+    );
+
+    // The docs server stays the first streamable-http entry.
+    expect(names.indexOf("wraps-docs")).toBeLessThan(
+      names.indexOf("wraps-hosted")
+    );
+    expect(hosted?.transport).toBe("streamable-http");
+    expect(hosted?.url).toBe("https://api.wraps.dev/mcp");
+    expect(hosted?.authentication).toContain("Bearer wraps_");
+    expect(manifest.config.mcpServers["wraps-hosted"]?.url).toBe(
+      "https://api.wraps.dev/mcp"
+    );
+    expect(manifest.config.mcpServers["wraps-hosted"]?.headers).toEqual({
+      Authorization: "Bearer wraps_...",
+    });
   });
 
   it("advertises exactly the tools the server implements", async () => {

@@ -73,7 +73,8 @@ Annual plans save 14–16%.
 
 ## MCP Servers
 
-- Hosted, no auth: \`https://wraps.dev/mcp\` (Streamable HTTP) — \`search_docs\`, \`get_doc\`, \`list_docs\`, \`estimate_cost\`.
+- Docs, no auth: \`https://wraps.dev/mcp\` (Streamable HTTP) — \`search_docs\`, \`get_doc\`, \`list_docs\`, \`estimate_cost\`.
+- Your Wraps account, API key: \`https://api.wraps.dev/mcp\` (Streamable HTTP) — the Wraps API tools; send \`Authorization: Bearer wraps_...\`.
 - Local, your AWS: \`npx -y @wraps.dev/mcp\` (stdio) — send history, delivery events, domain status, suppressions, guarded sending.
 - Manifest: https://wraps.dev/.well-known/mcp.json
 
@@ -259,7 +260,7 @@ Full setup at [Context7 Guide](https://wraps.dev/docs/guides/context7).
 
 ## Step 5: Give Your Agent Live Access with the Wraps MCP Server
 
-Context7 gives your editor the docs; \`@wraps.dev/mcp\` gives your agent the infrastructure itself. It exposes your send history, delivery events, domain status, and suppression list as MCP tools — plus guarded sending, disabled by default:
+Context7 gives your editor the docs; \`@wraps.dev/mcp\` gives your agent the infrastructure itself. Run locally with your AWS credentials, it exposes your send history, delivery events, domain status, and suppression list as MCP tools — plus guarded sending, disabled by default:
 
 \`\`\`json
 {
@@ -277,6 +278,22 @@ Context7 gives your editor the docs; \`@wraps.dev/mcp\` gives your agent the inf
 
 Set \`AWS_REGION\` to the region your Wraps stack is deployed in. The server reads it from its own environment (\`AWS_REGION\` or \`AWS_DEFAULT_REGION\`), never from your AWS config file, and exits on startup without one.
 
+To work with your Wraps account instead (contacts, templates, broadcasts, workflows), connect the hosted server at \`https://api.wraps.dev/mcp\`. It needs a Wraps API key, no AWS credentials and nothing to install, and the key's scopes and your plan decide what the agent may change. Keep the key out of a config file you commit:
+
+\`\`\`json
+{
+  "mcpServers": {
+    "wraps-hosted": {
+      "type": "http",
+      "url": "https://api.wraps.dev/mcp",
+      "headers": {
+        "Authorization": "Bearer wraps_..."
+      }
+    }
+  }
+}
+\`\`\`
+
 Tools, configuration, and write-mode guardrails: [MCP Server Reference](https://wraps.dev/docs/mcp-reference).
 
 ## Next Steps
@@ -288,9 +305,37 @@ Tools, configuration, and write-mode guardrails: [MCP Server Reference](https://
 
   "/docs/mcp-reference": `# MCP Server Reference (@wraps.dev/mcp)
 
-Wraps runs two MCP servers: a hosted one for questions about Wraps, and a local one for your own email stack.
+Wraps runs three MCP servers: a public docs server for questions about Wraps, a hosted one for your Wraps account, and a local one for your own email stack.
 
-## Hosted server: docs and pricing (no auth)
+## Hosted MCP (api.wraps.dev/mcp)
+
+\`https://api.wraps.dev/mcp\` serves the Wraps API tools of \`@wraps.dev/mcp\` for your organization, over the Streamable HTTP transport. Nothing to install, and no AWS credentials. If you run the Wraps API yourself, the same endpoint is your API's \`/mcp\`.
+
+- **Auth**: send a Wraps API key as \`Authorization: Bearer wraps_...\`. Only API keys work. A session token, such as the one \`wraps auth login\` stores, gets 401, and so does a missing or invalid Bearer token.
+- **Included**: the API-backed tools (contacts, segments, topics, templates, broadcasts, custom events, adding and removing suppressions, workflows and their executions, email metrics, inbound email, brand kits, account health, \`email_check\`), plus the read tools \`list_agents\` and \`list_agent_approvals\`.
+- **Left out**: the AWS tools (\`send_email\`, \`list_recent_sends\`, \`get_email_event_log\`, \`verify_domain_status\`, \`list_suppressions\`, \`get_setup_status\`, \`check_send_status\`), which stay in the local server; \`estimate_cost\`, which the public docs server has; and \`approve_agent_approval\`, \`reject_agent_approval\`, \`create_agent\`, \`kill_agent\` and \`set_agent_policy\`, so a held send is approved in the Wraps dashboard.
+- **Writes**: there is no write switch. The key's scopes and the organization's plan decide what a call may read or change. Destructive tools still need \`confirm: true\`.
+- **Requests**: \`POST /mcp\` only. With a valid key, \`GET\` and \`DELETE\` answer 405 and a JSON-RPC batch answers 400; without a key, or with an invalid one, every method answers 401. Stateless; responses are JSON, and a notification gets 202 with no body. A hand-written HTTP client must send \`Accept: application/json, text/event-stream\`, or the request answers 406.
+
+\`\`\`bash
+claude mcp add --transport http wraps-hosted https://api.wraps.dev/mcp --header "Authorization: Bearer $WRAPS_API_KEY"
+\`\`\`
+
+\`\`\`json
+{
+  "mcpServers": {
+    "wraps-hosted": {
+      "type": "http",
+      "url": "https://api.wraps.dev/mcp",
+      "headers": { "Authorization": "Bearer wraps_..." }
+    }
+  }
+}
+\`\`\`
+
+Cursor takes the same entry without \`type\`, in your user-level \`~/.cursor/mcp.json\`. Keep the key out of a project \`.cursor/mcp.json\` that gets committed.
+
+## Docs server: docs and pricing (no auth)
 
 \`https://wraps.dev/mcp\` speaks the Model Context Protocol over the Streamable HTTP transport. No API key, no account, no signup — it only reads public product data.
 
@@ -319,7 +364,7 @@ curl -s https://wraps.dev/mcp \\
   -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'
 \`\`\`
 
-A manifest covering both servers: https://wraps.dev/.well-known/mcp.json
+A manifest covering all three servers: https://wraps.dev/.well-known/mcp.json
 
 ## Local server: your own email stack
 

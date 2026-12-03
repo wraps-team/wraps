@@ -21,7 +21,7 @@ const softwareSchema = {
     priceCurrency: "USD",
   },
   description:
-    "MCP server for AWS SES email infrastructure. Query send history, delivery events, domain status, and suppressions — and send email with guardrails — from Claude Code, Claude Desktop, Cursor, or any MCP client. Runs locally; your AWS credentials never leave your machine.",
+    "MCP server for AWS SES email infrastructure. Query send history, delivery events, domain status, and suppressions — and send email with guardrails — from Claude Code, Claude Desktop, Cursor, or any MCP client. The local server runs on your machine and your AWS credentials never leave it. A hosted endpoint at https://api.wraps.dev/mcp serves the Wraps account tools with an API key, with nothing to install.",
   url: "https://wraps.dev/mcp",
   author: {
     "@type": "Organization",
@@ -35,14 +35,14 @@ const softwareSchema = {
 export const metadata: Metadata = pageMetadata({
   title: "MCP server for Amazon SES email",
   description:
-    "Give your AI agent read access to your email infrastructure — send history, delivery events, domain status, suppressions — and guarded sending. npx -y @wraps.dev/mcp.",
+    "Give your AI agent your email infrastructure: SES send history, delivery events, domain status and guarded sending locally (npx -y @wraps.dev/mcp), or your Wraps account tools hosted at api.wraps.dev/mcp.",
   path: "/mcp",
   social: {
     description:
-      "Give your AI agent read access to your email infrastructure — send history, delivery events, domain status, suppressions — and guarded sending. Runs locally against your AWS account.",
+      "Give your AI agent your email infrastructure. The local server runs against your AWS account: send history, delivery events, domain status, suppressions and guarded sending. The hosted one at api.wraps.dev/mcp serves your Wraps account tools with an API key.",
     twitterCopy: {
       description:
-        "Six MCP tools over the AWS SES stack in your account — seven in enforced mode. Read by default, sending behind explicit guardrails.",
+        "Local: seven MCP tools over the AWS SES stack in your account, eight in enforced mode, read by default. Hosted: your Wraps account tools at api.wraps.dev/mcp, nothing to install.",
     },
   },
 });

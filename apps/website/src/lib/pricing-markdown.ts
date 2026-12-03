@@ -267,7 +267,9 @@ function featuresSection(): string {
 
 ${table(["Feature", "Free", "Pro", "Business"], rows)}
 
-Every plan includes: the CLI, the TypeScript SDKs (\`@wraps.dev/email\`, \`@wraps.dev/sms\`, \`@wraps.dev/client\`), the MCP server (\`@wraps.dev/mcp\`), React Email templates, the dashboard, DKIM/SPF/DMARC setup, bounce and complaint handling, suppression lists, webhooks, and infrastructure deployed into your own AWS account under \`wraps-*\` namespaced resources.`;
+Every plan includes: the CLI, the TypeScript SDKs (\`@wraps.dev/email\`, \`@wraps.dev/sms\`, \`@wraps.dev/client\`), the MCP server (\`@wraps.dev/mcp\`), React Email templates, the dashboard, DKIM/SPF/DMARC setup, bounce and complaint handling, suppression lists, webhooks, and infrastructure deployed into your own AWS account under \`wraps-*\` namespaced resources.
+
+The hosted MCP endpoint (\`https://api.wraps.dev/mcp\`) serves the Wraps API tools with a Wraps API key. The key's scopes and your plan decide what a call may do.`;
 }
 
 function whatYouOwnSection(): string {
@@ -403,6 +405,7 @@ Custom data retention, SSO/SCIM, dedicated support, and SLAs. Contact ${SITE}/co
 - CLI: \`npx @wraps.dev/cli\`
 - Email SDK: \`npm install @wraps.dev/email\`
 - SMS SDK: \`npm install @wraps.dev/sms\`
-- MCP server: \`npx @wraps.dev/mcp\`
+- MCP server, local: \`npx @wraps.dev/mcp\`
+- MCP server, hosted (Wraps API key): https://api.wraps.dev/mcp
 `;
 }

@@ -36,6 +36,37 @@ const hostedCurl = `curl -s https://wraps.dev/mcp \\
   -H 'accept: application/json' \\
   -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'`;
 
+const hostedClaudeCodeCommand = `claude mcp add --transport http wraps-hosted https://api.wraps.dev/mcp --header "Authorization: Bearer $WRAPS_API_KEY"`;
+
+const hostedCursorConfig = `{
+  "mcpServers": {
+    "wraps-hosted": {
+      "url": "https://api.wraps.dev/mcp",
+      "headers": {
+        "Authorization": "Bearer wraps_..."
+      }
+    }
+  }
+}`;
+
+const hostedGenericConfig = `{
+  "mcpServers": {
+    "wraps-hosted": {
+      "type": "http",
+      "url": "https://api.wraps.dev/mcp",
+      "headers": {
+        "Authorization": "Bearer wraps_..."
+      }
+    }
+  }
+}`;
+
+const hostedAccountCurl = `curl -s https://api.wraps.dev/mcp \\
+  -H 'authorization: Bearer wraps_...' \\
+  -H 'content-type: application/json' \\
+  -H 'accept: application/json, text/event-stream' \\
+  -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'`;
+
 const claudeCodeConfig = `{
   "mcpServers": {
     "wraps": {
@@ -697,17 +728,226 @@ export default function McpReferencePageContent() {
           gives AI agents access to your AWS SES sending history, delivery
           events, domain status, and suppression list — and, optionally, the
           ability to send email. It runs locally over stdio; your AWS
-          credentials never leave your machine.
+          credentials never leave your machine. The API-backed tools are also
+          served by Wraps, with nothing to install: see{" "}
+          <a
+            className="text-brand-text underline underline-offset-4"
+            href="#hosted-mcp"
+          >
+            Hosted MCP
+          </a>
+          .
         </p>
       </div>
 
-      {/* Hosted docs server */}
+      {/* Hosted MCP: the API-backed tools, served by the Wraps API */}
+      <section className="mb-12" id="hosted-mcp">
+        <h2 className="mb-4 font-bold text-2xl">Hosted MCP</h2>
+        <p className="mb-4 text-muted-foreground">
+          <code className="rounded bg-muted px-1.5 py-0.5">
+            https://api.wraps.dev/mcp
+          </code>{" "}
+          serves the Wraps API tools of{" "}
+          <code className="rounded bg-muted px-1.5 py-0.5">@wraps.dev/mcp</code>{" "}
+          for your organization, over the Streamable HTTP transport. Nothing to
+          install, and no AWS credentials. If you run the Wraps API yourself,
+          the same endpoint is your API&apos;s{" "}
+          <code className="rounded bg-muted px-1.5 py-0.5">/mcp</code>. It is
+          not the public docs server further down, which reads only public
+          product data.
+        </p>
+
+        <h3 className="mb-3 font-medium text-lg">Authentication</h3>
+        <p className="mb-6 text-muted-foreground">
+          Send a Wraps API key as{" "}
+          <code className="rounded bg-muted px-1.5 py-0.5">
+            Authorization: Bearer wraps_...
+          </code>
+          . Only API keys work. A session token, such as the one{" "}
+          <code className="rounded bg-muted px-1.5 py-0.5">
+            wraps auth login
+          </code>{" "}
+          stores, gets 401, and so does a missing or invalid Bearer token.
+        </p>
+
+        <h3 className="mb-3 font-medium text-lg">What it includes</h3>
+        <p className="mb-4 text-muted-foreground">
+          The API-backed tools: contacts, segments, topics, templates,
+          broadcasts, custom events, adding and removing suppressions, workflows
+          and their executions, email metrics, inbound email, brand kits,
+          account health and{" "}
+          <code className="rounded bg-muted px-1.5 py-0.5">email_check</code>.
+          For agents it has only the read tools{" "}
+          <code className="rounded bg-muted px-1.5 py-0.5">list_agents</code>{" "}
+          and{" "}
+          <code className="rounded bg-muted px-1.5 py-0.5">
+            list_agent_approvals
+          </code>
+          . It leaves out three groups:
+        </p>
+        <ul className="mb-6 list-disc space-y-2 pl-6 text-muted-foreground">
+          <li>
+            The AWS tools (
+            <code className="rounded bg-muted px-1.5 py-0.5">send_email</code>,{" "}
+            <code className="rounded bg-muted px-1.5 py-0.5">
+              list_recent_sends
+            </code>
+            ,{" "}
+            <code className="rounded bg-muted px-1.5 py-0.5">
+              get_email_event_log
+            </code>
+            ,{" "}
+            <code className="rounded bg-muted px-1.5 py-0.5">
+              verify_domain_status
+            </code>
+            ,{" "}
+            <code className="rounded bg-muted px-1.5 py-0.5">
+              list_suppressions
+            </code>
+            ,{" "}
+            <code className="rounded bg-muted px-1.5 py-0.5">
+              get_setup_status
+            </code>
+            ,{" "}
+            <code className="rounded bg-muted px-1.5 py-0.5">
+              check_send_status
+            </code>
+            ). They stay in the local server, which runs with your AWS
+            credentials.
+          </li>
+          <li>
+            <code className="rounded bg-muted px-1.5 py-0.5">
+              estimate_cost
+            </code>
+            . Use the public docs server for it.
+          </li>
+          <li>
+            The five agent approval and admin tools:{" "}
+            <code className="rounded bg-muted px-1.5 py-0.5">
+              approve_agent_approval
+            </code>
+            ,{" "}
+            <code className="rounded bg-muted px-1.5 py-0.5">
+              reject_agent_approval
+            </code>
+            ,{" "}
+            <code className="rounded bg-muted px-1.5 py-0.5">create_agent</code>
+            , <code className="rounded bg-muted px-1.5 py-0.5">kill_agent</code>{" "}
+            and{" "}
+            <code className="rounded bg-muted px-1.5 py-0.5">
+              set_agent_policy
+            </code>
+            . A held send is approved in the Wraps dashboard, not by the agent
+            that sent it.
+          </li>
+        </ul>
+
+        <h3 className="mb-3 font-medium text-lg">Reads, writes and confirm</h3>
+        <p className="mb-6 text-muted-foreground">
+          There is no write switch.{" "}
+          <code className="rounded bg-muted px-1.5 py-0.5">
+            WRAPS_WRITE_ENABLED
+          </code>{" "}
+          belongs to the local server and does not exist here. The key&apos;s
+          scopes decide what a call may read or change, so give an agent that
+          should only look a key with read scopes. A call the key&apos;s scopes
+          or the organization&apos;s plan do not allow comes back as a tool
+          error. Destructive tools, for example{" "}
+          <code className="rounded bg-muted px-1.5 py-0.5">delete_contact</code>{" "}
+          and{" "}
+          <code className="rounded bg-muted px-1.5 py-0.5">send_broadcast</code>
+          , still need{" "}
+          <code className="rounded bg-muted px-1.5 py-0.5">confirm: true</code>{" "}
+          in the call, and the tool refuses without it. Set it only after the
+          user has confirmed the change.
+        </p>
+
+        <h3 className="mb-3 font-medium text-lg">Requests</h3>
+        <ul className="mb-4 list-disc space-y-2 pl-6 text-muted-foreground">
+          <li>
+            <code className="rounded bg-muted px-1.5 py-0.5">POST /mcp</code>{" "}
+            only, one JSON-RPC message per request. With a valid key,{" "}
+            <code className="rounded bg-muted px-1.5 py-0.5">GET</code> and{" "}
+            <code className="rounded bg-muted px-1.5 py-0.5">DELETE</code>{" "}
+            answer 405 and a JSON-RPC batch (an array) answers 400. Without a
+            key, or with an invalid one, every method answers 401.
+          </li>
+          <li>
+            Stateless: there are no sessions and no streaming. Responses are
+            JSON; a notification gets 202 with no body.
+          </li>
+          <li>
+            A hand-written HTTP client must send{" "}
+            <code className="rounded bg-muted px-1.5 py-0.5">
+              Accept: application/json, text/event-stream
+            </code>
+            , or the request answers 406.
+          </li>
+          <li>
+            On api.wraps.dev the usual API rate limits apply: the MCP request
+            counts, and so do the API calls a tool makes on routes that have
+            their own limit.
+          </li>
+        </ul>
+        <div className="mb-6">
+          <ConfigBlock
+            code={hostedAccountCurl}
+            filename="terminal"
+            language="bash"
+          />
+        </div>
+
+        <h3 className="mb-3 font-medium text-lg">Client setup</h3>
+        <p className="mb-4 text-muted-foreground">
+          Claude Code (the server is named{" "}
+          <code className="rounded bg-muted px-1.5 py-0.5">wraps-hosted</code>{" "}
+          so it can sit beside the local{" "}
+          <code className="rounded bg-muted px-1.5 py-0.5">wraps</code> entry):
+        </p>
+        <div className="mb-4">
+          <ConfigBlock
+            code={hostedClaudeCodeCommand}
+            filename="terminal"
+            language="bash"
+          />
+        </div>
+        <p className="mb-4 text-muted-foreground">
+          Cursor, in your user-level{" "}
+          <code className="rounded bg-muted px-1.5 py-0.5">
+            ~/.cursor/mcp.json
+          </code>
+          . Keep the key out of a project{" "}
+          <code className="rounded bg-muted px-1.5 py-0.5">
+            .cursor/mcp.json
+          </code>{" "}
+          that gets committed:
+        </p>
+        <div className="mb-4">
+          <ConfigBlock
+            code={hostedCursorConfig}
+            filename="~/.cursor/mcp.json"
+          />
+        </div>
+        <p className="mb-4 text-muted-foreground">
+          Clients that read an{" "}
+          <code className="rounded bg-muted px-1.5 py-0.5">mcpServers</code>{" "}
+          entry with{" "}
+          <code className="rounded bg-muted px-1.5 py-0.5">
+            type: &quot;http&quot;
+          </code>
+          , such as Claude Code&apos;s project{" "}
+          <code className="rounded bg-muted px-1.5 py-0.5">.mcp.json</code>:
+        </p>
+        <ConfigBlock code={hostedGenericConfig} filename=".mcp.json" />
+      </section>
+
+      {/* Public docs server */}
       <section className="mb-12">
         <h2 className="mb-4 font-bold text-2xl">
-          Hosted server: docs and pricing
+          Docs server: docs and pricing
         </h2>
         <p className="mb-4 text-muted-foreground">
-          There is a second, public server at{" "}
+          There is also a public docs server at{" "}
           <code className="rounded bg-muted px-1.5 py-0.5">
             https://wraps.dev/mcp
           </code>{" "}
@@ -729,7 +969,7 @@ export default function McpReferencePageContent() {
           <ConfigBlock code={hostedCurl} filename="terminal" language="bash" />
         </div>
         <p className="text-muted-foreground">
-          A manifest covering both servers is published at{" "}
+          A manifest covering all three servers is published at{" "}
           <a
             className="text-brand-text underline underline-offset-4"
             href="/.well-known/mcp.json"

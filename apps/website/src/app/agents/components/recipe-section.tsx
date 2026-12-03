@@ -176,7 +176,13 @@ export function AgentsRecipeSection() {
                 </code>{" "}
                 exposes your send history, delivery events, domain status, and
                 suppression list as MCP tools — plus sending that refuses until
-                you enable it. Your credentials never leave your machine.{" "}
+                you enable it. Run locally, your AWS credentials never leave
+                your machine. For your Wraps account tools with no install and
+                no AWS credentials, connect{" "}
+                <code className="bg-muted px-1 py-0.5 font-mono text-xs">
+                  https://api.wraps.dev/mcp
+                </code>{" "}
+                with a Wraps API key.{" "}
                 <Link
                   className="text-brand-text underline decoration-brand/30 underline-offset-4 hover:decoration-brand/60"
                   href="/mcp"
