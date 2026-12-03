@@ -522,16 +522,29 @@ describe("verifyHtml: handlebars", () => {
     ).toMatch(/^text: handlebars tag not in the allowlist/);
   });
 
-  it("refuses at the compiled stage what transformVariablesForSes would change", () => {
-    const fixedPoint =
-      "HTML transformVariablesForSes would change (a dotted name or a fallback)";
-    expect(verifyHtml(SHELL("", "<p>{{contact.firstName}}</p>"))).toEqual([
-      { at: "html", message: fixedPoint },
-    ]);
+  // 087 review 6: no dots at the compiled stage. transformVariablesForSes
+  // camel-cases a dotted {{NAME}} but leaves {{#if a.b}} alone, against
+  // SES's flattened data keys.
+  it.each([
+    ["a dotted name", "<p>{{contact.firstName}}</p>", "{{contact.firstName}}"],
+    ["a dotted #if", "<p>{{#if a.b}}x{{/if}}</p>", "{{#if a.b}}x{{/if}}"],
+    ["a dotted triple-stash", "<p>{{{a.b}}}</p>", "{{{a.b}}}"],
+  ])(
+    "refuses %s at the compiled stage, and accepts it at the source stage",
+    (_name, body, rest) => {
+      expect(verifyHtml(SHELL("", body))).toEqual([
+        { at: "html", message: notAllowed("text", rest) },
+      ]);
+      expect(verifyHtml(SHELL("", body), { stage: "source" })).toEqual([]);
+    }
+  );
+
+  it("accepts the camel-cased form at the compiled stage", () => {
     expect(
-      verifyHtml(SHELL("", "<p>{{contact.firstName}}</p>"), { stage: "source" })
+      verifyHtml(
+        SHELL("", "<p>{{#if contactFirstName}}{{contactFirstName}}{{/if}}</p>")
+      )
     ).toEqual([]);
-    expect(verifyHtml(SHELL("", "<p>{{contactFirstName}}</p>"))).toEqual([]);
   });
 
   it("returns [] for empty HTML and never throws", () => {

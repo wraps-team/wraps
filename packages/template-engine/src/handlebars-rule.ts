@@ -16,9 +16,10 @@
 //
 //   {{NAME}}  {{{NAME}}}  {{#if NAME}}  {{else}}  {{/if}}
 //
-// NAME is dot-separated segments of [A-Za-z_][A-Za-z0-9_]*, none empty, at
-// most 64 characters, and its first segment isn't `else`, `if`, `this` or
-// `each`. There is no other whitespace, no `\` right before the `{{` and
+// At the compiled stage a NAME is one segment, [A-Za-z_][A-Za-z0-9_]{0,63};
+// at the source stage only, it may be dot-separated segments of
+// [A-Za-z_][A-Za-z0-9_]*, none empty, at most 64 characters. Either way its
+// first segment isn't `else`, `if`, `this` or `each`. There is no other whitespace, no `\` right before the `{{` and
 // no `}` right after the `}}`. Anything else (comments, `~`, `[`, quotes,
 // partials, `{{#each}}`, `{{#unless}}`, helpers) is refused.
 //
@@ -60,11 +61,16 @@ export const MAX_OPEN_BLOCKS = 32;
 // handlebars.js lexes `{{else` followed by any non-word character as an
 // else branch (`else\b`), so `{{else.}}` is a branch, not a variable (087
 // review 5); `if`, `this` and `each` are refused with it.
+const KEYWORD = "(?!(?:else|if|this|each)(?![A-Za-z0-9_]))";
 const SEGMENT = "[A-Za-z_][A-Za-z0-9_]*";
-const NAME = `(?![A-Za-z0-9_.]{65})(?!(?:else|if|this|each)(?![A-Za-z0-9_]))${SEGMENT}(?:\\.${SEGMENT})*`;
+const NAME = `(?![A-Za-z0-9_.]{65})${KEYWORD}${SEGMENT}(?:\\.${SEGMENT})*`;
+// At the compiled stage, no dots: transformVariablesForSes camel-cases a
+// dotted `{{NAME}}` but leaves `{{#if a.b}}` alone, and SES's data keys are
+// flattened (`aB`), so a dotted `#if` would always be false (087 review 6).
+const FLAT_NAME = `${KEYWORD}[A-Za-z_][A-Za-z0-9_]{0,63}`;
 // Capture groups: 1 the name after `#if `, 2 `else`, 3 `/if`.
 const COMPILED_TAG = new RegExp(
-  `\\{\\{(?:\\{${NAME}\\}|#if (${NAME})|(else)|(/if)|${NAME})\\}\\}`,
+  `\\{\\{(?:\\{${FLAT_NAME}\\}|#if (${FLAT_NAME})|(else)|(/if)|${FLAT_NAME})\\}\\}`,
   "y"
 );
 const SOURCE_TAG = new RegExp(

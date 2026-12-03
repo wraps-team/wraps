@@ -344,16 +344,16 @@ export function verifyHtml(html: string, options: VerifyOptions = {}): Issue[] {
   // Every send path evaluates transformVariablesForSes(compiledHtml), not
   // compiledHtml itself. HTML the rule accepts at the compiled stage must be
   // a fixed point of it, so the rule checked the string that is evaluated
-  // (087 review 5, finding 1: {{else.}} became a real {{else}}). Linear: the
-  // transform matches only at `{{`, and every `{{` here is an allowed tag.
+  // (087 review 5, finding 1: {{else.}} became a real {{else}}). A backstop
+  // since review 6: the compiled-stage allowlist already refuses dotted names
+  // and fallbacks. Linear: the transform matches only at `{{`, and every `{{`
+  // here is an allowed tag.
   if (
     issues.length === 0 &&
     stage === "compiled" &&
     transformVariablesForSes(html) !== html
   ) {
-    add(
-      "HTML transformVariablesForSes would change (a dotted name or a fallback)"
-    );
+    add("HTML transformVariablesForSes would change");
   }
   // A `</style>` inside generated CSS ends the element early; the real end
   // tag is then left over, and parse5 drops it silently in <body>. So every

@@ -84,7 +84,7 @@ esbuild is a dev dependency used only by `test/corpus.test.ts` to build the byte
   - It allowlists tags, attributes, comments and parse errors, and checks every URL-bearing attribute's final value against the scheme allowlist.
   - `<style>` is allowed only in `<head>`, with no `<` in it, and every `</style` in the text must close a `<style>`.
   - The meta `content` is pinned to `text/html; charset=UTF-8`. `data-node-id` and `data-wraps-*` are reserved for the editor's canvas.
-  - **The handlebars rule** (`src/handlebars-rule.ts`) is an allowlist (Jarod, after 087 review 4; design §5.13). In `compiledHtml`, every `{{` must begin exactly one of five forms, with no other whitespace. NAME is dot-separated segments of `[A-Za-z_][A-Za-z0-9_]*`, none empty, at most 64 characters, and its first segment is not `else`, `if`, `this` or `each` (handlebars.js lexes `{{else.}}` as an else branch, 087 review 5):
+  - **The handlebars rule** (`src/handlebars-rule.ts`) is an allowlist (Jarod, after 087 review 4; design §5.13). In `compiledHtml`, every `{{` must begin exactly one of five forms, with no other whitespace. In `compiledHtml` a NAME is one segment, `[A-Za-z_][A-Za-z0-9_]{0,63}`: dotted names are refused there (087 review 6), because the transform camel-cases a dotted `{{NAME}}` but not a dotted `{{#if NAME}}`. Before the transform (the source stage) a NAME may be dot-separated segments of `[A-Za-z_][A-Za-z0-9_]*`, none empty, at most 64 characters. Either way its first segment is not `else`, `if`, `this` or `each` (handlebars.js lexes `{{else.}}` as an else branch, 087 review 5):
     - `{{NAME}}`, `{{{NAME}}}`, `{{#if NAME}}`, `{{else}}`, `{{/if}}`.
 
     Everything else is refused, which includes:
@@ -93,7 +93,7 @@ esbuild is a dev dependency used only by `test/corpus.test.ts` to build the byte
     - any `{{` outside text and attribute values (tag and attribute names, the doctype, comments, `<style>`), checked by counting every `{{` in the input against the ones the rule read;
     - `{` or `}` in tag names, attribute names and doctype fields;
     - character references for braces;
-    - at the compiled stage, HTML that `transformVariablesForSes` would change (a dotted name, a fallback): every send path evaluates the transform's output, so `compiledHtml` must be a fixed point of it.
+    - at the compiled stage, HTML that `transformVariablesForSes` would change (a backstop: the allowlist already refuses dotted names and fallbacks). Every send path evaluates the transform's output, so `compiledHtml` must be a fixed point of it.
 
     The rule doesn't model handlebars.js's lexer. It refuses every construct where the two lexers could find different tag boundaries or give a tag a different role (variable, `#if`, `else`, close).
 
