@@ -28,7 +28,12 @@ export const api = new sst.aws.ApiGatewayV2("Api", {
   // adding cookie-based auth to this API would require revisiting this.
   cors: {
     allowOrigins: ["*"],
-    allowHeaders: ["Content-Type", "Authorization", "X-Organization-Id"],
+    allowHeaders: [
+      "Content-Type",
+      "Authorization",
+      "X-Organization-Id",
+      "Mcp-Protocol-Version",
+    ],
     allowMethods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
     maxAge: "1 day",
   },

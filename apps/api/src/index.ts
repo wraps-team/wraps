@@ -43,6 +43,7 @@ import { eventsRoutes } from "./routes/events";
 import { eventsReadRoutes } from "./routes/events-read";
 import { healthRoutes } from "./routes/health";
 import { inboundEmailsRoutes } from "./routes/inbound-emails";
+import { createMcpRoutes } from "./routes/mcp";
 import { metricsRoutes } from "./routes/metrics";
 import { preferenceEventsRoutes } from "./routes/preference-events";
 import { segmentsRoutes } from "./routes/segments";
@@ -272,7 +273,12 @@ export const app = new Elysia()
     cors({
       origin: true,
       credentials: false,
-      allowedHeaders: ["Content-Type", "Authorization", "X-Organization-Id"],
+      allowedHeaders: [
+        "Content-Type",
+        "Authorization",
+        "X-Organization-Id",
+        "Mcp-Protocol-Version",
+      ],
       methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
     })
   )
@@ -328,7 +334,14 @@ export const app = new Elysia()
   .use(workflowScheduleRoutes)
   .use(agentsRoutes)
   .use(auditLogsRoutes)
-  .use(agentsWebhookRoutes);
+  .use(agentsWebhookRoutes)
+  // Hosted MCP stays last: its tool calls re-enter this app through
+  // app.handle, and nothing it mounts may set `auth` for a later group.
+  .use(
+    createMcpRoutes(
+      (): ((req: Request) => Promise<Response>) => (req) => app.handle(req)
+    )
+  );
 
 // Export type for Eden Treaty client
 export type App = typeof app;
