@@ -465,7 +465,7 @@ Definitions written from the code that actually checks each mechanism (SPF, DKIM
 - [SMS](https://wraps.dev/sms): SMS product overview
 - [Inbound Email](https://wraps.dev/inbound): Inbound email receiving
 - [Agents](https://wraps.dev/agents): Email infrastructure your agent owns
-- [MCP Server](https://wraps.dev/mcp): MCP server for AWS SES email — read tools plus guarded sending
+- [MCP Server](https://wraps.dev/mcp): MCP server for AWS SES email — local SES tools and hosted account tools
 - [Why Wraps](https://wraps.dev/why-wraps): Value proposition and differentiators
 - [The Four Approaches](https://wraps.dev/approaches): The four ways to send application email — run SES yourself, rent a sending API, rent a marketing platform, or put a wrapper over your own SES — with what each is good at and who should pick it
 - [BYOC](https://wraps.dev/byoc): SES, EventBridge, and DynamoDB deployed into your own AWS with one CLI command

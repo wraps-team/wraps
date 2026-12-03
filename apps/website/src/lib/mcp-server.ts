@@ -35,7 +35,9 @@ export const SERVER_INSTRUCTIONS =
   "No authentication is required and no tool here can change anything. To " +
   "operate a deployed email stack (send history, delivery events, domain " +
   "status, suppressions, guarded sending), install the stdio server " +
-  "`npx -y @wraps.dev/mcp`, which uses the caller's own AWS credentials.";
+  "`npx -y @wraps.dev/mcp`, which uses the caller's own AWS credentials. Account tools (contacts, " +
+  "templates, broadcasts and the rest) are also at the hosted endpoint " +
+  "`https://api.wraps.dev/mcp`, with a `wraps_` API key.";
 
 /**
  * Newest first. `initialize` echoes the client's version when it is listed
