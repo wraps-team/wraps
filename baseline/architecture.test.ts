@@ -2767,8 +2767,15 @@ describe("api route auth coverage", () => {
       }
       const content = readFile(file);
       // Match the export, not the bare name: an import or a comment that
-      // mentions createAuthenticatedRoutes must not count as wrapped.
-      if (!/^export const \w+ = createAuthenticatedRoutes\(/m.test(content)) {
+      // mentions createAuthenticatedRoutes must not count as wrapped. An
+      // exported factory counts only when it returns the wrapped group
+      // directly: `return createAuthenticatedRoutes(` must open its body, so a
+      // later or nested mention does not count.
+      if (
+        !/^export (?:const \w+ = |function \w+\([^{]*\{\s*return )createAuthenticatedRoutes\(/m.test(
+          content
+        )
+      ) {
         violations.push(
           `${file} — not built via createAuthenticatedRoutes and not in PUBLIC_API_ROUTES. ` +
             "If this route serves org-scoped data, wrap it with createAuthenticatedRoutes(). " +
