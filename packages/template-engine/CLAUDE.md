@@ -22,17 +22,19 @@ Templates are untrusted code from any org. The guarantees are split three ways:
   - `sourceHash` is linear.
   - `verifyHtml` caps its input at 4 x `LIMITS.outputBytes`. It then counts what parse5 actually builds, through its tree adapter's hooks, and stops the parse the moment any cap is passed:
     - depth on parse5's own stack (`onItemPush`/`onItemPop`): 64;
-    - nodes built: 50,000;
+    - nodes built: 50,000 (elements, comments, new text nodes, and foster-parented text);
     - tags read: 100,000;
+    - entries in parse5's list of active formatting elements: 256 (`VERIFY_CAPS.formattingEntries`), a backstop read from `parser.activeFormattingElements` after each tag;
+    - open handlebars blocks: 32;
     - a second `<html>` or `<body>` start tag (parse5 merges its attributes into the first, quadratically, with no node and no parse error);
-    - attributes on one tag: 64, counted in the tokenizer before its quadratic duplicate-name check runs (parse5 is pinned at 8.0.1 because this hooks `_leaveAttrName`);
+    - attributes on one tag: 64, counted in the tokenizer before its quadratic duplicate-name check runs (parse5 is pinned at 8.0.1 because this hooks `_leaveAttrName`, and reads `activeFormattingElements`);
     - every element must be in the tag allowlist, so the only raw text is `<style>`.
 
     The parse also stops at the first refused parse error. parse5 reports few tree-construction errors, so the caps, not the errors, are what bound misnested input.
   - `parse` caps the entry's JSX at `LIMITS.jsxDepth` (128) and `LIMITS.jsxNodes` (20,000) before it builds any id, because an id is as long as its node's depth.
   - A file with more than one default export (`export default`, or `{ x as default }`) is refused: JavaScript forbids it, Babel accepts it, and finding the component was quadratic in the duplicates.
   - The closure is capped at `LIMITS.closureFiles` (256), and each file is charged at least 256 characters against `LIMITS.closureBytes`.
-  - `test/in-process.test.ts` times each of these at the caps, on the worst-case content the reviews found.
+  - `test/in-process.test.ts` times each of these at the caps, on the worst-case content the reviews found. The bound is 20 s, for CI; the cases that do real work at a cap also assert that 4x the input takes under 8x the time, which catches a quadratic step on any machine.
 
 ## Critical Rules
 
@@ -82,12 +84,23 @@ esbuild is a dev dependency used only by `test/corpus.test.ts` to build the byte
   - It allowlists tags, attributes, comments and parse errors, and checks every URL-bearing attribute's final value against the scheme allowlist.
   - `<style>` is allowed only in `<head>`, with no `<` in it, and every `</style` in the text must close a `<style>`.
   - The meta `content` is pinned to `text/html; charset=UTF-8`. `data-node-id` and `data-wraps-*` are reserved for the editor's canvas.
-  - **The handlebars rule** (`src/handlebars-rule.ts`) runs over the tokens in source order, the order Handlebars reads:
-    - every `{{…}}` lies inside one text run or one attribute value;
-    - a block (`#x`/`else`/`/x`, or `{{!-- --}}`) opens, branches and closes inside one attribute value, or across sibling text with whole elements between;
-    - `{{>`, `{{{{`, `{{^`, `{{#*`, `{{#>`, `~`, an unclosed tag, a stray `--}}`, `{{` in `<style>`, in comments or in attribute names, and character references for braces are refused.
+  - **The handlebars rule** (`src/handlebars-rule.ts`) is an allowlist (Jarod, after 087 review 4; design §5.13). In `compiledHtml`, every `{{` must begin exactly one of five forms, with `NAME = [A-Za-z_][A-Za-z0-9_.]{0,63}` and no other whitespace:
+    - `{{NAME}}`, `{{{NAME}}}`, `{{#if NAME}}`, `{{else}}`, `{{/if}}`.
 
-    That way substitution can only remove whole elements, never markup inside a tag.
+    Everything else is refused, which includes:
+    - comments of any kind, `~`, `[`, `]`, quotes, `\` and helpers inside a tag;
+    - a `\` right before `{{`;
+    - any `{{` outside text and attribute values (tag and attribute names, the doctype, comments, `<style>`), checked by counting every `{{` in the input against the ones the rule read;
+    - `{` or `}` in tag names, attribute names and doctype fields;
+    - character references for braces.
+
+    The rule doesn't model handlebars.js's lexer: it refuses every construct where the two lexers could differ.
+
+    Structurally, every tag lies inside one text run or one attribute value. A block opens, branches and closes inside one attribute value, or across text runs at the same element depth with whole elements between.
+
+    `render`'s HTML (before the transform) is checked the same way, and may also hold the source forms `{{ NAME }}` and `{{NAME|fallback}}`, where the fallback has no `{`, `}` or `\`.
+  - **So templates using `{{#each}}`, `{{#unless}}`, `{{#with}}`, partials or helpers get an issue from `render` and `compile`:** no HTML, nothing to publish. In the visual editor they are code-only (§5.13). The CLI's push path stores its own HTML and is unaffected.
+  - **What this buys:** substitution can only remove whole elements, never markup inside a tag. It holds because every tag form the rule allows lexes the same way in handlebars.js.
   - `render` runs it on `html`, and `compile` runs it on `compiledHtml` after `transformVariablesForSes`, which is the string every send path evaluates. On any finding they return no HTML and an issue. It never rewrites.
   - The allowlists are the 46 corpus renders, widened to what the interpreter's own allowlists can emit.
 - **Re-running it:** `verifyHtml` is exported so a host (097's API adapter) can re-run it on the trusted side of the worker.
@@ -103,7 +116,7 @@ esbuild is a dev dependency used only by `test/corpus.test.ts` to build the byte
 
 A caller that publishes or sends must refuse unless `codeOnly === false && issues.length === 0`.
 
-`{{#each}}` blocks and handlebars blocks spanning elements don't make a template `codeOnly`. They become `code` nodes, which render normally but can't be edited visually.
+`{{#each}}` blocks and handlebars blocks spanning elements don't make a template `codeOnly`: `parse` makes them `code` nodes, which can't be edited visually. But the handlebars allowlist (rule 2) refuses their HTML, so `render` and `compile` return an issue for them.
 
 ### 4. Op addressing
 

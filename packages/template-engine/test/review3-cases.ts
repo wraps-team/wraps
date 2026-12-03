@@ -16,7 +16,8 @@ import type { Case, CaseResult } from "./review2-cases";
 // A doctype, so verifyHtml's parse gets past missing-doctype to parse5's
 // tree builder.
 const DOCTYPE = "<!DOCTYPE html>";
-const BOUND_MS = 5000;
+// Generous for CI (087 review 4, finding 5); the regressions ran 50 s and past 120 s.
+const BOUND_MS = 20_000;
 
 function entry(body: string): ModuleSet {
   return {
@@ -208,7 +209,10 @@ export default function T() {
     })
   ),
   {
-    name: "R3-gate {{{x|y}}} passes render and is refused by compile after the transform",
+    // Until review 4 this passed render and only compile's post-transform
+    // check refused it. Since the allowlist, render's source-stage check
+    // refuses it too.
+    name: "R3-gate {{{x|y}}} is refused by render and by compile",
     finding: 1,
     run: async () => {
       const ms = entry(`<p>{"{{{x|y}}}"}</p>`);
@@ -217,8 +221,8 @@ export default function T() {
       const c = await compile(ms);
       return {
         ok:
-          r.issues.length === 0 &&
-          r.html.length > 0 &&
+          r.issues.length > 0 &&
+          r.html === "" &&
           c.compiledHtml === "" &&
           c.issues.length > 0,
         detail: `render: ${r.html.length} chars, issues ${r.issues.map((i) => i.message).join(" | ") || "none"}; compile: ${c.compiledHtml.length} chars, issues ${c.issues.map((i) => i.message).join(" | ") || "none"}`,

@@ -12,10 +12,15 @@ import {
   sourceHash,
   verifyHtml,
 } from "../src/index";
+import { VERIFY_CAPS } from "../src/verify";
 
 // Four files at the per-file cap would pass the closure cap; a quarter each.
 const PER_FILE = Math.min(LIMITS.sourceBytes, LIMITS.closureBytes / 4) - 4096;
-const BOUND_MS = 5000;
+// Timing (087 review 4, finding 5): CI runs many suites at once on slower
+// cores, so the wall-clock bound is generous, and the cases that do real
+// work at a cap also assert how their time grows (`scales`), which catches
+// a quadratic step on any machine.
+const BOUND_MS = 20_000;
 
 function component(name: string, body: string): string {
   return `import { Section, Text } from "@react-email/components";\nexport function ${name}() {\n  return (\n    <Section>\n${body}\n    </Section>\n  );\n}\n`;
@@ -52,6 +57,35 @@ const ms: ModuleSet = {
     "templates/t.tsx": `import { Html } from "@react-email/components";\nimport { Elses } from "./_components/elses";\nimport { Spaces } from "./_components/spaces";\nimport { Nodes } from "./_components/nodes";\nimport { Deep } from "./_components/deep";\nexport default function T() { return <Html><Elses /><Spaces /><Nodes /><Deep /></Html>; }\n`,
   },
 };
+
+/**
+ * Times `run` on the input at full size and at a quarter (twice, keeping the
+ * slower), and requires the full run under BOUND_MS and under `ratio` x the
+ * quarter, plus 100 ms of noise. Linear work grows about 4x and a quadratic
+ * step about 16x. Returns the full run's result.
+ */
+function scales<I, R>(
+  prepare: (scale: number) => I,
+  run: (input: I) => R,
+  ratio = 8
+): R {
+  const small = prepare(0.25);
+  let quarter = 0;
+  for (let k = 0; k < 2; k++) {
+    const t = performance.now();
+    run(small);
+    quarter = Math.max(quarter, performance.now() - t);
+  }
+  const big = prepare(1);
+  const t = performance.now();
+  const result = run(big);
+  const full = performance.now() - t;
+  // biome-ignore lint/suspicious/noMisplacedAssertion: only called inside tests
+  expect(full).toBeLessThan(BOUND_MS);
+  // biome-ignore lint/suspicious/noMisplacedAssertion: only called inside tests
+  expect(full).toBeLessThan(ratio * quarter + 100);
+  return result;
+}
 
 function timed(fn: () => unknown): number {
   const t = performance.now();
@@ -124,21 +158,23 @@ describe("in-process calls are bounded at the size caps (guarantee (c))", () => 
   const tree = (depth: number, leaves: number) =>
     `import { Html } from "@react-email/components";\nexport default function T() {\n  return <Html>${"<b>".repeat(depth)}${"<b/>".repeat(leaves)}${"</b>".repeat(depth)}</Html>;\n}\n`;
 
-  it("parses at the JSX caps (126 nested <b> over 19.8k leaves) fast", () => {
-    const one: ModuleSet = {
-      entry: "templates/t.tsx",
-      files: { "templates/t.tsx": tree(126, 19_800) },
-    };
+  it("parses at the JSX caps (126 nested <b> over 19.8k leaves) fast, and linearly", () => {
     let chars = 0;
     let count = 0;
-    const ms = timed(() => {
-      const doc = parse(one);
-      count = doc.nodes.size;
-      for (const n of doc.nodes.values()) {
-        chars += n.id.length;
+    scales(
+      (f): ModuleSet => ({
+        entry: "templates/t.tsx",
+        files: { "templates/t.tsx": tree(126, Math.round(19_800 * f)) },
+      }),
+      (one) => {
+        const doc = parse(one);
+        count = doc.nodes.size;
+        chars = 0;
+        for (const n of doc.nodes.values()) {
+          chars += n.id.length;
+        }
       }
-    });
-    expect(ms).toBeLessThan(BOUND_MS);
+    );
     expect(count).toBeGreaterThan(19_000);
     // About 19.8k ids of about 2 x 127 characters.
     expect(chars).toBeLessThan(LIMITS.jsxNodes * (2 * LIMITS.jsxDepth + 8));
@@ -231,48 +267,61 @@ describe("in-process calls are bounded at the size caps (guarantee (c))", () => 
     `${DOCTYPE}<html dir="ltr" lang="en"><head>${head}</head><body>${body}</body></html>`;
   const repeatTo = (unit: string, budget = 15_500_000) =>
     unit.repeat(Math.floor(budget / unit.length));
+  const n = (count: number, scale: number) => Math.round(count * scale);
   it.each([
     // At the caps, accepted: the most work verifyHtml does on input it passes.
+    // Each is a builder of the input at a scale, and is timed at 1 and 0.25.
     [
       "at the size and node caps (24.9k <p> of 620 characters)",
-      doc(`<p>${"x".repeat(620)}</p>`.repeat(24_900)),
+      (f: number) => doc(`<p>${"x".repeat(620)}</p>`.repeat(n(24_900, f))),
       null,
     ],
     [
       "at the depth and tag caps (99k stray end tags at depth 62)",
-      doc(`${"<span>".repeat(62)}${"</b>".repeat(99_000)}`),
+      (f: number) =>
+        doc(`${"<span>".repeat(62)}${"</b>".repeat(n(99_000, f))}`),
       null,
     ],
     [
       "with 64 data-* attributes on each of 19k tags (the attribute cap)",
-      doc(
-        `<p${Array.from({ length: 64 }, (_, i) => ` data-a${i}=""`).join("")}>x</p>`.repeat(
-          19_000
-        )
-      ),
+      (f: number) =>
+        doc(
+          `<p${Array.from({ length: 64 }, (_, i) => ` data-a${i}=""`).join("")}>x</p>`.repeat(
+            n(19_000, f)
+          )
+        ),
       null,
     ],
     [
       "of 24k rows, then 24k foster-parented text runs (insertTextBefore's indexOf)",
-      doc(
-        `<table>${"<tr></tr>".repeat(24_000)}${"x</td>".repeat(24_000)}</table>`
-      ),
+      (f: number) =>
+        doc(
+          `<table>${"<tr></tr>".repeat(n(24_000, f))}${"x</td>".repeat(n(24_000, f))}</table>`
+        ),
       null,
     ],
     [
+      // parse5 moves the children one splice(0, 1) at a time, so this one is
+      // quadratic, bounded by the node cap: its ratio allows that.
       "with a furthest block of 24k children (the adoption agency moves them)",
-      doc(`<b><div>${"<p></p>".repeat(24_000)}</b></div>`),
+      (f: number) => doc(`<b><div>${"<p></p>".repeat(n(24_000, f))}</b></div>`),
       null,
+      32,
     ],
     [
       "of 3M {{a}} in one text run (the stray --}} search, gate check)",
-      doc(`<p>${"{{a}}".repeat(3_000_000)}</p>`),
+      (f: number) => doc(`<p>${"{{a}}".repeat(n(3_000_000, f))}</p>`),
       null,
     ],
     [
       "of 3M {{a}} in one attribute value",
-      doc(`<p title="${"{{a}}".repeat(3_000_000)}">x</p>`),
+      (f: number) => doc(`<p title="${"{{a}}".repeat(n(3_000_000, f))}">x</p>`),
       null,
+    ],
+    [
+      "of 1.7M {{#if a}} (the open-block cap; review 4 finding 4)",
+      (f: number) => doc(`<p>${"{{#if a}}".repeat(n(1_700_000, f))}</p>`),
+      /more than 32 open handlebars blocks/,
     ],
     // Past a cap.
     [
@@ -368,22 +417,45 @@ describe("in-process calls are bounded at the size caps (guarantee (c))", () => 
       /parse error invalid-first-character-of-tag-name/,
     ],
     ["over its size cap", "x".repeat(LIMITS.outputBytes * 4 + 1), /HTML over/],
-  ] as [string, string, RegExp | null][])(
+  ] as [
+    string,
+    string | ((scale: number) => string),
+    RegExp | null,
+    number?,
+  ][])(
     "verifyHtml on HTML %s finishes fast",
-    (_name, html, refusal) => {
+    (_name, html, refusal, ratio) => {
       let issues: { message: string }[] = [];
-      const ms = timed(() => {
-        issues = verifyHtml(html);
-      });
-      expect(ms).toBeLessThan(BOUND_MS);
+      if (typeof html === "string") {
+        const ms = timed(() => {
+          issues = verifyHtml(html);
+        });
+        expect(ms).toBeLessThan(BOUND_MS);
+      } else {
+        issues = scales(html, (h) => verifyHtml(h), ratio);
+      }
       if (refusal === null) {
         expect(issues).toEqual([]);
       } else {
         expect(issues[0]?.message).toMatch(refusal);
       }
     },
-    30_000
+    90_000
   );
+
+  it("stops past VERIFY_CAPS.formattingEntries active formatting elements (review 4 finding 3)", () => {
+    const before = VERIFY_CAPS.formattingEntries;
+    VERIFY_CAPS.formattingEntries = 4;
+    try {
+      expect(
+        verifyHtml(doc("<b><i><u><em><strong>x</strong></em></u></i></b>"))[0]
+          ?.message
+      ).toBe("HTML more than 4 active formatting elements");
+      expect(verifyHtml(doc("<b><i><u><em>x</em></u></i></b>"))).toEqual([]);
+    } finally {
+      VERIFY_CAPS.formattingEntries = before;
+    }
+  });
 
   it.each([
     "export default A;\nexport default B;",
@@ -457,16 +529,31 @@ describe("in-process calls are bounded at the size caps (guarantee (c))", () => 
         }),
       ],
     ])(
-      "spends LIMITS.applyParseBytes on %s at the jsxNodes cap fast",
+      "spends LIMITS.applyParseBytes on %s at the jsxNodes cap fast, and linearly",
       (_, op) => {
         const ops = Array.from({ length: LIMITS.opsPerApply }, (_, k) => op(k));
-        const t = performance.now();
-        expect(() =>
-          apply(denseSet, ops, { bundleHash: bundleHash(denseSet) })
-        ).toThrow(/re-parses more than/);
-        expect(performance.now() - t).toBeLessThan(BOUND_MS);
+        const hash = bundleHash(denseSet);
+        const budget = LIMITS.applyParseBytes;
+        try {
+          const error = scales(
+            (f) => f,
+            (f) => {
+              // The budget at this scale: a quarter does a quarter of the parses.
+              LIMITS.applyParseBytes = budget * f;
+              try {
+                apply(denseSet, ops, { bundleHash: hash });
+                return "applied";
+              } catch (err) {
+                return String(err);
+              }
+            }
+          );
+          expect(error).toMatch(/re-parses more than/);
+        } finally {
+          LIMITS.applyParseBytes = budget;
+        }
       },
-      30_000
+      90_000
     );
 
     it("refuses an edit that grows the entry past LIMITS.sourceBytes before parsing it", () => {

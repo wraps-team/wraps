@@ -14,7 +14,7 @@ import {
   type Token,
   type TokenHandler,
 } from "parse5";
-import { type OpenBlock, scanHandlebars } from "./handlebars-rule";
+import { type OpenBlock, type Stage, scanHandlebars } from "./handlebars-rule";
 import { isAllowedUrl, isReservedAttribute, URL_PROPS } from "./props";
 import type { Issue } from "./types";
 import { LIMITS } from "./values";
@@ -121,7 +121,7 @@ const MAX_ISSUES = 20;
  * The corpus nests at most 23 deep.
  */
 const MAX_DEPTH = 64;
-/** Elements, comments and text insertions parse5 builds (the corpus: at most 2,496). */
+/** Elements, comments, text nodes and foster-parented text parse5 builds (the corpus: at most 377). */
 const MAX_NODES = 50_000;
 /**
  * Tags and comments the tokenizer reads. An end tag that closes nothing
@@ -137,6 +137,15 @@ const MAX_TAGS = 100_000;
  * writes at most 8.
  */
 const MAX_ATTRS = 64;
+/**
+ * Mutable so a test can tighten one; production code never writes them.
+ * `formattingEntries` caps parse5's list of active formatting elements
+ * (087 review 4, finding 3): each push scans it (Noah's ark) and
+ * `unshift`s it, and it goes through no tree-adapter hook. Reconstruction
+ * keeps it near the depth cap on every input tried (the corpus: at most 6);
+ * this is the backstop.
+ */
+export const VERIFY_CAPS = { formattingEntries: 256 };
 
 class StopParse extends Error {
   constructor(readonly code: string) {
@@ -174,7 +183,12 @@ function boundedAdapter(): typeof defaultTreeAdapter {
       return defaultTreeAdapter.createCommentNode(data);
     },
     insertText(parentNode, text) {
-      count();
+      // Appending to the last text node is O(1); only a new node counts.
+      // (Counting every call made each word of a long text run a "node".)
+      const last = parentNode.childNodes.at(-1);
+      if (last === undefined || !defaultTreeAdapter.isTextNode(last)) {
+        count();
+      }
       defaultTreeAdapter.insertText(parentNode, text);
     },
     insertTextBefore(parentNode, text, referenceNode) {
@@ -214,8 +228,19 @@ type Node = {
   content?: Node;
 };
 
+/** Options for `verifyHtml`. */
+export type VerifyOptions = {
+  /**
+   * `"compiled"` (the default): HTML after `transformVariablesForSes`, the
+   * template every send path evaluates; only the five handlebars forms.
+   * `"source"`: render's HTML, before the transform, which may also hold
+   * `{{ name }}` and `{{name|fallback}}`.
+   */
+  stage?: Stage;
+};
+
 /** Problems with rendered HTML, or `[]`. Never throws for any input. */
-export function verifyHtml(html: string): Issue[] {
+export function verifyHtml(html: string, options: VerifyOptions = {}): Issue[] {
   const issues: Issue[] = [];
   const add = (message: string): void => {
     if (issues.length < MAX_ISSUES) {
@@ -236,7 +261,7 @@ export function verifyHtml(html: string): Issue[] {
     return [{ at: "html", message: "a character reference for { or }" }];
   }
   let doc: Node;
-  const hb = new HandlebarsOrder();
+  const hb = new HandlebarsOrder(options.stage ?? "compiled");
   try {
     const parser = new Parser<DefaultTreeAdapterMap>({
       treeAdapter: boundedAdapter(),
@@ -255,7 +280,16 @@ export function verifyHtml(html: string): Issue[] {
       currentToken: { attrs?: unknown[] } | null;
       _leaveAttrName(): void;
     };
-    tokenizer.handler = hb.observe(tokenizer.handler);
+    const formatting = (
+      parser as unknown as { activeFormattingElements: { entries: unknown[] } }
+    ).activeFormattingElements;
+    tokenizer.handler = hb.observe(tokenizer.handler, () => {
+      if (formatting.entries.length > VERIFY_CAPS.formattingEntries) {
+        throw new StopParse(
+          `more than ${VERIFY_CAPS.formattingEntries} active formatting elements`
+        );
+      }
+    });
     // parse5 8.0.1 (pinned): every attribute name goes through
     // _leaveAttrName, which runs the quadratic duplicate check.
     const leaveAttrName = tokenizer._leaveAttrName.bind(tokenizer);
@@ -299,6 +333,12 @@ export function verifyHtml(html: string): Issue[] {
   for (const p of hb.problems) {
     add(p);
   }
+  // Every `{{` in the input must be one the rule read in a text run or an
+  // attribute value: any other place (a tag or attribute name, the doctype,
+  // a comment) is one it didn't check (087 review 4, finding 2).
+  if (hb.problems.length === 0 && countOf(html, "{{") !== hb.tagsRead) {
+    add("{{ outside text and attribute values");
+  }
   // A `</style>` inside generated CSS ends the element early; the real end
   // tag is then left over, and parse5 drops it silently in <body>. So every
   // `</style` in the text must close a <style> the parser saw.
@@ -307,6 +347,9 @@ export function verifyHtml(html: string): Issue[] {
   }
   return issues;
 }
+
+const hasBrace = (s: string | null): boolean =>
+  s !== null && (s.includes("{") || s.includes("}"));
 
 /** `&#123;`, `&#x7b;`, `&lcub;`, `&lbrace;` and their closing forms, with or without `;`. */
 const BRACE_REFERENCE = /&(#0*12[35]|#x0*7[bd]|[lr]cub|[lr]brace)/i;
@@ -333,18 +376,22 @@ const VOID = new Set([
  * runs (consecutive character tokens) are scanned in order at the element
  * depth the start and end tags give, so a block can only span text whose
  * markup in between is whole elements. Each attribute value must hold its
- * own complete tags and blocks. Comment data, attribute names and `<style>`
- * text may hold no `{{`.
+ * own complete tags and blocks. Comment data and `<style>` text may hold no
+ * `{{`, and tag names, attribute names and the doctype no `{` or `}`.
  */
 class HandlebarsOrder {
   readonly problems: string[] = [];
+  /** `{{` read in text runs and attribute values. */
+  tagsRead = 0;
   private readonly open: OpenBlock[] = [];
   private depth = 0;
   private tags = 0;
   private text = "";
   private inStyle = false;
 
-  observe(next: TokenHandler): TokenHandler {
+  constructor(private readonly stage: Stage) {}
+
+  observe(next: TokenHandler, afterTag: () => void): TokenHandler {
     const chars = (t: Token.CharacterToken): void => {
       this.text += t.chars;
     };
@@ -371,6 +418,9 @@ class HandlebarsOrder {
       },
       onDoctype: (t) => {
         this.flush();
+        if ([t.name, t.publicId, t.systemId].some(hasBrace)) {
+          this.fail("{ or } in the doctype");
+        }
         next.onDoctype(t);
       },
       onStartTag: (t) => {
@@ -378,6 +428,9 @@ class HandlebarsOrder {
         this.tag();
         // Every start tag the tokenizer reads, including ones the tree
         // builder ignores: Handlebars reads them all.
+        if (hasBrace(t.tagName)) {
+          this.fail("{ or } in a start tag name");
+        }
         for (const a of t.attrs) {
           this.attribute(a.name, a.value);
         }
@@ -386,26 +439,34 @@ class HandlebarsOrder {
         }
         this.inStyle = t.tagName === "style";
         next.onStartTag(t);
+        afterTag();
       },
       onEndTag: (t) => {
         this.flush();
         this.tag();
         this.inStyle = false;
+        if (hasBrace(t.tagName)) {
+          this.fail("{ or } in an end tag name");
+        }
+        for (const a of t.attrs) {
+          this.attribute(a.name, a.value);
+        }
         if (!VOID.has(t.tagName)) {
           this.depth -= 1;
           const top = this.open.at(-1);
           if (top !== undefined && this.depth < top.depth) {
             this.fail(
-              "a handlebars block or comment spans an end tag of the element it opened in"
+              "a handlebars block spans an end tag of the element it opened in"
             );
           }
         }
         next.onEndTag(t);
+        afterTag();
       },
       onEof: (t) => {
         this.flush();
         if (this.open.length > 0) {
-          this.fail("a handlebars block or comment is never closed");
+          this.fail("a handlebars block is never closed");
         }
         next.onEof(t);
       },
@@ -421,15 +482,16 @@ class HandlebarsOrder {
   }
 
   private attribute(name: string, value: string): void {
-    if (name.includes("{{")) {
-      this.fail("{{ in an attribute name");
+    if (hasBrace(name)) {
+      this.fail("{ or } in an attribute name");
       return;
     }
     const open: OpenBlock[] = [];
-    const problem = scanHandlebars(value, open);
+    const { problem, tags } = scanHandlebars(value, open, 0, this.stage);
+    this.tagsRead += tags;
     if (problem !== null || open.length > 0) {
       this.fail(
-        `attribute ${name.slice(0, 32)}: ${problem ?? "a handlebars block or comment that doesn't close in the same value"}`
+        `attribute ${name.slice(0, 32)}: ${problem ?? "a handlebars block that doesn't close in the same value"}`
       );
     }
   }
@@ -446,7 +508,13 @@ class HandlebarsOrder {
       }
       return;
     }
-    const problem = scanHandlebars(text, this.open, this.depth);
+    const { problem, tags } = scanHandlebars(
+      text,
+      this.open,
+      this.depth,
+      this.stage
+    );
+    this.tagsRead += tags;
     if (problem !== null) {
       this.fail(`text: ${problem}`);
     }
@@ -457,6 +525,17 @@ class HandlebarsOrder {
       this.problems.push(message);
     }
   }
+}
+
+/** Non-overlapping occurrences of `needle`. */
+function countOf(text: string, needle: string): number {
+  let n = 0;
+  let at = text.indexOf(needle);
+  while (at !== -1) {
+    n += 1;
+    at = text.indexOf(needle, at + needle.length);
+  }
+  return n;
 }
 
 function countStyleEnds(html: string): number {

@@ -347,12 +347,22 @@ describe("memory and CPU are bounded (finding 3)", () => {
   ])(
     "stops the render at the %s budget",
     async (_name, body, preamble, message) => {
-      const { out } = await outcome(entry(body, preamble));
-      expect(out.issues).toEqual([
-        { at: "root", message: expect.stringContaining(message) },
-      ]);
-      expect(out.html).toBe("");
-    }
+      // The wall-clock budget has its own test below. Here it is raised so a
+      // loaded machine (CI runs many suites at once) can't fire it before
+      // the budget under test (087 review 4, finding 5).
+      const before = LIMITS.timeMs;
+      LIMITS.timeMs = 60_000;
+      try {
+        const { out } = await outcome(entry(body, preamble));
+        expect(out.issues).toEqual([
+          { at: "root", message: expect.stringContaining(message) },
+        ]);
+        expect(out.html).toBe("");
+      } finally {
+        LIMITS.timeMs = before;
+      }
+    },
+    120_000
   );
 
   it("stops at the wall-clock deadline", async () => {

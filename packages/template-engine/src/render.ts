@@ -217,7 +217,7 @@ export async function renderEvaluated(ev: Evaluated): Promise<RenderResult> {
     const html = await renderEmail(element);
     // The backstop behind the prop allowlist: the finished HTML is checked on
     // an HTML5 parser, and refused (never rewritten) on any finding.
-    const problems = verifyHtml(html);
+    const problems = verifyHtml(html, { stage: "source" });
     if (problems.length > 0) {
       issues.push(...problems);
       return {
