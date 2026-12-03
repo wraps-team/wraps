@@ -167,8 +167,9 @@ export const rateLimitMiddleware = new Elysia({ name: "rate-limit" }).derive(
   }
 );
 
-// Increment counter and return new value
-async function incrementCounter(
+// Increment counter and return new value. Also used by routes with their own
+// per-org counter (POST /v1/templates/compile).
+export async function incrementCounter(
   orgId: string,
   sk: string,
   ttlSeconds: number
@@ -201,7 +202,7 @@ async function incrementCounter(
 }
 
 // Format keys for consistent time windows
-function formatMinuteKey(date: Date): string {
+export function formatMinuteKey(date: Date): string {
   return date.toISOString().slice(0, 16).replace("T", "-").replace(":", "-");
 }
 
