@@ -77,6 +77,44 @@ export function normalizePlainTextMustaches(
   );
 }
 
+// JavaScript's `\s`, which is also what `String.prototype.trim` removes.
+const WHITESPACE = /\s/;
+const isWs = (ch: string | undefined): boolean =>
+  ch !== undefined && WHITESPACE.test(ch);
+const NAME_CHAR = /[a-zA-Z0-9_.]/;
+const isNameChar = (ch: string | undefined): boolean =>
+  ch !== undefined && NAME_CHAR.test(ch);
+const LETTER = /[a-zA-Z]/;
+const WHITESPACE_RUN = /\s+/;
+const isLetter = (ch: string | undefined): boolean =>
+  ch !== undefined && LETTER.test(ch);
+const isArgChar = (ch: string | undefined): boolean =>
+  isNameChar(ch) || isWs(ch);
+
+/**
+ * The first `}` at or after a position, for positions that only move
+ * forward, and the length of the whitespace run right before it. Each `}`
+ * is found once and its run counted once, so all queries together are
+ * linear in the text.
+ */
+function braceFinder(text: string): (from: number) => {
+  at: number;
+  trailing: number;
+} {
+  let at = -2;
+  let trailing = 0;
+  return (from) => {
+    if (at !== -1 && at < from) {
+      at = text.indexOf("}", from);
+      trailing = 0;
+      while (at - 1 - trailing >= 0 && isWs(text[at - 1 - trailing])) {
+        trailing += 1;
+      }
+    }
+    return { at, trailing };
+  };
+}
+
 /**
  * Scan compiled HTML for every Handlebars identifier it references —
  * bare variables (`{{firstName}}`), fallback syntax (`{{firstName|there}}`),
@@ -87,8 +125,9 @@ export function normalizePlainTextMustaches(
  */
 export function extractCanonicalVars(html: string): Set<string> {
   const vars = new Set<string>();
-  // Fallbacks and argument lists are bounded: an unbounded `[^}]*` costs
-  // O(rest of the text) for every `{{a|` with no `}` after it.
+  // Fallbacks are bounded: an unbounded `[^}]*` costs O(rest of the text)
+  // for every `{{a|` with no `}` after it. Linear as written (no class
+  // overlaps another).
   for (const m of html.matchAll(
     /\{\{([a-zA-Z0-9_.]+)(?:\|[^}]{0,256})?\}\}/g
   )) {
@@ -96,16 +135,55 @@ export function extractCanonicalVars(html: string): Set<string> {
       vars.add(m[1]);
     }
   }
-  for (const m of html.matchAll(
-    /\{\{[#/][a-zA-Z]+\s+([a-zA-Z0-9_.\s]{1,256}?)\s*\}\}/g
-  )) {
-    for (const arg of (m[1] ?? "").split(/\s+/)) {
-      if (arg) {
-        vars.add(arg);
-      }
-    }
+  for (const arg of blockArguments(html)) {
+    vars.add(arg);
   }
   return vars;
+}
+
+/**
+ * The argument words of every `{{#helper args}}` and `{{/helper args}}`, in
+ * order. A hand-scan with exactly the old regex's matches:
+ *   /\{\{[#/][a-zA-Z]+\s+([a-zA-Z0-9_.\s]{1,256}?)\s*\}\}/g
+ * whose `\s+`, lazy argument list and `\s*` all overlap on whitespace, so
+ * `{{#if ` and 20k spaces took over a minute (087). The arguments run to the
+ * first character outside `[a-zA-Z0-9_.\s]`, which must start `}}`; they
+ * matched when they start with whitespace, are not a single whitespace
+ * character, and are 256 characters at most once trimmed.
+ */
+function blockArguments(html: string): string[] {
+  const args: string[] = [];
+  let at = html.indexOf("{{");
+  while (at !== -1) {
+    let p = at + 2;
+    const sigil = html[p];
+    let end = -1;
+    if (sigil === "#" || sigil === "/") {
+      p += 1;
+      const helper = p;
+      while (isLetter(html[p])) {
+        p += 1;
+      }
+      const from = p;
+      while (p > helper && isArgChar(html[p])) {
+        p += 1;
+      }
+      const list = html.slice(from, p);
+      if (p > helper && isWs(list[0]) && html.startsWith("}}", p)) {
+        const words = list.trim();
+        if (words === "" ? list.length >= 2 : words.length <= 256) {
+          for (const word of words.split(WHITESPACE_RUN)) {
+            if (word) {
+              args.push(word);
+            }
+          }
+          end = p + 2;
+        }
+      }
+    }
+    at = html.indexOf("{{", end === -1 ? at + 1 : end);
+  }
+  return args;
 }
 
 /**
@@ -149,24 +227,82 @@ export function toSesVariableName(name: string): string {
  * SES uses Handlebars syntax for conditionals.
  */
 export function transformVariablesForSes(html: string): string {
-  // Match {{variableName}} or {{variableName|fallback}} patterns, including with whitespace
-  // The fallback part allows empty values, and is bounded at 256 characters:
-  // an unbounded [^}]* costs O(rest of the text) for every `{{a|` with no `}`
-  // after it, which a template can repeat 100k times in its output.
-  return html.replace(
-    /\{\{\s*([a-zA-Z0-9_.]+)(?:\s*\|\s*([^}]{0,256}))?\s*\}\}/g,
-    (_match, varName, fallback) => {
-      const sesName = toSesVariableName(varName);
-
-      // If there's a fallback value (including empty string after |), use Handlebars conditional
-      if (fallback !== undefined) {
-        const trimmedFallback = fallback.trim();
-        return `{{#if ${sesName}}}{{${sesName}}}{{else}}${trimmedFallback}{{/if}}`;
-      }
-
-      return `{{${sesName}}}`;
+  // A hand-scan with exactly the old regex's matches and output:
+  //   /\{\{\s*([a-zA-Z0-9_.]+)(?:\s*\|\s*([^}]{0,256}))?\s*\}\}/g
+  // with the fallback trimmed. That regex was quadratic: its unbounded `\s*`
+  // runs overlap `[^}]{0,256}`, so `{{a|` and 20k spaces took over a minute
+  // (088's finding). The fallback region ends at the first `}`, which must
+  // start `}}`; it matched when the region, trimmed, is 256 characters at
+  // most. Every run scanned here is scanned once (087).
+  const firstBrace = braceFinder(html);
+  const out: string[] = [];
+  let copied = 0;
+  let at = html.indexOf("{{");
+  while (at !== -1) {
+    const m = mustacheAt(html, at, firstBrace);
+    if (m === null) {
+      at = html.indexOf("{{", at + 1);
+      continue;
     }
-  );
+    out.push(html.slice(copied, at));
+    const sesName = toSesVariableName(m.name);
+    out.push(
+      m.fallback === undefined
+        ? `{{${sesName}}}`
+        : `{{#if ${sesName}}}{{${sesName}}}{{else}}${m.fallback}{{/if}}`
+    );
+    copied = m.end;
+    at = html.indexOf("{{", m.end);
+  }
+  out.push(html.slice(copied));
+  return out.join("");
+}
+
+/** The `{{name}}` or `{{name|fallback}}` tag at `start`, or null. */
+function mustacheAt(
+  html: string,
+  start: number,
+  firstBrace: ReturnType<typeof braceFinder>
+): { name: string; fallback: string | undefined; end: number } | null {
+  let p = start + 2;
+  while (isWs(html[p])) {
+    p += 1;
+  }
+  const nameStart = p;
+  while (isNameChar(html[p])) {
+    p += 1;
+  }
+  if (p === nameStart) {
+    return null;
+  }
+  const name = html.slice(nameStart, p);
+  while (isWs(html[p])) {
+    p += 1;
+  }
+  if (html.startsWith("}}", p)) {
+    return { name, fallback: undefined, end: p + 2 };
+  }
+  if (html[p] !== "|") {
+    return null;
+  }
+  const from = p + 1;
+  const brace = firstBrace(from);
+  if (brace.at === -1 || html[brace.at + 1] !== "}") {
+    return null;
+  }
+  const length = brace.at - from;
+  let leading = 0;
+  while (leading < length && isWs(html[from + leading])) {
+    leading += 1;
+  }
+  // All whitespace: the fallback is empty. Otherwise the run before the `}`
+  // lies inside the region.
+  const trailing = leading === length ? 0 : brace.trailing;
+  const fallback = html.slice(from + leading, brace.at - trailing);
+  if (fallback.length > 256) {
+    return null;
+  }
+  return { name, fallback, end: brace.at + 2 };
 }
 
 /**

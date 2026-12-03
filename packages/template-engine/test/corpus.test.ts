@@ -2,11 +2,16 @@
 // to the CLI's esbuild + @react-email/render path (the no-op apply and the
 // op round-trips are in corpus-ops.test.ts). Port of the spike's run.mjs.
 import {
+  extractCanonicalVars,
   normalizePlainTextMustaches,
   transformVariablesForSes,
 } from "@wraps/template-render";
 import { describe, expect, it } from "vitest";
 import { compile, parse, render, verifyHtml } from "../src/index";
+import {
+  frozenExtractCanonicalVars,
+  frozenTransformVariablesForSes,
+} from "./frozen-mustache-case";
 import {
   CORPUS,
   corpusTemplates,
@@ -76,6 +81,16 @@ describe("corpus", () => {
       expect(transformVariablesForSes(compiled.compiledHtml)).toBe(
         compiled.compiledHtml
       );
+      // The hand-scans in mustache-case.ts give the frozen regexes' output,
+      // byte for byte, on every input the corpus produces (087).
+      for (const input of [ref.html, ref.text, compiled.compiledHtml]) {
+        expect(transformVariablesForSes(input)).toBe(
+          frozenTransformVariablesForSes(input)
+        );
+        expect([...extractCanonicalVars(input)]).toEqual([
+          ...frozenExtractCanonicalVars(input),
+        ]);
+      }
       expect(compiled.compiledText).toBe(
         transformVariablesForSes(normalizePlainTextMustaches(ref.text, cliVars))
       );
