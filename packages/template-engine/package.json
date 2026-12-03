@@ -13,6 +13,7 @@
   "scripts": {
     "build": "tsdown",
     "test": "vitest run",
+    "test:corpus-full": "CORPUS_FULL=1 CORPUS_TABLE=1 vitest run test/corpus-ops.test.ts",
     "test:watch": "vitest",
     "typecheck": "tsc --noEmit"
   },

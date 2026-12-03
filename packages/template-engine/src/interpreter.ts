@@ -80,7 +80,8 @@ const HTML_ALLOWED = new Set([
 const BAD_URL = /^\s*(javascript|data:text\/html|vbscript):/i;
 function isBlockedProp(name: string, value: unknown): boolean {
   if (
-    name === "dangerouslySetInnerHTML" ||
+    // Any React escape hatch named dangerously* (raw HTML injection).
+    name.startsWith("dangerously") ||
     name === "ref" ||
     /^on[A-Z]/i.test(name)
   ) {

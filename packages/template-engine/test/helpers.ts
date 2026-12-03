@@ -9,6 +9,25 @@ import type { ModuleSet } from "../src/types";
 export const FIXTURES = resolve(import.meta.dirname, "fixtures");
 export const CORPUS = join(FIXTURES, "corpus");
 
+/**
+ * With CORPUS_TABLE set, write a test report to
+ * node_modules/.cache/template-engine-reports/<name>.json (vitest hides the
+ * console output of passing tests in some reporters) and return its path.
+ */
+export function writeReport(name: string, data: unknown): string | null {
+  if (!process.env.CORPUS_TABLE) {
+    return null;
+  }
+  const dir = resolve(
+    import.meta.dirname,
+    "../node_modules/.cache/template-engine-reports"
+  );
+  mkdirSync(dir, { recursive: true });
+  const path = join(dir, `${name}.json`);
+  writeFileSync(path, `${JSON.stringify(data, null, 2)}\n`);
+  return path;
+}
+
 function listFiles(dir: string): string[] {
   const out: string[] = [];
   for (const entry of readdirSync(dir, { withFileTypes: true })) {

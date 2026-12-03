@@ -1,14 +1,15 @@
 // Corpus gate (plan 087 step 8): every repo template renders byte-identical
-// to the CLI's esbuild + @react-email/render path, and a no-op apply changes
-// nothing. Port of plans/template-editor/spike/run.mjs.
+// to the CLI's esbuild + @react-email/render path (the no-op apply and the
+// op round-trips are in corpus-ops.test.ts). Port of the spike's run.mjs.
 import { transformVariablesForSes } from "@wraps/template-render";
-import { afterAll, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import { compile, parse, render } from "../src/index";
 import {
   CORPUS,
   corpusTemplates,
   esbuildReference,
   loadFiles,
+  writeReport,
 } from "./helpers";
 
 const files = loadFiles(CORPUS);
@@ -22,12 +23,6 @@ const table: Array<{
   nodes: number;
   code: number;
 }> = [];
-
-afterAll(() => {
-  if (process.env.CORPUS_TABLE) {
-    console.log(JSON.stringify(table));
-  }
-});
 
 describe("corpus", () => {
   it("has the 46 repo templates", () => {
@@ -75,4 +70,9 @@ describe("corpus", () => {
       expect(compiled.testData).toEqual(ref.exports.testData ?? {});
     }
   );
+
+  it("matched every template (CORPUS_TABLE=1 writes the table)", () => {
+    expect(table).toHaveLength(templates.length);
+    writeReport("corpus", table);
+  });
 });

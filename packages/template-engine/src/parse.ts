@@ -608,8 +608,12 @@ function buildElement(
         continue;
       }
       const raw = source.slice(start(ch), end(ch));
-      const lead = raw.length - raw.trimStart().length;
-      const trail = raw.length - raw.trimEnd().length;
+      // JSX drops surrounding whitespace only when it holds a line break, and
+      // only spaces, tabs and line breaks (not NBSP, which trim() strips).
+      const leadWs = /^[ \t\r\n]*/.exec(raw)?.[0] ?? "";
+      const trailWs = /[ \t\r\n]*$/.exec(raw)?.[0] ?? "";
+      const lead = leadWs.includes("\n") ? leadWs.length : 0;
+      const trail = trailWs.includes("\n") ? trailWs.length : 0;
       const range: [number, number] = [start(ch), end(ch)];
       const tc = classifyText(value);
       if (tc.kind === "code") {
@@ -724,8 +728,20 @@ function hashInput(n: INode, source: string): unknown {
   }
 }
 
+const HASH_MEMO_SIZE = 10_000;
+const hashMemo = new Map<string, string>();
+
 export function nodeHash(n: INode, source: string): string {
-  return sha256Hex(JSON.stringify(hashInput(n, source))).slice(0, 6);
+  const input = JSON.stringify(hashInput(n, source));
+  let hash = hashMemo.get(input);
+  if (hash === undefined) {
+    hash = sha256Hex(input).slice(0, 6);
+    if (hashMemo.size >= HASH_MEMO_SIZE) {
+      hashMemo.clear();
+    }
+    hashMemo.set(input, hash);
+  }
+  return hash;
 }
 
 function assignIds(root: INode, source: string): Map<string, INode> {
@@ -759,7 +775,29 @@ function findLastIndex<T>(arr: readonly T[], pred: (x: T) => boolean): number {
   return -1;
 }
 
+// Parsed files keyed by path and content. A FileInfo is never mutated after
+// it is built, so sharing one between renders and applies is safe; apply and
+// bundleHash re-parse the same library files on every call otherwise.
+const FILE_CACHE_SIZE = 128;
+const fileCache = new Map<string, FileInfo>();
+
 export function fileInfo(path: string, source: string): FileInfo {
+  const key = `${path}\u0000${source}`;
+  const hit = fileCache.get(key);
+  if (hit) {
+    fileCache.delete(key);
+    fileCache.set(key, hit);
+    return hit;
+  }
+  const info = buildFileInfo(path, source);
+  fileCache.set(key, info);
+  if (fileCache.size > FILE_CACHE_SIZE) {
+    fileCache.delete(fileCache.keys().next().value as string);
+  }
+  return info;
+}
+
+function buildFileInfo(path: string, source: string): FileInfo {
   const ast = parseTsx(source, path);
   const imports = new Map<string, { from: string; imported: string }>();
   const localDecls = new Set<string>();
@@ -963,17 +1001,25 @@ function defaultComponent(ast: t.File): t.Function | null {
   return null;
 }
 
-export function parseEntry(moduleSet: ModuleSet): ParsedEntry {
-  const closure = importClosure(moduleSet);
-  const file = closure.files.get(moduleSet.entry) as FileInfo;
+export type EntryTree = Omit<ParsedEntry, "closure">;
+
+/**
+ * Build the entry's tree from its source alone (no closure walk). Used by
+ * `apply`, which re-parses the entry after every op.
+ */
+export function parseEntryTree(
+  files: ModuleSet["files"],
+  entry: string,
+  source: string = files[entry] as string
+): EntryTree {
+  const file = fileInfo(entry, source);
   const issues: Issue[] = [];
   const component = defaultComponent(file.ast);
-  const empty = {
+  const empty: EntryTree = {
     file,
-    closure,
     component,
     params: component?.params ?? [],
-    preamble: [] as t.Statement[],
+    preamble: [],
     root: null,
     nodes: new Map<string, INode>(),
     issues,
@@ -1006,11 +1052,19 @@ export function parseEntry(moduleSet: ModuleSet): ParsedEntry {
     issues.push({ at: "module", message: "component returns nothing" });
     return { ...empty, preamble };
   }
-  const ctx: BuildCtx = { file, files: moduleSet.files };
+  const ctx: BuildCtx = { file, files };
   const r = unwrap(ret);
   const root = buildExpressionNode(r, [start(r), end(r)], ctx);
   const nodes = assignIds(root, file.source);
   return { ...empty, preamble, root, nodes };
+}
+
+export function parseEntry(moduleSet: ModuleSet): ParsedEntry {
+  const closure = importClosure(moduleSet);
+  const file = closure.files.get(moduleSet.entry) as FileInfo;
+  const tree = parseEntryTree(moduleSet.files, moduleSet.entry, file.source);
+  // Reuse the closure's FileInfo so render shares one AST per file.
+  return { ...tree, file, closure };
 }
 
 // ---------------------------------------------------------------------------
