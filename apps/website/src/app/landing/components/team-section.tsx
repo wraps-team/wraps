@@ -25,7 +25,7 @@ const TEAM = [
     label: "AI agents",
     icon: Bot,
     title: "AI agents help everyone",
-    body: "An agent can draft a template, find contacts or start a send through the Wraps MCP server.",
+    body: "An agent can draft a template, find contacts or send a broadcast through the Wraps MCP server, hosted or local.",
   },
 ];
 

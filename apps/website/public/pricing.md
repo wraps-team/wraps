@@ -117,6 +117,8 @@ These appear on your AWS bill, not your Wraps bill. You keep AWS volume discount
 
 Every plan includes: the CLI, the TypeScript SDKs (`@wraps.dev/email`, `@wraps.dev/sms`, `@wraps.dev/client`), the MCP server (`@wraps.dev/mcp`), React Email templates, the dashboard, DKIM/SPF/DMARC setup, bounce and complaint handling, suppression lists, webhooks, and infrastructure deployed into your own AWS account under `wraps-*` namespaced resources.
 
+The hosted MCP endpoint (`https://api.wraps.dev/mcp`) serves the Wraps API tools with a Wraps API key. The key's scopes and your plan decide what a call may do.
+
 ## What you own
 
 The infrastructure is deployed into your AWS account with Pulumi and namespaced `wraps-email-*`, `wraps-sms-*`, `wraps-cdn-*`. Nothing pre-existing is modified. Your sending identities, event history, and suppression lists live in your account. If you stop paying Wraps, the infrastructure keeps sending — you lose the dashboard, workflows, and platform tooling, not your ability to send email. `wraps email destroy` removes exactly what was deployed.
@@ -136,4 +138,5 @@ Custom data retention, SSO/SCIM, dedicated support, and SLAs. Contact https://wr
 - CLI: `npx @wraps.dev/cli`
 - Email SDK: `npm install @wraps.dev/email`
 - SMS SDK: `npm install @wraps.dev/sms`
-- MCP server: `npx @wraps.dev/mcp`
+- MCP server, local: `npx @wraps.dev/mcp`
+- MCP server, hosted (Wraps API key): https://api.wraps.dev/mcp
