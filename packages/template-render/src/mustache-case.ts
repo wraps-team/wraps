@@ -95,9 +95,12 @@ const isArgChar = (ch: string | undefined): boolean =>
  * The first `}` at or after a position, for positions that only move
  * forward, and the length of the whitespace run right before it. Each `}`
  * is found once and its run counted once, so all queries together are
- * linear in the text.
+ * linear in the text. Exported for its test only.
+ *
+ * `from` must never decrease between calls: the cached `}` is reused while
+ * it lies at or after `from`, so after a rewind it may not be the first.
  */
-function braceFinder(text: string): (from: number) => {
+export function braceFinder(text: string): (from: number) => {
   at: number;
   trailing: number;
 } {
@@ -126,8 +129,10 @@ function braceFinder(text: string): (from: number) => {
 export function extractCanonicalVars(html: string): Set<string> {
   const vars = new Set<string>();
   // Fallbacks are bounded: an unbounded `[^}]*` costs O(rest of the text)
-  // for every `{{a|` with no `}` after it. Linear as written (no class
-  // overlaps another).
+  // for every `{{a|` with no `}` after it. No class overlaps another, but
+  // each such `{{a|` still scans and backtracks over up to 256 characters,
+  // so this is O(256 n), not a small-constant linear scan (087 review 7;
+  // the bounds test times it).
   for (const m of html.matchAll(
     /\{\{([a-zA-Z0-9_.]+)(?:\|[^}]{0,256})?\}\}/g
   )) {
@@ -286,6 +291,10 @@ function mustacheAt(
     return null;
   }
   const from = p + 1;
+  // `from` strictly increases from call to call, as braceFinder requires:
+  // the next `{{` is searched at or after this `|` (after a match, after
+  // its `}}`; after a failure, from start + 1, and a start that reaches a
+  // `|` has its name and `|` after it). Never rewind the scan past `p`.
   const brace = firstBrace(from);
   if (brace.at === -1 || html[brace.at + 1] !== "}") {
     return null;

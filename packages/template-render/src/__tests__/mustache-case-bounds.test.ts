@@ -9,6 +9,7 @@
  */
 import { describe, expect, it } from "vitest";
 import {
+  braceFinder,
   extractCanonicalVars,
   transformVariablesForSes,
 } from "../mustache-case";
@@ -89,6 +90,13 @@ describe("mustache scans are linear", () => {
       "extractCanonicalVars on {{#if a and spaces",
       20_000,
       (n: number) => `{{#if a${" ".repeat(n)}}`,
+    ],
+    [
+      // The first regex (`{{name|fallback}}`), unchanged: each `{{a|` scans
+      // and backtracks over up to 256 characters (087 review 7).
+      "extractCanonicalVars on repeated {{a|",
+      400_000,
+      (n: number) => "{{a|".repeat(n / 4),
     ],
     [
       "extractCanonicalVars on repeated {{#if and 300 spaces",
@@ -172,24 +180,59 @@ describe("the scans match the frozen regexes", () => {
     ]);
   });
 
-  it("on 20,000 random strings over the characters that matter", () => {
-    // A seeded LCG, so a failure reproduces.
-    let seed = 87;
-    const next = () => {
-      seed = (seed * 1_103_515_245 + 12_345) % 2_147_483_648;
-      return seed / 2_147_483_648;
+  /** mulberry32: a seeded 32-bit generator, so a failure reproduces. */
+  function generator(seed: number): () => number {
+    let a = seed >>> 0;
+    return () => {
+      a = (a + 0x6d_2b_79_f5) >>> 0;
+      let t = a;
+      t = Math.imul(t ^ (t >>> 15), t | 1);
+      t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+      return ((t ^ (t >>> 14)) >>> 0) / 4_294_967_296;
     };
+  }
+
+  /** Every character JavaScript's `\s` (and `trim`) treats as whitespace. */
+  const WHITESPACE = [
+    " ",
+    "\t",
+    "\n",
+    "\v",
+    "\f",
+    "\r",
+    "\u00a0",
+    "\u1680",
+    ...Array.from({ length: 11 }, (_, k) => String.fromCharCode(0x20_00 + k)),
+    "\u2028",
+    "\u2029",
+    "\u202f",
+    "\u205f",
+    "\u3000",
+    "\ufeff",
+  ];
+
+  const compare = (s: string): void => {
+    expect(transformVariablesForSes(s), JSON.stringify(s)).toBe(
+      frozenTransformVariablesForSes(s)
+    );
+    expect([...extractCanonicalVars(s)], JSON.stringify(s)).toEqual([
+      ...frozenExtractCanonicalVars(s),
+    ]);
+  };
+
+  it("on 20,000 random strings over the characters that matter", () => {
+    const next = generator(87);
+    const pick = <T>(list: readonly T[]): T =>
+      list[Math.floor(next() * list.length)] as T;
     const PARTS = [
       "{{",
       "}}",
       "{",
       "}",
       "|",
-      " ",
       "  ",
-      "\t",
-      "\n",
-      " ",
+      "\r\n",
+      ...WHITESPACE,
       "a",
       "B",
       "x.y",
@@ -203,21 +246,81 @@ describe("the scans match the frozen regexes", () => {
       "else",
       "-",
     ];
+    const seen = new Set<string>();
     for (let k = 0; k < 20_000; k++) {
       let s = "";
       const len = 1 + Math.floor(next() * 24);
       for (let i = 0; i < len; i++) {
-        s += PARTS[Math.floor(next() * PARTS.length)];
+        s += pick(PARTS);
       }
       if (next() < 0.05) {
-        s = s.replace(" ", " ".repeat(Math.floor(next() * 400)));
+        const ws = pick(WHITESPACE);
+        s = s.replace(ws, ws.repeat(Math.floor(next() * 400)));
       }
-      expect(transformVariablesForSes(s), JSON.stringify(s)).toBe(
-        frozenTransformVariablesForSes(s)
-      );
-      expect([...extractCanonicalVars(s)], JSON.stringify(s)).toEqual([
-        ...frozenExtractCanonicalVars(s),
-      ]);
+      seen.add(s);
+      compare(s);
     }
+    // The generator really covers the space: 19,025 of the 20,000 differ
+    // (strings of one or two parts repeat by construction).
+    expect(seen.size).toBeGreaterThan(18_500);
+  });
+
+  it("on 4,000 fallbacks and argument lists around the 256-character bound", () => {
+    const next = generator(256);
+    const run = (): string => {
+      let w = "";
+      const length = Math.floor(next() * 9);
+      for (let i = 0; i < length; i++) {
+        w += WHITESPACE[Math.floor(next() * WHITESPACE.length)];
+      }
+      return w;
+    };
+    const seen = new Set<string>();
+    let matched = 0;
+    for (let k = 0; k < 4000; k++) {
+      // 250-262 non-whitespace characters, sometimes with an inner space.
+      const chars = "x".repeat(250 + Math.floor(next() * 13));
+      const at = Math.floor(next() * chars.length);
+      const body =
+        next() < 0.3 ? `${chars.slice(0, at)} ${chars.slice(at + 1)}` : chars;
+      const s =
+        k % 2 === 0
+          ? `{{a|${run()}${body}${run()}}}`
+          : `{{#if${run()}${body}${run()}}}`;
+      seen.add(s);
+      compare(s);
+      if (k % 2 === 0) {
+        matched += transformVariablesForSes(s) === s ? 0 : 1;
+      }
+    }
+    expect(seen.size).toBeGreaterThan(3900);
+    // Both sides of the bound are exercised.
+    expect(matched).toBeGreaterThan(400);
+    expect(matched).toBeLessThan(1600);
+  });
+});
+
+describe("braceFinder", () => {
+  it("returns the first } at or after each position while positions only increase", () => {
+    const text = "a}  }{{b|  x }}}\u3000\t}z";
+    const find = braceFinder(text);
+    for (let from = 0; from <= text.length; from++) {
+      const at = text.indexOf("}", from);
+      let trailing = 0;
+      while (
+        at - 1 - trailing >= 0 &&
+        /\s/.test(text[at - 1 - trailing] ?? "")
+      ) {
+        trailing += 1;
+      }
+      expect(find(from)).toEqual({ at, trailing: at === -1 ? 0 : trailing });
+    }
+  });
+
+  it("is only correct for increasing positions: a rewind reuses the cached }", () => {
+    const find = braceFinder("}x}");
+    expect(find(1).at).toBe(2);
+    // The first } at or after 0 is 0, but the cache still holds 2.
+    expect(find(0).at).toBe(2);
   });
 });
