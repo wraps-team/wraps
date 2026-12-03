@@ -150,7 +150,8 @@ await email.send({
 
 ## MCP Servers (for AI Agents)
 
-Wraps runs two MCP servers.
+Wraps runs three MCP servers: a public docs server, a hosted one for your Wraps
+account, and a local one for your own AWS.
 
 ### Remote: docs and pricing (no auth)
 
@@ -170,7 +171,33 @@ returns is public product data; nothing it exposes can change anything.
 }
 ```
 
-Manifest for both servers: https://wraps.dev/.well-known/mcp.json
+### Remote: your Wraps account (API key)
+
+`https://api.wraps.dev/mcp` runs the Wraps API tools for your organization:
+contacts, segments, topics, templates, broadcasts, events, workflows,
+suppressions, inbound email, brand kits, metrics and account health. Send an
+API key as `Authorization: Bearer wraps_...`; a session token gets 401. A
+hand-written HTTP client must send `Accept: application/json, text/event-stream`.
+The key's scopes decide what a call may change, and destructive tools still
+need `confirm: true`. It has no AWS tools, no `estimate_cost` and none of the
+agent approval and admin tools. If you run the Wraps API yourself, it is your
+API's `/mcp`.
+
+```json
+{
+  "mcpServers": {
+    "wraps": {
+      "type": "http",
+      "url": "https://api.wraps.dev/mcp",
+      "headers": { "Authorization": "Bearer wraps_..." }
+    }
+  }
+}
+```
+
+Reference: https://wraps.dev/docs/mcp-reference#hosted-mcp
+
+Manifest for all three servers: https://wraps.dev/.well-known/mcp.json
 
 ### Local: your own email stack and Wraps data
 

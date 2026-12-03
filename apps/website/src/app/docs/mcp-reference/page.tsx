@@ -49,6 +49,8 @@ export default function McpReferencePage() {
           suppression list — plus guarded email sending. It runs locally over
           stdio; your AWS credentials never leave your machine.
         </p>
+        <h2>Hosted MCP</h2>
+        <h2>Docs server</h2>
         <h2>Tools</h2>
         <h2>Setup</h2>
         <h2>Configuration</h2>

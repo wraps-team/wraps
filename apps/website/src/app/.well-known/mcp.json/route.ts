@@ -15,8 +15,10 @@ const EXAMPLE_AWS_REGION = "us-east-1";
 // biome-ignore-end lint/plugin: documentation placeholder, not a client region
 
 /**
- * Discovery manifest for the two Wraps MCP servers: the public remote one this
- * site hosts, and the stdio one that drives a customer's own AWS account.
+ * Discovery manifest for the Wraps MCP servers: the public docs server this
+ * site hosts, the hosted one the Wraps API serves for an organization (API key),
+ * and the stdio one that drives a customer's own AWS account. The hosted entry
+ * lists no tools: the server's `tools/list` is the source for them.
  */
 export function GET() {
   const manifest = {
@@ -39,6 +41,15 @@ export function GET() {
           name: tool.name,
           description: tool.description,
         })),
+      },
+      {
+        name: "wraps-hosted",
+        title: "Wraps account tools (hosted, API key)",
+        transport: "streamable-http",
+        url: "https://api.wraps.dev/mcp",
+        authentication:
+          "Authorization: Bearer wraps_... (a Wraps API key; session tokens get 401). The key's scopes decide what a call may read or change.",
+        documentation: "https://wraps.dev/docs/mcp-reference#hosted-mcp",
       },
       {
         name: "wraps",
@@ -80,6 +91,11 @@ export function GET() {
     config: {
       mcpServers: {
         "wraps-docs": { type: "http", url: "https://wraps.dev/mcp" },
+        "wraps-hosted": {
+          type: "http",
+          url: "https://api.wraps.dev/mcp",
+          headers: { Authorization: "Bearer wraps_..." },
+        },
         wraps: {
           command: "npx",
           args: ["-y", "@wraps.dev/mcp"],
