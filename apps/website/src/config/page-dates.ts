@@ -50,7 +50,7 @@ export const PAGE_DATES: Record<string, string> = {
   "/blog/yc-w26-email-security-audit": "2026-11-25T11:15:34-07:00",
   "/blog/your-dmarc-policy-is-useless": "2026-11-25T11:15:34-07:00",
   "/byoc": "2026-11-25T11:15:34-07:00",
-  "/changelog": "2026-12-02T23:38:51-07:00",
+  "/changelog": "2026-12-02T23:46:45-07:00",
   "/cli": "2026-11-25T11:15:34-07:00",
   "/compare": "2026-11-25T11:15:34-07:00",
   "/compare/amazon-ses-vs-wraps": "2026-11-25T11:15:34-07:00",
