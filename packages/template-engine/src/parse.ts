@@ -812,6 +812,35 @@ export function nodeHash(n: INode, source: string): string {
   return hash;
 }
 
+/**
+ * A node's id is as long as its depth, so the ids of a deep tree with many
+ * leaves are quadratic in the source (087 review 3, finding 3). Depth and
+ * node count are capped before any id is built.
+ */
+function checkTreeShape(root: INode, path: string): void {
+  let count = 0;
+  const stack: [INode, number][] = [[root, 1]];
+  while (stack.length > 0) {
+    const [n, depth] = stack.pop() as [INode, number];
+    count += 1;
+    if (count > LIMITS.jsxNodes) {
+      throw new TemplateParseError(
+        path,
+        `the template has more than ${LIMITS.jsxNodes} nodes`
+      );
+    }
+    if (depth > LIMITS.jsxDepth) {
+      throw new TemplateParseError(
+        path,
+        `JSX nests deeper than ${LIMITS.jsxDepth}`
+      );
+    }
+    for (const c of n.children) {
+      stack.push([c, depth + 1]);
+    }
+  }
+}
+
 function assignIds(root: INode, source: string): Map<string, INode> {
   const nodes = new Map<string, INode>();
   const visit = (n: INode, path: string) => {
@@ -850,7 +879,10 @@ function findLastIndex<T>(arr: readonly T[], pred: (x: T) => boolean): number {
 // never mutated after it is built, so sharing one is safe.
 const FILE_CACHE_BYTES = 1_000_000;
 const FILE_CACHE_MAX_FILE = 200_000;
-const fileCache: FileInfo[] = [];
+/** Entries, so empty files can't grow the cache (087 review 3, finding 4). */
+const FILE_CACHE_ENTRIES = 512;
+/** Keyed by path, least recently used first (a Map keeps insertion order). */
+const fileCache = new Map<string, FileInfo>();
 let fileCacheBytes = 0;
 
 /** The parsed file. `cache: false` parses without reading or filling the shared cache. */
@@ -858,18 +890,30 @@ export function fileInfo(path: string, source: string, cache = true): FileInfo {
   if (!cache || source.length > FILE_CACHE_MAX_FILE) {
     return buildFileInfo(path, source);
   }
-  const i = fileCache.findIndex((f) => f.path === path && f.source === source);
-  if (i !== -1) {
-    const hit = fileCache[i] as FileInfo;
-    fileCache.splice(i, 1);
-    fileCache.push(hit);
-    return hit;
+  const hit = fileCache.get(path);
+  if (hit !== undefined) {
+    fileCache.delete(path);
+    fileCacheBytes -= hit.source.length;
+    if (hit.source === source) {
+      fileCache.set(path, hit);
+      fileCacheBytes += source.length;
+      return hit;
+    }
   }
   const info = buildFileInfo(path, source);
-  fileCache.push(info);
+  fileCache.set(path, info);
   fileCacheBytes += source.length;
-  while (fileCacheBytes > FILE_CACHE_BYTES && fileCache.length > 1) {
-    fileCacheBytes -= (fileCache.shift() as FileInfo).source.length;
+  while (
+    (fileCacheBytes > FILE_CACHE_BYTES ||
+      fileCache.size > FILE_CACHE_ENTRIES) &&
+    fileCache.size > 1
+  ) {
+    const [oldest, old] = fileCache.entries().next().value as [
+      string,
+      FileInfo,
+    ];
+    fileCache.delete(oldest);
+    fileCacheBytes -= old.source.length;
   }
   return info;
 }
@@ -965,6 +1009,9 @@ function runtimeImports(file: FileInfo): ImportRef[] {
   return out;
 }
 
+/** Characters each closure file is charged against `LIMITS.closureBytes`, at least. */
+const MIN_FILE_CHARGE = 256;
+
 export type Closure = {
   /** Every reachable file, entry first, keyed by module-set path. */
   files: Map<string, FileInfo>;
@@ -980,10 +1027,20 @@ export function importClosure(moduleSet: ModuleSet): Closure {
   const reasons: string[] = [];
   const queue = [moduleSet.entry];
   let bytes = 0;
-  while (queue.length > 0) {
-    const path = queue.shift() as string;
+  // Iterated, not shift()ed: shift is O(queue length) on a long array. An
+  // array iterator also visits the paths pushed while it runs.
+  for (const path of queue) {
     if (files.has(path)) {
       continue;
+    }
+    // The file count is capped, and every file is charged at least
+    // MIN_FILE_CHARGE, so empty files can't make the closure unbounded
+    // (087 review 3, finding 4).
+    if (files.size >= LIMITS.closureFiles) {
+      throw new TemplateParseError(
+        path,
+        `the import closure reaches past ${LIMITS.closureFiles} files here`
+      );
     }
     const source = moduleSet.files[path] as string;
     // Sizes are checked before anything is parsed (087 review 2, finding 8).
@@ -993,7 +1050,7 @@ export function importClosure(moduleSet: ModuleSet): Closure {
         `is ${source.length} characters; the limit is ${LIMITS.sourceBytes}`
       );
     }
-    bytes += source.length;
+    bytes += Math.max(source.length, MIN_FILE_CHARGE);
     if (bytes > LIMITS.closureBytes) {
       throw new TemplateParseError(
         path,
@@ -1149,6 +1206,7 @@ export function parseEntryTree(
   const ctx: BuildCtx = { file, files };
   const r = unwrap(ret);
   const root = buildExpressionNode(r, [start(r), end(r)], ctx);
+  checkTreeShape(root, entry);
   const nodes = assignIds(root, file.source);
   return { ...empty, preamble, root, nodes };
 }

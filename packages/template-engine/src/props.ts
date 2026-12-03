@@ -81,8 +81,9 @@ function withoutPlaceholders(value: string): string | null {
  * http, https, mailto and tel URLs, fragments and relative URLs. Simple
  * `{{name}}` placeholders are allowed anywhere except right before a `:`,
  * and the scheme is checked with them removed (`javascript{{x}}:` is
- * refused). Used on props before render and on the finished HTML, before
- * and after `transformVariablesForSes`.
+ * refused). Used on props before render, and by `verifyHtml` on render's
+ * HTML (before `transformVariablesForSes`) and on compile's `compiledHtml`
+ * (after it).
  */
 export function isAllowedUrl(value: string): boolean {
   const bare = withoutPlaceholders(value);
@@ -143,6 +144,15 @@ const TAG_PROPS: Record<string, readonly string[]> = {
 const NO_PROPS = new Set(["Tailwind", "Preview", "Head"]);
 
 const DATA_ARIA = /^(data|aria)-[a-z0-9-]{1,64}$/;
+
+/**
+ * Attribute names the editor's canvas uses to address nodes (plan 091): a
+ * template writing its own could make a click edit a different node.
+ */
+export function isReservedAttribute(name: string): boolean {
+  const n = name.toLowerCase();
+  return n === "data-node-id" || n.startsWith("data-wraps-");
+}
 
 /** True for a prop no element may receive, whatever its value. */
 export function isBlockedName(name: string): boolean {
@@ -295,6 +305,9 @@ export function propProblem(
 ): string | null {
   if (isBlockedName(name)) {
     return `prop ${name} is not allowed`;
+  }
+  if (isReservedAttribute(name)) {
+    return `prop ${name} is reserved for the editor`;
   }
   const allowed =
     name === "key" ||

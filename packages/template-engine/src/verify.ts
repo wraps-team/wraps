@@ -6,8 +6,15 @@
 // what the interpreter's own tag and prop allowlists can emit. Exported so a
 // host (plan 097's API adapter) can re-run it on the trusted side.
 
-import { parse } from "parse5";
-import { isAllowedUrl, URL_PROPS } from "./props";
+import {
+  type DefaultTreeAdapterMap,
+  defaultTreeAdapter,
+  Parser,
+  type Token,
+  type TokenHandler,
+} from "parse5";
+import { type OpenBlock, scanHandlebars } from "./handlebars-rule";
+import { isAllowedUrl, isReservedAttribute, URL_PROPS } from "./props";
 import type { Issue } from "./types";
 import { LIMITS } from "./values";
 
@@ -107,24 +114,21 @@ const MSO_COMMENT =
 const ALLOWED_PARSE_ERRORS = new Set(["non-conforming-doctype"]);
 
 const MAX_ISSUES = 20;
-/** Element nesting the parser is given; the corpus nests at most 23 deep. */
-const MAX_DEPTH = 256;
-
-const VOID = new Set([
-  "area",
-  "base",
-  "br",
-  "col",
-  "embed",
-  "hr",
-  "img",
-  "input",
-  "link",
-  "meta",
-  "source",
-  "track",
-  "wbr",
-]);
+/**
+ * Elements open at once, counted on parse5's own stack (its push and pop
+ * hooks): its scope checks walk that stack, so each tag costs up to this.
+ * The corpus nests at most 23 deep.
+ */
+const MAX_DEPTH = 64;
+/** Elements, comments and text insertions parse5 builds (the corpus: under 1000). */
+const MAX_NODES = 50_000;
+/**
+ * Tags and comments the tokenizer reads. An end tag that closes nothing
+ * builds no node but still walks the open-element stack (up to MAX_DEPTH),
+ * so tags are capped on their own: 3.9M stray end tags at depth 62 took
+ * 2.7 s and built nothing.
+ */
+const MAX_TAGS = 100_000;
 
 class StopParse extends Error {
   constructor(readonly code: string) {
@@ -132,92 +136,53 @@ class StopParse extends Error {
   }
 }
 
+const HTML_NS = "http://www.w3.org/1999/xhtml";
+
 /**
- * Why the tag structure can't go to parse5, or null. A linear scan with a
- * stack of open element names: every start tag must be in `TAGS` (so there
- * is no raw text but <style>, and no foreign content), every end tag must
- * close the innermost open element, and nesting stops at `MAX_DEPTH`. React
- * writes every end tag, in order, so its output always passes; anything
- * else could make the scan and parse5 disagree about depth.
+ * parse5's default tree adapter, with the work counted where it happens: one
+ * source of truth for depth, node count and the tag allowlist, which stops
+ * the parse the moment any is passed (087 review 3, finding 2).
  */
-function structureProblem(html: string): string | null {
-  // Lowercased once: tag names and `</style` are matched case-insensitively.
-  const lower = html.toLowerCase();
-  const open: string[] = [];
-  let at = html.indexOf("<");
-  while (at !== -1) {
-    if (html.startsWith("<!--", at)) {
-      const end = html.indexOf("-->", at + 4);
-      if (end === -1) {
-        return "unterminated HTML comment";
-      }
-      at = html.indexOf("<", end + 3);
-      continue;
+function boundedAdapter(): typeof defaultTreeAdapter {
+  let depth = 0;
+  let nodes = 0;
+  const count = (): void => {
+    nodes += 1;
+    if (nodes > MAX_NODES) {
+      throw new StopParse(`more than ${MAX_NODES} nodes`);
     }
-    if (html.charAt(at + 1) === "!") {
-      // The doctype.
-      at = html.indexOf("<", at + 2);
-      continue;
-    }
-    const closing = html.charAt(at + 1) === "/";
-    const from = at + (closing ? 2 : 1);
-    if (!isAsciiLetter(html.charCodeAt(from))) {
-      at = html.indexOf("<", at + 1);
-      continue;
-    }
-    let end = from;
-    while (
-      end < html.length &&
-      end - from <= 16 &&
-      !isTagNameEnd(html.charCodeAt(end))
-    ) {
-      end += 1;
-    }
-    const name = lower.slice(from, end);
-    if (closing) {
-      if (open.pop() !== name) {
-        return `</${name.slice(0, 16)}> does not close the innermost element`;
+  };
+  return {
+    ...defaultTreeAdapter,
+    createElement(tagName, namespaceURI, attrs) {
+      count();
+      if (namespaceURI !== HTML_NS || !TAGS.has(tagName)) {
+        throw new StopParse(`<${tagName.slice(0, 16)}> is not allowed`);
       }
-    } else {
-      if (!TAGS.has(name)) {
-        return `<${name.slice(0, 16)}> is not allowed in rendered HTML`;
+      return defaultTreeAdapter.createElement(tagName, namespaceURI, attrs);
+    },
+    createCommentNode(data) {
+      count();
+      return defaultTreeAdapter.createCommentNode(data);
+    },
+    insertText(parentNode, text) {
+      count();
+      defaultTreeAdapter.insertText(parentNode, text);
+    },
+    insertTextBefore(parentNode, text, referenceNode) {
+      count();
+      defaultTreeAdapter.insertTextBefore(parentNode, text, referenceNode);
+    },
+    onItemPush() {
+      depth += 1;
+      if (depth > MAX_DEPTH) {
+        throw new StopParse(`nested deeper than ${MAX_DEPTH}`);
       }
-      if (!VOID.has(name)) {
-        open.push(name);
-        if (open.length > MAX_DEPTH) {
-          return `HTML nested deeper than ${MAX_DEPTH}`;
-        }
-      }
-      if (name === "style") {
-        // Raw text: nothing inside is a tag, up to the first `</style`.
-        const close = lower.indexOf("</style", end);
-        if (close === -1) {
-          return "unterminated <style>";
-        }
-        at = close;
-        continue;
-      }
-    }
-    at = html.indexOf("<", end);
-  }
-  return null;
-}
-
-function isAsciiLetter(c: number): boolean {
-  return (c >= 0x41 && c <= 0x5a) || (c >= 0x61 && c <= 0x7a);
-}
-
-/** Whitespace, `/` and `>` end a tag name, as in the HTML tokenizer. */
-function isTagNameEnd(c: number): boolean {
-  return (
-    c === 0x20 ||
-    c === 0x09 ||
-    c === 0x0a ||
-    c === 0x0c ||
-    c === 0x0d ||
-    c === 0x2f ||
-    c === 0x3e
-  );
+    },
+    onItemPop() {
+      depth -= 1;
+    },
+  };
 }
 
 /** Four times the interpreter's output budget: React adds markup around what it counts. */
@@ -249,28 +214,33 @@ export function verifyHtml(html: string): Issue[] {
   if (html.length > MAX_HTML) {
     return [{ at: "html", message: `HTML over ${MAX_HTML} characters` }];
   }
-  // parse5 checks scope by walking its stack of open elements, so deeply
-  // nested input costs O(depth) per tag. The structure is checked, and
-  // nesting capped, before parsing.
-  const structure = structureProblem(html);
-  if (structure !== null) {
-    return [{ at: "html", message: structure }];
+  // Character references for braces would make parse5's decoded text hold
+  // `{{` or `}}` where Handlebars, which reads the raw text, sees none.
+  if (BRACE_REFERENCE.test(html)) {
+    return [{ at: "html", message: "a character reference for { or }" }];
   }
   let doc: Node;
+  const hb = new HandlebarsOrder();
   try {
-    doc = parse(html, {
+    const parser = new Parser<DefaultTreeAdapterMap>({
+      treeAdapter: boundedAdapter(),
       onParseError: (e: { code: string }) => {
         if (!ALLOWED_PARSE_ERRORS.has(e.code)) {
-          // The first refused error ends the parse: misnested input (a
-          // stray end tag per open element) can't grow the stack past
-          // what structureProblem counted.
-          throw new StopParse(e.code);
+          // The first refused error ends the parse.
+          throw new StopParse(`parse error ${e.code}`);
         }
       },
-    }) as unknown as Node;
+    });
+    // The handlebars rule sees the tokens in source order, as the tokenizer
+    // hands them to the tree builder (its states, such as <style>'s raw
+    // text, still set by the real parser).
+    const tokenizer = parser.tokenizer as unknown as { handler: TokenHandler };
+    tokenizer.handler = hb.observe(tokenizer.handler);
+    parser.tokenizer.write(html, true);
+    doc = parser.document as unknown as Node;
   } catch (err) {
     if (err instanceof StopParse) {
-      return [{ at: "html", message: `HTML parse error ${err.code}` }];
+      return [{ at: "html", message: `HTML ${err.code}` }];
     }
     return [
       { at: "html", message: `HTML could not be parsed: ${String(err)}` },
@@ -296,9 +266,9 @@ export function verifyHtml(html: string): Issue[] {
     for (const c of n.childNodes ?? []) {
       stack.push({ n: c, inHead: head });
     }
-    if (n.content) {
-      stack.push({ n: n.content, inHead: head });
-    }
+  }
+  for (const p of hb.problems) {
+    add(p);
   }
   // A `</style>` inside generated CSS ends the element early; the real end
   // tag is then left over, and parse5 drops it silently in <body>. So every
@@ -307,6 +277,157 @@ export function verifyHtml(html: string): Issue[] {
     add("</style> without a matching <style>");
   }
   return issues;
+}
+
+/** `&#123;`, `&#x7b;`, `&lcub;`, `&lbrace;` and their closing forms, with or without `;`. */
+const BRACE_REFERENCE = /&(#0*12[35]|#x0*7[bd]|[lr]cub|[lr]brace)/i;
+
+/** Elements the tree builder never pushes (no end tag). */
+const VOID = new Set([
+  "area",
+  "base",
+  "br",
+  "col",
+  "embed",
+  "hr",
+  "img",
+  "input",
+  "link",
+  "meta",
+  "source",
+  "track",
+  "wbr",
+]);
+
+/**
+ * The handlebars rule (src/handlebars-rule.ts) over the token stream: text
+ * runs (consecutive character tokens) are scanned in order at the element
+ * depth the start and end tags give, so a block can only span text whose
+ * markup in between is whole elements. Each attribute value must hold its
+ * own complete tags and blocks. Comment data, attribute names and `<style>`
+ * text may hold no `{{`.
+ */
+class HandlebarsOrder {
+  readonly problems: string[] = [];
+  private readonly open: OpenBlock[] = [];
+  private depth = 0;
+  private tags = 0;
+  private text = "";
+  private inStyle = false;
+
+  observe(next: TokenHandler): TokenHandler {
+    const chars = (t: Token.CharacterToken): void => {
+      this.text += t.chars;
+    };
+    return {
+      onCharacter: (t) => {
+        chars(t);
+        next.onCharacter(t);
+      },
+      onWhitespaceCharacter: (t) => {
+        chars(t);
+        next.onWhitespaceCharacter(t);
+      },
+      onNullCharacter: (t) => {
+        chars(t);
+        next.onNullCharacter(t);
+      },
+      onComment: (t) => {
+        this.flush();
+        this.tag();
+        if (t.data.includes("{{")) {
+          this.fail("{{ inside an HTML comment");
+        }
+        next.onComment(t);
+      },
+      onDoctype: (t) => {
+        this.flush();
+        next.onDoctype(t);
+      },
+      onStartTag: (t) => {
+        this.flush();
+        this.tag();
+        // Every start tag the tokenizer reads, including ones the tree
+        // builder ignores: Handlebars reads them all.
+        for (const a of t.attrs) {
+          this.attribute(a.name, a.value);
+        }
+        if (!VOID.has(t.tagName)) {
+          this.depth += 1;
+        }
+        this.inStyle = t.tagName === "style";
+        next.onStartTag(t);
+      },
+      onEndTag: (t) => {
+        this.flush();
+        this.tag();
+        this.inStyle = false;
+        if (!VOID.has(t.tagName)) {
+          this.depth -= 1;
+          const top = this.open.at(-1);
+          if (top !== undefined && this.depth < top.depth) {
+            this.fail(
+              "a handlebars block or comment spans an end tag of the element it opened in"
+            );
+          }
+        }
+        next.onEndTag(t);
+      },
+      onEof: (t) => {
+        this.flush();
+        if (this.open.length > 0) {
+          this.fail("a handlebars block or comment is never closed");
+        }
+        next.onEof(t);
+      },
+      onParseError: next.onParseError,
+    };
+  }
+
+  private tag(): void {
+    this.tags += 1;
+    if (this.tags > MAX_TAGS) {
+      throw new StopParse(`more than ${MAX_TAGS} tags`);
+    }
+  }
+
+  private attribute(name: string, value: string): void {
+    if (name.includes("{{")) {
+      this.fail("{{ in an attribute name");
+      return;
+    }
+    const open: OpenBlock[] = [];
+    const problem = scanHandlebars(value, open);
+    if (problem !== null || open.length > 0) {
+      this.fail(
+        `attribute ${name.slice(0, 32)}: ${problem ?? "a handlebars block or comment that doesn't close in the same value"}`
+      );
+    }
+  }
+
+  private flush(): void {
+    const text = this.text;
+    if (text === "") {
+      return;
+    }
+    this.text = "";
+    if (this.inStyle) {
+      if (text.includes("{{")) {
+        this.fail("{{ inside <style>");
+      }
+      return;
+    }
+    const problem = scanHandlebars(text, this.open, this.depth);
+    if (problem !== null) {
+      this.fail(`text: ${problem}`);
+    }
+  }
+
+  private fail(message: string): void {
+    if (this.problems.length === 0) {
+      this.problems.push(message);
+    }
+  }
 }
 
 function countStyleEnds(html: string): number {
@@ -330,6 +451,17 @@ function checkElement(
     add(`<${tag}> is not allowed in rendered HTML`);
     return;
   }
+  if (tag === "meta") {
+    // Pinned to what Head writes: a different charset is how a decoder and
+    // a sanitiser are made to disagree.
+    const attrs = new Map((n.attrs ?? []).map((a) => [a.name, a.value]));
+    if (
+      attrs.has("http-equiv") &&
+      attrs.get("content") !== "text/html; charset=UTF-8"
+    ) {
+      add('<meta http-equiv> content must be "text/html; charset=UTF-8"');
+    }
+  }
   if (tag === "style") {
     const css = (n.childNodes ?? []).map((c) => c.value ?? "").join("");
     if (!inHead) {
@@ -341,6 +473,10 @@ function checkElement(
   }
   for (const a of n.attrs ?? []) {
     const name = a.name;
+    if (isReservedAttribute(name)) {
+      add(`attribute ${name.slice(0, 32)} is reserved for the editor`);
+      continue;
+    }
     if (tag === "meta") {
       if (!META_ATTRS.has(name)) {
         add(`attribute ${name} is not allowed on <meta>`);

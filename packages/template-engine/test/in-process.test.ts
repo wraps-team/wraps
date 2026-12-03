@@ -106,17 +106,107 @@ describe("in-process calls are bounded at the size caps (guarantee (c))", () => 
       try {
         nodes = parse(one).nodes.size;
       } catch (err) {
-        // Only the deep file may fail, and only as a parse error (Babel's stack).
-        expect(path).toContain("deep");
+        // The deep file fails Babel's stack, and the nodes file passes
+        // LIMITS.jsxNodes; both as a TemplateParseError.
+        expect(path).toMatch(/deep|nodes/);
         expect(String(err)).toMatch(/TemplateParseError|call stack/);
       }
       expect(performance.now() - t).toBeLessThan(BOUND_MS);
       if (path.includes("nodes")) {
-        expect(nodes).toBeGreaterThan(10_000);
+        // 33k nodes: past LIMITS.jsxNodes, refused before any id is built.
+        expect(nodes).toBe(-1);
       }
     },
     30_000
   );
+
+  // ids are as long as a node's depth (087 review 3, finding 3).
+  const tree = (depth: number, leaves: number) =>
+    `import { Html } from "@react-email/components";\nexport default function T() {\n  return <Html>${"<b>".repeat(depth)}${"<b/>".repeat(leaves)}${"</b>".repeat(depth)}</Html>;\n}\n`;
+
+  it("parses at the JSX caps (126 nested <b> over 19.8k leaves) fast", () => {
+    const one: ModuleSet = {
+      entry: "templates/t.tsx",
+      files: { "templates/t.tsx": tree(126, 19_800) },
+    };
+    let chars = 0;
+    let count = 0;
+    const ms = timed(() => {
+      const doc = parse(one);
+      count = doc.nodes.size;
+      for (const n of doc.nodes.values()) {
+        chars += n.id.length;
+      }
+    });
+    expect(ms).toBeLessThan(BOUND_MS);
+    expect(count).toBeGreaterThan(19_000);
+    // About 19.8k ids of about 2 x 127 characters.
+    expect(chars).toBeLessThan(LIMITS.jsxNodes * (2 * LIMITS.jsxDepth + 8));
+  }, 30_000);
+
+  it.each([
+    [
+      "deeper than LIMITS.jsxDepth",
+      tree(LIMITS.jsxDepth + 1, 1),
+      /JSX nests deeper than 128/,
+    ],
+    [
+      "more than LIMITS.jsxNodes",
+      tree(1, LIMITS.jsxNodes + 1),
+      /more than 20000 nodes/,
+    ],
+    [
+      "1000 nested <b> over 120k leaves (finding 3)",
+      tree(1000, 120_000),
+      /JSX nests deeper than 128/,
+    ],
+  ])(
+    "refuses a tree %s, fast",
+    (_name, source, message) => {
+      const one: ModuleSet = {
+        entry: "templates/t.tsx",
+        files: { "templates/t.tsx": source },
+      };
+      const t = performance.now();
+      expect(() => parse(one)).toThrow(message);
+      expect(performance.now() - t).toBeLessThan(BOUND_MS);
+    },
+    30_000
+  );
+
+  // The file count (087 review 3, finding 4).
+  const manyFiles = (count: number): ModuleSet => {
+    const files: Record<string, string> = {};
+    let entry = "";
+    for (let i = 1; i < count; i++) {
+      files[`templates/_/f${i}.tsx`] = "";
+      entry += `import "./_/f${i}";\n`;
+    }
+    files["templates/t.tsx"] =
+      `${entry}export default function T() { return null; }\n`;
+    return { entry: "templates/t.tsx", files };
+  };
+
+  it("parses a closure of LIMITS.closureFiles files fast", () => {
+    let imports = 0;
+    const ms = timed(() => {
+      imports = parse(manyFiles(LIMITS.closureFiles)).libraryImports.length;
+    });
+    expect(ms).toBeLessThan(BOUND_MS);
+    expect(imports).toBe(LIMITS.closureFiles - 1);
+  });
+
+  it("refuses one file past LIMITS.closureFiles before parsing it", () => {
+    expect(() => parse(manyFiles(LIMITS.closureFiles + 1))).toThrow(
+      /past 256 files/
+    );
+  });
+
+  it("refuses 20k empty files fast", () => {
+    const t = performance.now();
+    expect(() => parse(manyFiles(20_000))).toThrow(/past 256 files/);
+    expect(performance.now() - t).toBeLessThan(BOUND_MS);
+  }, 30_000);
 
   it("refuses a closure one character past the cap before parsing", () => {
     const over: ModuleSet = {
@@ -131,34 +221,117 @@ describe("in-process calls are bounded at the size caps (guarantee (c))", () => 
     expect(performance.now() - t).toBeLessThan(200);
   });
 
+  // Every input passes verifyHtml's early exits (a doctype, allowed tags
+  // only) unless the case is about that exit, so parse5 really builds the
+  // tree; each asserts the refusal it expects, so a case can't pass by
+  // stopping early for another reason (087 review 3, findings 2 and 9).
+  const DOCTYPE =
+    '<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Transitional//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-transitional.dtd">';
+  const doc = (body: string, head = "") =>
+    `${DOCTYPE}<html dir="ltr" lang="en"><head>${head}</head><body>${body}</body></html>`;
+  const repeatTo = (unit: string, budget = 15_500_000) =>
+    unit.repeat(Math.floor(budget / unit.length));
   it.each([
-    ["near its cap", `<p>${"<b>x</b>".repeat(LIMITS.outputBytes / 2 - 1)}</p>`],
-    ["misnested", `<p>${"<div></p>".repeat(1_000_000)}</p>`],
-    ["deeply nested", `${"<div>".repeat(200_000)}${"</div>".repeat(200_000)}`],
-    ["all '<'", "<".repeat(LIMITS.outputBytes * 2)],
-    ["over its cap", "x".repeat(LIMITS.outputBytes * 4 + 1)],
-    // End tags the parser wouldn't act on (in raw text, in an attribute)
-    // must not offset the nesting count (087 revision 2 gate probe).
+    // At the caps, accepted: the most work verifyHtml does on input it passes.
+    [
+      "at the size and node caps (24.9k <p> of 620 characters)",
+      doc(`<p>${"x".repeat(620)}</p>`.repeat(24_900)),
+      null,
+    ],
+    [
+      "at the depth and tag caps (99k stray end tags at depth 62)",
+      doc(`${"<span>".repeat(62)}${"</b>".repeat(99_000)}`),
+      null,
+    ],
+    // Past a cap.
+    ["past the node cap", doc(repeatTo("<p>x</p>")), /more than 50000 nodes/],
+    [
+      "past the tag cap (3.9M stray end tags at depth 62)",
+      doc(`${"<span>".repeat(62)}${repeatTo("</b>")}`),
+      /more than 100000 tags/,
+    ],
+    [
+      "nested past the depth cap",
+      doc(repeatTo("<div>")),
+      /nested deeper than 64/,
+    ],
+    // parse5's own algorithms, with misnested formatting tags.
+    [
+      "misnested formatting (the adoption agency)",
+      doc(repeatTo("<b><i>x</b>y</i>")),
+      /more than 50000 nodes/,
+    ],
+    [
+      "formatting reopened after </p> (active formatting reconstruction)",
+      doc(repeatTo("<p><b><i><u><em>x</p>y")),
+      /nested deeper than 64/,
+    ],
+    [
+      "60 distinct open formatting elements reopened per text run",
+      doc(
+        `${Array.from({ length: 60 }, (_, i) => `<b class="c${i}">`).join("")}${repeatTo("</p>x")}`
+      ),
+      /more than 50000 nodes/,
+    ],
+    [
+      "text in tables (foster parenting)",
+      doc(repeatTo("<table>x</table>")),
+      /more than 50000 nodes/,
+    ],
+    // End tags the tokenizer doesn't act on can't offset the count: the
+    // count is parse5's own stack (087 review 3, finding 2).
+    [
+      'with "</div>" in each div\'s title (finding 2)',
+      doc(repeatTo('<div title="</div>">')),
+      /nested deeper than 64/,
+    ],
     [
       "with </a in a head <style>, then 300k divs",
-      `<!DOCTYPE html><html><head><style>${"</a".repeat(300_000)}</style></head><body>${"<div>".repeat(300_000)}</body></html>`,
+      doc("<div>".repeat(300_000), `<style>${"</a".repeat(300_000)}</style>`),
+      /nested deeper than 64/,
     ],
     [
       "with </a in a <textarea>, then 300k divs",
-      `<html><head></head><body><textarea>${"</a".repeat(300_000)}</textarea>${"<div>".repeat(300_000)}</body></html>`,
+      doc(
+        `<textarea>${"</a".repeat(300_000)}</textarea>${"<div>".repeat(300_000)}`
+      ),
+      /<textarea> is not allowed/,
     ],
     [
       "with </a in an attribute, then 300k divs",
-      `<html><head></head><body><p title="${"</a".repeat(300_000)}">${"<div>".repeat(300_000)}</p></body></html>`,
+      doc(`<p title="${"</a".repeat(300_000)}">${"<div>".repeat(300_000)}</p>`),
+      /nested deeper than 64/,
     ],
     [
       "with 200k <style> elements",
-      `<html><head>${"<STYLE>a{}</style>".repeat(200_000)}</head></html>`,
+      doc("", repeatTo("<STYLE>a{}</style>", 3_600_000)),
+      /more than 50000 nodes/,
     ],
-  ])(
+    ["of 15.5M comments", doc(repeatTo("<!-- -->")), /more than 50000 nodes/],
+    [
+      "of 15.5M handlebars sibling blocks",
+      doc(repeatTo("{{#if a}}<p>x</p>{{/if}}")),
+      /more than 50000 nodes/,
+    ],
+    [
+      "all '<'",
+      doc(repeatTo("<")),
+      /parse error invalid-first-character-of-tag-name/,
+    ],
+    ["over its size cap", "x".repeat(LIMITS.outputBytes * 4 + 1), /HTML over/],
+  ] as [string, string, RegExp | null][])(
     "verifyHtml on HTML %s finishes fast",
-    (_name, html) => {
-      expect(timed(() => verifyHtml(html))).toBeLessThan(BOUND_MS);
+    (_name, html, refusal) => {
+      let issues: { message: string }[] = [];
+      const ms = timed(() => {
+        issues = verifyHtml(html);
+      });
+      expect(ms).toBeLessThan(BOUND_MS);
+      if (refusal === null) {
+        expect(issues).toEqual([]);
+      } else {
+        expect(issues[0]?.message).toMatch(refusal);
+      }
     },
     30_000
   );

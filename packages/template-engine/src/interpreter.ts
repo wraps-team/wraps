@@ -39,11 +39,12 @@ import {
   Unsupported,
 } from "./values";
 
-// React Email components a template may render.
+// React Email components a template may render. CodeInline is not one: it
+// renders a bare <style> in the body, which verifyHtml always refuses
+// (087 review 3, finding 5).
 const RE_ALLOWED = new Set([
   "Body",
   "Button",
-  "CodeInline",
   "Column",
   "Container",
   "Head",
@@ -154,7 +155,7 @@ export function CheckedTailwind(props: Record<string, unknown>): ReactNode {
 
 /** Elements already placed once; each further placement renders them again. */
 const USED = new WeakSet<object>();
-/** Characters an element renders: 64, its props, and its children's (twice for CodeInline). */
+/** Characters an element renders: 64, its props, and its children's. */
 const COSTS = new WeakMap<object, number>();
 
 function elementCost(el: object): number {
@@ -1191,10 +1192,6 @@ function build(
     checkForReact(rt, kid, true);
   }
   const kidsCost = subtreeCost(kids);
-  if (tag.name === "CodeInline") {
-    // CodeInline renders its children twice (in <code> and in <span>).
-    rt.emit(kidsCost);
-  }
   if (tag.name === "Tailwind") {
     checkTailwindLoad(rt, kids);
   }
@@ -1205,7 +1202,7 @@ function build(
   );
   ELEMENTS.add(el);
   const own = kidsFrom - before;
-  COSTS.set(el, own + (tag.name === "CodeInline" ? 2 : 1) * kidsCost);
+  COSTS.set(el, own + kidsCost);
   return el;
 }
 

@@ -10,7 +10,9 @@ Templates are untrusted code from any org. The guarantees are split three ways:
 
 - **(a) The interpreter alone** guarantees two things, with no outer sandbox:
   - no native reach: a template can't get a native object or function, a prototype, `Function`, `process` or `globalThis`, and can't change an intrinsic;
-  - no script or unsafe URL in the output.
+  - no script, event handler or unsafe URL in the output: in `render`'s `html`, and in `compile`'s `compiledHtml` as a Handlebars template, before any values are substituted.
+
+  **Outside (a): HTML after Handlebars substitution.** SES, the dashboard preview and the test sends fill `{{name}}` and `{{{name}}}` without escaping. The values come from the sending org (its API call or its contacts), which can already send arbitrary HTML, so `{{{name}}}` is allowed. Rule 2 covers what this means for the surfaces that show substituted output.
 - **(b) Compile's CPU and memory** are bounded in production by where it runs. `compile` (and any `render` on the API) runs only inside plan 097's renderer: a fresh `worker_thread` per call, with `resourceLimits`, a timeout and `terminate()`.
   - The engine's budgets (`LIMITS`) still stop the cases they can see.
   - Work inside React, Tailwind and Button happens after interpretation, and (b) is what bounds it.
@@ -18,12 +20,15 @@ Templates are untrusted code from any org. The guarantees are split three ways:
   - The closure's sizes are checked before any parse: `LIMITS.sourceBytes` per file and `LIMITS.closureBytes` in total.
   - No template-controlled regex can backtrack: they are bounded or replaced with `indexOf` scans.
   - `sourceHash` is linear.
-  - `verifyHtml` caps its input at 4 x `LIMITS.outputBytes` before parse5 runs. A linear scan with a stack of tag names also runs first:
-    - every start tag must be allowed, so the only raw text is `<style>`;
-    - every end tag must close the innermost element;
-    - nesting stops at 256.
+  - `verifyHtml` caps its input at 4 x `LIMITS.outputBytes`. It then counts what parse5 actually builds, through its tree adapter's hooks, and stops the parse the moment any cap is passed:
+    - depth on parse5's own stack (`onItemPush`/`onItemPop`): 64;
+    - nodes built: 50,000;
+    - tags read: 100,000;
+    - every element must be in the tag allowlist, so the only raw text is `<style>`.
 
-    The parse then stops at the first refused parse error.
+    The parse also stops at the first refused parse error. parse5 reports few tree-construction errors, so the caps, not the errors, are what bound misnested input.
+  - `parse` caps the entry's JSX at `LIMITS.jsxDepth` (128) and `LIMITS.jsxNodes` (20,000) before it builds any id, because an id is as long as its node's depth.
+  - The closure is capped at `LIMITS.closureFiles` (256), and each file is charged at least 256 characters against `LIMITS.closureBytes`.
   - `test/in-process.test.ts` times each of these at the caps, on the worst-case content the reviews found.
 
 ## Critical Rules
@@ -55,13 +60,13 @@ This is guarantee (a). `src/` never hands template code to the JavaScript engine
 
     Then add it to `props.ts` with a hostile test.
 - **React (`build`).** React only receives primitives, elements from the `WeakSet`, and arrays and records of those.
-  - Each element stores its rendered cost. Placing an element a second time charges its whole subtree again, and CodeInline's children count twice.
+  - Each element stores its rendered cost. Placing an element a second time charges its whole subtree again.
   - The elements and class names under one `<Tailwind>` are capped.
   - Tailwind runs through `CheckedTailwind`, which refuses generated CSS containing `<` before React writes it out.
-- **Components.** `Markdown` and `Font` are not allowed, because they write unescaped strings into raw HTML.
+- **Components.** `Markdown` and `Font` are not allowed, because they write unescaped strings into raw HTML. `CodeInline` is not allowed, because it writes a `<style>` into the body, which `verifyHtml` refuses.
 - **Budgets (`LIMITS`).** These cover steps (charged in proportion to size), call depth, string length, array length, output bytes and wall-clock time. Steps, time and output are whole-render budgets: running out stops the render with one issue.
 - **Tests.**
-  - `test/sandbox.test.ts`, `test/security.test.ts` and `test/output.test.ts` hold the hostile cases (`test/review2-cases.ts`), and check after each test that no intrinsic prototype changed.
+  - `test/sandbox.test.ts`, `test/security.test.ts` and `test/output.test.ts` hold the hostile cases (`test/review2-cases.ts`, `test/review3-cases.ts`), and check after each test that no intrinsic prototype changed.
   - `test/security.test.ts` also greps `src/` for the forbidden calls.
   - `test/verify.test.ts` holds the HTML verifier's cases.
 
@@ -73,10 +78,19 @@ esbuild is a dev dependency used only by `test/corpus.test.ts` to build the byte
 - **Backstop:** `verifyHtml` (`src/verify.ts`) parses the finished HTML with parse5.
   - It allowlists tags, attributes, comments and parse errors, and checks every URL-bearing attribute's final value against the scheme allowlist.
   - `<style>` is allowed only in `<head>`, with no `<` in it, and every `</style` in the text must close a `<style>`.
-  - On any finding, `render` and `compile` return no HTML and an issue. It never rewrites.
+  - The meta `content` is pinned to `text/html; charset=UTF-8`. `data-node-id` and `data-wraps-*` are reserved for the editor's canvas.
+  - **The handlebars rule** (`src/handlebars-rule.ts`) runs over the tokens in source order, the order Handlebars reads:
+    - every `{{…}}` lies inside one text run or one attribute value;
+    - a block (`#x`/`else`/`/x`, or `{{!-- --}}`) opens, branches and closes inside one attribute value, or across sibling text with whole elements between;
+    - `{{>`, `{{{{`, `{{^`, `{{#*`, `{{#>`, `~`, an unclosed tag, a stray `--}}`, `{{` in `<style>`, in comments or in attribute names, and character references for braces are refused.
+
+    That way substitution can only remove whole elements, never markup inside a tag.
+  - `render` runs it on `html`, and `compile` runs it on `compiledHtml` after `transformVariablesForSes`, which is the string every send path evaluates. On any finding they return no HTML and an issue. It never rewrites.
   - The allowlists are the 46 corpus renders, widened to what the interpreter's own allowlists can emit.
 - **Re-running it:** `verifyHtml` is exported so a host (097's API adapter) can re-run it on the trusted side of the worker.
 - **Still untrusted:** the HTML can be slow or large to show, and it carries arbitrary CSS. Anything showing it in a browser must isolate it in a sandboxed iframe. Never inject it with `dangerouslySetInnerHTML`.
+- **Substituted HTML is outside (a).** No `allow-scripts` surface may show `compiledHtml` with values filled by Handlebars. Plan 091's canvas previews test data through `render({ props: testData })`, which escapes values and checks URLs. If a surface must show substituted HTML, it shows it where scripts can't run, or it re-runs `verifyHtml` on the substituted result and refuses on a finding.
+- **For 091's island script:** an element `id` can shadow a global name (DOM clobbering), so the island must not read globals.
 
 ### 3. Trust `compile` only when `codeOnly` is false and `issues` is empty
 
@@ -106,7 +120,7 @@ They give no extra power over the source, because public `replaceSource` already
 
 This is guarantee (c) in practice.
 - **The module set** must contain only the calling org's rows.
-- **Sizes before parsing.** `importClosure` checks sizes before parsing anything: `LIMITS.sourceBytes` per file and `LIMITS.closureBytes` per closure. That covers `parse`, `render`, `compile`, `bundleHash` and `apply`.
+- **Sizes before parsing.** `importClosure` checks sizes before parsing anything: `LIMITS.sourceBytes` per file, `LIMITS.closureBytes` per closure (each file charged at least 256 characters) and `LIMITS.closureFiles` files. That covers `parse`, `render`, `compile`, `bundleHash` and `apply`.
 - **`apply`** re-parses the entry once per op.
   - It caps ops at `LIMITS.opsPerApply`, the source it re-parses at `LIMITS.applyParseBytes` per call, and `replaceSource` text at `LIMITS.sourceBytes`.
   - Its patches stop searching past 2000 edits and fall back to a whole-file patch, since Myers' diff is quadratic on a large rewrite.
@@ -117,7 +131,7 @@ This is guarantee (c) in practice.
 
   `compile` goes through the injected 097 compiler, and the store adds its own timeout.
 - **The module-level caches are bounded:**
-  - parsed files: about 1 MB of source plus their ASTs; files over 200 kB and intermediate `apply` states are not cached;
+  - parsed files: a `Map` by path, at most 512 entries and about 1 MB of source plus their ASTs; files over 200 kB and intermediate `apply` states are not cached;
   - node hashes: inputs over 256 characters are not memoised;
   - Tailwind's compiler: its class set is process-wide and grows with every distinct class it sees. The per-render caps bound one render; 097's per-call worker bounds the rest.
 - **What `compile` returns is capped:** `testData` (`LIMITS.testDataBytes`, walked without `JSON.stringify` or `toJSON`) and `variables` (`LIMITS.variables` names of up to `LIMITS.variableName` characters).

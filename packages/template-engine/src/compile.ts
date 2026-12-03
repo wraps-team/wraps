@@ -7,6 +7,7 @@ import { parseEntry } from "./parse";
 import { evaluate, renderEvaluated } from "./render";
 import type { Issue, ModuleSet } from "./types";
 import { BudgetExceeded, LIMITS, toJson, Unsupported } from "./values";
+import { verifyHtml } from "./verify";
 
 export type TemplateVariable = { name: string; fallback?: string };
 
@@ -195,9 +196,20 @@ async function compileOrThrow(moduleSet: ModuleSet): Promise<CompileResult> {
       .filter((v) => v.name.length <= LIMITS.variableName)
       .slice(0, LIMITS.variables);
   }
+  // The string SES, the preview and the test sends evaluate, and 097
+  // re-checks: verified after the transform, not only before it (087 review
+  // 3, finding 1). A finding drops the output.
+  let compiledHtml = transformVariablesForSes(html);
+  let compiledText = transformVariablesForSes(text);
+  const problems = compiledHtml === "" ? [] : verifyHtml(compiledHtml);
+  if (problems.length > 0) {
+    issues.push(...problems);
+    compiledHtml = "";
+    compiledText = "";
+  }
   return {
-    compiledHtml: transformVariablesForSes(html),
-    compiledText: transformVariablesForSes(text),
+    compiledHtml,
+    compiledText,
     variables,
     subject: transformVariablesForSes(subject),
     previewText,

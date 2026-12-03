@@ -48,6 +48,11 @@ export const LIMITS = {
   sourceBytes: 512_000,
   /** Characters in the whole import closure (entry included); checked before parsing. */
   closureBytes: 2_000_000,
+  /** Files in the import closure (entry included); checked before parsing. */
+  closureFiles: 256,
+  /** JSX nesting and nodes in the entry's tree (corpus maxima: about 23 and 262). */
+  jsxDepth: 128,
+  jsxNodes: 20_000,
   /** Ops in one `apply` call (each re-parses the entry). */
   opsPerApply: 1000,
   /** Entry source one `apply` call may re-parse in total (its size, once per op). */

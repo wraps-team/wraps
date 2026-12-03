@@ -216,7 +216,8 @@ export const CASES: Case[] = [
         )
       ),
   },
-  // Finding 4: element reuse and CodeInline doubling.
+  // Finding 4: element reuse and CodeInline doubling. CodeInline is no longer
+  // allowed (087 review 3, finding 5), so its case is now refused outright.
   {
     name: "F4 one 1M-char element reused 1e8 times",
     finding: 4,
