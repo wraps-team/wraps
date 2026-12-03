@@ -539,6 +539,7 @@ export async function handleSendEmail(
         name: string;
         subject: string | null;
         compiledHtml: string;
+        bundleHash: string | null;
       },
       credentials,
       account.region,
@@ -806,6 +807,8 @@ async function autoPublishTemplate(
     name: string;
     subject: string | null;
     compiledHtml: string;
+    /** Read with compiledHtml; recorded as publishedBundleHash. */
+    bundleHash: string | null;
   },
   credentials: {
     accessKeyId: string;
