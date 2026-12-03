@@ -369,6 +369,13 @@ export function templateStoreContext(
     apiKeyId: auth.apiKeyId ?? null,
     origin,
     compile: compilerFor(auth.organizationId),
+    compileConcurrency: compileConcurrency(),
     log,
   };
+}
+
+/** TEMPLATE_RENDER_CONCURRENCY (infra sets 4, self-host 2), else the store's default. */
+function compileConcurrency(): number | undefined {
+  const value = Number(process.env.TEMPLATE_RENDER_CONCURRENCY);
+  return Number.isInteger(value) && value > 0 ? value : undefined;
 }

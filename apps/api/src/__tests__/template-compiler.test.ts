@@ -434,4 +434,18 @@ describe("templateStoreContext", () => {
     await ctx.compile(SET, { timeoutMs: 5000 });
     expect(sends[0]?.TenantId).toBe(ORG);
   });
+
+  it("takes the CLI batch width from TEMPLATE_RENDER_CONCURRENCY", () => {
+    const width = () =>
+      templateStoreContext(
+        { organizationId: ORG, userId: "u", apiKeyId: null },
+        "cli"
+      ).compileConcurrency;
+    vi.stubEnv("TEMPLATE_RENDER_CONCURRENCY", "2");
+    expect(width()).toBe(2);
+    for (const bad of ["", "0", "-1", "1.5", "four"]) {
+      vi.stubEnv("TEMPLATE_RENDER_CONCURRENCY", bad);
+      expect(width()).toBeUndefined();
+    }
+  });
 });

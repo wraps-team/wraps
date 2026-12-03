@@ -1,6 +1,7 @@
 export {
   type CliPushBody,
   type CliUpsertResult,
+  DEFAULT_COMPILE_CONCURRENCY,
   type PreparedCliPush,
   prepareCliPushes,
   upsertTemplateFromCli,

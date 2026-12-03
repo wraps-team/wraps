@@ -10,6 +10,7 @@ and except `packages/observability` has its own CLAUDE.md.
 | `apps/web` | Dashboard (Next.js App Router) — `app.wraps.dev` |
 | `apps/website` | Marketing site + docs — `wraps.dev` |
 | `apps/api` | Elysia API on AWS Lambda — `api.wraps.dev` |
+| `apps/api/src/renderer.ts` | TemplateRenderer: the only place template TSX compiles in production. Its own Lambda with no secrets, grants or network, tenant-isolated per org (`infra/renderer.ts`; self-host copy in `infra/selfhost.config.ts`). The API invokes it through `lib/template-compiler.ts`, and `apps/web` reaches it through `POST /v1/templates/compile` |
 | `apps/e2e` | Agentic end-to-end tests for `apps/web` (TesterArmy `e2e`); starts its own `next dev` |
 
 **Packages**

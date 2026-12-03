@@ -8,7 +8,9 @@ import { and, db, desc, eq, template, templateVersion } from "@wraps/db";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import {
   type CliPushBody,
+  DEFAULT_COMPILE_CONCURRENCY,
   prepareCliPushes,
+  type StoreContext,
   upsertTemplateFromCli,
 } from "../index";
 import {
@@ -16,6 +18,7 @@ import {
   cleanup,
   ctxFor,
   fixtureIds,
+  inProcessCompiler,
   recordingLogger,
   resetOrg,
   SIMPLE,
@@ -245,5 +248,37 @@ describe("upsertTemplateFromCli: what a push writes", () => {
     });
     expect((await rowBySlug("a"))?.bundleHash).toMatch(/^[0-9a-f]{64}$/);
     expect((await rowBySlug("b"))?.status).toBe("PUBLISHED");
+  });
+
+  it("compiles a batch at most compileConcurrency at a time, keeping its order", async () => {
+    let inFlight = 0;
+    let peak = 0;
+    const compile: StoreContext["compile"] = async (moduleSet, opts) => {
+      inFlight += 1;
+      peak = Math.max(peak, inFlight);
+      // Later entries finish first, so order comes from the index, not timing.
+      await new Promise((r) => setTimeout(r, 30 - moduleSet.entry.length));
+      try {
+        return await inProcessCompiler(moduleSet, opts);
+      } finally {
+        inFlight -= 1;
+      }
+    };
+    const slugs = ["a", "bb", "ccc", "dddd", "eeeee", "ffffff", "ggggggg"];
+    for (const [width, expected] of [
+      [undefined, DEFAULT_COMPILE_CONCURRENCY],
+      [2, 2],
+    ] as const) {
+      peak = 0;
+      const prepared = await prepareCliPushes(
+        ctxFor(ids, "cli", { compile, compileConcurrency: width }),
+        slugs.map((slug) => body({ slug }))
+      );
+      expect(peak).toBe(expected);
+      expect(prepared.map((p) => p.body.slug)).toEqual(slugs);
+      expect(prepared.every((p) => p.outcome.ran && p.outcome.compiled)).toBe(
+        true
+      );
+    }
   });
 });

@@ -51,10 +51,26 @@ export type CliUpsertResult = {
 
 type CompileCtx = Pick<
   StoreContext,
-  "db" | "organizationId" | "log" | "compile" | "compileTimeoutMs"
+  | "db"
+  | "organizationId"
+  | "log"
+  | "compile"
+  | "compileTimeoutMs"
+  | "compileConcurrency"
 >;
 
-/** Compile every push against the org's library, loaded once. */
+/**
+ * Compiles a CLI batch runs at once. Each is a renderer invocation in
+ * production; 4 keeps a 200-template push's compile phase under 10 s
+ * (plans/097-evidence.md) without one org filling the renderer's reserved
+ * concurrency.
+ */
+export const DEFAULT_COMPILE_CONCURRENCY = 4;
+
+/**
+ * Compile every push against the org's library, loaded once, at most
+ * `compileConcurrency` at a time. The result keeps the input's order.
+ */
 export async function prepareCliPushes(
   ctx: CompileCtx,
   bodies: readonly CliPushBody[]
@@ -70,24 +86,46 @@ export async function prepareCliPushes(
   const library = needsEngine
     ? await loadLibraryFiles(ctx.db, ctx.organizationId)
     : {};
-  const prepared: PreparedCliPush[] = [];
-  for (const body of bodies) {
-    const outcome = await runEngine({
-      source: body.source,
-      channel: body.channel ?? "email",
-      sourceFormat: "react-email",
-      entry: entryPathFor({
-        id: body.slug,
-        slug: body.slug,
-        cliProjectPath: body.cliProjectPath,
-      }),
-      library,
-      compile: ctx.compile,
-      timeoutMs: ctx.compileTimeoutMs,
-      log: ctx.log,
-    });
-    prepared.push({ body, outcome });
-  }
+  const prepared: PreparedCliPush[] = new Array(bodies.length);
+  let next = 0;
+  const worker = async () => {
+    while (next < bodies.length) {
+      const index = next;
+      next += 1;
+      const body = bodies[index] as CliPushBody;
+      const outcome = await runEngine({
+        source: body.source,
+        channel: body.channel ?? "email",
+        sourceFormat: "react-email",
+        entry: entryPathFor({
+          id: body.slug,
+          slug: body.slug,
+          cliProjectPath: body.cliProjectPath,
+        }),
+        library,
+        compile: ctx.compile,
+        timeoutMs: ctx.compileTimeoutMs,
+        log: ctx.log,
+      });
+      prepared[index] = { body, outcome };
+    }
+  };
+  const width = Math.max(
+    1,
+    Math.min(
+      ctx.compileConcurrency ?? DEFAULT_COMPILE_CONCURRENCY,
+      bodies.length
+    )
+  );
+  await Promise.all(
+    Array.from({ length: width }, () =>
+      worker().catch((error: unknown) => {
+        // Stop the other workers: the batch fails as a whole.
+        next = bodies.length;
+        throw error;
+      })
+    )
+  );
   return prepared;
 }
 

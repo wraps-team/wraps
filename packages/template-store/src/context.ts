@@ -46,5 +46,7 @@ export type StoreContext = {
   compile: TemplateCompiler;
   /** Per compile; defaults to DEFAULT_COMPILE_TIMEOUT_MS. */
   compileTimeoutMs?: number;
+  /** Compiles a CLI batch runs at once; defaults to DEFAULT_COMPILE_CONCURRENCY. */
+  compileConcurrency?: number;
   log?: StoreLogger;
 };
