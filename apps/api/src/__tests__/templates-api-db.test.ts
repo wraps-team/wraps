@@ -728,3 +728,202 @@ describe("POST /v1/templates/:id/duplicate", () => {
     expect(row.sesTemplateName).toBeNull();
   });
 });
+
+// ── plan 088: every write goes through @wraps/template-store ──────────────
+
+const DETAIL_KEYS = [
+  "channel",
+  "compiledHtml",
+  "compiledText",
+  "createdAt",
+  "description",
+  "emailType",
+  "id",
+  "lastEditedFrom",
+  "name",
+  "previewText",
+  "publishedAt",
+  "slug",
+  "source",
+  "sourceHash",
+  "status",
+  "subject",
+  "updatedAt",
+  "variables",
+];
+
+const COMPILABLE = `import { Html, Text } from "@react-email/components";
+export default function Welcome() {
+  return (
+    <Html>
+      <Text>Hello {"{{firstName|there}}"}</Text>
+    </Html>
+  );
+}
+`;
+const sha = (s: string) => createHash("sha256").update(s, "utf8").digest("hex");
+
+function send(method: string, path: string, body?: unknown) {
+  return appFor(ids.org, ids.user).handle(
+    new Request(`http://localhost/v1/templates${path}`, {
+      method,
+      headers: body ? { "Content-Type": "application/json" } : {},
+      body: body ? JSON.stringify(body) : undefined,
+    })
+  );
+}
+
+describe("template store: the API compiles on write and keeps every response key", () => {
+  it("create: same detail keys; the engine's HTML replaces the client's when it compiles", async () => {
+    const res = await send("POST", "/", {
+      name: "Compiled",
+      source: COMPILABLE,
+      compiledHtml: "<p>client</p>",
+    });
+    expect(res.status).toBe(201);
+    const body = await res.json();
+    expect(Object.keys(body).sort()).toEqual(DETAIL_KEYS);
+    expect(body.compiledHtml).not.toBe("<p>client</p>");
+    expect(body.compiledHtml).toContain("{{#if firstName}}");
+    expect(body.variables).toEqual([{ name: "firstName", fallback: "there" }]);
+    expect(body.sourceHash).toBe(sha(COMPILABLE));
+  });
+
+  it("create: a source the server can't compile keeps the client's compiledHtml", async () => {
+    const source = `import { Html } from "@react-email/components";
+import { Footer } from "./_components/footer";
+export default function T() { return <Html><Footer /></Html>; }
+`;
+    const res = await send("POST", "/", {
+      name: "Local imports",
+      source,
+      compiledHtml: "<p>client</p>",
+      compiledText: "client",
+    });
+    const body = await res.json();
+    expect(body.compiledHtml).toBe("<p>client</p>");
+    expect(body.compiledText).toBe("client");
+  });
+
+  it("PATCH ifMatch: a stale hash is 409 with the PATCH conflict body; the current hash wins", async () => {
+    const created = await (
+      await send("POST", "/", { name: "M", source: COMPILABLE })
+    ).json();
+    const stale = await send("PATCH", `/${created.id}`, {
+      source: COMPILABLE.replace("Hello", "Hey"),
+      ifMatch: sha("something else"),
+    });
+    expect(stale.status).toBe(409);
+    const conflict = await stale.json();
+    expect(Object.keys(conflict).sort()).toEqual([
+      "error",
+      "lastEditedFrom",
+      "message",
+      "updatedAt",
+    ]);
+    expect(conflict).toMatchObject({
+      error: "conflict",
+      message: "Template source changed since ifMatch",
+      lastEditedFrom: "api",
+    });
+    const ok = await send("PATCH", `/${created.id}`, {
+      source: COMPILABLE.replace("Hello", "Hey"),
+      ifMatch: created.sourceHash,
+    });
+    expect(ok.status).toBe(200);
+    const patched = await ok.json();
+    expect(Object.keys(patched).sort()).toEqual(DETAIL_KEYS);
+    expect(patched.sourceHash).toBe(sha(COMPILABLE.replace("Hello", "Hey")));
+    const versions = await db
+      .select()
+      .from(templateVersion)
+      .where(eq(templateVersion.templateId, created.id));
+    expect(versions).toHaveLength(1);
+    expect(versions[0]?.sourceHash).toBe(patched.sourceHash);
+    expect(versions[0]?.lastEditedFrom).toBe("api");
+  });
+
+  it("PATCH ifMatch: null keeps last-write-wins", async () => {
+    const created = await (
+      await send("POST", "/", { name: "N", source: COMPILABLE })
+    ).json();
+    expect(
+      (await send("PATCH", `/${created.id}`, { name: "x", ifMatch: null }))
+        .status
+    ).toBe(200);
+  });
+
+  it("duplicate: same detail keys, and the copy gets a sourceHash", async () => {
+    await db.insert(template).values(
+      templateRow(`${PREFIX}-dup`, ids.org, {
+        source: COMPILABLE,
+        sourceHash: null,
+      })
+    );
+    const res = await send("POST", `/${PREFIX}-dup/duplicate`);
+    expect(res.status).toBe(201);
+    const body = await res.json();
+    expect(Object.keys(body).sort()).toEqual(DETAIL_KEYS);
+    expect(body.sourceHash).toBe(sha(COMPILABLE));
+  });
+
+  it("publish records publishedBundleHash = bundleHash and keeps lastEditedFrom", async () => {
+    const created = await (
+      await send("POST", "/", {
+        name: "P",
+        subject: "Hi",
+        source: COMPILABLE,
+      })
+    ).json();
+    const res = await send("POST", `/${created.id}/publish`, {});
+    expect(res.status).toBe(200);
+    expect(Object.keys(await res.json()).sort()).toEqual([
+      "publishedAt",
+      "sesTemplateName",
+      "success",
+    ]);
+    const [row] = await db
+      .select()
+      .from(template)
+      .where(eq(template.id, created.id));
+    expect(row?.bundleHash).toMatch(/^[0-9a-f]{64}$/);
+    expect(row?.publishedBundleHash).toBe(row?.bundleHash);
+    expect(row?.lastEditedFrom).toBe("api");
+  });
+
+  it("CLI push: the server's sourceHash, publishedAt and a version row; the 409 names the API edit", async () => {
+    const push = {
+      slug: `${PREFIX}-cli`,
+      source: COMPILABLE,
+      compiledHtml: "<p>cli</p>",
+      compiledText: "cli",
+      subject: "S",
+      emailType: "transactional",
+      variables: [],
+      sourceHash: "client-hash",
+      sesTemplateName: "s",
+    };
+    const res = await send("POST", "/push", push);
+    expect(res.status).toBe(201);
+    expect((await res.json()).remoteHash).toBe("client-hash");
+    const [row] = await db
+      .select()
+      .from(template)
+      .where(eq(template.slug, `${PREFIX}-cli`));
+    expect(row?.sourceHash).toBe(sha(COMPILABLE));
+    expect(row?.publishedAt).toBeInstanceOf(Date);
+    const versions = await db
+      .select()
+      .from(templateVersion)
+      .where(eq(templateVersion.templateId, row?.id as string));
+    expect(versions).toHaveLength(1);
+
+    await send("PATCH", `/${row?.id}`, { name: "edited via API" });
+    const conflict = await send("POST", "/push", push);
+    expect(conflict.status).toBe(409);
+    expect(await conflict.json()).toMatchObject({
+      lastEditedFrom: "api",
+      message: "Template was edited through the API since last push",
+    });
+  });
+});

@@ -9,12 +9,17 @@
  */
 
 import { and, db, desc, encodeCursor, eq, or, template } from "@wraps/db";
+import {
+  type CliUpsertResult,
+  prepareCliPushes,
+  upsertTemplateFromCli,
+} from "@wraps/template-store";
 import { lt } from "drizzle-orm";
 import { t } from "elysia";
 import { trackFirstResourceCreated } from "../lib/activation-tracking";
 import { parseCursorParam } from "../lib/cursor";
 import { requirePermission } from "../lib/require-permission";
-import type { AuthContext } from "../middleware/auth";
+import { templateStoreContext } from "../lib/template-compiler";
 import { createAuthenticatedRoutes, getAuth } from "../middleware/auth";
 
 const errorResponse = t.Object({ error: t.String() });
@@ -110,9 +115,12 @@ const pullResponse = t.Object(
   { description: "Code-pushed templates" }
 );
 
-type DbOrTx =
-  | typeof db
-  | Parameters<Parameters<(typeof db)["transaction"]>[0]>[0];
+/** The 409 message names where the template was really edited. */
+export function pushConflictMessage(lastEditedFrom: string | null | undefined) {
+  return lastEditedFrom === "api"
+    ? "Template was edited through the API since last push"
+    : "Template was edited on the dashboard since last push";
+}
 
 export const templatesSyncRoutes = createAuthenticatedRoutes("/v1/templates")
   // POST /push — Upsert a single template from CLI
@@ -126,14 +134,17 @@ export const templatesSyncRoutes = createAuthenticatedRoutes("/v1/templates")
       const authContext = getAuth(ctx);
       const { body } = ctx;
 
-      const result = await upsertTemplateFromCli(db, authContext, body);
+      const result = await upsertTemplateFromCli(
+        templateStoreContext(authContext, "cli"),
+        { body }
+      );
 
       if (result.conflict) {
         ctx.set.status = 409;
         return {
           error: "conflict",
-          message: "Template was edited on the dashboard since last push",
-          lastEditedFrom: "dashboard",
+          message: pushConflictMessage(result.lastEditedFrom),
+          lastEditedFrom: result.lastEditedFrom ?? "dashboard",
           updatedAt: result.updatedAt,
         };
       }
@@ -221,27 +232,24 @@ export const templatesSyncRoutes = createAuthenticatedRoutes("/v1/templates")
       const authContext = getAuth(ctx);
       const { body } = ctx;
 
+      // Compile every template before the transaction opens; write inside
+      // it. An unexpected error rolls the whole batch back; a conflict is a
+      // result, so the non-conflicting templates still commit.
+      const prepared = await prepareCliPushes(
+        templateStoreContext(authContext, "cli"),
+        body.templates
+      );
       const results = await db.transaction(async (tx) => {
-        const settled = await Promise.allSettled(
-          body.templates.map((tmpl) =>
-            upsertTemplateFromCli(tx, authContext, tmpl)
-          )
-        );
-
-        // If any rejected with unexpected errors, throw to rollback
-        const errors = settled.filter(
-          (s): s is PromiseRejectedResult => s.status === "rejected"
-        );
-        if (errors.length > 0) {
-          throw errors[0].reason;
+        const written: CliUpsertResult[] = [];
+        for (const push of prepared) {
+          written.push(
+            await upsertTemplateFromCli(
+              templateStoreContext(authContext, "cli", tx),
+              { body: push.body, prepared: push }
+            )
+          );
         }
-
-        return settled
-          .filter(
-            (s): s is PromiseFulfilledResult<UpsertResult> =>
-              s.status === "fulfilled"
-          )
-          .map((s) => s.value);
+        return written;
       });
 
       // Check if any had conflicts
@@ -252,7 +260,7 @@ export const templatesSyncRoutes = createAuthenticatedRoutes("/v1/templates")
           error: "conflict",
           conflicts: conflicts.map((c) => ({
             slug: c.slug,
-            message: "Template was edited on the dashboard since last push",
+            message: pushConflictMessage(c.lastEditedFrom),
             updatedAt: c.updatedAt,
           })),
           results: results
@@ -474,141 +482,3 @@ export const templatesSyncRoutes = createAuthenticatedRoutes("/v1/templates")
       response: { 200: pullResponse },
     }
   );
-
-// ── Helpers ──
-
-export type PushBody = {
-  slug: string;
-  source: string;
-  compiledHtml: string;
-  compiledText: string;
-  subject: string;
-  previewText?: string;
-  emailType: "marketing" | "transactional";
-  channel?: "email" | "sms";
-  variables: Array<{ name: string; fallback?: string }>;
-  sourceHash: string;
-  sesTemplateName: string;
-  cliProjectPath?: string;
-  force?: boolean;
-};
-
-type UpsertResult = {
-  id: string;
-  slug: string;
-  updatedAt: string;
-  created: boolean;
-  conflict?: boolean;
-};
-
-export async function upsertTemplateFromCli(
-  tx: DbOrTx,
-  authContext: AuthContext,
-  body: PushBody
-): Promise<UpsertResult> {
-  const now = new Date();
-
-  // Check for existing template by (organizationId, slug)
-  const [existing] = await tx
-    .select({
-      id: template.id,
-      lastEditedFrom: template.lastEditedFrom,
-      updatedAt: template.updatedAt,
-    })
-    .from(template)
-    .where(
-      and(
-        eq(template.organizationId, authContext.organizationId),
-        eq(template.slug, body.slug)
-      )
-    )
-    .limit(1);
-
-  if (existing) {
-    // Conflict check: if last edited from dashboard and not forcing, reject
-    if (
-      (existing.lastEditedFrom === "dashboard" ||
-        existing.lastEditedFrom === "api") &&
-      !body.force
-    ) {
-      return {
-        id: existing.id,
-        slug: body.slug,
-        updatedAt: existing.updatedAt.toISOString(),
-        created: false,
-        conflict: true,
-      };
-    }
-
-    // Update existing template
-    await tx
-      .update(template)
-      .set({
-        source: body.source,
-        sourceFormat: "react-email",
-        sourceHash: body.sourceHash,
-        subject: body.subject,
-        previewText: body.previewText ?? null,
-        compiledHtml: body.compiledHtml,
-        compiledText: body.compiledText,
-        emailType: body.emailType,
-        channel: body.channel ?? "email",
-        variables: body.variables as Record<string, unknown>[],
-        sesTemplateName: body.sesTemplateName,
-        status: "PUBLISHED",
-        pushedFromCli: true,
-        lastPushedAt: now,
-        cliProjectPath: body.cliProjectPath,
-        lastEditedBy: authContext.userId,
-        lastEditedFrom: "cli",
-        updatedAt: now,
-      })
-      .where(
-        and(
-          eq(template.id, existing.id),
-          eq(template.organizationId, authContext.organizationId)
-        )
-      );
-
-    return {
-      id: existing.id,
-      slug: body.slug,
-      updatedAt: now.toISOString(),
-      created: false,
-    };
-  }
-
-  // Insert new template
-  const id = crypto.randomUUID();
-  await tx.insert(template).values({
-    id,
-    organizationId: authContext.organizationId,
-    name: body.slug,
-    slug: body.slug,
-    source: body.source,
-    sourceFormat: "react-email",
-    sourceHash: body.sourceHash,
-    subject: body.subject,
-    previewText: body.previewText ?? null,
-    compiledHtml: body.compiledHtml,
-    compiledText: body.compiledText,
-    emailType: body.emailType,
-    channel: body.channel ?? "email",
-    variables: body.variables as Record<string, unknown>[],
-    sesTemplateName: body.sesTemplateName,
-    content: {}, // Empty content for code-pushed templates
-    status: "PUBLISHED",
-    pushedFromCli: true,
-    lastPushedAt: now,
-    cliProjectPath: body.cliProjectPath,
-    lastEditedFrom: "cli",
-    createdBy: authContext.userId ?? null,
-  });
-
-  return {
-    id,
-    slug: body.slug,
-    updatedAt: now.toISOString(),
-    created: true,
-  };
-}

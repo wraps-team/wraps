@@ -382,9 +382,15 @@ importers:
       '@wraps/email-send':
         specifier: workspace:*
         version: link:../../packages/email-send
+      '@wraps/template-engine':
+        specifier: workspace:*
+        version: link:../../packages/template-engine
       '@wraps/template-render':
         specifier: workspace:*
         version: link:../../packages/template-render
+      '@wraps/template-store':
+        specifier: workspace:*
+        version: link:../../packages/template-store
       '@wraps/unsubscribe-token':
         specifier: workspace:*
         version: link:../../packages/unsubscribe-token
@@ -683,9 +689,15 @@ importers:
       '@wraps/email-send':
         specifier: workspace:*
         version: link:../../packages/email-send
+      '@wraps/template-engine':
+        specifier: workspace:*
+        version: link:../../packages/template-engine
       '@wraps/template-render':
         specifier: workspace:*
         version: link:../../packages/template-render
+      '@wraps/template-store':
+        specifier: workspace:*
+        version: link:../../packages/template-store
       '@wraps/ui':
         specifier: workspace:*
         version: link:../../packages/ui

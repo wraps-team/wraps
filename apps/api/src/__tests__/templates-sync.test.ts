@@ -1,297 +1,233 @@
 /**
- * Push Conflict Detection Tests
+ * POST /v1/templates/push and /push/batch: route mapping only.
  *
- * Tests the upsertTemplateFromCli function:
- * 1. Returns conflict when lastEditedFrom=dashboard and force=false
- * 2. Succeeds when lastEditedFrom=dashboard and force=true
- * 3. Succeeds when lastEditedFrom=cli (no conflict)
- * 4. Succeeds for new templates (insert)
- * 5. Sets lastEditedFrom=cli on insert and update
+ * What a push writes and when it conflicts is @wraps/template-store's
+ * upsertTemplateFromCli, tested on a real database in
+ * packages/template-store/src/__tests__/cli-db.test.ts. The cases that used
+ * to live here against a mocked DB (conflict on lastEditedFrom=dashboard with
+ * force false or absent, force=true overwrites, lastEditedFrom=cli and null
+ * succeed, insert of a new slug, pushedFromCli=true, channel passthrough on
+ * insert and update) moved there. This file checks how the routes call the
+ * store and map its results to responses.
  */
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { AuthContext } from "../middleware/auth";
 
-// Mock DB state
-let mockExistingTemplate: Record<string, unknown> | null = null;
-let lastInsertValues: Record<string, unknown> | null = null;
-let lastUpdateSet: Record<string, unknown> | null = null;
+const store = vi.hoisted(() => ({
+  upsertTemplateFromCli: vi.fn(),
+  prepareCliPushes: vi.fn(),
+}));
+const calls = vi.hoisted(() => ({ order: [] as string[] }));
 
-// Mock @wraps/db before imports
-vi.mock("@wraps/db", () => ({
-  db: {
-    select: vi.fn(() => ({
-      from: vi.fn(() => ({
-        where: vi.fn(() => ({
-          limit: vi.fn(() =>
-            mockExistingTemplate ? [mockExistingTemplate] : []
-          ),
-        })),
-      })),
-    })),
-    update: vi.fn(() => ({
-      set: vi.fn((values: Record<string, unknown>) => {
-        lastUpdateSet = values;
-        return {
-          where: vi.fn(() => Promise.resolve()),
-        };
-      }),
-    })),
-    insert: vi.fn(() => ({
-      values: vi.fn((values: Record<string, unknown>) => {
-        lastInsertValues = values;
-        return Promise.resolve();
-      }),
-    })),
-  },
-  template: {
-    id: "id",
-    slug: "slug",
-    organizationId: "organizationId",
-    lastEditedFrom: "lastEditedFrom",
-    updatedAt: "updatedAt",
-  },
-  eq: vi.fn(),
-  and: vi.fn(),
+vi.mock("@wraps/template-store", () => store);
+
+vi.mock("../lib/template-compiler", () => ({
+  templateStoreContext: vi.fn(
+    (auth: AuthContext, origin: string, database?: unknown) => ({
+      organizationId: auth.organizationId,
+      origin,
+      db: database ?? "root-db",
+    })
+  ),
 }));
 
-const authContext: AuthContext = {
+vi.mock("../lib/require-permission", () => ({
+  requirePermission: vi.fn(async () => ({
+    ok: true,
+    userId: "user-1",
+    role: null,
+  })),
+}));
+
+vi.mock("../lib/activation-tracking", () => ({
+  trackFirstResourceCreated: vi.fn(async () => {}),
+}));
+
+vi.mock("@wraps/db", () => ({
+  db: {
+    transaction: vi.fn(async (fn: (tx: unknown) => unknown) => {
+      calls.order.push("transaction");
+      return fn("tx");
+    }),
+  },
+  template: {},
+  and: vi.fn(),
+  desc: vi.fn(),
+  encodeCursor: vi.fn(),
+  eq: vi.fn(),
+  or: vi.fn(),
+}));
+
+const auth: AuthContext = {
   apiKeyId: "key-1",
   organizationId: "org-1",
   userId: "user-1",
   planId: "starter",
 };
 
-const basePushBody = {
-  slug: "welcome",
-  source:
-    '// React Email source\nimport { Html } from "@react-email/components";',
-  compiledHtml: "<html><body>Hello</body></html>",
-  compiledText: "Hello",
-  subject: "Welcome!",
-  emailType: "transactional" as const,
-  variables: [],
-  sourceHash: "abc123def456",
-  sesTemplateName: "welcome",
-};
+function pushBody(slug = "welcome") {
+  return {
+    slug,
+    source: 'import { Html } from "@react-email/components";',
+    compiledHtml: "<html><body>Hello</body></html>",
+    compiledText: "Hello",
+    subject: "Welcome!",
+    emailType: "transactional" as const,
+    variables: [],
+    sourceHash: "abc123def456",
+    sesTemplateName: slug,
+  };
+}
+
+async function post(path: string, body: unknown) {
+  const { Elysia } = await import("elysia");
+  const { templatesSyncRoutes } = await import("../routes/templates-sync");
+  const app = new Elysia().derive(() => ({ auth })).use(templatesSyncRoutes);
+  return app.handle(
+    new Request(`http://localhost/v1/templates${path}`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+    })
+  );
+}
 
 beforeEach(() => {
-  mockExistingTemplate = null;
-  lastInsertValues = null;
-  lastUpdateSet = null;
   vi.clearAllMocks();
+  calls.order = [];
 });
 
-describe("upsertTemplateFromCli - Push Conflict Detection", () => {
-  it("should return conflict when lastEditedFrom=dashboard and force=false", async () => {
-    mockExistingTemplate = {
-      id: "tmpl-1",
-      lastEditedFrom: "dashboard",
-      updatedAt: new Date("2024-06-15T12:00:00Z"),
-    };
-
-    const { upsertTemplateFromCli } = await import("../routes/templates-sync");
-
-    const { db } = await import("@wraps/db");
-    const result = await upsertTemplateFromCli(db as never, authContext, {
-      ...basePushBody,
-      force: false,
+describe("POST /v1/templates/push", () => {
+  it("calls the store with origin cli and the body; 201 on create, echoing remoteHash", async () => {
+    store.upsertTemplateFromCli.mockResolvedValue({
+      id: "t-1",
+      slug: "welcome",
+      updatedAt: "2026-12-03T00:00:00.000Z",
+      created: true,
     });
-
-    expect(result.conflict).toBe(true);
-    expect(result.id).toBe("tmpl-1");
-    expect(result.created).toBe(false);
-    expect(result.updatedAt).toBe("2024-06-15T12:00:00.000Z");
-    // Should NOT have updated the DB
-    expect(lastUpdateSet).toBeNull();
-  });
-
-  it("should return conflict when lastEditedFrom=dashboard and force not provided", async () => {
-    mockExistingTemplate = {
-      id: "tmpl-1",
-      lastEditedFrom: "dashboard",
-      updatedAt: new Date("2024-06-15T12:00:00Z"),
-    };
-
-    const { upsertTemplateFromCli } = await import("../routes/templates-sync");
-
-    const { db } = await import("@wraps/db");
-    const result = await upsertTemplateFromCli(
-      db as never,
-      authContext,
-      basePushBody
-    );
-
-    expect(result.conflict).toBe(true);
-    expect(lastUpdateSet).toBeNull();
-  });
-
-  it("should succeed with force=true even when lastEditedFrom=dashboard", async () => {
-    mockExistingTemplate = {
-      id: "tmpl-1",
-      lastEditedFrom: "dashboard",
-      updatedAt: new Date("2024-06-15T12:00:00Z"),
-    };
-
-    const { upsertTemplateFromCli } = await import("../routes/templates-sync");
-
-    const { db } = await import("@wraps/db");
-    const result = await upsertTemplateFromCli(db as never, authContext, {
-      ...basePushBody,
-      force: true,
+    const res = await post("/push", pushBody());
+    expect(res.status).toBe(201);
+    expect(await res.json()).toEqual({
+      id: "t-1",
+      slug: "welcome",
+      status: "PUBLISHED",
+      updatedAt: "2026-12-03T00:00:00.000Z",
+      remoteHash: "abc123def456",
     });
-
-    expect(result.conflict).toBeUndefined();
-    expect(result.id).toBe("tmpl-1");
-    expect(result.created).toBe(false);
-    // Should have updated the DB
-    expect(lastUpdateSet).not.toBeNull();
-    expect(lastUpdateSet?.lastEditedFrom).toBe("cli");
+    const [ctx, input] = store.upsertTemplateFromCli.mock.calls[0] as [
+      { origin: string; organizationId: string },
+      { body: { slug: string } },
+    ];
+    expect(ctx).toMatchObject({ origin: "cli", organizationId: "org-1" });
+    expect(input.body.slug).toBe("welcome");
   });
 
-  it("should succeed when lastEditedFrom=cli", async () => {
-    mockExistingTemplate = {
-      id: "tmpl-1",
-      lastEditedFrom: "cli",
-      updatedAt: new Date("2024-06-15T12:00:00Z"),
-    };
-
-    const { upsertTemplateFromCli } = await import("../routes/templates-sync");
-
-    const { db } = await import("@wraps/db");
-    const result = await upsertTemplateFromCli(
-      db as never,
-      authContext,
-      basePushBody
-    );
-
-    expect(result.conflict).toBeUndefined();
-    expect(result.created).toBe(false);
-    expect(lastUpdateSet).not.toBeNull();
-    expect(lastUpdateSet?.lastEditedFrom).toBe("cli");
-    expect(lastUpdateSet?.source).toBe(basePushBody.source);
+  it("200 on update", async () => {
+    store.upsertTemplateFromCli.mockResolvedValue({
+      id: "t-1",
+      slug: "welcome",
+      updatedAt: "2026-12-03T00:00:00.000Z",
+      created: false,
+    });
+    expect((await post("/push", pushBody())).status).toBe(200);
   });
 
-  it("should succeed when lastEditedFrom is null", async () => {
-    mockExistingTemplate = {
-      id: "tmpl-1",
-      lastEditedFrom: null,
-      updatedAt: new Date("2024-06-15T12:00:00Z"),
-    };
-
-    const { upsertTemplateFromCli } = await import("../routes/templates-sync");
-
-    const { db } = await import("@wraps/db");
-    const result = await upsertTemplateFromCli(
-      db as never,
-      authContext,
-      basePushBody
-    );
-
-    expect(result.conflict).toBeUndefined();
-    expect(result.created).toBe(false);
-  });
-
-  it("should insert new template when slug does not exist", async () => {
-    mockExistingTemplate = null;
-
-    const { upsertTemplateFromCli } = await import("../routes/templates-sync");
-
-    const { db } = await import("@wraps/db");
-    const result = await upsertTemplateFromCli(
-      db as never,
-      authContext,
-      basePushBody
-    );
-
-    expect(result.created).toBe(true);
-    expect(result.conflict).toBeUndefined();
-    expect(result.id).toBeDefined();
-    // Should have inserted into DB
-    expect(lastInsertValues).not.toBeNull();
-    expect(lastInsertValues?.slug).toBe("welcome");
-    expect(lastInsertValues?.lastEditedFrom).toBe("cli");
-    expect(lastInsertValues?.organizationId).toBe("org-1");
-    expect(lastInsertValues?.status).toBe("PUBLISHED");
-  });
-
-  it("should set pushedFromCli=true on update", async () => {
-    mockExistingTemplate = {
-      id: "tmpl-1",
-      lastEditedFrom: "cli",
-      updatedAt: new Date(),
-    };
-
-    const { upsertTemplateFromCli } = await import("../routes/templates-sync");
-
-    const { db } = await import("@wraps/db");
-    await upsertTemplateFromCli(db as never, authContext, basePushBody);
-
-    expect(lastUpdateSet?.pushedFromCli).toBe(true);
-    expect(lastUpdateSet?.status).toBe("PUBLISHED");
-  });
+  for (const [editedFrom, message] of [
+    ["dashboard", "Template was edited on the dashboard since last push"],
+    ["api", "Template was edited through the API since last push"],
+  ] as const) {
+    it(`409 carries the row's real lastEditedFrom (${editedFrom}) and a matching message`, async () => {
+      store.upsertTemplateFromCli.mockResolvedValue({
+        id: "t-1",
+        slug: "welcome",
+        updatedAt: "2026-12-01T00:00:00.000Z",
+        created: false,
+        conflict: true,
+        lastEditedFrom: editedFrom,
+      });
+      const res = await post("/push", pushBody());
+      expect(res.status).toBe(409);
+      expect(await res.json()).toEqual({
+        error: "conflict",
+        message,
+        lastEditedFrom: editedFrom,
+        updatedAt: "2026-12-01T00:00:00.000Z",
+      });
+    });
+  }
 });
 
-describe("upsertTemplateFromCli - Channel Passthrough", () => {
-  it("should set channel=sms on insert when provided", async () => {
-    mockExistingTemplate = null;
-
-    const { upsertTemplateFromCli } = await import("../routes/templates-sync");
-
-    const { db } = await import("@wraps/db");
-    await upsertTemplateFromCli(db as never, authContext, {
-      ...basePushBody,
-      channel: "sms",
+describe("POST /v1/templates/push/batch", () => {
+  it("compiles every template before the transaction, then writes each inside it in order", async () => {
+    const bodies = [pushBody("a"), pushBody("b")];
+    store.prepareCliPushes.mockImplementation(async (_ctx, list: unknown[]) => {
+      calls.order.push("prepare");
+      return list.map((body) => ({ body, outcome: { ran: false } }));
     });
-
-    expect(lastInsertValues).not.toBeNull();
-    expect(lastInsertValues?.channel).toBe("sms");
-  });
-
-  it("should default channel to email on insert when not provided", async () => {
-    mockExistingTemplate = null;
-
-    const { upsertTemplateFromCli } = await import("../routes/templates-sync");
-
-    const { db } = await import("@wraps/db");
-    await upsertTemplateFromCli(db as never, authContext, basePushBody);
-
-    expect(lastInsertValues).not.toBeNull();
-    expect(lastInsertValues?.channel).toBe("email");
-  });
-
-  it("should set channel=sms on update when provided", async () => {
-    mockExistingTemplate = {
-      id: "tmpl-1",
-      lastEditedFrom: "cli",
-      updatedAt: new Date(),
-    };
-
-    const { upsertTemplateFromCli } = await import("../routes/templates-sync");
-
-    const { db } = await import("@wraps/db");
-    await upsertTemplateFromCli(db as never, authContext, {
-      ...basePushBody,
-      channel: "sms",
+    store.upsertTemplateFromCli.mockImplementation(
+      async (ctx: { db: unknown }, input: { body: { slug: string } }) => {
+        calls.order.push(`write:${input.body.slug}:${String(ctx.db)}`);
+        return {
+          id: `id-${input.body.slug}`,
+          slug: input.body.slug,
+          updatedAt: "x",
+          created: false,
+        };
+      }
+    );
+    const res = await post("/push/batch", { templates: bodies });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({
+      results: [
+        { slug: "a", id: "id-a", status: "PUBLISHED" },
+        { slug: "b", id: "id-b", status: "PUBLISHED" },
+      ],
     });
-
-    expect(lastUpdateSet).not.toBeNull();
-    expect(lastUpdateSet?.channel).toBe("sms");
+    expect(calls.order).toEqual([
+      "prepare",
+      "transaction",
+      "write:a:tx",
+      "write:b:tx",
+    ]);
+    const [, input] = store.upsertTemplateFromCli.mock.calls[0] as [
+      unknown,
+      { prepared: unknown },
+    ];
+    expect(input.prepared).toBeDefined();
   });
 
-  it("should default channel to email on update when not provided", async () => {
-    mockExistingTemplate = {
-      id: "tmpl-1",
-      lastEditedFrom: "cli",
-      updatedAt: new Date(),
-    };
-
-    const { upsertTemplateFromCli } = await import("../routes/templates-sync");
-
-    const { db } = await import("@wraps/db");
-    await upsertTemplateFromCli(db as never, authContext, basePushBody);
-
-    expect(lastUpdateSet).not.toBeNull();
-    expect(lastUpdateSet?.channel).toBe("email");
+  it("409 lists conflicts with the row's message and still returns the committed results", async () => {
+    store.prepareCliPushes.mockImplementation(async (_ctx, list: unknown[]) =>
+      list.map((body) => ({ body, outcome: { ran: false } }))
+    );
+    store.upsertTemplateFromCli.mockImplementation(
+      async (_ctx, input: { body: { slug: string } }) =>
+        input.body.slug === "a"
+          ? {
+              id: "id-a",
+              slug: "a",
+              updatedAt: "u",
+              created: false,
+              conflict: true,
+              lastEditedFrom: "api",
+            }
+          : { id: "id-b", slug: "b", updatedAt: "u", created: false }
+    );
+    const res = await post("/push/batch", {
+      templates: [pushBody("a"), pushBody("b")],
+    });
+    expect(res.status).toBe(409);
+    expect(await res.json()).toEqual({
+      error: "conflict",
+      conflicts: [
+        {
+          slug: "a",
+          message: "Template was edited through the API since last push",
+          updatedAt: "u",
+        },
+      ],
+      results: [{ slug: "b", id: "id-b", status: "PUBLISHED" }],
+    });
   });
 });

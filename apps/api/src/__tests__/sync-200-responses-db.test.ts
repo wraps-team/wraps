@@ -12,6 +12,7 @@
  * Boundary mocks: rate limiter (DynamoDB), activation tracking (PostHog).
  */
 
+import { createHash } from "node:crypto";
 import { swagger } from "@elysiajs/swagger";
 import { and, db, eq, template, workflow } from "@wraps/db";
 import { inArray } from "drizzle-orm";
@@ -319,7 +320,10 @@ describe("GET /v1/templates/pull 200", () => {
     expect(p2.channel).toBe("sms");
     expect(p2.emailType).toBe("marketing");
     expect(p2.subject).toBe("Subject p2");
-    expect(p2.sourceHash).toBe("hash-p2");
+    // The server's hash of the source (plan 088), not the CLI-sent "hash-p2".
+    expect(p2.sourceHash).toBe(
+      createHash("sha256").update(p2.source, "utf8").digest("hex")
+    );
     expect(p2.source).toContain("p2");
   });
 

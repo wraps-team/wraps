@@ -44,11 +44,13 @@ import {
   extractCanonicalVars,
   normalizePlainTextForSes,
 } from "@wraps/template-render";
+import { markPublished } from "@wraps/template-store";
 import { resolveApiBaseUrl } from "@wraps/unsubscribe-token";
 import { and, isNull, sql } from "drizzle-orm";
 import { trackFirstEmailSent } from "../../lib/activation-tracking";
 import { awsDefaults } from "../../lib/aws-defaults";
 import { log } from "../../lib/logger";
+import { templateStoreContext } from "../../lib/template-compiler";
 import { generateUnsubscribeToken } from "../../lib/unsubscribe-token";
 import { getCredentials } from "../../services/credentials";
 import {
@@ -539,7 +541,8 @@ export async function handleSendEmail(
         compiledHtml: string;
       },
       credentials,
-      account.region
+      account.region,
+      organizationId
     );
   }
 
@@ -809,7 +812,8 @@ async function autoPublishTemplate(
     secretAccessKey: string;
     sessionToken?: string;
   },
-  region: string
+  region: string,
+  organizationId: string
 ): Promise<string | null> {
   try {
     // 1. Transform variables for SES compatibility
@@ -832,15 +836,18 @@ async function autoPublishTemplate(
       textPart: sesText,
     });
 
-    // 3. Update template in DB with SES template name
-    // biome-ignore lint/plugin: tmpl.id is org-verified by the caller's own eq(template.organizationId, organizationId) select (workflow-step-handlers.ts:~362) immediately before this is invoked; autoPublishTemplate has no other caller and takes no organizationId param to thread.
-    await db
-      .update(template)
-      .set({
-        sesTemplateName,
-        publishedAt: new Date(),
-      })
-      .where(eq(template.id, tmpl.id));
+    // 3. Record the publish (sesTemplateName, publishedAt and
+    // publishedBundleHash), scoped by the caller's organizationId.
+    await markPublished(
+      templateStoreContext(
+        { organizationId, userId: null, apiKeyId: null },
+        "api"
+      ),
+      {
+        ids: [tmpl.id],
+        fields: { sesTemplateName, publishedAt: new Date() },
+      }
+    );
 
     log.info("Workflow: auto-published SES template", {
       templateId: tmpl.id,
