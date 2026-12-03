@@ -87,13 +87,17 @@ export function normalizePlainTextMustaches(
  */
 export function extractCanonicalVars(html: string): Set<string> {
   const vars = new Set<string>();
-  for (const m of html.matchAll(/\{\{([a-zA-Z0-9_.]+)(?:\|[^}]*)?\}\}/g)) {
+  // Fallbacks and argument lists are bounded: an unbounded `[^}]*` costs
+  // O(rest of the text) for every `{{a|` with no `}` after it.
+  for (const m of html.matchAll(
+    /\{\{([a-zA-Z0-9_.]+)(?:\|[^}]{0,256})?\}\}/g
+  )) {
     if (m[1]) {
       vars.add(m[1]);
     }
   }
   for (const m of html.matchAll(
-    /\{\{[#/][a-zA-Z]+\s+([a-zA-Z0-9_.\s]+?)\s*\}\}/g
+    /\{\{[#/][a-zA-Z]+\s+([a-zA-Z0-9_.\s]{1,256}?)\s*\}\}/g
   )) {
     for (const arg of (m[1] ?? "").split(/\s+/)) {
       if (arg) {
@@ -146,9 +150,11 @@ export function toSesVariableName(name: string): string {
  */
 export function transformVariablesForSes(html: string): string {
   // Match {{variableName}} or {{variableName|fallback}} patterns, including with whitespace
-  // The fallback part [^}]* uses * instead of + to allow empty fallback values
+  // The fallback part allows empty values, and is bounded at 256 characters:
+  // an unbounded [^}]* costs O(rest of the text) for every `{{a|` with no `}`
+  // after it, which a template can repeat 100k times in its output.
   return html.replace(
-    /\{\{\s*([a-zA-Z0-9_.]+)(?:\s*\|\s*([^}]*))?\s*\}\}/g,
+    /\{\{\s*([a-zA-Z0-9_.]+)(?:\s*\|\s*([^}]{0,256}))?\s*\}\}/g,
     (_match, varName, fallback) => {
       const sesName = toSesVariableName(varName);
 
