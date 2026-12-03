@@ -40,7 +40,7 @@
     "@smithy/node-http-handler": "^4.9.11",
     "@wraps.dev/client": "0.12.1",
     "@wraps.dev/email-check": "workspace:*",
-    "@wraps.dev/mcp": "0.12.0",
+    "@wraps.dev/mcp": "0.12.1",
     "@wraps/analytics": "workspace:*",
     "@wraps/auth": "workspace:*",
     "@wraps/core": "workspace:*",
