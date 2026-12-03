@@ -120,7 +120,7 @@ npx mail-audit spf example.com
 
 ## Requirements
 
-Node.js 20 or newer. Zero runtime dependencies.
+Node.js 22 or newer. Zero runtime dependencies.
 
 ## Related
 

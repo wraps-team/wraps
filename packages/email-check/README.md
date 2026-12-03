@@ -138,7 +138,7 @@ process.exit(getExitCode(result.score.grade));
 
 ## Requirements
 
-Node.js 20+. No external dependencies.
+Node.js 22+. No external dependencies.
 
 ## License
 
