@@ -131,9 +131,89 @@ function isBlockedProp(name: string, value: unknown): boolean {
   if (URL_PROPS.has(name)) {
     return !isAllowedUrl(value);
   }
-  // Tailwind copies arbitrary values from class names into the <head>
-  // <style> unescaped, so `<` (as in `</style>`) is refused there.
-  return name === "className" && value.includes("<");
+  if (name === "className") {
+    // Tailwind copies arbitrary values from class names into the <head>
+    // <style> unescaped, so `<` (as in `</style>`) is refused there.
+    return value.includes("<") || hasHugeArbitraryPadding(value);
+  }
+  return false;
+}
+
+/**
+ * Button turns its padding into a loop and a repeated string, outside the
+ * interpreter's budgets (`computeFontWidthAndSpaceCount` in
+ * @react-email/button loops once per 10px, forever on Infinity). Paddings
+ * reaching it, from `style` or from a Tailwind arbitrary value, are capped.
+ */
+const MAX_PADDING_PX = 1000;
+
+/** Button's own conversion (`convertToPx`): a number, or `<n>px|em|rem|%`; anything else is 0. */
+function paddingPx(v: unknown): number {
+  if (typeof v === "number") {
+    return v;
+  }
+  if (typeof v !== "string") {
+    return 0;
+  }
+  const m = /^([\d.]{1,32})(px|em|rem|%)$/.exec(v);
+  if (!m) {
+    return 0;
+  }
+  const n = Number.parseFloat(m[1] as string);
+  if (m[2] === "px") {
+    return n;
+  }
+  return m[2] === "%" ? (n / 100) * 600 : n * 16;
+}
+
+function paddingTooLarge(v: unknown): boolean {
+  if (typeof v === "string") {
+    for (const part of v.trim().split(/\s+/)) {
+      if (!(Math.abs(paddingPx(part)) <= MAX_PADDING_PX)) {
+        return true;
+      }
+    }
+    return false;
+  }
+  return !(Math.abs(paddingPx(v)) <= MAX_PADDING_PX);
+}
+
+function hasHugeArbitraryPadding(className: string): boolean {
+  for (const token of className.split(/\s+/)) {
+    const utility = (token.split(":").pop() as string).replace(/^[!-]+/, "");
+    const m = /^p[xytrblse]?-\[([^\]]{0,64})\]$/.exec(utility);
+    if (m && paddingTooLarge(m[1])) {
+      return true;
+    }
+  }
+  return false;
+}
+
+const PADDING_KEYS = [
+  "padding",
+  "paddingTop",
+  "paddingRight",
+  "paddingBottom",
+  "paddingLeft",
+];
+
+/** Props refused for a specific React Email component. */
+function checkComponentProps(
+  type: unknown,
+  props: Record<string, unknown>
+): void {
+  if (type === ReactEmail.Tailwind && Object.hasOwn(props, "config")) {
+    // The config's theme values are written into <style> unescaped.
+    throw new Unsupported("Tailwind config is not allowed");
+  }
+  if (type === ReactEmail.Button && isRecord(props.style)) {
+    for (const key of PADDING_KEYS) {
+      const v = Object.hasOwn(props.style, key) ? props.style[key] : undefined;
+      if (v !== undefined && paddingTooLarge(v)) {
+        throw new Unsupported(`Button ${key} over ${MAX_PADDING_PX}px`);
+      }
+    }
+  }
 }
 
 class Lazy {
@@ -1057,6 +1137,7 @@ function build(
     }
     return tag.fn(p);
   }
+  checkComponentProps(tag.type, props);
   rt.emit(64);
   for (const k of Object.keys(props)) {
     rt.emit(k.length);

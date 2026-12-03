@@ -21,7 +21,12 @@ Public API (`src/index.ts`): `parse`, `apply`, `render`, `compile`, `bundleHash`
 - **Methods (`src/natives.ts`).** These are our own per-type tables. Arguments must be primitives, or a template function where a callback goes. Results are capped. Nothing is ever looked up on a native receiver: never write `recv[name]`. Walk template arrays with index loops.
 - **Adding a method or global.** Add it to a table in `natives.ts` with the same checks, plus a hostile case in `test/sandbox.test.ts`. Never pass a native object or function into the domain.
 - **React (`build`).** React only receives primitives, elements from the `WeakSet`, and arrays and records of those.
-- **Components.** `Markdown` and `Font` are not allowed, because they write unescaped strings into raw HTML.
+- **Components.** Some React Email components write strings into raw HTML unescaped, or loop outside the budgets:
+  - `Markdown` and `Font` are not allowed;
+  - `Tailwind`'s `config` prop is refused, because its theme values reach `<style>`;
+  - `Button` paddings over 1000px are refused, whether from `style` or a Tailwind arbitrary value, because Button loops once per 10px of padding.
+
+  Before allowing a new component or prop, read its `dist` for `dangerouslySetInnerHTML` and for loops driven by props.
 - **Budgets (`LIMITS`).** These cover steps (charged in proportion to size), call depth, string length, array length, output bytes and wall-clock time. Steps, time and output are whole-render budgets: running out stops the render with one issue.
 - **Tests.**
   - `test/sandbox.test.ts` and `test/security.test.ts` hold the hostile cases, and check after each test that no intrinsic prototype changed.
@@ -35,7 +40,7 @@ esbuild is a dev dependency used only by `test/corpus.test.ts` to build the byte
 Like `packages/template-render` rule 2, the HTML that `render` and `compile` produce is only allowlisted, not sanitised:
 - `href` and `src` take only http, https, mailto and tel URLs, fragments and relative URLs;
 - `on*`, `dangerously*` and `ref` props are refused;
-- a `className` containing `<` is refused.
+- a `className` containing `<` is refused, and so is a `Tailwind` `config`.
 
 Anything showing it in a browser must isolate it in a sandboxed iframe. Never inject it with `dangerouslySetInnerHTML`.
 

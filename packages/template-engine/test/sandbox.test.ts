@@ -191,6 +191,16 @@ describe("no raw HTML or script (finding 2)", () => {
     expect(summary).toEqual(CONTAINED);
   });
 
+  it("refuses a Tailwind config (its theme values reach <style> unescaped)", async () => {
+    const ms = entry(
+      `<Tailwind config={{ theme: { extend: { colors: { x: "red;</style><script>${MARK}</script>" } } } }}><Head /><Text className="hover:bg-x">styled</Text></Tailwind>`,
+      "",
+      "Html, Text, Tailwind, Head"
+    );
+    const { summary } = await outcome(ms);
+    expect(summary).toEqual(CONTAINED);
+  });
+
   it.each([
     ["data:text/html", "data:text/html,<script>alert(1)</script>"],
     ["java\\tscript:", "java\tscript:alert(1)"],
@@ -261,6 +271,48 @@ describe("memory and CPU are bounded (finding 3)", () => {
     expect(summary.reportedIssue).toBe(true);
     expect(summary.keptSafeSiblings).toBe(true);
     expect(out.html.length).toBeLessThan(200_000);
+  });
+
+  // @react-email/button loops once per 10px of horizontal padding and
+  // repeats a string as many times, outside the interpreter's budgets.
+  it.each([
+    [
+      "an infinite style padding",
+      `<Button href="https://x.test" style={{ paddingLeft: 1 / 0 }}>go</Button>`,
+      "Html, Text, Button",
+    ],
+    [
+      "a huge style padding",
+      `<Button href="https://x.test" style={{ paddingRight: 900000000 }}>go</Button>`,
+      "Html, Text, Button",
+    ],
+    [
+      "a huge padding shorthand",
+      `<Button href="https://x.test" style={{ padding: "8px 900000000px" }}>go</Button>`,
+      "Html, Text, Button",
+    ],
+    [
+      "a huge Tailwind arbitrary padding",
+      `<Tailwind><Button href="https://x.test" className="md:!pl-[900000000px]">go</Button></Tailwind>`,
+      "Html, Text, Button, Tailwind",
+    ],
+  ])("refuses a Button with %s", async (_name, body, imports) => {
+    const started = Date.now();
+    const { summary } = await outcome(entry(body, "", imports));
+    expect(summary).toEqual(CONTAINED);
+    expect(Date.now() - started).toBeLessThan(5000);
+  });
+
+  it("keeps ordinary Button padding", async () => {
+    const { out } = await outcome(
+      entry(
+        `<Tailwind><Button href="https://x.test" className="px-[6px]" style={{ padding: "12px 16px" }}>go-${MARK}</Button></Tailwind>`,
+        "",
+        "Html, Text, Button, Tailwind"
+      )
+    );
+    expect(out.issues).toEqual([]);
+    expect(out.html).toContain(`go-${MARK}`);
   });
 
   // Whole-render budgets stop the render: one issue, no output.
