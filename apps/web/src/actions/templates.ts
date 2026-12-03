@@ -111,7 +111,8 @@ export const publishTemplateToSES = orgAction(
       await markPublished(
         templateStoreContext({ organizationId, userId: ctx.access.userId }),
         {
-          ids: [templateId],
+          id: templateId,
+          bundleHash: templateData.bundleHash,
           fields: { status: "PUBLISHED", publishedAt: now, updatedAt: now },
         }
       );
@@ -263,7 +264,9 @@ export const publishTemplateToSES = orgAction(
             db: tx,
           }),
           {
-            ids: [templateId],
+            id: templateId,
+            // The bundle whose HTML went to SES, read with it above.
+            bundleHash: templateData.bundleHash,
             fields: {
               status: "PUBLISHED",
               sesTemplateName,

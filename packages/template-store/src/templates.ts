@@ -4,12 +4,14 @@ import {
   type DbOrTx,
   eq,
   type NewTemplate,
+  sqlExpr,
   type Template,
   type TemplateVersion,
   template,
   templateVersion,
 } from "@wraps/db";
 import { normalizePlainTextForSes } from "@wraps/template-render";
+import type { SQL } from "drizzle-orm";
 import type { StoreContext } from "./context";
 import {
   type EngineOutcome,
@@ -176,6 +178,7 @@ export function saveTemplateSource(
       return conflictOrMissing(tx, ctx, input.id);
     }
     await writeVersionIfSourceChanged(tx, {
+      organizationId: ctx.organizationId,
       templateId: row.id,
       source: input.source,
       content: row.content,
@@ -207,6 +210,47 @@ export type PatchTemplateInput = {
   ifMatch?: string | null;
 };
 
+/**
+ * What a source-less patch does to visualEditable and bundleHash when it
+ * sends compiled output (compiledHtml, compiledText or variables). If every
+ * sent field equals the stored value, both stay: a client that echoes the
+ * row back with a new name hasn't changed what the engine produced. If any
+ * differs, the row now holds output the engine didn't produce from its
+ * source, so visualEditable = false and bundleHash = null ("unknown"); the
+ * next publish then records publishedBundleHash = null rather than claiming
+ * SES holds the engine's bundle. Decided in SQL, against the row the UPDATE
+ * locks, so no read can race it. engineIssues and libraryImports describe the
+ * source, which hasn't changed, so they stay.
+ */
+function compiledOutputColumns(fields: PatchTemplateFields) {
+  const same: SQL[] = [];
+  if (fields.compiledHtml !== undefined) {
+    same.push(
+      sqlExpr`${template.compiledHtml} IS NOT DISTINCT FROM ${fields.compiledHtml}`
+    );
+  }
+  if (fields.compiledText !== undefined) {
+    same.push(
+      sqlExpr`${template.compiledText} IS NOT DISTINCT FROM ${fields.compiledText}`
+    );
+  }
+  if (fields.variables !== undefined) {
+    same.push(
+      sqlExpr`${template.variables} IS NOT DISTINCT FROM ${JSON.stringify(fields.variables)}::jsonb`
+    );
+  }
+  if (same.length === 0) {
+    return {};
+  }
+  const unchanged = and(...same);
+  return {
+    visualEditable: sqlExpr<boolean>`CASE WHEN ${unchanged} THEN ${template.visualEditable} ELSE false END`,
+    bundleHash: sqlExpr<
+      string | null
+    >`CASE WHEN ${unchanged} THEN ${template.bundleHash} ELSE NULL END`,
+  };
+}
+
 /** Partial update. Absent fields keep their stored values; a metadata-only patch does not compile. */
 export function patchTemplate(
   ctx: StoreContext,
@@ -222,7 +266,7 @@ export function patchTemplate(
     if (input.source === undefined) {
       const [patched] = await tx
         .update(template)
-        .set(base)
+        .set({ ...base, ...compiledOutputColumns(input.fields) })
         .where(
           and(
             eq(template.id, input.id),
@@ -272,6 +316,7 @@ export function patchTemplate(
       return conflictOrMissing(tx, ctx, input.id);
     }
     await writeVersionIfSourceChanged(tx, {
+      organizationId: ctx.organizationId,
       templateId: row.id,
       source: input.source,
       content: row.content,
@@ -407,7 +452,7 @@ export function restoreTemplateVersion(
           : normalizePlainTextForSes(toPlainText(fallbackHtml), fallbackHtml),
     });
 
-    const latest = await latestVersion(tx, existing.id);
+    const latest = await latestVersion(tx, ctx.organizationId, existing.id);
     const nextVersion = latest ? latest.version + 1 : 1;
     // The library is loaded only when the engine ran; the backup row needs it
     // whenever the current state imports something.
@@ -491,7 +536,7 @@ export function snapshotTemplateVersion(
               ? await loadLibraryFiles(tx, ctx.organizationId)
               : {}
           );
-    const latest = await latestVersion(tx, existing.id);
+    const latest = await latestVersion(tx, ctx.organizationId, existing.id);
     const [version] = await tx
       .insert(templateVersion)
       .values({

@@ -242,6 +242,7 @@ export async function upsertTemplateFromCli(
         )
         .returning({ id: template.id, content: template.content });
       await writeVersionIfSourceChanged(tx, {
+        organizationId: ctx.organizationId,
         templateId: existing.id,
         source: body.source,
         content: row?.content ?? {},
@@ -269,6 +270,7 @@ export async function upsertTemplateFromCli(
       createdBy: ctx.userId,
     });
     await writeVersionIfSourceChanged(tx, {
+      organizationId: ctx.organizationId,
       templateId: id,
       source: body.source,
       content: {},

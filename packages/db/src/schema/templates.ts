@@ -120,7 +120,7 @@ export const template = pgTable(
     // every library file it imports; null when the engine could not compile
     // the template ("unknown", never "behind").
     bundleHash: text("bundle_hash"),
-    // bundleHash at the last publish; null = unknown.
+    // bundleHash of the bundle the last publish sent to SES; null = unknown.
     publishedBundleHash: text("published_bundle_hash"),
     // template_library_file paths in the entry's import closure; null = not
     // computed yet. Deliberately no '{}' default: drizzle-kit 0.31 introspects

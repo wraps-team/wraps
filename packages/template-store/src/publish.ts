@@ -4,7 +4,7 @@
  * workflow worker Lambda imports it to record an auto-publish, and the
  * subpath keeps the engine out of that bundle.
  */
-import { and, type DbOrTx, eq, sqlExpr, template } from "@wraps/db";
+import { and, type DbOrTx, eq, template } from "@wraps/db";
 import { inArray } from "drizzle-orm";
 
 /** All a publish needs: no compiler, no origin (publishing never touches lastEditedFrom). */
@@ -26,28 +26,34 @@ export type PublishFields = {
 
 type MarkInput = { ids: readonly string[]; fields: PublishFields };
 
+type MarkPublishedInput = {
+  id: string;
+  /**
+   * The bundleHash read with the row whose HTML went to SES. A save can land
+   * during the SES round trip, so the row's bundleHash at UPDATE time may
+   * describe a newer bundle than SES holds.
+   */
+  bundleHash: string | null;
+  fields: PublishFields;
+};
+
 /**
- * Record a publish: the caller's fields, plus publishedBundleHash = the row's
- * current bundleHash (in the UPDATE itself, so no read can race it). A null
- * bundleHash leaves it null: "unknown", never "behind". Returns the number of
- * rows updated.
+ * Record a publish: the caller's fields, plus publishedBundleHash = the
+ * bundleHash the caller read with the published HTML (not the row's value at
+ * UPDATE time, which a concurrent save may have moved on). A null bundleHash
+ * stores null: "unknown", never "behind". Returns the number of rows updated
+ * (0 when the id isn't the org's).
  */
 export async function markPublished(
   ctx: PublishContext,
-  input: MarkInput
+  input: MarkPublishedInput
 ): Promise<number> {
-  if (input.ids.length === 0) {
-    return 0;
-  }
   const rows = await ctx.db
     .update(template)
-    .set({
-      ...input.fields,
-      publishedBundleHash: sqlExpr`${template.bundleHash}`,
-    })
+    .set({ ...input.fields, publishedBundleHash: input.bundleHash })
     .where(
       and(
-        inArray(template.id, [...input.ids]),
+        eq(template.id, input.id),
         eq(template.organizationId, ctx.organizationId)
       )
     )

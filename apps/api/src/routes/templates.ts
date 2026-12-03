@@ -158,6 +158,8 @@ const DETAIL_COLUMNS = {
   lastEditedFrom: template.lastEditedFrom,
   sesTemplateName: template.sesTemplateName,
   content: template.content,
+  // Read by publish with compiledHtml, for markPublished; not in responses.
+  bundleHash: template.bundleHash,
 } as const;
 
 const COMPILES_NOTE =
@@ -700,7 +702,9 @@ export const templatesRoutes = createAuthenticatedRoutes("/v1/templates")
       // 8. Update the row. SES already succeeded — DB is the source of truth.
       const now = new Date();
       await markPublished(templateStoreContext(authContext, "api"), {
-        ids: [params.id],
+        id: params.id,
+        // The bundle whose HTML went to SES, read with it in step 1.
+        bundleHash: tmpl.bundleHash,
         fields: {
           status: "PUBLISHED",
           sesTemplateName,

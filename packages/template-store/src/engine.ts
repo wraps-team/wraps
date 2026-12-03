@@ -5,7 +5,7 @@ import {
   templateLibraryFile,
 } from "@wraps/db";
 import {
-  bundleHash,
+  bundleHashOf,
   type CompileResult,
   type ModuleSet,
   parse,
@@ -51,11 +51,16 @@ export type EngineRan = {
   compiled: boolean;
   /** Null when the engine threw. */
   result: CompileResult | null;
-  /** Resolved import closure (module-set paths), even for a code-only template. */
-  libraryImports: string[];
+  /**
+   * Resolved import closure (module-set paths), even for a code-only template
+   * or a compile that was rejected or timed out. Null only when the closure
+   * itself can't be computed (the entry doesn't parse): "unknown", never
+   * "imports nothing".
+   */
+  libraryImports: string[] | null;
   /** `{ path: sourceHash }` for each closure path. */
   libraryHashes: Record<string, string>;
-  /** Set only when compiled. */
+  /** Set only when compiled and the closure is known. */
   bundleHash: string | null;
   /** The engine's issues (empty when it threw). */
   issues: TemplateEngineIssue[];
@@ -168,12 +173,16 @@ export async function runEngine(input: EngineInput): Promise<EngineOutcome> {
         }
       );
     }
+    // The closure doesn't need the compiler, so a rejection still records
+    // what the template imports: 096's "used by" and library fan-out must
+    // not skip a template because its renderer timed out.
+    const libraryImports = closureOf(moduleSet);
     return {
       ran: true,
       compiled: false,
       result: null,
-      libraryImports: [],
-      libraryHashes: {},
+      libraryImports,
+      libraryHashes: libraryHashesFor(libraryImports, input.library),
       bundleHash: null,
       issues: [],
     };
@@ -186,16 +195,50 @@ export async function runEngine(input: EngineInput): Promise<EngineOutcome> {
     result,
     libraryImports,
     libraryHashes: libraryHashesFor(libraryImports, input.library),
-    bundleHash: compiled ? bundleHash(moduleSet) : null,
+    bundleHash: compiled
+      ? bundleHashFor(moduleSet, libraryImports, input)
+      : null,
     issues: result.issues.map((i) => ({ at: i.at, message: i.message })),
   };
 }
 
-/** The import closure, or none when the entry does not parse (compile has already reported why). */
-function closureOf(moduleSet: ModuleSet): string[] {
+/**
+ * The import closure, or null when the entry does not parse (compile has
+ * already reported why).
+ */
+function closureOf(moduleSet: ModuleSet): string[] | null {
   try {
     return parse(moduleSet).libraryImports;
   } catch {
-    return [];
+    return null;
+  }
+}
+
+/**
+ * The bundle hash over the closure already computed, or null ("unknown")
+ * if it can't be had. Never throws: after plan 097 the renderer's caps may
+ * differ from the in-process parse, and a hash must never fail a write.
+ */
+function bundleHashFor(
+  moduleSet: ModuleSet,
+  libraryImports: string[] | null,
+  input: EngineInput
+): string | null {
+  if (libraryImports === null) {
+    input.log?.warn(
+      "template-store: compiled but the import closure is unknown; storing no bundle hash",
+      { entry: input.entry }
+    );
+    return null;
+  }
+  try {
+    return bundleHashOf(moduleSet, libraryImports);
+  } catch (err) {
+    input.log?.error(
+      "template-store: bundle hash failed; storing no bundle hash",
+      err,
+      { entry: input.entry }
+    );
+    return null;
   }
 }

@@ -355,6 +355,7 @@ export async function handleSendEmail(
       name: template.name,
       subject: template.subject,
       compiledHtml: template.compiledHtml,
+      bundleHash: template.bundleHash,
       emailType: template.emailType,
       sesTemplateName: template.sesTemplateName,
     })
@@ -841,7 +842,9 @@ async function autoPublishTemplate(
     await markPublished(
       { db, organizationId },
       {
-        ids: [tmpl.id],
+        id: tmpl.id,
+        // Read with the compiledHtml that went to SES.
+        bundleHash: tmpl.bundleHash,
         fields: { sesTemplateName, publishedAt: new Date() },
       }
     );

@@ -14,13 +14,13 @@ Public API (`src/index.ts`): `createTemplate`, `saveTemplateSource`, `patchTempl
 
 ### 2. Compile is injected; never import the engine's `compile` here
 
-`compile: TemplateCompiler` comes from the app (`apps/*/src/lib/template-compiler.ts`), so the render can move to an isolated renderer without touching this package. A rejection or a timeout is "not compiled": the write still succeeds with the writer's fallback. `parse`, `bundleHash` and `sourceHash` from `@wraps/template-engine` are fine to import.
+`compile: TemplateCompiler` comes from the app (`apps/*/src/lib/template-compiler.ts`), so the render can move to an isolated renderer without touching this package. A rejection or a timeout is "not compiled": the write still succeeds with the writer's fallback. `parse`, `bundleHash`, `bundleHashOf` and `sourceHash` from `@wraps/template-engine` are fine to import.
 
 "Compiled" means `codeOnly === false` and no issues. Only then does a dashboard or API write store the engine's `compiledHtml`, `compiledText` and `variables`, with `visualEditable = true`. A CLI push always stores the CLI's output; `visualEditable` is true only when the engine's HTML is identical, and a difference is the `cli_html_mismatch` issue.
 
 ### 3. Hashes are the server's
 
-`sourceHash` is always computed here (sha256 hex of the UTF-8 source). `bundleHash` is set only when the template compiled; `publishedBundleHash` is copied from it in the publish UPDATE itself. A null `bundleHash` or `publishedBundleHash` means "unknown", never "behind". `libraryImports` null means "not computed yet".
+`sourceHash` is always computed here (sha256 hex of the UTF-8 source). `bundleHash` is set only when the template compiled, and computing it never fails a write. `markPublished` stores the `bundleHash` the caller read with the HTML it sent to SES, never the row's value at UPDATE time (a save can land during the SES round trip). A source-less patch that changes compiled output sets `visualEditable = false` and `bundleHash = null`. A null `bundleHash` or `publishedBundleHash` means "unknown", never "behind". `libraryImports` is the import closure even when the compiler rejected or timed out; null means "not computed" (engine skipped, or the entry doesn't parse), never "imports nothing".
 
 ### 4. `lastEditedFrom` = origin on content writes only
 

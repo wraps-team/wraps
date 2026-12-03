@@ -30,8 +30,10 @@ export type StoreLogger = {
 /**
  * Every store function takes one. `organizationId` scopes every query
  * (invariant 4), including lookups by id. Pass a transaction as `db` to make
- * the store's writes part of the caller's (an audit-log row, say); the store
- * nests its own multi-statement writes in a savepoint either way.
+ * the store's writes part of the caller's (an audit-log row, say). A store
+ * function runs in the caller's transaction when given one, else opens its
+ * own; it takes no savepoint, so a throw rolls back the caller's whole
+ * transaction.
  */
 export type StoreContext = {
   db: DbOrTx;

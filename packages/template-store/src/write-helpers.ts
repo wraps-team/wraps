@@ -138,14 +138,29 @@ export function engineColumns(
   };
 }
 
-export async function latestVersion(db: DbOrTx, templateId: string) {
+/**
+ * The template's newest version. Reads through a join on the org-scoped
+ * template (store rule 1), even though every caller has just resolved the
+ * id under the org.
+ */
+export async function latestVersion(
+  db: DbOrTx,
+  organizationId: string,
+  templateId: string
+) {
   const [row] = await db
     .select({
       version: templateVersion.version,
       source: templateVersion.source,
     })
     .from(templateVersion)
-    .where(eq(templateVersion.templateId, templateId))
+    .innerJoin(template, eq(template.id, templateVersion.templateId))
+    .where(
+      and(
+        eq(templateVersion.templateId, templateId),
+        eq(template.organizationId, organizationId)
+      )
+    )
     .orderBy(desc(templateVersion.version))
     .limit(1);
   return row ?? null;
@@ -159,6 +174,7 @@ export async function latestVersion(db: DbOrTx, templateId: string) {
 export async function writeVersionIfSourceChanged(
   db: DbOrTx,
   v: {
+    organizationId: string;
     templateId: string;
     source: string;
     content: Record<string, unknown>;
@@ -168,7 +184,7 @@ export async function writeVersionIfSourceChanged(
     libraryHashes: Record<string, string> | null;
   }
 ): Promise<void> {
-  const latest = await latestVersion(db, v.templateId);
+  const latest = await latestVersion(db, v.organizationId, v.templateId);
   if (latest && latest.source === v.source) {
     return;
   }

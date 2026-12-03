@@ -168,7 +168,9 @@ export async function POST(_request: Request, context: RouteContext) {
           db: tx,
         }),
         {
-          ids: [id],
+          id,
+          // The bundle whose HTML went to SES, read with it above.
+          bundleHash: templateData.bundleHash,
           fields: {
             status: "PUBLISHED",
             sesTemplateName,

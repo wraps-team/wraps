@@ -12,6 +12,7 @@ import {
   saveTemplateSource,
   snapshotTemplateVersion,
 } from "../index";
+import { latestVersion } from "../write-helpers";
 import {
   addLibraryFile,
   CLIENT_HTML,
@@ -48,6 +49,20 @@ async function rowOf(id: string) {
     .from(template)
     .where(and(eq(template.id, id), eq(template.organizationId, ids.org)));
   return row;
+}
+
+/** Put a row's compiled columns back to what createTemplate stored. */
+async function resetCompiled(id: string, t: typeof template.$inferSelect) {
+  await db
+    .update(template)
+    .set({
+      compiledHtml: t.compiledHtml,
+      compiledText: t.compiledText,
+      variables: t.variables,
+      visualEditable: t.visualEditable,
+      bundleHash: t.bundleHash,
+    })
+    .where(and(eq(template.id, id), eq(template.organizationId, ids.org)));
 }
 
 async function create(
@@ -129,6 +144,104 @@ describe("engine", () => {
     });
     expect(slow.ran && slow.compiled).toBe(false);
     expect(warns).toHaveLength(1);
+  });
+
+  it("a rejected or timed-out compile still records the import closure (review 3 #3)", async () => {
+    const base = {
+      source: WITH_FOOTER,
+      channel: "email" as const,
+      sourceFormat: "react-email" as const,
+      entry: "templates/x.tsx",
+      library: { [FOOTER_PATH]: FOOTER },
+      log: recordingLogger().log,
+    };
+    const failed = await runEngine({
+      ...base,
+      compile: () => Promise.reject(new Error("renderer down")),
+    });
+    const slow = await runEngine({
+      ...base,
+      timeoutMs: 20,
+      compile: () => new Promise(() => {}),
+    });
+    for (const outcome of [failed, slow]) {
+      if (!outcome.ran) throw new Error("engine skipped");
+      expect(outcome.compiled).toBe(false);
+      expect(outcome.libraryImports).toEqual([FOOTER_PATH]);
+      expect(outcome.libraryHashes).toEqual({ [FOOTER_PATH]: sha(FOOTER) });
+      expect(outcome.bundleHash).toBeNull();
+    }
+
+    await addLibraryFile(ids.org, FOOTER_PATH, FOOTER);
+    const row = await createTemplate(
+      ctxFor(ids, "dashboard", {
+        compile: () => Promise.reject(new Error("down")),
+        log: recordingLogger().log,
+      }),
+      { name: "T", content: {}, source: WITH_FOOTER, compiledHtml: CLIENT_HTML }
+    );
+    expect(row.visualEditable).toBe(false);
+    expect(row.libraryImports).toEqual([FOOTER_PATH]);
+    expect(row.bundleHash).toBeNull();
+  });
+
+  it("libraryImports is null, not [], when the closure itself can't be computed", async () => {
+    const base = {
+      source: SYNTAX_ERROR,
+      channel: "email" as const,
+      sourceFormat: "react-email" as const,
+      entry: "templates/x.tsx",
+      library: {},
+      log: recordingLogger().log,
+    };
+    const rejected = await runEngine({
+      ...base,
+      compile: () => Promise.reject(new Error("down")),
+    });
+    const issues = await runEngine({ ...base, compile: inProcessCompiler });
+    for (const outcome of [rejected, issues]) {
+      if (!outcome.ran) throw new Error("engine skipped");
+      expect(outcome.libraryImports).toBeNull();
+      expect(outcome.libraryHashes).toEqual({});
+    }
+  });
+
+  it("a compile whose bundle hash can't be computed stores no hash and never throws (review 3 #6)", async () => {
+    // A renderer (plan 097) whose caps differ from the in-process parse: it
+    // reports compiled for a source the in-process parse rejects, so the
+    // closure, and with it the bundle hash, is unknown.
+    const real = await inProcessCompiler(
+      { entry: "templates/x.tsx", files: { "templates/x.tsx": SIMPLE } },
+      { timeoutMs: 5000 }
+    );
+    const { log, warns } = recordingLogger();
+    const outcome = await runEngine({
+      source: SYNTAX_ERROR,
+      channel: "email",
+      sourceFormat: "react-email",
+      entry: "templates/x.tsx",
+      library: {},
+      compile: async () => real,
+      log,
+    });
+    if (!outcome.ran) throw new Error("engine skipped");
+    expect(outcome.compiled).toBe(true);
+    expect(outcome.libraryImports).toBeNull();
+    expect(outcome.bundleHash).toBeNull();
+    expect(warns).toHaveLength(1);
+
+    const row = await createTemplate(
+      ctxFor(ids, "dashboard", { compile: async () => real, log }),
+      {
+        name: "T",
+        content: {},
+        source: SYNTAX_ERROR,
+        compiledHtml: CLIENT_HTML,
+      }
+    );
+    expect(row.visualEditable).toBe(true);
+    expect(row.bundleHash).toBeNull();
+    expect(row.libraryImports).toBeNull();
   });
 
   it("a failing compiler still lets the write succeed with the client's fallback", async () => {
@@ -334,6 +447,38 @@ describe("saveTemplateSource", () => {
     expect(r.kind).toBe("not_found");
     expect((await rowOf(t.id))?.source).toBe(SIMPLE);
   });
+
+  it("another org's id with the right ifMatch is not found, never a conflict carrying the row's state", async () => {
+    const t = await create(SIMPLE);
+    const before = await rowOf(t.id);
+    const r = await saveTemplateSource(
+      ctxFor(ids, "dashboard", { organizationId: ids.otherOrg }),
+      { id: t.id, source: SIMPLE_V2, ifMatch: sha(SIMPLE) }
+    );
+    expect(r).toEqual({ kind: "not_found" });
+    const stale = await saveTemplateSource(
+      ctxFor(ids, "dashboard", { organizationId: ids.otherOrg }),
+      { id: t.id, source: SIMPLE_V2, ifMatch: sha("stale") }
+    );
+    expect(stale).toEqual({ kind: "not_found" });
+    expect(await rowOf(t.id)).toEqual(before);
+    expect(await versionsOf(t.id)).toEqual([]);
+  });
+});
+
+describe("latestVersion", () => {
+  it("reads a version only through the org-scoped template (store rule 1)", async () => {
+    const t = await create(SIMPLE);
+    await saveTemplateSource(ctxFor(ids, "dashboard"), {
+      id: t.id,
+      source: SIMPLE_V2,
+    });
+    expect(await latestVersion(db, ids.org, t.id)).toEqual({
+      version: 1,
+      source: SIMPLE_V2,
+    });
+    expect(await latestVersion(db, ids.otherOrg, t.id)).toBeNull();
+  });
 });
 
 describe("patchTemplate", () => {
@@ -401,13 +546,82 @@ describe("patchTemplate", () => {
         .kind
     ).toBe("not_found");
   });
+
+  it("another org's id with the right ifMatch is not found, never a conflict", async () => {
+    const t = await create(SIMPLE);
+    const before = await rowOf(t.id);
+    const ctx = ctxFor(ids, "api", { organizationId: ids.otherOrg });
+    expect(
+      await patchTemplate(ctx, {
+        id: t.id,
+        fields: { name: "x" },
+        ifMatch: sha(SIMPLE),
+      })
+    ).toEqual({ kind: "not_found" });
+    expect(
+      await patchTemplate(ctx, {
+        id: t.id,
+        fields: {},
+        source: SIMPLE_V2,
+        ifMatch: sha(SIMPLE),
+      })
+    ).toEqual({ kind: "not_found" });
+    expect(await rowOf(t.id)).toEqual(before);
+  });
+
+  it("without source, compiled output the engine didn't produce clears visualEditable and bundleHash (review 3 #7)", async () => {
+    const t = await create(SIMPLE);
+    expect(t.visualEditable).toBe(true);
+    expect(t.bundleHash).not.toBeNull();
+    for (const fields of [
+      { compiledHtml: "<p>by hand</p>" },
+      { compiledText: "by hand" },
+      { variables: [{ name: "x" }] },
+    ]) {
+      await resetCompiled(t.id, t);
+      const r = await patchTemplate(ctxFor(ids, "api"), { id: t.id, fields });
+      if (r.kind !== "ok") throw new Error(r.kind);
+      expect(r.template.visualEditable).toBe(false);
+      expect(r.template.bundleHash).toBeNull();
+      // Both describe the source, which is unchanged.
+      expect(r.template.sourceHash).toBe(sha(SIMPLE));
+      expect(r.template.libraryImports).toEqual(t.libraryImports);
+      expect(r.template.engineIssues).toEqual([]);
+    }
+    // The next publish then records "unknown", not the engine's bundle.
+    const row = await rowOf(t.id);
+    await markPublished(ctxFor(ids, "api"), {
+      id: t.id,
+      bundleHash: row?.bundleHash ?? null,
+      fields: { status: "PUBLISHED" },
+    });
+    expect((await rowOf(t.id))?.publishedBundleHash).toBeNull();
+  });
+
+  it("without source, echoing the stored compiled output keeps visualEditable and bundleHash", async () => {
+    const t = await create(SIMPLE);
+    const r = await patchTemplate(ctxFor(ids, "api"), {
+      id: t.id,
+      fields: {
+        name: "Renamed",
+        compiledHtml: t.compiledHtml,
+        compiledText: t.compiledText,
+        variables: t.variables as Record<string, unknown>[],
+      },
+    });
+    if (r.kind !== "ok") throw new Error(r.kind);
+    expect(r.template.name).toBe("Renamed");
+    expect(r.template.visualEditable).toBe(true);
+    expect(r.template.bundleHash).toBe(t.bundleHash);
+  });
 });
 
 describe("duplicateTemplate", () => {
   it("sets a hash and engine output; never copies slug or publish state", async () => {
     const t = await create(SIMPLE, { slug: "orig" });
     await markPublished(ctxFor(ids, "dashboard"), {
-      ids: [t.id],
+      id: t.id,
+      bundleHash: t.bundleHash,
       fields: {
         status: "PUBLISHED",
         publishedAt: new Date(),
@@ -564,7 +778,8 @@ describe("markPublished / markUnpublished", () => {
     const t = await create(SIMPLE);
     const ctx = ctxFor(ids, "api");
     const n = await markPublished(ctx, {
-      ids: [t.id],
+      id: t.id,
+      bundleHash: t.bundleHash,
       fields: { status: "PUBLISHED", publishedAt: new Date() },
     });
     expect(n).toBe(1);
@@ -583,10 +798,35 @@ describe("markPublished / markUnpublished", () => {
   it("a null bundleHash publishes as null (unknown)", async () => {
     const t = await create(CODE_ONLY);
     await markPublished(ctxFor(ids, "api"), {
-      ids: [t.id],
+      id: t.id,
+      bundleHash: t.bundleHash,
       fields: { publishedAt: new Date() },
     });
     expect((await rowOf(t.id))?.publishedBundleHash).toBeNull();
+  });
+
+  it("records the bundle the caller published, even when a save lands during the SES round trip (review 3 #4)", async () => {
+    const t = await create(SIMPLE);
+    const ctx = ctxFor(ids, "api");
+    // The publish route reads the row, then sends its HTML to SES...
+    const read = await rowOf(t.id);
+    // ...a save lands meanwhile...
+    const saved = await saveTemplateSource(ctxFor(ids, "dashboard"), {
+      id: t.id,
+      source: SIMPLE_V2,
+    });
+    if (saved.kind !== "ok") throw new Error(saved.kind);
+    expect(saved.template.bundleHash).not.toBe(read?.bundleHash);
+    // ...and the publish is recorded after SES answers.
+    await markPublished(ctx, {
+      id: t.id,
+      bundleHash: read?.bundleHash ?? null,
+      fields: { status: "PUBLISHED" },
+    });
+    const row = await rowOf(t.id);
+    expect(row?.publishedBundleHash).toBe(read?.bundleHash);
+    // So the editor sees the published bundle is behind.
+    expect(row?.publishedBundleHash).not.toBe(row?.bundleHash);
   });
 
   it("another org's ids are not updated", async () => {
@@ -594,11 +834,34 @@ describe("markPublished / markUnpublished", () => {
     const n = await markPublished(
       ctxFor(ids, "api", { organizationId: ids.otherOrg }),
       {
-        ids: [t.id],
+        id: t.id,
+        bundleHash: "forged",
         fields: { status: "PUBLISHED" },
       }
     );
     expect(n).toBe(0);
-    expect((await rowOf(t.id))?.status).toBe("DRAFT");
+    const row = await rowOf(t.id);
+    expect(row?.status).toBe("DRAFT");
+    expect(row?.publishedBundleHash).toBeNull();
+  });
+
+  it("another org cannot unpublish", async () => {
+    const t = await create(SIMPLE);
+    await markPublished(ctxFor(ids, "api"), {
+      id: t.id,
+      bundleHash: t.bundleHash,
+      fields: { status: "PUBLISHED" },
+    });
+    const n = await markUnpublished(
+      ctxFor(ids, "api", { organizationId: ids.otherOrg }),
+      {
+        ids: [t.id],
+        fields: { status: "DRAFT", publishedAt: null, sesTemplateName: null },
+      }
+    );
+    expect(n).toBe(0);
+    const row = await rowOf(t.id);
+    expect(row?.status).toBe("PUBLISHED");
+    expect(row?.publishedBundleHash).toBe(t.bundleHash);
   });
 });
