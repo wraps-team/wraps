@@ -253,6 +253,18 @@ describe("in-process calls are bounded at the size caps (guarantee (c))", () => 
       null,
     ],
     [
+      "of 24k rows, then 24k foster-parented text runs (insertTextBefore's indexOf)",
+      doc(
+        `<table>${"<tr></tr>".repeat(24_000)}${"x</td>".repeat(24_000)}</table>`
+      ),
+      null,
+    ],
+    [
+      "with a furthest block of 24k children (the adoption agency moves them)",
+      doc(`<b><div>${"<p></p>".repeat(24_000)}</b></div>`),
+      null,
+    ],
+    [
       "of 3M {{a}} in one text run (the stray --}} search, gate check)",
       doc(`<p>${"{{a}}".repeat(3_000_000)}</p>`),
       null,
@@ -263,6 +275,17 @@ describe("in-process calls are bounded at the size caps (guarantee (c))", () => 
       null,
     ],
     // Past a cap.
+    [
+      "with 2000 <body> tags of 64 new attributes (adoptAttributes)",
+      doc(
+        Array.from(
+          { length: 2000 },
+          (_, r) =>
+            `<body${Array.from({ length: 64 }, (_, i) => ` data-${r.toString(36)}-${i}`).join("")}>`
+        ).join("")
+      ),
+      /^HTML a second <html> or <body> start tag$/,
+    ],
     [
       "with 80k attributes on one tag (parse5's duplicate check)",
       doc(

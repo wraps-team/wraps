@@ -189,8 +189,16 @@ describe("verifyHtml", () => {
       "<style> outside <head>",
     ],
     [
+      // The text after the breakout ends <head> and opens an implied
+      // <body>, so the shell's own <body> is a second one and stops the
+      // parse before the stray </style> is counted.
       "a stray </style> after a breakout",
       SHELL("<style>a{b:url(</style>)}</style>", "<p>x</p>"),
+      "HTML a second <html> or <body> start tag",
+    ],
+    [
+      "a </style in an attribute value",
+      SHELL("<style>a{}</style>", '<p title="</style>">x</p>'),
       "</style> without a matching <style>",
     ],
     [

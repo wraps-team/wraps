@@ -24,11 +24,13 @@ Templates are untrusted code from any org. The guarantees are split three ways:
     - depth on parse5's own stack (`onItemPush`/`onItemPop`): 64;
     - nodes built: 50,000;
     - tags read: 100,000;
+    - a second `<html>` or `<body>` start tag (parse5 merges its attributes into the first, quadratically, with no node and no parse error);
     - attributes on one tag: 64, counted in the tokenizer before its quadratic duplicate-name check runs (parse5 is pinned at 8.0.1 because this hooks `_leaveAttrName`);
     - every element must be in the tag allowlist, so the only raw text is `<style>`.
 
     The parse also stops at the first refused parse error. parse5 reports few tree-construction errors, so the caps, not the errors, are what bound misnested input.
   - `parse` caps the entry's JSX at `LIMITS.jsxDepth` (128) and `LIMITS.jsxNodes` (20,000) before it builds any id, because an id is as long as its node's depth.
+  - A file with more than one default export (`export default`, or `{ x as default }`) is refused: JavaScript forbids it, Babel accepts it, and finding the component was quadratic in the duplicates.
   - The closure is capped at `LIMITS.closureFiles` (256), and each file is charged at least 256 characters against `LIMITS.closureBytes`.
   - `test/in-process.test.ts` times each of these at the caps, on the worst-case content the reviews found.
 

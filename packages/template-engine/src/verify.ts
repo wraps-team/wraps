@@ -181,6 +181,14 @@ function boundedAdapter(): typeof defaultTreeAdapter {
       count();
       defaultTreeAdapter.insertTextBefore(parentNode, text, referenceNode);
     },
+    // A second <html> or <body> start tag merges its attributes into the
+    // first: no node, no parse error, and the default adapter rebuilds a
+    // Set of the recipient's attributes each time, so repeats were
+    // quadratic (2000 <body> tags of 64 new data-* names took 14 s). React
+    // writes each once.
+    adoptAttributes() {
+      throw new StopParse("a second <html> or <body> start tag");
+    },
     onItemPush() {
       depth += 1;
       if (depth > MAX_DEPTH) {
