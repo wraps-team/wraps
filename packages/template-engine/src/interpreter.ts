@@ -1,12 +1,15 @@
+// biome-ignore-all lint/style/useForOf: template arrays are walked by index, so no Array.prototype iterator is looked up on them.
 // A small interpreter over the Babel AST. It never hands template code to the
 // JavaScript engine: no eval, no Function constructor, no require, no dynamic
-// import. Everything outside the allowlist throws `Unsupported`, which the
-// renderer turns into an issue (ported from plans/template-editor/spike/src/safe.mjs).
+// import. Values stay inside the closed domain of values.ts and methods run
+// from the tables in natives.ts. Everything outside the allowlist throws
+// `Unsupported`, which the renderer turns into an issue.
 
 import type * as t from "@babel/types";
 import * as ReactEmail from "@react-email/components";
 import { createElement, Fragment, type ReactNode } from "react";
 import { isRelative, resolveRelative } from "./module-set";
+import { GLOBAL_CALLS, GLOBAL_NS, type Meter, nativeMethod } from "./natives";
 import {
   cleanJSXText,
   type FileInfo,
@@ -15,13 +18,26 @@ import {
   unwrap,
 } from "./parse";
 import type { Issue, ModuleSet } from "./types";
-
-export class Unsupported extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = "Unsupported";
-  }
-}
+import {
+  assertKey,
+  BLOCKED_KEYS,
+  BudgetExceeded,
+  capString,
+  domainEntries,
+  ELEMENTS,
+  type InterpFn,
+  isInterp,
+  isPrimitive,
+  isRecord,
+  LIMITS,
+  markInterp,
+  nullObject,
+  readMember,
+  STEP_UNITS,
+  toNum,
+  toStr,
+  Unsupported,
+} from "./values";
 
 // React Email components a template may render.
 const RE_ALLOWED = new Set([
@@ -30,14 +46,12 @@ const RE_ALLOWED = new Set([
   "CodeInline",
   "Column",
   "Container",
-  "Font",
   "Head",
   "Heading",
   "Hr",
   "Html",
   "Img",
   "Link",
-  "Markdown",
   "Preview",
   "Row",
   "Section",
@@ -77,9 +91,33 @@ const HTML_ALLOWED = new Set([
   "ul",
   "center",
 ]);
-const BAD_URL = /^\s*(javascript|data:text\/html|vbscript):/i;
+// Markdown and Font are left out: both write strings into raw HTML
+// (dangerouslySetInnerHTML) without escaping them.
+
+const URL_PROPS = new Set(["href", "src"]);
+const ALLOWED_SCHEMES = new Set(["http", "https", "mailto", "tel"]);
+const SCHEME = /^([a-z][a-z0-9+.-]*):/;
+/** Drops ASCII control characters and spaces, which browsers ignore inside a scheme. */
+function withoutNoise(value: string): string {
+  let out = "";
+  for (let i = 0; i < value.length; i++) {
+    const c = value.charCodeAt(i);
+    if (c > 0x20 && c !== 0x7f) {
+      out += value.charAt(i);
+    }
+  }
+  return out;
+}
+
+/** http, https, mailto and tel URLs, fragments and relative URLs (including `{{placeholder}}`). */
+export function isAllowedUrl(value: string): boolean {
+  const scheme = SCHEME.exec(withoutNoise(value).toLowerCase());
+  return scheme === null || ALLOWED_SCHEMES.has(scheme[1] as string);
+}
+
 function isBlockedProp(name: string, value: unknown): boolean {
   if (
+    BLOCKED_KEYS.has(name) ||
     // Any React escape hatch named dangerously* (raw HTML injection).
     name.startsWith("dangerously") ||
     name === "ref" ||
@@ -87,101 +125,36 @@ function isBlockedProp(name: string, value: unknown): boolean {
   ) {
     return true;
   }
-  return (
-    (name === "href" || name === "src") &&
-    typeof value === "string" &&
-    BAD_URL.test(value)
-  );
+  if (typeof value !== "string") {
+    return false;
+  }
+  if (URL_PROPS.has(name)) {
+    return !isAllowedUrl(value);
+  }
+  // Tailwind copies arbitrary values from class names into the <head>
+  // <style> unescaped, so `<` (as in `</style>`) is refused there.
+  return name === "className" && value.includes("<");
 }
-const BAD_MEMBER = new Set([
-  "constructor",
-  "__proto__",
-  "prototype",
-  "__defineGetter__",
-  "__defineSetter__",
-  "__lookupGetter__",
-  "__lookupSetter__",
-]);
-const METHODS: Record<"array" | "string" | "number", ReadonlySet<string>> = {
-  array: new Set([
-    "map",
-    "filter",
-    "join",
-    "slice",
-    "concat",
-    "includes",
-    "indexOf",
-    "at",
-    "flat",
-    "flatMap",
-    "reverse",
-    "reduce",
-    "some",
-    "every",
-    "find",
-  ]),
-  string: new Set([
-    "startsWith",
-    "endsWith",
-    "includes",
-    "toUpperCase",
-    "toLowerCase",
-    "trim",
-    "slice",
-    "split",
-    "replace",
-    "padStart",
-    "padEnd",
-    "charAt",
-    "at",
-    "indexOf",
-    "toString",
-  ]),
-  number: new Set(["toFixed", "toString"]),
-};
-const GLOBAL_CALLS: Record<string, (v: unknown) => unknown> = {
-  String,
-  Number,
-  Boolean,
-};
-const GLOBAL_NS: Record<string, Record<string, (...a: never[]) => unknown>> = {
-  Math: {
-    max: Math.max,
-    min: Math.min,
-    round: Math.round,
-    floor: Math.floor,
-    ceil: Math.ceil,
-    abs: Math.abs,
-  },
-  Object: { keys: Object.keys, values: Object.values, entries: Object.entries },
-  Array: { isArray: Array.isArray },
-};
-
-/** Budgets: the interpreter is not a hardened sandbox, but it bounds the obvious blowups. */
-export const LIMITS = {
-  steps: 2_000_000,
-  callDepth: 200,
-  stringLength: 1_000_000,
-};
-
-// Markers are classes/symbols, never duck-typed properties: the Proxy props
-// return a truthy string for any key, so `v.__lazy` would misfire (spike finding).
-const INTERP = Symbol("interp");
-type InterpFn = ((...args: unknown[]) => unknown) & { [INTERP]: true };
-const isInterp = (v: unknown): v is InterpFn =>
-  typeof v === "function" && (v as Partial<InterpFn>)[INTERP] === true;
 
 class Lazy {
-  private done = false;
+  private state: "idle" | "running" | "done" = "idle";
   private value: unknown;
   private readonly fn: () => unknown;
   constructor(fn: () => unknown) {
     this.fn = fn;
   }
   get(): unknown {
-    if (!this.done) {
-      this.value = this.fn();
-      this.done = true;
+    if (this.state === "running") {
+      throw new Unsupported("cycle in module initialisation");
+    }
+    if (this.state === "idle") {
+      this.state = "running";
+      try {
+        this.value = this.fn();
+      } finally {
+        this.state = "idle";
+      }
+      this.state = "done";
     }
     return this.value;
   }
@@ -214,6 +187,7 @@ export class Scope {
     return false;
   }
   get(name: string): unknown {
+    assertKey(name, "identifier");
     for (let s: Scope | null = this; s; s = s.parent) {
       if (s.vars.has(name)) {
         const v = s.vars.get(name);
@@ -226,6 +200,7 @@ export class Scope {
     throw new Unsupported(`unknown identifier "${name}"`);
   }
   set(name: string, v: unknown): void {
+    assertKey(name, "identifier");
     this.vars.set(name, v);
   }
   assign(name: string, v: unknown): void {
@@ -242,12 +217,16 @@ export class Scope {
 type ModuleRecord = { scope: Scope; exports: Map<string, Lazy> };
 
 /** Runtime state for one render. Nothing is module-global, so renders can run concurrently. */
-export class Runtime {
+export class Runtime implements Meter {
   readonly issues: Issue[] = [];
   /** Id of the entry node being rendered, for issue locations. */
   at = "root";
   private steps = 0;
   private depth = 0;
+  private output = 0;
+  /** Work units not yet turned into whole steps. */
+  private units = 0;
+  private readonly deadline = Date.now() + LIMITS.timeMs;
   private readonly modules = new Map<string, ModuleRecord>();
   private readonly files: ModuleSet["files"];
   private readonly parsed: Map<string, FileInfo>;
@@ -260,7 +239,37 @@ export class Runtime {
   tick(): void {
     this.steps += 1;
     if (this.steps > LIMITS.steps) {
-      throw new Unsupported(`step budget of ${LIMITS.steps} exceeded`);
+      throw new BudgetExceeded(`step budget of ${LIMITS.steps} exceeded`);
+    }
+    if (this.steps % 1024 === 0 && Date.now() > this.deadline) {
+      throw new BudgetExceeded(`time budget of ${LIMITS.timeMs} ms exceeded`);
+    }
+  }
+
+  /** Charge work proportional to a size (characters or elements) to the step budget. */
+  charge(units: number): void {
+    this.units += units;
+    const extra = Math.floor(this.units / STEP_UNITS);
+    if (extra > 0) {
+      this.units -= extra * STEP_UNITS;
+      this.steps += extra;
+      if (this.steps > LIMITS.steps) {
+        throw new BudgetExceeded(`step budget of ${LIMITS.steps} exceeded`);
+      }
+      if (Date.now() > this.deadline) {
+        throw new BudgetExceeded(`time budget of ${LIMITS.timeMs} ms exceeded`);
+      }
+    }
+  }
+
+  /** Count bytes handed to React (text, attribute values, elements) against the output budget. */
+  emit(bytes: number): void {
+    this.output += bytes;
+    this.charge(bytes);
+    if (this.output > LIMITS.outputBytes) {
+      throw new BudgetExceeded(
+        `output budget of ${LIMITS.outputBytes} bytes exceeded`
+      );
     }
   }
 
@@ -327,8 +336,9 @@ export class Runtime {
   exported(path: string, name: string): unknown {
     const m = this.module(path);
     if (name === "*") {
-      const ns: Record<string, unknown> = {};
+      const ns = nullObject();
       for (const [k, v] of m.exports) {
+        assertKey(k, "export");
         ns[k] = v.get();
       }
       return ns;
@@ -440,12 +450,6 @@ export class Runtime {
   }
 }
 
-function markInterp(fn: (...args: never[]) => unknown): InterpFn {
-  const f = fn as unknown as InterpFn;
-  f[INTERP] = true;
-  return f;
-}
-
 function makeFn(
   rt: Runtime,
   params: t.Function["params"],
@@ -492,13 +496,13 @@ export function bindPattern(
       if (value == null) {
         throw new Unsupported("destructuring null/undefined");
       }
-      const used: string[] = [];
+      const used = new Set<string>();
       for (const prop of p.properties) {
         if (prop.type === "RestElement") {
-          const rest: Record<string, unknown> = {};
-          for (const k of Object.keys(value)) {
-            if (!used.includes(k)) {
-              rest[k] = (value as Record<string, unknown>)[k];
+          const rest = nullObject();
+          for (const [k, x] of domainEntries(value, "rest pattern")) {
+            if (!used.has(k)) {
+              rest[k] = x;
             }
           }
           bindPattern(rt, prop.argument, rest, scope);
@@ -515,23 +519,27 @@ export function bindPattern(
         ) {
           key = String(prop.key.value);
         }
-        if (typeof key !== "string" || BAD_MEMBER.has(key)) {
-          throw new Unsupported("blocked destructuring key");
+        if (typeof key !== "string") {
+          throw new Unsupported("destructuring key must be a string");
         }
-        used.push(key);
-        bindPattern(
-          rt,
-          prop.value,
-          (value as Record<string, unknown>)[key],
-          scope
-        );
+        assertKey(key, "destructuring key");
+        used.add(key);
+        bindPattern(rt, prop.value, readMember(value, key), scope);
       }
       return;
     }
     case "ArrayPattern":
+      if (value !== undefined && !Array.isArray(value)) {
+        throw new Unsupported("array destructuring of a non-array");
+      }
       p.elements.forEach((el, i) => {
         if (el) {
-          bindPattern(rt, el, (value as unknown[] | undefined)?.[i], scope);
+          bindPattern(
+            rt,
+            el,
+            value === undefined ? undefined : readMember(value, i),
+            scope
+          );
         }
       });
       return;
@@ -617,41 +625,52 @@ export function execBlock(
   return { returned: false };
 }
 
-function capString<T>(v: T): T {
-  if (typeof v === "string" && v.length > LIMITS.stringLength) {
-    throw new Unsupported(
-      `string longer than ${LIMITS.stringLength} characters`
-    );
+function plus(rt: Runtime, a: unknown, b: unknown): unknown {
+  const numeric = (v: unknown) =>
+    typeof v === "number" ||
+    typeof v === "boolean" ||
+    v === null ||
+    v === undefined;
+  if (numeric(a) && numeric(b)) {
+    return toNum(a) + toNum(b);
   }
-  return v;
+  const out = capString(toStr(a) + toStr(b));
+  rt.charge(out.length);
+  return out;
 }
 
-const BIN: Record<string, (a: never, b: never) => unknown> = {
-  "+": (a: number, b: number) => capString(a + b),
-  "-": (a: number, b: number) => a - b,
-  "*": (a: number, b: number) => a * b,
-  "/": (a: number, b: number) => a / b,
-  "%": (a: number, b: number) => a % b,
-  "===": (a: unknown, b: unknown) => a === b,
-  "!==": (a: unknown, b: unknown) => a !== b,
-  "<": (a: number, b: number) => a < b,
-  ">": (a: number, b: number) => a > b,
-  "<=": (a: number, b: number) => a <= b,
-  ">=": (a: number, b: number) => a >= b,
+function compare(a: unknown, b: unknown): [number, number] | [string, string] {
+  if (typeof a === "string" && typeof b === "string") {
+    return [a, b];
+  }
+  return [toNum(a), toNum(b)];
+}
+
+const BIN: Record<string, (rt: Runtime, a: unknown, b: unknown) => unknown> = {
+  "+": plus,
+  "-": (_rt, a, b) => toNum(a) - toNum(b),
+  "*": (_rt, a, b) => toNum(a) * toNum(b),
+  "/": (_rt, a, b) => toNum(a) / toNum(b),
+  "%": (_rt, a, b) => toNum(a) % toNum(b),
+  "===": (_rt, a, b) => a === b,
+  "!==": (_rt, a, b) => a !== b,
+  "<": (_rt, a, b) => {
+    const [x, y] = compare(a, b);
+    return x < y;
+  },
+  ">": (_rt, a, b) => {
+    const [x, y] = compare(a, b);
+    return x > y;
+  },
+  "<=": (_rt, a, b) => {
+    const [x, y] = compare(a, b);
+    return x <= y;
+  },
+  ">=": (_rt, a, b) => {
+    const [x, y] = compare(a, b);
+    return x >= y;
+  },
 };
-
-function typeKey(v: unknown): "array" | "string" | "number" | null {
-  if (Array.isArray(v)) {
-    return "array";
-  }
-  if (typeof v === "string") {
-    return "string";
-  }
-  if (typeof v === "number") {
-    return "number";
-  }
-  return null;
-}
 
 function propertyKey(
   rt: Runtime,
@@ -676,29 +695,27 @@ export function evalExpr(rt: Runtime, node: t.Node, scope: Scope): unknown {
       return null;
     case "Identifier":
       return scope.get(e.name);
-    case "TemplateLiteral":
-      return capString(
-        e.quasis
-          .map(
-            (q, i) =>
-              (q.value.cooked ?? "") +
-              (i < e.expressions.length
-                ? String(evalExpr(rt, e.expressions[i] as t.Node, scope))
-                : "")
-          )
-          .join("")
-      );
+    case "TemplateLiteral": {
+      let out = "";
+      e.quasis.forEach((q, i) => {
+        out += q.value.cooked ?? "";
+        if (i < e.expressions.length) {
+          out += toStr(evalExpr(rt, e.expressions[i] as t.Node, scope));
+        }
+        capString(out);
+      });
+      rt.charge(out.length);
+      return out;
+    }
     case "ObjectExpression": {
-      const o: Record<string, unknown> = {};
+      const o = nullObject();
       for (const p of e.properties) {
         if (p.type === "SpreadElement") {
-          const v = evalExpr(rt, p.argument, scope);
-          if (v && typeof v === "object") {
-            for (const [k, x] of Object.entries(v)) {
-              if (!BAD_MEMBER.has(k)) {
-                o[k] = x;
-              }
-            }
+          for (const [k, x] of domainEntries(
+            evalExpr(rt, p.argument, scope),
+            "object spread"
+          )) {
+            o[k] = x;
           }
           continue;
         }
@@ -719,27 +736,39 @@ export function evalExpr(rt: Runtime, node: t.Node, scope: Scope): unknown {
         if (typeof k !== "string" && typeof k !== "number") {
           throw new Unsupported("object key");
         }
-        if (BAD_MEMBER.has(String(k))) {
-          throw new Unsupported(`blocked key ${String(k)}`);
-        }
-        o[k] = evalExpr(rt, p.value, scope);
+        assertKey(String(k), "object key");
+        o[String(k)] = evalExpr(rt, p.value, scope);
       }
       return o;
     }
-    case "ArrayExpression":
-      return e.elements.flatMap((x) => {
-        if (x === null) {
-          return [undefined];
+    case "ArrayExpression": {
+      const out: unknown[] = [];
+      const add = (v: unknown) => {
+        if (out.length >= LIMITS.arrayLength) {
+          throw new Unsupported(
+            `array longer than ${LIMITS.arrayLength} elements`
+          );
         }
-        if (x.type === "SpreadElement") {
+        out[out.length] = v;
+      };
+      for (const x of e.elements) {
+        if (x === null) {
+          add(undefined);
+        } else if (x.type === "SpreadElement") {
           const v = evalExpr(rt, x.argument, scope);
           if (!Array.isArray(v)) {
             throw new Unsupported("spread of a non-array");
           }
-          return v;
+          rt.charge(v.length);
+          for (let i = 0; i < v.length; i++) {
+            add(v[i]);
+          }
+        } else {
+          add(evalExpr(rt, x, scope));
         }
-        return [evalExpr(rt, x, scope)];
-      });
+      }
+      return out;
+    }
     case "MemberExpression":
     case "OptionalMemberExpression": {
       const obj = evalExpr(rt, e.object, scope);
@@ -750,12 +779,6 @@ export function evalExpr(rt: Runtime, node: t.Node, scope: Scope): unknown {
         throw new Unsupported("member of null");
       }
       const key = propertyKey(rt, e, scope);
-      if (typeof key !== "string" && typeof key !== "number") {
-        throw new Unsupported("non-string member key");
-      }
-      if (BAD_MEMBER.has(String(key))) {
-        throw new Unsupported(`blocked member ${String(key)}`);
-      }
       if (
         obj instanceof Lazy ||
         obj instanceof ReactEmailBinding ||
@@ -763,11 +786,9 @@ export function evalExpr(rt: Runtime, node: t.Node, scope: Scope): unknown {
       ) {
         throw new Unsupported(`member ${String(key)} of an import binding`);
       }
-      const v = (obj as Record<string, unknown>)[key];
+      const v = readMember(obj, key);
       if (typeof v === "function" && !isInterp(v)) {
-        throw new Unsupported(
-          `reading native method ${String(key)} without calling it`
-        );
+        throw new Unsupported(`member ${String(key)} is a native function`);
       }
       return v;
     }
@@ -791,9 +812,9 @@ export function evalExpr(rt: Runtime, node: t.Node, scope: Scope): unknown {
         case "!":
           return !v;
         case "-":
-          return -(v as number);
+          return -toNum(v);
         case "+":
-          return +(v as number);
+          return toNum(v);
         case "typeof":
           return typeof v;
         default:
@@ -805,10 +826,7 @@ export function evalExpr(rt: Runtime, node: t.Node, scope: Scope): unknown {
       if (!f) {
         throw new Unsupported(`binary ${e.operator}`);
       }
-      return f(
-        evalExpr(rt, e.left, scope) as never,
-        evalExpr(rt, e.right, scope) as never
-      );
+      return f(rt, evalExpr(rt, e.left, scope), evalExpr(rt, e.right, scope));
     }
     case "ArrowFunctionExpression":
     case "FunctionExpression":
@@ -837,8 +855,6 @@ function evalArgs(
   });
 }
 
-const PAD_METHODS = new Set(["padStart", "padEnd"]);
-
 function evalCall(
   rt: Runtime,
   e: t.CallExpression | t.OptionalCallExpression,
@@ -846,9 +862,10 @@ function evalCall(
 ): unknown {
   const callee = unwrap(e.callee);
   if (callee.type === "Identifier") {
-    const global = GLOBAL_CALLS[callee.name];
+    assertKey(callee.name, "identifier");
+    const global = GLOBAL_CALLS.get(callee.name);
     if (global && !scope.has(callee.name)) {
-      return global(evalArgs(rt, e, scope)[0]);
+      return global(rt, evalArgs(rt, e, scope));
     }
     const f = scope.get(callee.name);
     if (isInterp(f)) {
@@ -864,14 +881,19 @@ function evalCall(
       !callee.computed && callee.property.type === "Identifier"
         ? callee.property.name
         : null;
-    if (callee.object.type === "Identifier" && name !== null) {
-      const ns = GLOBAL_NS[callee.object.name];
+    if (name === null) {
+      throw new Unsupported("computed method call");
+    }
+    assertKey(name, "method");
+    if (callee.object.type === "Identifier") {
+      assertKey(callee.object.name, "identifier");
+      const ns = GLOBAL_NS.get(callee.object.name);
       if (ns && !scope.has(callee.object.name)) {
-        const f = Object.hasOwn(ns, name) ? ns[name] : undefined;
+        const f = ns.get(name);
         if (!f) {
           throw new Unsupported(`${callee.object.name}.${name}`);
         }
-        return f(...(evalArgs(rt, e, scope) as never[]));
+        return f(rt, evalArgs(rt, e, scope));
       }
     }
     const recv = evalExpr(rt, callee.object, scope);
@@ -884,39 +906,21 @@ function evalCall(
       }
       throw new Unsupported("call on null");
     }
-    if (
-      name !== null &&
-      recv &&
-      typeof recv === "object" &&
-      !Array.isArray(recv)
-    ) {
-      const own = Object.hasOwn(recv, name)
-        ? (recv as Record<string, unknown>)[name]
-        : undefined;
+    if (isRecord(recv)) {
+      // A template function stored as an object's own property.
+      const own = readMember(recv, name);
       if (isInterp(own)) {
         return own(...evalArgs(rt, e, scope));
       }
+      throw new Unsupported(`.${name}() is not a template function`);
     }
-    const tk = typeKey(recv);
-    if (!(tk && name && METHODS[tk].has(name))) {
+    const method = nativeMethod(recv, name);
+    if (!method) {
       throw new Unsupported(
-        `method .${name ?? "[computed]"}() on ${tk ?? typeof recv}`
+        `method .${name}() on ${Array.isArray(recv) ? "array" : typeof recv}`
       );
     }
-    const args = evalArgs(rt, e, scope);
-    if (name === "replace" && typeof args[0] !== "string") {
-      throw new Unsupported("replace with a non-string pattern");
-    }
-    if (PAD_METHODS.has(name) && Number(args[0]) > LIMITS.stringLength) {
-      throw new Unsupported(`${name} longer than ${LIMITS.stringLength}`);
-    }
-    if (args.some((a) => typeof a === "function" && !isInterp(a))) {
-      throw new Unsupported("native function passed as an argument");
-    }
-    const method = (recv as Record<string, unknown>)[name] as (
-      ...a: unknown[]
-    ) => unknown;
-    return capString(Reflect.apply(method, recv, args));
+    return method(rt, evalArgs(rt, e, scope));
   }
   const f = evalExpr(rt, callee, scope);
   if (isInterp(f)) {
@@ -981,31 +985,93 @@ function setProp(
   name: string,
   value: unknown
 ): void {
-  if (isBlockedProp(name, value) || BAD_MEMBER.has(name)) {
+  if (isBlockedProp(name, value)) {
     throw new Unsupported(`blocked prop ${name}`);
   }
   props[name] = value;
 }
 
+/**
+ * What React may receive: primitives, elements the interpreter built, and
+ * arrays and records of those. Anything else carrying `$$typeof` is a forged
+ * element and is refused. Every value visited costs a step, and its text
+ * counts against the output budget.
+ */
+function checkForReact(
+  rt: Runtime,
+  v: unknown,
+  child: boolean,
+  depth = 0
+): void {
+  rt.tick();
+  if (typeof v === "string") {
+    rt.emit(v.length);
+    return;
+  }
+  if (isPrimitive(v)) {
+    rt.emit(8);
+    return;
+  }
+  if (depth > 32) {
+    throw new Unsupported("value nested too deeply");
+  }
+  if (Array.isArray(v)) {
+    for (let i = 0; i < v.length; i++) {
+      checkForReact(rt, v[i], child, depth + 1);
+    }
+    return;
+  }
+  if (typeof v === "object" && v !== null && ELEMENTS.has(v)) {
+    return;
+  }
+  if (child || !isRecord(v) || Object.hasOwn(v, "$$typeof")) {
+    throw new Unsupported(
+      child
+        ? "only text, numbers and elements can be rendered as children"
+        : "prop value is not a plain value"
+    );
+  }
+  for (const k of Object.keys(v)) {
+    rt.emit(k.length);
+    checkForReact(rt, v[k], false, depth + 1);
+  }
+}
+
 function build(
+  rt: Runtime,
   tag: Tag,
   props: Record<string, unknown>,
   kids: unknown[]
 ): unknown {
   if ("fn" in tag) {
-    let children: unknown;
-    if (kids.length === 1) {
-      children = kids[0];
-    } else if (kids.length > 1) {
-      children = kids;
+    const p = nullObject();
+    for (const k of Object.keys(props)) {
+      p[k] = props[k];
     }
-    return tag.fn({ ...props, children });
+    if (kids.length === 1) {
+      p.children = kids[0];
+    } else if (kids.length > 1) {
+      p.children = kids;
+    } else {
+      p.children = undefined;
+    }
+    return tag.fn(p);
   }
-  return createElement(
+  rt.emit(64);
+  for (const k of Object.keys(props)) {
+    rt.emit(k.length);
+    checkForReact(rt, props[k], false);
+  }
+  for (const kid of kids) {
+    checkForReact(rt, kid, true);
+  }
+  const el = createElement(
     tag.type as Parameters<typeof createElement>[0],
     props,
     ...(kids as ReactNode[])
   );
+  ELEMENTS.add(el);
+  return el;
 }
 
 /**
@@ -1045,7 +1111,7 @@ function renderJsxUnsafe(
     for (const a of el.openingElement.attributes) {
       if (a.type === "JSXSpreadAttribute") {
         const v = evalExpr(rt, a.argument, scope);
-        for (const [k, x] of Object.entries(v ?? {})) {
+        for (const [k, x] of domainEntries(v, "prop spread")) {
           setProp(props, k, x);
         }
         continue;
@@ -1082,7 +1148,7 @@ function renderJsxUnsafe(
       kids.push(renderJsx(rt, ch, scope));
     }
   }
-  return build(tag, props, kids);
+  return build(rt, tag, props, kids);
 }
 
 /** Render a node of the entry's document tree. Unsupported constructs become issues and render null. */
@@ -1134,22 +1200,25 @@ function renderElement(rt: Runtime, node: IElement, scope: Scope): unknown {
     if (p.kind === "literal") {
       setProp(props, p.name, p.value);
     } else if (p.kind === "style") {
-      const value: Record<string, unknown> = {};
+      const value = nullObject();
       for (const en of p.entries) {
         if (en.key === "...") {
-          const v = evalExpr(rt, en.ast, scope);
-          if (v && typeof v === "object") {
-            Object.assign(value, v);
+          for (const [k, x] of domainEntries(
+            evalExpr(rt, en.ast, scope),
+            "style spread"
+          )) {
+            value[k] = x;
           }
           continue;
         }
+        assertKey(en.key, "style key");
         value[en.key] =
           en.kind === "literal" ? en.value : evalExpr(rt, en.ast, scope);
       }
       setProp(props, p.name, value);
     } else if (p.name === "...") {
       const v = evalExpr(rt, p.ast as t.Node, scope);
-      for (const [k, x] of Object.entries(v ?? {})) {
+      for (const [k, x] of domainEntries(v, "prop spread")) {
         setProp(props, k, x);
       }
     } else {
@@ -1157,5 +1226,5 @@ function renderElement(rt: Runtime, node: IElement, scope: Scope): unknown {
     }
   }
   const kids = node.children.map((c) => renderNode(rt, c, scope));
-  return build(tag, props, kids);
+  return build(rt, tag, props, kids);
 }

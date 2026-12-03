@@ -6,6 +6,7 @@ import { issueMessage } from "./interpreter";
 import { parseEntry } from "./parse";
 import { evaluate, renderEvaluated } from "./render";
 import type { Issue, ModuleSet } from "./types";
+import { BudgetExceeded } from "./values";
 
 export type TemplateVariable = { name: string; fallback?: string };
 
@@ -110,7 +111,8 @@ export async function compile(moduleSet: ModuleSet): Promise<CompileResult> {
       }
       return ev.runtime.exported(moduleSet.entry, name);
     } catch (err) {
-      const message = issueMessage(err);
+      const message =
+        err instanceof BudgetExceeded ? err.message : issueMessage(err);
       if (message === null) {
         throw err;
       }

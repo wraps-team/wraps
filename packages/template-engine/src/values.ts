@@ -1,0 +1,267 @@
+// biome-ignore-all lint/style/useForOf: template arrays are walked by index, so no Array.prototype iterator is looked up on them.
+// The interpreter's closed value domain. A template only ever holds:
+//   - primitives (string, number, boolean, null, undefined);
+//   - arrays the interpreter built;
+//   - null-prototype objects the interpreter built (object literals, module
+//     namespaces, component props, provided props converted by `toDomain`);
+//   - the props Proxy of the entry component (`PROPS`);
+//   - interpreter functions (`isInterp`);
+//   - React elements the interpreter built (`ELEMENTS`), which are opaque.
+// Property reads take own data properties only, and methods run from the
+// tables in natives.ts, never through a lookup on a native receiver. So no
+// template can reach a native object, a prototype or a native function.
+
+export class Unsupported extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "Unsupported";
+  }
+}
+
+/**
+ * A whole-render budget (steps, time, output) ran out. Unlike `Unsupported`,
+ * the per-element recovery doesn't catch it: the render stops and reports one
+ * issue, since nothing more can be rendered within the budget.
+ */
+export class BudgetExceeded extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "BudgetExceeded";
+  }
+}
+
+/**
+ * Budgets for one render. Mutable so a test can tighten one; production code
+ * never writes them.
+ */
+export const LIMITS = {
+  /** Interpreter steps; work proportional to a value's size costs extra steps (`STEP_UNITS`). */
+  steps: 2_000_000,
+  callDepth: 200,
+  stringLength: 1_000_000,
+  arrayLength: 10_000,
+  /** Characters of text and attribute values, plus a fixed cost per element, passed to React. */
+  outputBytes: 4_000_000,
+  /** Wall-clock budget for interpreting one template, checked in the step loop. */
+  timeMs: 5000,
+};
+
+/** Characters or array elements of work per extra step. */
+export const STEP_UNITS = 16;
+
+/** Never usable as identifiers, object keys, destructuring keys or member names. */
+export const BLOCKED_KEYS: ReadonlySet<string> = new Set([
+  "constructor",
+  "prototype",
+  "__proto__",
+  "$$typeof",
+  "__defineGetter__",
+  "__defineSetter__",
+  "__lookupGetter__",
+  "__lookupSetter__",
+]);
+
+export function assertKey(key: string, what: string): void {
+  if (BLOCKED_KEYS.has(key)) {
+    throw new Unsupported(`${what} "${key}" is not allowed`);
+  }
+}
+
+// Markers are a symbol and WeakSets, never duck-typed properties: the props
+// Proxy answers every key with a string.
+const INTERP = Symbol("interp");
+export type InterpFn = ((...args: unknown[]) => unknown) & { [INTERP]: true };
+
+export function isInterp(v: unknown): v is InterpFn {
+  return typeof v === "function" && Object.hasOwn(v, INTERP);
+}
+
+export function markInterp(fn: (...args: never[]) => unknown): InterpFn {
+  Object.defineProperty(fn, INTERP, { value: true });
+  return fn as unknown as InterpFn;
+}
+
+/** React elements the interpreter built. Any other object carrying `$$typeof` is refused. */
+export const ELEMENTS = new WeakSet<object>();
+
+/** The entry component's props Proxy (render.ts): reads go through its `get` trap. */
+export const PROPS = new WeakSet<object>();
+
+export function nullObject(): Record<string, unknown> {
+  return Object.create(null) as Record<string, unknown>;
+}
+
+/** A null-prototype object or array the interpreter can read (not an element, function or Proxy). */
+export function isRecord(v: unknown): v is Record<string, unknown> {
+  return (
+    typeof v === "object" &&
+    v !== null &&
+    !Array.isArray(v) &&
+    !ELEMENTS.has(v) &&
+    !PROPS.has(v)
+  );
+}
+
+export function isPrimitive(
+  v: unknown
+): v is string | number | boolean | null | undefined {
+  return (
+    v === null ||
+    v === undefined ||
+    typeof v === "string" ||
+    typeof v === "number" ||
+    typeof v === "boolean"
+  );
+}
+
+function ownValue(o: object, key: string): unknown {
+  const d = Object.getOwnPropertyDescriptor(o, key);
+  return d && "value" in d ? d.value : undefined;
+}
+
+function isIndex(key: string, length: number): boolean {
+  if (!/^(0|[1-9]\d{0,8})$/.test(key)) {
+    return false;
+  }
+  return Number(key) < length;
+}
+
+/** `obj[key]` in the closed domain. */
+export function readMember(obj: unknown, rawKey: unknown): unknown {
+  if (typeof rawKey !== "string" && typeof rawKey !== "number") {
+    throw new Unsupported("member key must be a string or a number");
+  }
+  const key = String(rawKey);
+  assertKey(key, "member");
+  if (typeof obj === "string") {
+    if (key === "length") {
+      return obj.length;
+    }
+    if (isIndex(key, obj.length)) {
+      return obj.charAt(Number(key));
+    }
+    throw new Unsupported(`property .${key} of a string`);
+  }
+  if (Array.isArray(obj)) {
+    if (key === "length") {
+      return obj.length;
+    }
+    if (/^\d+$/.test(key)) {
+      return isIndex(key, obj.length) ? ownValue(obj, key) : undefined;
+    }
+    throw new Unsupported(`property .${key} of an array`);
+  }
+  if (typeof obj === "object" && obj !== null) {
+    if (ELEMENTS.has(obj)) {
+      throw new Unsupported(
+        `property .${key} of a React element (elements are opaque)`
+      );
+    }
+    if (PROPS.has(obj)) {
+      return (obj as Record<string, unknown>)[key];
+    }
+    return ownValue(obj, key);
+  }
+  throw new Unsupported(`property .${key} of a ${typeof obj}`);
+}
+
+/** Own enumerable entries of a value the interpreter may spread or list. */
+export function domainEntries(v: unknown, what: string): [string, unknown][] {
+  if (v === null || v === undefined) {
+    return [];
+  }
+  if (typeof v !== "object") {
+    throw new Unsupported(`${what} of a ${typeof v}`);
+  }
+  if (ELEMENTS.has(v)) {
+    throw new Unsupported(`${what} of a React element (elements are opaque)`);
+  }
+  if (PROPS.has(v)) {
+    // The Proxy has no own keys (like the esbuild reference's Proxy).
+    return [];
+  }
+  const out: [string, unknown][] = [];
+  for (const k of Object.keys(v)) {
+    assertKey(k, "key");
+    out.push([k, ownValue(v, k)]);
+  }
+  return out;
+}
+
+/** String conversion without looking anything up on a native object (`String(x)`, `${x}`, `+`, `join`). */
+export function toStr(v: unknown, depth = 0): string {
+  if (typeof v === "string") {
+    return v;
+  }
+  if (isPrimitive(v)) {
+    return String(v);
+  }
+  if (Array.isArray(v)) {
+    if (depth > 32) {
+      throw new Unsupported("array nested too deeply to convert to a string");
+    }
+    let s = "";
+    for (let i = 0; i < v.length; i++) {
+      const x = ownValue(v, String(i));
+      if (i > 0) {
+        s += ",";
+      }
+      s += x === null || x === undefined ? "" : toStr(x, depth + 1);
+      capString(s);
+    }
+    return s;
+  }
+  if (typeof v === "object") {
+    return "[object Object]";
+  }
+  throw new Unsupported(`a ${typeof v} can't be converted to a string`);
+}
+
+/** Numeric conversion of a primitive; objects are refused (no valueOf lookups). */
+export function toNum(v: unknown): number {
+  if (typeof v === "number") {
+    return v;
+  }
+  if (isPrimitive(v)) {
+    return Number(v);
+  }
+  throw new Unsupported("arithmetic on an object or function");
+}
+
+export function capString<T>(v: T): T {
+  if (typeof v === "string" && v.length > LIMITS.stringLength) {
+    throw new Unsupported(
+      `string longer than ${LIMITS.stringLength} characters`
+    );
+  }
+  return v;
+}
+
+/**
+ * Caller-provided props (test data) converted into the domain: primitives,
+ * arrays and null-prototype objects only, blocked keys dropped.
+ */
+export function toDomain(v: unknown, depth = 0): unknown {
+  if (isPrimitive(v)) {
+    return typeof v === "string" ? capString(v) : v;
+  }
+  if (depth > 32) {
+    return;
+  }
+  if (Array.isArray(v)) {
+    if (v.length > LIMITS.arrayLength) {
+      throw new Unsupported(`props array longer than ${LIMITS.arrayLength}`);
+    }
+    return v.map((x) => toDomain(x, depth + 1));
+  }
+  if (typeof v === "object" && v !== null) {
+    const o = nullObject();
+    for (const k of Object.keys(v)) {
+      if (!BLOCKED_KEYS.has(k)) {
+        o[k] = toDomain(ownValue(v, k), depth + 1);
+      }
+    }
+    return o;
+  }
+  return;
+}

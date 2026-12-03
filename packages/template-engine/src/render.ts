@@ -11,6 +11,7 @@ import {
 } from "./interpreter";
 import { type ParsedEntry, parseEntry } from "./parse";
 import type { Issue, ModuleSet } from "./types";
+import { BudgetExceeded, nullObject, PROPS, toDomain } from "./values";
 
 export type RenderOptions = {
   /**
@@ -60,9 +61,14 @@ export const INTERNAL_PROPS = new Set([
 
 function trackingProps(
   accessed: Set<string>,
-  data: Record<string, unknown> | undefined
+  provided: Record<string, unknown> | undefined
 ): Record<string, unknown> {
-  return new Proxy({} as Record<string, unknown>, {
+  // Test data enters the closed value domain (values.ts) once, here.
+  const data =
+    provided === undefined
+      ? undefined
+      : (toDomain(provided) as Record<string, unknown>);
+  const proxy = new Proxy(nullObject(), {
     get: (_target, prop) => {
       if (typeof prop === "symbol") {
         return;
@@ -75,6 +81,8 @@ function trackingProps(
       return Object.hasOwn(data, name) ? data[name] : undefined;
     },
   });
+  PROPS.add(proxy);
+  return proxy;
 }
 
 export type Evaluated = {
@@ -125,7 +133,10 @@ export function evaluate(
     }
     result.element = renderNode(runtime, parsed.root, fnScope);
   } catch (err) {
-    const message = issueMessage(err) ?? `render failed: ${String(err)}`;
+    const message =
+      err instanceof BudgetExceeded
+        ? err.message
+        : (issueMessage(err) ?? `render failed: ${String(err)}`);
     runtime.issues.push({ at: "root", message });
   }
   return result;

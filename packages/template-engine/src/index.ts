@@ -8,7 +8,6 @@ export {
 } from "./apply";
 export { type CompileResult, compile, type TemplateVariable } from "./compile";
 export { bundleHash, sourceHash } from "./hash";
-export { LIMITS } from "./interpreter";
 export {
   type InternalOp,
   internalOpSchema,
@@ -33,3 +32,4 @@ export type {
   SourceRange,
   TextNode,
 } from "./types";
+export { LIMITS } from "./values";
