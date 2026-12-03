@@ -153,7 +153,7 @@ await email.send({
 
 ## Requirements
 
-- Node.js 20+
+- Node.js 22+
 - Pulumi 3.x
 - @pulumi/aws 6.x or 7.x
 
