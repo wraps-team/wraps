@@ -461,7 +461,11 @@ describe("verifyHtml: handlebars", () => {
       "<p>Hi {{#if firstName}}{{firstName}}{{else}}there{{/if}}</p>",
     ],
     ["a URL placeholder", `<a href="{{unsubscribeUrl}}">x</a>`],
-    ["a dotted name", "<p>{{contact.firstName}}</p>"],
+    [
+      "a name with a keyword prefix",
+      "<p>{{elsewhere}}{{else_x}}{{iffy}}{{thisOne}}</p>",
+    ],
+    ["a 64-character name", `<p>{{${"a".repeat(64)}}}</p>`],
     [
       "32 nested blocks",
       `<p>${"{{#if a}}".repeat(32)}x${"{{/if}}".repeat(32)}</p>`,
@@ -469,6 +473,65 @@ describe("verifyHtml: handlebars", () => {
     ["a lone }} in text", "<p>a }} b</p>"],
   ])("accepts %s", (_name, body) => {
     expect(verifyHtml(SHELL("", body))).toEqual([]);
+  });
+
+  // 087 review 5, finding 1: handlebars.js lexes `{{else` followed by a
+  // non-word character as an else branch, and transformVariablesForSes
+  // turns `{{else.}}` into a real `{{else}}`.
+  it.each([
+    [
+      "the review's input: {{else.}} as a branch inside a title",
+      `<div>{{#if a}}<p title="{{else.}}">x</p>{{/if}}</div>`,
+      notAllowed("attribute title", "{{else.}}"),
+    ],
+    ["{{else..}}", "<p>{{else..}}</p>", notAllowed("text", "{{else..}}")],
+    ["{{else.x}}", "<p>{{else.x}}</p>", notAllowed("text", "{{else.x}}")],
+    ["{{this}}", "<p>{{this}}</p>", notAllowed("text", "{{this}}")],
+    ["{{{if}}}", "<p>{{{if}}}</p>", notAllowed("text", "{{{if}}}")],
+    [
+      "{{#if each.x}}",
+      "<p>{{#if each.x}}y{{/if}}</p>",
+      notAllowed("text", "{{#if each.x}}y{{/if}}"),
+    ],
+    ["an empty last segment", "<p>{{a.}}</p>", notAllowed("text", "{{a.}}")],
+    [
+      "an empty inner segment",
+      "<p>{{a..b}}</p>",
+      notAllowed("text", "{{a..b}}"),
+    ],
+    ["a digit-first segment", "<p>{{a.1}}</p>", notAllowed("text", "{{a.1}}")],
+    [
+      "a 65-character name",
+      `<p>{{${"a.".repeat(32)}a}}</p>`,
+      notAllowed("text", `{{${"a.".repeat(32)}a}}`),
+    ],
+  ])("refuses %s at both stages", (_name, body, message) => {
+    expect(verifyHtml(SHELL("", body))[0]?.message).toBe(message);
+    expect(verifyHtml(SHELL("", body), { stage: "source" })[0]?.message).toBe(
+      message
+    );
+  });
+
+  it.each([
+    ["{{ else }}", "<p>{{ else }}</p>"],
+    ["{{else.|x}}", "<p>{{else.|x}}</p>"],
+    ["{{ this |x}}", "<p>{{ this |x}}</p>"],
+  ])("refuses %s at the source stage", (_name, body) => {
+    expect(
+      verifyHtml(SHELL("", body), { stage: "source" })[0]?.message
+    ).toMatch(/^text: handlebars tag not in the allowlist/);
+  });
+
+  it("refuses at the compiled stage what transformVariablesForSes would change", () => {
+    const fixedPoint =
+      "HTML transformVariablesForSes would change (a dotted name or a fallback)";
+    expect(verifyHtml(SHELL("", "<p>{{contact.firstName}}</p>"))).toEqual([
+      { at: "html", message: fixedPoint },
+    ]);
+    expect(
+      verifyHtml(SHELL("", "<p>{{contact.firstName}}</p>"), { stage: "source" })
+    ).toEqual([]);
+    expect(verifyHtml(SHELL("", "<p>{{contactFirstName}}</p>"))).toEqual([]);
   });
 
   it("returns [] for empty HTML and never throws", () => {

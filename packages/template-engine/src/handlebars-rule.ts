@@ -1,30 +1,40 @@
-// The handlebars rule of `verifyHtml` (087 reviews 3 and 4).
+// The handlebars rule of `verifyHtml` (087 reviews 3, 4 and 5).
 //
 // `compiledHtml` is a Handlebars template: SES, the dashboard preview and
-// the test sends all evaluate it, and none of them escape values. A tag or
-// block that crosses an attribute value removes or keeps raw markup around
-// it, which can flip quote parity and turn text React wrote as an attribute
-// value into attribute names (an event handler).
+// the test sends all evaluate it (after `transformVariablesForSes`), and
+// none of them escape values. A tag or block that crosses an attribute
+// value removes or keeps raw markup around it, which can flip quote parity
+// and turn text React wrote as an attribute value into attribute names (an
+// event handler).
 //
 // The rule is an allowlist (Jarod's decision on review 4). handlebars.js's
 // lexer has escapes, comments, whitespace control, segment literals and
-// strings, each closing somewhere other than "the first }}", and any of
-// them lets a template steer how substitution parses the markup around it.
-// So every `{{` must begin exactly one of five forms, which end at the same
-// `}}` in handlebars.js and here:
+// strings, each closing somewhere other than "the first }}", and keywords
+// that change what a tag does; any of them lets a template steer how
+// substitution parses the markup around it. So every `{{` must begin
+// exactly one of five forms:
 //
 //   {{NAME}}  {{{NAME}}}  {{#if NAME}}  {{else}}  {{/if}}
 //
-// with NAME = [A-Za-z_][A-Za-z0-9_.]{0,63}, no other whitespace, no `\`
-// right before the `{{` and no `}` right after the `}}`. Before `transformVariablesForSes` (render's HTML)
-// the source forms `{{ NAME }}` and `{{NAME|fallback}}` are allowed too:
-// the fallback holds no `{`, `}` or `\`, and the transform turns both into
-// the five forms. Anything else (comments, `~`, `[`, quotes, partials,
-// `{{#each}}`, `{{#unless}}`, helpers), and a `}` right after a tag's `}}`,
-// is refused. Rather than model the handlebars.js lexer, this refuses every
-// construct where the two lexers can find different tag boundaries. (Inside
-// an allowed tag handlebars.js may still read a NAME differently, such as
-// `a..b` or `a.1`; it then throws, which fails the send and moves no markup.)
+// NAME is dot-separated segments of [A-Za-z_][A-Za-z0-9_]*, none empty, at
+// most 64 characters, and its first segment isn't `else`, `if`, `this` or
+// `each`. There is no other whitespace, no `\` right before the `{{` and
+// no `}` right after the `}}`. Anything else (comments, `~`, `[`, quotes,
+// partials, `{{#each}}`, `{{#unless}}`, helpers) is refused.
+//
+// What that pins, without modelling handlebars.js's lexer: each allowed
+// tag ends at the same `}}` in both lexers, and has the same role there (a
+// variable, an `#if` opening, an `else` branch, a close), because the
+// keyword rule keeps `{{else.}}`-style names from lexing as a branch. And
+// at the compiled stage `verifyHtml` also requires that
+// `transformVariablesForSes` leaves the HTML unchanged, so the string it
+// checked is the string a send evaluates.
+//
+// Before the transform (render's HTML, the "source" stage) the source
+// forms `{{ NAME }}` and `{{NAME|fallback}}` are allowed too: the fallback
+// holds no `{`, `}` or `\`, and the transform turns both into the five
+// forms. Only `compiledHtml`, or HTML re-checked at the compiled stage, may
+// reach a Handlebars path.
 //
 // Structure: every tag lies inside one text run or one attribute value; a
 // block opens, branches and closes inside one attribute value, or across
@@ -45,7 +55,13 @@ export type OpenBlock = { depth: number };
 /** Open blocks at once (the corpus nests at most 2). */
 export const MAX_OPEN_BLOCKS = 32;
 
-const NAME = "[A-Za-z_][A-Za-z0-9_.]{0,63}";
+// A NAME is dot-separated segments, none empty, 64 characters at most (the
+// first lookahead). Its first segment may not be a keyword (the second):
+// handlebars.js lexes `{{else` followed by any non-word character as an
+// else branch (`else\b`), so `{{else.}}` is a branch, not a variable (087
+// review 5); `if`, `this` and `each` are refused with it.
+const SEGMENT = "[A-Za-z_][A-Za-z0-9_]*";
+const NAME = `(?![A-Za-z0-9_.]{65})(?!(?:else|if|this|each)(?![A-Za-z0-9_]))${SEGMENT}(?:\\.${SEGMENT})*`;
 // Capture groups: 1 the name after `#if `, 2 `else`, 3 `/if`.
 const COMPILED_TAG = new RegExp(
   `\\{\\{(?:\\{${NAME}\\}|#if (${NAME})|(else)|(/if)|${NAME})\\}\\}`,

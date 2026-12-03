@@ -84,7 +84,7 @@ esbuild is a dev dependency used only by `test/corpus.test.ts` to build the byte
   - It allowlists tags, attributes, comments and parse errors, and checks every URL-bearing attribute's final value against the scheme allowlist.
   - `<style>` is allowed only in `<head>`, with no `<` in it, and every `</style` in the text must close a `<style>`.
   - The meta `content` is pinned to `text/html; charset=UTF-8`. `data-node-id` and `data-wraps-*` are reserved for the editor's canvas.
-  - **The handlebars rule** (`src/handlebars-rule.ts`) is an allowlist (Jarod, after 087 review 4; design §5.13). In `compiledHtml`, every `{{` must begin exactly one of five forms, with `NAME = [A-Za-z_][A-Za-z0-9_.]{0,63}` and no other whitespace:
+  - **The handlebars rule** (`src/handlebars-rule.ts`) is an allowlist (Jarod, after 087 review 4; design §5.13). In `compiledHtml`, every `{{` must begin exactly one of five forms, with no other whitespace. NAME is dot-separated segments of `[A-Za-z_][A-Za-z0-9_]*`, none empty, at most 64 characters, and its first segment is not `else`, `if`, `this` or `each` (handlebars.js lexes `{{else.}}` as an else branch, 087 review 5):
     - `{{NAME}}`, `{{{NAME}}}`, `{{#if NAME}}`, `{{else}}`, `{{/if}}`.
 
     Everything else is refused, which includes:
@@ -92,16 +92,18 @@ esbuild is a dev dependency used only by `test/corpus.test.ts` to build the byte
     - a `\` right before `{{`, and a `}` right after a tag's `}}` (handlebars.js reads `{{x}}}` as one close);
     - any `{{` outside text and attribute values (tag and attribute names, the doctype, comments, `<style>`), checked by counting every `{{` in the input against the ones the rule read;
     - `{` or `}` in tag names, attribute names and doctype fields;
-    - character references for braces.
+    - character references for braces;
+    - at the compiled stage, HTML that `transformVariablesForSes` would change (a dotted name, a fallback): every send path evaluates the transform's output, so `compiledHtml` must be a fixed point of it.
 
-    The rule doesn't model handlebars.js's lexer: it refuses every construct where the two lexers could find different tag boundaries. Inside an allowed tag handlebars.js may still read a NAME differently (`a..b`, `a.1`); it then throws, which fails the send and moves no markup.
+    The rule doesn't model handlebars.js's lexer. It refuses every construct where the two lexers could find different tag boundaries or give a tag a different role (variable, `#if`, `else`, close).
 
     Structurally, every tag lies inside one text run or one attribute value. A block opens, branches and closes inside one attribute value, or across text runs at the same element depth with whole elements between.
 
     `render`'s HTML (before the transform) is checked the same way, and may also hold the source forms `{{ NAME }}` and `{{NAME|fallback}}`, where the fallback has no `{`, `}` or `\`.
+  - **Only `compiledHtml` may reach a Handlebars path** (SES, `renderForPreview`, the senders, a 088 or 091 caller), or a string that has passed `verifyHtml` at the `"compiled"` stage. Never hand `render`'s `html` to one: it is checked at the source stage, before the transform.
   - **So templates using `{{#each}}`, `{{#unless}}`, `{{#with}}`, partials or helpers get an issue from `render` and `compile`:** no HTML, nothing to publish. In the visual editor they are code-only (§5.13). The CLI's push path stores its own HTML and is unaffected.
-  - **What this buys:** substitution can only remove whole elements, never markup inside a tag. It holds because every tag the rule allows ends at the same `}}` in handlebars.js, and where handlebars.js reads the inside differently it throws instead of rendering.
-  - `render` runs it on `html`, and `compile` runs it on `compiledHtml` after `transformVariablesForSes`, which is the string every send path evaluates. On any finding they return no HTML and an issue. It never rewrites.
+  - **What this buys:** substitution can only remove whole elements, never markup inside a tag. It holds because every tag the rule allows ends at the same `}}` and has the same role in handlebars.js, and because the compiled-stage HTML is unchanged by `transformVariablesForSes`, so the string checked is the string evaluated.
+  - `render` runs it on `html` (source stage), and `compile` runs it on `compiledHtml` (compiled stage), after `transformVariablesForSes`. On any finding they return no HTML and an issue. It never rewrites.
   - The allowlists are the 46 corpus renders, widened to what the interpreter's own allowlists can emit.
 - **Re-running it:** `verifyHtml` is exported so a host (097's API adapter) can re-run it on the trusted side of the worker.
 - **Still untrusted:** the HTML can be slow or large to show, and it carries arbitrary CSS. Anything showing it in a browser must isolate it in a sandboxed iframe. Never inject it with `dangerouslySetInnerHTML`.

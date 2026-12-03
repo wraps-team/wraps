@@ -71,6 +71,11 @@ describe("corpus", () => {
       expect(compiled.compiledHtml).toBe(transformVariablesForSes(ref.html));
       // What 097's adapter re-checks on the trusted side: the stored HTML.
       expect(verifyHtml(compiled.compiledHtml)).toEqual([]);
+      // Every send path evaluates transformVariablesForSes(compiledHtml):
+      // it must be compiledHtml itself (087 review 5).
+      expect(transformVariablesForSes(compiled.compiledHtml)).toBe(
+        compiled.compiledHtml
+      );
       expect(compiled.compiledText).toBe(
         transformVariablesForSes(normalizePlainTextMustaches(ref.text, cliVars))
       );

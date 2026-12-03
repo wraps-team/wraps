@@ -6,6 +6,7 @@
 // what the interpreter's own tag and prop allowlists can emit. Exported so a
 // host (plan 097's API adapter) can re-run it on the trusted side.
 
+import { transformVariablesForSes } from "@wraps/template-render";
 import {
   type DefaultTreeAdapterMap,
   defaultTreeAdapter,
@@ -232,7 +233,8 @@ type Node = {
 export type VerifyOptions = {
   /**
    * `"compiled"` (the default): HTML after `transformVariablesForSes`, the
-   * template every send path evaluates; only the five handlebars forms.
+   * template every send path evaluates; only the five handlebars forms, and
+   * only HTML that `transformVariablesForSes` leaves unchanged.
    * `"source"`: render's HTML, before the transform, which may also hold
    * `{{ name }}` and `{{name|fallback}}`.
    */
@@ -261,7 +263,8 @@ export function verifyHtml(html: string, options: VerifyOptions = {}): Issue[] {
     return [{ at: "html", message: "a character reference for { or }" }];
   }
   let doc: Node;
-  const hb = new HandlebarsOrder(options.stage ?? "compiled");
+  const stage = options.stage ?? "compiled";
+  const hb = new HandlebarsOrder(stage);
   try {
     const parser = new Parser<DefaultTreeAdapterMap>({
       treeAdapter: boundedAdapter(),
@@ -280,9 +283,8 @@ export function verifyHtml(html: string, options: VerifyOptions = {}): Issue[] {
       currentToken: { attrs?: unknown[] } | null;
       _leaveAttrName(): void;
     };
-    const formatting = (
-      parser as unknown as { activeFormattingElements: { entries: unknown[] } }
-    ).activeFormattingElements;
+    // A public, typed field of parse5 8.0.1's Parser: a rename fails typecheck.
+    const formatting = parser.activeFormattingElements;
     tokenizer.handler = hb.observe(tokenizer.handler, () => {
       if (formatting.entries.length > VERIFY_CAPS.formattingEntries) {
         throw new StopParse(
@@ -338,6 +340,20 @@ export function verifyHtml(html: string, options: VerifyOptions = {}): Issue[] {
   // a comment) is one it didn't check (087 review 4, finding 2).
   if (hb.problems.length === 0 && countOf(html, "{{") !== hb.tagsRead) {
     add("{{ outside text and attribute values");
+  }
+  // Every send path evaluates transformVariablesForSes(compiledHtml), not
+  // compiledHtml itself. HTML the rule accepts at the compiled stage must be
+  // a fixed point of it, so the rule checked the string that is evaluated
+  // (087 review 5, finding 1: {{else.}} became a real {{else}}). Linear: the
+  // transform matches only at `{{`, and every `{{` here is an allowed tag.
+  if (
+    issues.length === 0 &&
+    stage === "compiled" &&
+    transformVariablesForSes(html) !== html
+  ) {
+    add(
+      "HTML transformVariablesForSes would change (a dotted name or a fallback)"
+    );
   }
   // A `</style>` inside generated CSS ends the element early; the real end
   // tag is then left over, and parse5 drops it silently in <body>. So every
