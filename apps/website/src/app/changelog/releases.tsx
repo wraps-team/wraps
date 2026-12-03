@@ -113,6 +113,55 @@ export const Code = ({ children }: { children: ReactNode }) => (
 
 export const releases: Release[] = [
   {
+    slug: "hosted-mcp-endpoint",
+    title: "Hosted MCP endpoint",
+    date: "2026-12-02",
+    tags: ["api", "agents", "sdk"],
+    summary:
+      "Connect an MCP client to https://api.wraps.dev/mcp with a Wraps API key to work with contacts, templates, broadcasts and workflows, with nothing to install.",
+    icon: Bot,
+    versions: ["MCP v0.12.0", "MCP v0.12.1"],
+    media: {
+      src: "/email/2026-12-hosted-mcp.png",
+      alt: "A dark Wraps card reading: Wraps MCP, nothing to install. Point an MCP client at api.wraps.dev/mcp with a Wraps API key.",
+      width: 1104,
+      height: 480,
+    },
+    items: [
+      <>
+        Run{" "}
+        <Code>
+          claude mcp add --transport http wraps-hosted https://api.wraps.dev/mcp
+          --header &quot;Authorization: Bearer $WRAPS_API_KEY&quot;
+        </Code>{" "}
+        to give Claude Code the Wraps API tools, or install the{" "}
+        <Code>wraps-mcp-hosted</Code> plugin from the{" "}
+        <Code>wraps-team/skills</Code> marketplace. Other clients take the same
+        URL and an <Code>Authorization: Bearer wraps_...</Code> header
+      </>,
+      <>
+        Use a Wraps API key. A session token from <Code>wraps auth login</Code>{" "}
+        is refused. The tools cover contacts, segments, topics, templates,
+        broadcasts, events, workflows, brand kits and inbound email, plus adding
+        and removing suppressions, <Code>email_check</Code> and account health
+      </>,
+      <>
+        For an agent that should only read, use a key with read scopes. The
+        key&apos;s scopes and your plan decide what each call may do, and
+        destructive tools such as <Code>delete_contact</Code> and{" "}
+        <Code>send_broadcast</Code> still need <Code>confirm: true</Code>
+      </>,
+      <>
+        Keep the local <Code>@wraps.dev/mcp</Code> server for{" "}
+        <Code>send_email</Code> and the other tools that run with your AWS
+        credentials. The hosted endpoint has none of them, and no{" "}
+        <Code>estimate_cost</Code>. Upgrading the local server to v0.12.0 needs
+        Node 22 or later
+      </>,
+    ],
+    docs: "/docs/mcp-reference#hosted-mcp",
+  },
+  {
     slug: "destroy-and-restore-refuse-stale-local-state",
     title: "Destroy and restore refuse stale local state",
     date: "2026-11-13",
