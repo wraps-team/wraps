@@ -1,6 +1,7 @@
-import { relations } from "drizzle-orm";
+import { relations, sql } from "drizzle-orm";
 import {
   boolean,
+  foreignKey,
   index,
   integer,
   jsonb,
@@ -113,6 +114,26 @@ export const template = pgTable(
     lastEditedFrom: text("last_edited_from").$type<
       "cli" | "dashboard" | "api"
     >(),
+
+    // Template editor (design §1.3-1.4, written by @wraps/template-store).
+    // sha256 over the entry's sourceHash plus the sorted path:sourceHash of
+    // every library file it imports; null when the engine could not compile
+    // the template ("unknown", never "behind").
+    bundleHash: text("bundle_hash"),
+    // bundleHash at the last publish; null = unknown.
+    publishedBundleHash: text("published_bundle_hash"),
+    // template_library_file paths in the entry's import closure; null = not
+    // computed yet. Deliberately no '{}' default: drizzle-kit 0.31 introspects
+    // an empty text[] default as '{""}', so every push would re-apply it.
+    libraryImports: text("library_imports").array(),
+    // True when the server's engine compiled the source (and, for a CLI push,
+    // produced the CLI's HTML), so the visual editor may edit it.
+    visualEditable: boolean("visual_editable").default(false).notNull(),
+    // Why the engine could not compile it, or a CLI/engine HTML mismatch.
+    engineIssues: jsonb("engine_issues")
+      .$type<TemplateEngineIssue[]>()
+      .default(sql`'[]'::jsonb`)
+      .notNull(),
   },
   (table) => [
     index("template_org_idx").on(table.organizationId),
@@ -145,6 +166,12 @@ export const templateVersion = pgTable(
       onDelete: "set null",
     }),
     changeNote: text("change_note"),
+    sourceHash: text("source_hash"),
+    // { [library path]: sourceHash } this version compiled with.
+    libraryHashes: jsonb("library_hashes").$type<Record<string, string>>(),
+    lastEditedFrom: text("last_edited_from").$type<
+      "cli" | "dashboard" | "api"
+    >(),
   },
   (table) => [
     uniqueIndex("template_version_template_version_idx").on(
@@ -154,6 +181,69 @@ export const templateVersion = pgTable(
     index("template_version_template_created_at_idx").on(
       table.templateId,
       table.createdAt
+    ),
+  ]
+);
+
+// The org's template component library (design §1.2): files keyed by their
+// path relative to the CLI's wraps/ directory, e.g.
+// "templates/_components/footer.tsx" or "brand.ts".
+export const templateLibraryFile = pgTable(
+  "template_library_file",
+  {
+    id: text("id")
+      .primaryKey()
+      .$defaultFn(() => crypto.randomUUID()),
+    organizationId: text("organization_id")
+      .references(() => organization.id, { onDelete: "cascade" })
+      .notNull(),
+    path: text("path").notNull(),
+    source: text("source").notNull(),
+    sourceHash: text("source_hash").notNull(),
+    lastEditedFrom: text("last_edited_from").$type<
+      "cli" | "dashboard" | "api"
+    >(),
+    lastEditedBy: text("last_edited_by").references(() => user.id, {
+      onDelete: "set null",
+    }),
+    createdAt: timestamp("created_at").defaultNow().notNull(),
+    updatedAt: timestamp("updated_at").defaultNow().notNull(),
+  },
+  (table) => [
+    uniqueIndex("template_library_file_org_path_idx").on(
+      table.organizationId,
+      table.path
+    ),
+  ]
+);
+
+export const templateLibraryFileVersion = pgTable(
+  "template_library_file_version",
+  {
+    id: text("id")
+      .primaryKey()
+      .$defaultFn(() => crypto.randomUUID()),
+    // FK declared below with an explicit name: the generated one is longer
+    // than Postgres's 63-byte identifier limit, so the stored name would be
+    // truncated and every drizzle-kit push would drop and re-add it.
+    libraryFileId: text("library_file_id").notNull(),
+    source: text("source").notNull(),
+    sourceHash: text("source_hash").notNull(),
+    version: integer("version").notNull(),
+    createdAt: timestamp("created_at").defaultNow().notNull(),
+    createdBy: text("created_by").references(() => user.id, {
+      onDelete: "set null",
+    }),
+  },
+  (table) => [
+    foreignKey({
+      name: "template_library_file_version_file_fk",
+      columns: [table.libraryFileId],
+      foreignColumns: [templateLibraryFile.id],
+    }).onDelete("cascade"),
+    uniqueIndex("template_library_file_version_file_version_idx").on(
+      table.libraryFileId,
+      table.version
     ),
   ]
 );
@@ -362,6 +452,35 @@ export const templateVersionRelations = relations(
   })
 );
 
+export const templateLibraryFileRelations = relations(
+  templateLibraryFile,
+  ({ one, many }) => ({
+    organization: one(organization, {
+      fields: [templateLibraryFile.organizationId],
+      references: [organization.id],
+    }),
+    lastEditedByUser: one(user, {
+      fields: [templateLibraryFile.lastEditedBy],
+      references: [user.id],
+    }),
+    versions: many(templateLibraryFileVersion),
+  })
+);
+
+export const templateLibraryFileVersionRelations = relations(
+  templateLibraryFileVersion,
+  ({ one }) => ({
+    libraryFile: one(templateLibraryFile, {
+      fields: [templateLibraryFileVersion.libraryFileId],
+      references: [templateLibraryFile.id],
+    }),
+    createdByUser: one(user, {
+      fields: [templateLibraryFileVersion.createdBy],
+      references: [user.id],
+    }),
+  })
+);
+
 export const reusableBlockRelations = relations(reusableBlock, ({ one }) => ({
   organization: one(organization, {
     fields: [reusableBlock.organizationId],
@@ -406,12 +525,26 @@ export const aiConversationRelations = relations(aiConversation, ({ one }) => ({
 }));
 
 // Types
+/**
+ * One entry of template.engine_issues: an engine issue (`at` names the node
+ * or file), or `code: "cli_html_mismatch"` when a CLI push's HTML differs
+ * from the engine's.
+ */
+export type TemplateEngineIssue = {
+  code?: string;
+  at?: string;
+  message?: string;
+};
 export type TemplateChannel = "email" | "sms";
 export type EmailType = "marketing" | "transactional";
 export type Template = typeof template.$inferSelect;
 export type NewTemplate = typeof template.$inferInsert;
 export type TemplateVersion = typeof templateVersion.$inferSelect;
 export type NewTemplateVersion = typeof templateVersion.$inferInsert;
+export type TemplateLibraryFile = typeof templateLibraryFile.$inferSelect;
+export type NewTemplateLibraryFile = typeof templateLibraryFile.$inferInsert;
+export type TemplateLibraryFileVersion =
+  typeof templateLibraryFileVersion.$inferSelect;
 export type ReusableBlock = typeof reusableBlock.$inferSelect;
 export type NewReusableBlock = typeof reusableBlock.$inferInsert;
 export type TemplateVariable = typeof templateVariable.$inferSelect;

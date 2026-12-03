@@ -26,7 +26,8 @@ Real exceptions today:
   - `waitlist` (pre-signup, no org yet);
   - child tables that reach their org through a cascading parent FK:
     `aws_account_permission` → `aws_account`, `contact_topic` → `contact`,
-    `template_version` → `template`, `workflow_step_execution` → `workflow_execution`.
+    `template_version` → `template`, `workflow_step_execution` → `workflow_execution`,
+    `template_library_file_version` → `template_library_file`.
 - **Nullable `organizationId` with `onDelete: "set null"`**: `aws_marketplace_subscription`,
   deliberately, because the row exists before the buyer has an org (comment at
   `src/schema/aws-marketplace.ts:44`).

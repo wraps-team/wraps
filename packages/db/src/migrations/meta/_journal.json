@@ -701,6 +701,13 @@
       "when": 1794956167291,
       "tag": "0099_long_turbo",
       "breakpoints": true
+    },
+    {
+      "idx": 100,
+      "version": "7",
+      "when": 1796287060875,
+      "tag": "0100_daily_brother_voodoo",
+      "breakpoints": true
     }
   ]
 }
