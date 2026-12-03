@@ -1796,12 +1796,54 @@ importers:
       '@babel/types':
         specifier: 8.1.3
         version: 8.1.3
-      '@react-email/components':
-        specifier: 'catalog:'
-        version: 1.0.12(react-dom@19.2.8(react@19.2.8))(react@19.2.8)
+      '@react-email/body':
+        specifier: 0.3.0
+        version: 0.3.0(react@19.2.8)
+      '@react-email/button':
+        specifier: 0.2.1
+        version: 0.2.1(react@19.2.8)
+      '@react-email/column':
+        specifier: 0.0.14
+        version: 0.0.14(react@19.2.8)
+      '@react-email/container':
+        specifier: 0.0.16
+        version: 0.0.16(react@19.2.8)
+      '@react-email/head':
+        specifier: 0.0.13
+        version: 0.0.13(react@19.2.8)
+      '@react-email/heading':
+        specifier: 0.0.16
+        version: 0.0.16(react@19.2.8)
+      '@react-email/hr':
+        specifier: 0.0.12
+        version: 0.0.12(react@19.2.8)
+      '@react-email/html':
+        specifier: 0.0.12
+        version: 0.0.12(react@19.2.8)
+      '@react-email/img':
+        specifier: 0.0.12
+        version: 0.0.12(react@19.2.8)
+      '@react-email/link':
+        specifier: 0.0.13
+        version: 0.0.13(react@19.2.8)
+      '@react-email/preview':
+        specifier: 0.0.14
+        version: 0.0.14(react@19.2.8)
       '@react-email/render':
         specifier: 'catalog:'
         version: 2.1.0(react-dom@19.2.8(react@19.2.8))(react@19.2.8)
+      '@react-email/row':
+        specifier: 0.0.13
+        version: 0.0.13(react@19.2.8)
+      '@react-email/section':
+        specifier: 0.0.17
+        version: 0.0.17(react@19.2.8)
+      '@react-email/tailwind':
+        specifier: 2.0.7
+        version: 2.0.7(@react-email/body@0.3.0(react@19.2.8))(@react-email/button@0.2.1(react@19.2.8))(@react-email/code-block@0.2.1(react@19.2.8))(@react-email/code-inline@0.0.6(react@19.2.8))(@react-email/container@0.0.16(react@19.2.8))(@react-email/heading@0.0.16(react@19.2.8))(@react-email/hr@0.0.12(react@19.2.8))(@react-email/img@0.0.12(react@19.2.8))(@react-email/link@0.0.13(react@19.2.8))(@react-email/preview@0.0.14(react@19.2.8))(@react-email/text@0.1.6(react@19.2.8))(react@19.2.8)
+      '@react-email/text':
+        specifier: 0.1.6
+        version: 0.1.6(react@19.2.8)
       '@wraps/template-render':
         specifier: workspace:*
         version: link:../template-render
@@ -1824,6 +1866,9 @@ importers:
         specifier: 'catalog:'
         version: 4.6.7
     devDependencies:
+      '@react-email/components':
+        specifier: 'catalog:'
+        version: 1.0.12(react-dom@19.2.8(react@19.2.8))(react@19.2.8)
       '@types/node':
         specifier: 'catalog:'
         version: 24.10.0

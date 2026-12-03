@@ -6,7 +6,24 @@
 // `Unsupported`, which the renderer turns into an issue.
 
 import type * as t from "@babel/types";
-import * as ReactEmail from "@react-email/components";
+// The allowlisted components only, each from its own package at the
+// version @react-email/components pins: the barrel also loads CodeBlock,
+// Markdown and Font, which templates can't use (087; 097's measurement).
+import { Body } from "@react-email/body";
+import { Button } from "@react-email/button";
+import { Column } from "@react-email/column";
+import { Container } from "@react-email/container";
+import { Head } from "@react-email/head";
+import { Heading } from "@react-email/heading";
+import { Hr } from "@react-email/hr";
+import { Html } from "@react-email/html";
+import { Img } from "@react-email/img";
+import { Link } from "@react-email/link";
+import { Preview } from "@react-email/preview";
+import { Row } from "@react-email/row";
+import { Section } from "@react-email/section";
+import { Tailwind } from "@react-email/tailwind";
+import { Text } from "@react-email/text";
 import { createElement, Fragment, isValidElement, type ReactNode } from "react";
 import { isRelative, resolveRelative } from "./module-set";
 import { GLOBAL_CALLS, GLOBAL_NS, type Meter, nativeMethod } from "./natives";
@@ -42,23 +59,25 @@ import {
 // React Email components a template may render. CodeInline is not one: it
 // renders a bare <style> in the body, which verifyHtml always refuses
 // (087 review 3, finding 5).
-const RE_ALLOWED = new Set([
-  "Body",
-  "Button",
-  "Column",
-  "Container",
-  "Head",
-  "Heading",
-  "Hr",
-  "Html",
-  "Img",
-  "Link",
-  "Preview",
-  "Row",
-  "Section",
-  "Tailwind",
-  "Text",
-]);
+/** The @react-email/components names a template may import, and what each renders. */
+const RE_COMPONENTS: Record<string, unknown> = {
+  Body,
+  Button,
+  Column,
+  Container,
+  Head,
+  Heading,
+  Hr,
+  Html,
+  Img,
+  Link,
+  Preview,
+  Row,
+  Section,
+  Tailwind,
+  Text,
+};
+const RE_ALLOWED = new Set(Object.keys(RE_COMPONENTS));
 const HTML_ALLOWED = new Set([
   "a",
   "b",
@@ -113,7 +132,7 @@ function checkComponentProps(
   }
 }
 
-const ReactEmailTailwind = ReactEmail.Tailwind as unknown as (
+const ReactEmailTailwind = Tailwind as unknown as (
   props: Record<string, unknown>
 ) => ReactNode;
 
@@ -1061,9 +1080,7 @@ function resolveTag(name: string, scope: Scope): Tag {
       );
     }
     const type =
-      v.name === "Tailwind"
-        ? CheckedTailwind
-        : (ReactEmail as Record<string, unknown>)[v.name];
+      v.name === "Tailwind" ? CheckedTailwind : RE_COMPONENTS[v.name];
     return { type, name: v.name };
   }
   if (v instanceof ReactBinding && v.name === "Fragment") {
