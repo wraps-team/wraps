@@ -62,7 +62,7 @@ Using Claude Code, Cursor, or another AI assistant? Point it at:
 - **[wraps.dev/llms-full.txt](https://wraps.dev/llms-full.txt)** — the complete Wraps documentation in one file (quickstarts, SDK reference, CLI reference, guides)
 - **[wraps.dev/llms.txt](https://wraps.dev/llms.txt)** — agent-oriented index: when to use Wraps, quick command reference, links to everything
 - **Claude Code skills** — installable from [wraps.dev/.well-known/skills/](https://wraps.dev/.well-known/skills/)
-- **MCP server** — hosted at `https://wraps.dev/mcp`, or run locally with `npx -y @wraps.dev/mcp` for tools that send email, check setup status, and read event logs ([reference](https://wraps.dev/docs/mcp-reference))
+- **MCP server** — run it locally with `npx -y @wraps.dev/mcp` for tools that send email, check setup status, and read event logs, or connect `https://api.wraps.dev/mcp` with a Wraps API key for your account tools (contacts, templates, broadcasts), with nothing to install. `https://wraps.dev/mcp` is a separate public docs server with no auth ([reference](https://wraps.dev/docs/mcp-reference))
 
 ## Why Wraps?
 
@@ -91,7 +91,7 @@ All resources are namespaced under `wraps-` (most as `wraps-email-*`) and tagged
 | **CDN** (S3 + CloudFront) | `wraps cdn init` | — |
 | **Email (Python)** | — | [`wraps-email`](https://pypi.org/project/wraps-email/) |
 | **Platform API client** | — | [`@wraps.dev/client`](https://www.npmjs.com/package/@wraps.dev/client) |
-| **MCP server** | — | [`@wraps.dev/mcp`](https://www.npmjs.com/package/@wraps.dev/mcp) |
+| **MCP server** | — | [`@wraps.dev/mcp`](https://www.npmjs.com/package/@wraps.dev/mcp) (local), or hosted at `https://api.wraps.dev/mcp` |
 | **CDK construct** | — | [`@wraps.dev/cdk`](https://www.npmjs.com/package/@wraps.dev/cdk) |
 | **Pulumi component** | — | [`@wraps.dev/pulumi`](https://www.npmjs.com/package/@wraps.dev/pulumi) |
 
