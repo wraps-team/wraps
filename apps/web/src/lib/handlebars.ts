@@ -65,7 +65,8 @@ export function extractHandlebarsVariables(
 }
 
 // A hand-scan with the matches of template-render's transformVariablesForSes
-// (087's mustacheAt, which isn't exported), i.e. of the regex
+// (087's mustacheAt; its braceFinder is exported for its test only), i.e. of
+// the regex
 //   /\{\{\s*([a-zA-Z0-9_.]+)(?:\s*\|\s*([^}]{0,256}))?\s*\}\}/g
 // with the fallback trimmed. As a regex it is quadratic: the `\s*` runs
 // overlap `[^}]{0,256}`, so one `{{a|` before 4,000 spaces took 2.5 s (plan
@@ -83,6 +84,9 @@ const isNameChar = (ch: string | undefined): boolean =>
  * The first `}` at or after a position, for positions that only move
  * forward, and the length of the whitespace run right before it. Each `}`
  * and its run are found once.
+ *
+ * `from` must never decrease between calls: the cached `}` is reused while
+ * it lies at or after `from`, so after a rewind it may not be the first.
  */
 function braceFinder(
   text: string
@@ -145,6 +149,10 @@ function mustacheAt(
     return null;
   }
   // The fallback region ends at the first `}`, which must start `}}`.
+  // `from` strictly increases from call to call, as braceFinder requires:
+  // the next `{{` is searched at or after this `|` (after a match, after its
+  // `}}`; after a failure, from start + 1, and a start that reaches a `|`
+  // has its name and `|` after it). Never rewind the scan past `p`.
   const from = p + 1;
   const brace = firstBrace(from);
   if (brace.at === -1 || text[brace.at + 1] !== "}") {
