@@ -1202,7 +1202,7 @@ There is no write switch. `WRAPS_WRITE_ENABLED` belongs to the local server and 
 
 ### Requests
 
-- `POST /mcp` only, one JSON-RPC message per request. With a valid key, `GET` and `DELETE` answer 405 and a JSON-RPC batch (an array) answers 400. Without one, every method answers 401.
+- `POST /mcp` only, one JSON-RPC message per request. With a valid key, `GET` and `DELETE` answer 405 and a JSON-RPC batch (an array) answers 400. Without a key, or with an invalid one, every method answers 401.
 - Stateless: there are no sessions and no streaming. Responses are JSON; a notification gets 202 with no body.
 - A hand-written HTTP client must send `Accept: application/json, text/event-stream`, or the request answers 406.
 - On `api.wraps.dev` the usual API rate limits apply: the MCP request counts, and so do the API calls a tool makes on routes that have their own limit.

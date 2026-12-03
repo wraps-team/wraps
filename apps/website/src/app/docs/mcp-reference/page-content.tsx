@@ -869,8 +869,8 @@ export default function McpReferencePageContent() {
             only, one JSON-RPC message per request. With a valid key,{" "}
             <code className="rounded bg-muted px-1.5 py-0.5">GET</code> and{" "}
             <code className="rounded bg-muted px-1.5 py-0.5">DELETE</code>{" "}
-            answer 405 and a JSON-RPC batch (an array) answers 400. Without one,
-            every method answers 401.
+            answer 405 and a JSON-RPC batch (an array) answers 400. Without a
+            key, or with an invalid one, every method answers 401.
           </li>
           <li>
             Stateless: there are no sessions and no streaming. Responses are
