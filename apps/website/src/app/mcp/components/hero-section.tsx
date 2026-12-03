@@ -69,11 +69,20 @@ export function McpHeroSection() {
               <span className="text-brand-text">@wraps.dev/mcp</span>
             </pre>
 
+            <p className="mb-3 max-w-md text-muted-foreground">
+              Run it locally for six tools over the AWS SES stack in your
+              account, seven in enforced mode: send history, delivery events,
+              domain status, suppressions, and guarded sending. It runs over
+              stdio, and your AWS credentials never leave your machine.
+            </p>
             <p className="mb-6 max-w-md text-muted-foreground">
-              Six tools over the AWS SES stack in your account — seven in
-              enforced mode — covering send history, delivery events, domain
-              status, suppressions, and guarded sending. Runs locally over
-              stdio; your credentials never leave your machine.
+              Or connect to{" "}
+              <code className="font-mono text-foreground/90 text-sm">
+                https://api.wraps.dev/mcp
+              </code>{" "}
+              for the account tools: contacts, templates, broadcasts, workflows.
+              It takes a Wraps API key, there is nothing to install, and it
+              needs no AWS credentials.
             </p>
 
             <div className="flex flex-col gap-3 sm:flex-row">
@@ -103,7 +112,7 @@ export function McpHeroSection() {
               <div className="flex items-center gap-2 border-border border-b px-4 py-2.5">
                 <span className="size-1.5 rounded-full bg-brand" />
                 <span className="font-mono text-muted-foreground text-xs">
-                  wraps · 6 tools · 7 in enforced mode
+                  local · 6 tools · 7 in enforced mode
                 </span>
               </div>
               <ul className="divide-y divide-border">
@@ -129,6 +138,19 @@ export function McpHeroSection() {
                   </li>
                 ))}
               </ul>
+              <div className="flex items-center justify-between gap-3 border-border border-t bg-muted/30 px-4 py-3">
+                <div className="min-w-0">
+                  <p className="truncate font-mono text-sm text-foreground/90">
+                    hosted · api.wraps.dev/mcp
+                  </p>
+                  <p className="truncate text-muted-foreground text-xs">
+                    Account tools with a wraps_ key, no install
+                  </p>
+                </div>
+                <Badge className="shrink-0" variant="outline">
+                  http
+                </Badge>
+              </div>
             </div>
           </div>
         </div>

@@ -1,5 +1,5 @@
 import { Card, CardContent } from "@wraps/ui/components/ui/card";
-import { Eye, ListChecks, ShieldCheck } from "lucide-react";
+import { Eye, KeyRound, ListChecks, ShieldCheck } from "lucide-react";
 import Link from "next/link";
 
 const layers = [
@@ -7,19 +7,25 @@ const layers = [
     icon: Eye,
     title: "Read-only by default",
     description:
-      "Out of the box, the server can look but not touch. send_email stays disabled until you set WRAPS_WRITE_ENABLED=true — an explicit decision, not a default you have to find and turn off.",
+      "Out of the box, the local server can look but not touch. send_email stays disabled until you set WRAPS_WRITE_ENABLED=true — an explicit decision, not a default you have to find and turn off.",
   },
   {
     icon: ListChecks,
     title: "Allowlists and caps for write mode",
     description:
-      "When you do enable sending, you scope it: exact recipient addresses, allowed domains, a per-call recipient cap, and a locked from address. The agent sends what you permitted, nothing else.",
+      "When you do enable sending on the local server, you scope it: exact recipient addresses, allowed domains, a per-call recipient cap, and a locked from address. The agent sends what you permitted, nothing else.",
   },
   {
     icon: ShieldCheck,
     title: "Enforced mode for provisioned agents",
     description:
       "Provisioned agents get a credential that can only invoke an enforcer Lambda in your account — never SES directly. Kill-switch, allowlist, and hourly/daily caps are decided server-side, with operator approval for anything outside policy.",
+  },
+  {
+    icon: KeyRound,
+    title: "Key scopes and confirm on the hosted server",
+    description:
+      "The hosted server has no write switch. The API key's scopes decide what a call may read or change, so give an agent that should only look a key with read scopes. Destructive tools, such as delete_contact and send_broadcast, refuse to run without confirm: true.",
   },
 ];
 
@@ -32,13 +38,14 @@ export function McpGuardrailsSection() {
             An agent with a send button needs a leash.
           </h2>
           <p className="text-lg text-muted-foreground">
-            Your SES account carries your domain reputation. The Wraps MCP
+            Your SES account carries your domain reputation. The local Wraps MCP
             server treats sending as the privileged operation it is — three
-            layers, from cautious default to hard enforcement.
+            layers, from cautious default to hard enforcement. The hosted server
+            has its own: the scopes on your API key.
           </p>
         </div>
 
-        <div className="grid gap-4 md:grid-cols-3">
+        <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
           {layers.map((layer) => (
             <Card key={layer.title}>
               <CardContent className="p-6">

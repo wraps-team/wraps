@@ -53,6 +53,38 @@ const tools = [
   },
 ];
 
+const hostedGroups = [
+  {
+    name: "Contacts and segments",
+    tools: "list_contacts, create_contact, import_contacts, create_segment",
+    description:
+      "Look up, add, import and segment the contacts in your Wraps organization.",
+    prompt: "“Add these 40 signups and put them in the beta segment.”",
+  },
+  {
+    name: "Templates and broadcasts",
+    tools: "list_templates, create_template, create_broadcast, send_broadcast",
+    description:
+      "Create and publish a template, make a broadcast draft, then send it now or at a set time. send_broadcast needs confirm: true.",
+    prompt: "“Draft the November update broadcast for the beta segment.”",
+  },
+  {
+    name: "Workflows and events",
+    tools: "list_workflows, trigger_workflow, track_event, list_events",
+    description:
+      "Track custom events, trigger a workflow, and read its executions and their status.",
+    prompt: "“Did the onboarding workflow run for dana@?”",
+  },
+  {
+    name: "Account and inbound",
+    tools:
+      "get_account_health, get_email_metrics, list_inbound_emails, email_check",
+    description:
+      "Account health, email metrics, inbound email, brand kits, suppressions and the email_check pre-send check.",
+    prompt: "“Is the account healthy enough to send to the full list?”",
+  },
+];
+
 export function McpToolsSection() {
   return (
     <section className="bg-muted/30 py-16 sm:py-24">
@@ -68,6 +100,9 @@ export function McpToolsSection() {
           </p>
         </div>
 
+        <h3 className="mb-4 font-medium text-muted-foreground text-sm uppercase tracking-wide">
+          Local server · SES in your AWS account
+        </h3>
         <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
           {tools.map((tool) => (
             <Card key={tool.name}>
@@ -86,6 +121,43 @@ export function McpToolsSection() {
                 </p>
                 <p className="font-mono text-muted-foreground text-xs">
                   {tool.prompt}
+                </p>
+              </CardContent>
+            </Card>
+          ))}
+        </div>
+
+        <div className="mt-14 mb-6 max-w-3xl">
+          <h3 className="mb-2 font-medium text-muted-foreground text-sm uppercase tracking-wide">
+            Hosted server · your Wraps account
+          </h3>
+          <p className="text-muted-foreground">
+            <code className="font-mono text-foreground text-sm">
+              https://api.wraps.dev/mcp
+            </code>{" "}
+            serves the API-backed tools with a Wraps API key and no AWS
+            credentials. It has none of the SES tools above, and what a call may
+            change comes from the key&apos;s scopes.
+          </p>
+        </div>
+        <div className="grid gap-4 md:grid-cols-2">
+          {hostedGroups.map((group) => (
+            <Card key={group.name}>
+              <CardContent className="p-5">
+                <div className="mb-2 flex items-center justify-between gap-2">
+                  <p className="font-medium text-sm">{group.name}</p>
+                  <Badge className="shrink-0" variant="outline">
+                    hosted
+                  </Badge>
+                </div>
+                <p className="mb-3 text-muted-foreground text-sm">
+                  {group.description}
+                </p>
+                <p className="mb-3 font-mono text-foreground/80 text-xs">
+                  {group.tools}
+                </p>
+                <p className="font-mono text-muted-foreground text-xs">
+                  {group.prompt}
                 </p>
               </CardContent>
             </Card>
