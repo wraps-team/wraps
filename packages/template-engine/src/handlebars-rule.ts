@@ -10,19 +10,21 @@
 // lexer has escapes, comments, whitespace control, segment literals and
 // strings, each closing somewhere other than "the first }}", and any of
 // them lets a template steer how substitution parses the markup around it.
-// So every `{{` must begin exactly one of five forms, which lex the same way
-// in handlebars.js and here:
+// So every `{{` must begin exactly one of five forms, which end at the same
+// `}}` in handlebars.js and here:
 //
 //   {{NAME}}  {{{NAME}}}  {{#if NAME}}  {{else}}  {{/if}}
 //
-// with NAME = [A-Za-z_][A-Za-z0-9_.]{0,63}, no other whitespace, and no `\`
-// right before the `{{`. Before `transformVariablesForSes` (render's HTML)
+// with NAME = [A-Za-z_][A-Za-z0-9_.]{0,63}, no other whitespace, no `\`
+// right before the `{{` and no `}` right after the `}}`. Before `transformVariablesForSes` (render's HTML)
 // the source forms `{{ NAME }}` and `{{NAME|fallback}}` are allowed too:
 // the fallback holds no `{`, `}` or `\`, and the transform turns both into
 // the five forms. Anything else (comments, `~`, `[`, quotes, partials,
-// `{{#each}}`, `{{#unless}}`, helpers) is refused. Rather than model the
-// handlebars.js lexer, this refuses every construct where the two lexers
-// can differ.
+// `{{#each}}`, `{{#unless}}`, helpers), and a `}` right after a tag's `}}`,
+// is refused. Rather than model the handlebars.js lexer, this refuses every
+// construct where the two lexers can find different tag boundaries. (Inside
+// an allowed tag handlebars.js may still read a NAME differently, such as
+// `a..b` or `a.1`; it then throws, which fails the send and moves no markup.)
 //
 // Structure: every tag lies inside one text run or one attribute value; a
 // block opens, branches and closes inside one attribute value, or across
@@ -94,11 +96,21 @@ export function scanHandlebars(
         tags,
       };
     }
+    const end = at + m[0].length;
+    // handlebars.js closes `{{x}}}` at `}}}` (and then throws): refuse it, so
+    // every allowed tag ends at the same `}}` in both lexers.
+    if (text.charAt(end) === "}" && !m[0].startsWith("{{{")) {
+      return {
+        problem:
+          "} right after a handlebars tag (handlebars.js reads }}} as one close)",
+        tags,
+      };
+    }
     const problem = structure(m, open, depth);
     if (problem !== null) {
       return { problem, tags };
     }
-    from = at + m[0].length;
+    from = end;
   }
 }
 

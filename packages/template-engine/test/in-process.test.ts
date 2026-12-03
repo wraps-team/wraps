@@ -262,7 +262,7 @@ describe("in-process calls are bounded at the size caps (guarantee (c))", () => 
     };
     const t = performance.now();
     expect(() => parse(over)).toThrow(/limit is|reaches past/);
-    expect(performance.now() - t).toBeLessThan(200);
+    expect(performance.now() - t).toBeLessThan(BOUND_MS);
   });
 
   // Every input passes verifyHtml's early exits (a doctype, allowed tags
@@ -317,7 +317,7 @@ describe("in-process calls are bounded at the size caps (guarantee (c))", () => 
       32,
     ],
     [
-      "of 3M {{a}} in one text run (the stray --}} search, gate check)",
+      "of 3M {{a}} in one text run (the allowlist scan)",
       (f: number) => doc(`<p>${"{{a}}".repeat(n(3_000_000, f))}</p>`),
       null,
     ],

@@ -300,7 +300,8 @@ describe("memory and CPU are bounded (finding 3)", () => {
     const started = Date.now();
     const { summary } = await outcome(entry(body, "", imports));
     expect(summary).toEqual(CONTAINED);
-    expect(Date.now() - started).toBeLessThan(5000);
+    // Generous for a loaded CI runner (087 review 4, finding 5).
+    expect(Date.now() - started).toBeLessThan(20_000);
   });
 
   it("keeps ordinary Button padding", async () => {

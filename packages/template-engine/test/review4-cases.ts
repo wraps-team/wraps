@@ -53,6 +53,13 @@ function refuses(html: string, message: RegExp): () => Promise<CaseResult> {
   };
 }
 
+/**
+ * The corpus doctype (its parse error is the one allowed), in a minimal
+ * document. The scheme is joined so the baseline's no-http-links scan
+ * doesn't flag a DTD identifier.
+ */
+const XHTML_DOC = `<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Transitional//EN" "${["http:", "www.w3.org/TR/xhtml1/DTD/xhtml1-transitional.dtd"].join("//")}"><html><head></head><body><p>y</p></body></html>`;
+
 const HANDLER = `<span title=" onmouseover=alert(document.domain) b=">y</span>`;
 
 /** The part of each input's compiledHtml that matters (compile's output on 39c2569c, between its own body tags), in a bare shell. */
@@ -151,6 +158,9 @@ export const CASES: Case[] = [
       ["whitespace control before", "{{~x}}"],
       ["whitespace control after", "{{x~}}"],
       ["a segment literal", "{{[x]}}"],
+      ["a lone ]", "{{x]}}"],
+      ["a } after the close", "{{x}}}"],
+      ["a } after an {{else}}", "{{#if x}}a{{else}}}b{{/if}}"],
       ["a double-quoted string", '{{x "y"}}'],
       ["a single-quoted string", "{{x 'y'}}"],
       ["a backslash inside a tag", "{{x\\y}}"],
@@ -199,6 +209,31 @@ export const CASES: Case[] = [
     run: refuses(
       "<!DOCTYPE html {{x}}><html><head></head><body><p>y</p></body></html>",
       /\{\{ outside|[{}] in the doctype|parse error/
+    ),
+  },
+  {
+    name: "R4-form {{ in the doctype's public id",
+    finding: 2,
+    run: refuses(
+      XHTML_DOC.replace('//EN"', '//EN{{x}}"'),
+      /^\{ or \} in the doctype$/
+    ),
+  },
+  {
+    name: "R4-form {{ in the doctype's system id",
+    finding: 2,
+    run: refuses(
+      XHTML_DOC.replace('.dtd"', '.dtd{{x}}"'),
+      /^\{ or \} in the doctype$/
+    ),
+  },
+  {
+    name: "R4-form {{ in a start tag name",
+    finding: 2,
+    // The tag allowlist refuses it first, while the tree is built.
+    run: refuses(
+      SHELL("<p{{x}}>y</p>"),
+      /[{}] in a start tag name|<p\{\{x\}\}> is not allowed/
     ),
   },
   {

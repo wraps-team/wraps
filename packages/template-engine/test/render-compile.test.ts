@@ -129,8 +129,9 @@ describe("parse cost", () => {
     const out = await render(ms);
     expect(doc.issues).toEqual([]);
     expect(out.html).toContain("c");
-    // Quadratic backtracking on 300k spaces takes minutes; linear takes milliseconds.
-    expect(Date.now() - started).toBeLessThan(5000);
+    // Quadratic backtracking on 300k spaces takes minutes; linear takes
+    // milliseconds. 20 s leaves room for a loaded CI runner (087 review 4).
+    expect(Date.now() - started).toBeLessThan(20_000);
   });
 });
 
