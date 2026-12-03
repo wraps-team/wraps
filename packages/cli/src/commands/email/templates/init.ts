@@ -300,7 +300,7 @@ export default defineBrand({
 `;
 }
 
-function generateWelcomeTemplate(): string {
+export function generateWelcomeTemplate(): string {
   return `import {
   Body,
   Container,
@@ -401,7 +401,7 @@ const paragraph = {
 `;
 }
 
-function generateFooterComponent(): string {
+export function generateFooterComponent(): string {
   return `import { Hr, Link, Section, Text } from '@react-email/components';
 
 interface FooterProps {
@@ -413,7 +413,7 @@ export function Footer({ unsubscribeUrl }: FooterProps) {
     <Section style={footer}>
       <Hr style={divider} />
       <Text style={footerText}>
-        {{companyName}} &bull; {{companyAddress}}
+        {"{{companyName}}"} &bull; {"{{companyAddress}}"}
       </Text>
       <Link href={unsubscribeUrl} style={unsubscribeLink}>
         Unsubscribe
