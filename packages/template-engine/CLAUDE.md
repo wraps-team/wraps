@@ -122,7 +122,7 @@ This is guarantee (c) in practice.
 - **The module set** must contain only the calling org's rows.
 - **Sizes before parsing.** `importClosure` checks sizes before parsing anything: `LIMITS.sourceBytes` per file, `LIMITS.closureBytes` per closure (each file charged at least 256 characters) and `LIMITS.closureFiles` files. That covers `parse`, `render`, `compile`, `bundleHash` and `apply`.
 - **`apply`** re-parses the entry once per op.
-  - It caps ops at `LIMITS.opsPerApply`, the source it re-parses at `LIMITS.applyParseBytes` per call, and `replaceSource` text at `LIMITS.sourceBytes`.
+  - It caps ops at `LIMITS.opsPerApply` and `replaceSource` text at `LIMITS.sourceBytes`. Every parse it does (a move does two) is charged, before it runs, against `LIMITS.applyParseBytes` (2,000,000 per call), and no edit may grow the entry past `LIMITS.sourceBytes`.
   - Its patches stop searching past 2000 edits and fall back to a whole-file patch, since Myers' diff is quadratic on a large rewrite.
 - **What the store calls in-process on a write** (088 `packages/template-store/src/engine.ts`):
   - `parse` (the import closure);

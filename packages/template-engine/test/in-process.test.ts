@@ -346,6 +346,20 @@ describe("in-process calls are bounded at the size caps (guarantee (c))", () => 
     30_000
   );
 
+  it.each([
+    "export default A;\nexport default B;",
+    "export default A;\nexport { B as default };",
+    "export { A as default };\nexport { B as default };",
+  ])("refuses a second default export: %j", (exports) => {
+    const ms: ModuleSet = {
+      entry: "templates/t.tsx",
+      files: {
+        "templates/t.tsx": `import { Html } from "@react-email/components";\nfunction A() { return <Html>a</Html>; }\nfunction B() { return <Html>b</Html>; }\n${exports}\n`,
+      },
+    };
+    expect(() => parse(ms)).toThrow(/more than one default export/);
+  });
+
   describe("apply", () => {
     const base = `import { Html, Text } from "@react-email/components";\nexport default function T() { return <Html><Text>hello</Text></Html>; }\n`;
     const lines = (f: (i: number) => string) =>
@@ -366,14 +380,75 @@ describe("in-process calls are bounded at the size caps (guarantee (c))", () => 
       expect(r.diffs[0]?.patch).toContain("@@ -1,");
     }, 30_000);
 
+    // At LIMITS.applyParseBytes on the densest tree at the jsxNodes cap
+    // (`{0}`, 3 characters a node): each batch runs until the budget refuses
+    // it, so it does all the parsing one call can.
+    const dense = `import { Html, Body, Text } from "@react-email/components";\nexport default function T() {\n  return <Html><Body><Text>hi</Text>${"{0}".repeat(19_890)}</Body></Html>;\n}\n`;
+    const denseSet: ModuleSet = {
+      entry: "templates/t.tsx",
+      files: { "templates/t.tsx": dense },
+    };
+    const denseNodes = [...parse(denseSet).nodes.values()];
+    const denseBody = denseNodes.find(
+      (n) => "children" in n && n.children.length > 1000
+    );
+    const kids =
+      denseBody !== undefined && "children" in denseBody
+        ? denseBody.children.map((c) => c.id)
+        : [];
+    const hi = denseNodes.find((n) => n.kind === "text" && n.value === "hi");
+    it.each<[string, (k: number) => unknown]>([
+      ["setText", (k) => ({ op: "setText", id: hi?.id, text: `t${k}` })],
+      [
+        "insert at 0",
+        () => ({
+          op: "insert",
+          parentId: denseBody?.id,
+          index: 0,
+          node: { palette: "Divider" },
+        }),
+      ],
+      [
+        "move (two parses each)",
+        (k) => ({
+          op: "move",
+          id: kids[k + 1],
+          parentId: denseBody?.id,
+          index: kids.length - 1,
+        }),
+      ],
+    ])(
+      "spends LIMITS.applyParseBytes on %s at the jsxNodes cap fast",
+      (_, op) => {
+        const ops = Array.from({ length: LIMITS.opsPerApply }, (_, k) => op(k));
+        const t = performance.now();
+        expect(() =>
+          apply(denseSet, ops, { bundleHash: bundleHash(denseSet) })
+        ).toThrow(/re-parses more than/);
+        expect(performance.now() - t).toBeLessThan(BOUND_MS);
+      },
+      30_000
+    );
+
+    it("refuses an edit that grows the entry past LIMITS.sourceBytes before parsing it", () => {
+      const ops = [
+        { op: "setText", id: hi?.id, text: "x".repeat(LIMITS.sourceBytes) },
+      ];
+      const t = performance.now();
+      expect(() =>
+        apply(denseSet, ops, { bundleHash: bundleHash(denseSet) })
+      ).toThrow(/over 512000 characters/);
+      expect(performance.now() - t).toBeLessThan(BOUND_MS);
+    }, 30_000);
+
     it("refuses a batch that would re-parse more than LIMITS.applyParseBytes", () => {
       const text = [...parse(big).nodes.values()].find(
         (n) => n.kind === "text"
       );
-      const ops = Array.from({ length: 100 }, () => ({
+      const ops = Array.from({ length: 100 }, (_, k) => ({
         op: "setText",
         id: text?.id,
-        text: "x",
+        text: `x${k}`, // a no-op edit parses nothing, so it costs nothing
       }));
       const t = performance.now();
       expect(() => apply(big, ops, { bundleHash: bundleHash(big) })).toThrow(

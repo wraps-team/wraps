@@ -263,6 +263,8 @@ class Session {
   private base: TreeIndex;
   /** base node -> its current start, or null once removed. */
   private track = new Map<INode, number | null>();
+  /** Source characters parsed so far in this call (`charge`). */
+  private parsed = 0;
 
   /** The files `bundleHash` covered for this call: the input's entry and import closure. */
   readonly closure: ReadonlySet<string>;
@@ -276,6 +278,7 @@ class Session {
       moduleSet.entry,
       ...importClosure(moduleSet).libraryImports,
     ]);
+    this.charge(this.source);
     this.cur = indexTree(parseEntryTree(this.files, this.entry));
     this.base = this.cur;
     this.rebase();
@@ -283,6 +286,27 @@ class Session {
 
   get source(): string {
     return this.files[this.entry] as string;
+  }
+
+  /**
+   * Charge one parse of `source` against `LIMITS.applyParseBytes`, before
+   * it runs. Every parse apply does goes through here, so the budget counts
+   * the parses actually done (a move parses twice), not the ops sent, and no
+   * edit can grow the entry past `LIMITS.sourceBytes` before it is parsed.
+   * apply runs in-process (guarantee (c)).
+   */
+  charge(source: string): void {
+    if (source.length > LIMITS.sourceBytes) {
+      throw new Refused(
+        `the edited source is over ${LIMITS.sourceBytes} characters`
+      );
+    }
+    this.parsed += source.length;
+    if (this.parsed > LIMITS.applyParseBytes) {
+      throw new Refused(
+        `the batch re-parses more than ${LIMITS.applyParseBytes} characters of source; split it`
+      );
+    }
   }
 
   /** Make the current state the addressing base (sequential addressing). */
@@ -364,6 +388,7 @@ class Session {
       return [];
     }
     const nextSource = applyPatches(this.source, outcome.patches);
+    this.charge(nextSource);
     // An intermediate state: parsed without the shared cache.
     const nextTree = parseEntryTree(this.files, this.entry, nextSource, false);
     const next = indexTree(nextTree);
@@ -405,6 +430,7 @@ class Session {
   replaceFile(path: string, text: string): void {
     this.files[path] = text;
     if (path === this.entry) {
+      this.charge(text);
       for (const k of this.track.keys()) {
         this.track.set(k, null);
       }
@@ -1255,8 +1281,10 @@ function move(s: Session, op: Extract<Op, { op: "move" }>): OpOutcome {
   // Step 2 of the inverse addresses the source with only the removal applied.
   // Taking the node out must leave its siblings as they were (an inline node
   // between two text runs would merge them).
+  const removedSource = applyPatches(src, [removal]);
+  s.charge(removedSource);
   const removedOnly = indexTree(
-    parseEntryTree(s.files, s.entry, applyPatches(src, [removal]), false)
+    parseEntryTree(s.files, s.entry, removedSource, false)
   );
   const oldParentAfter = removedOnly.byStart.get(
     mapPos([removal], oldParentPos) as number
@@ -1394,6 +1422,7 @@ function runOp(s: Session, op: AnyOp): InternalOp[] {
           `replaceSource: the text is over ${LIMITS.sourceBytes} characters`
         );
       }
+      s.charge(op.text);
       parseTsx(op.text, op.path);
       const old = s.files[op.path] as string;
       s.replaceFile(op.path, op.text);
@@ -1448,17 +1477,7 @@ export function apply(
   }
   const session = new Session(moduleSet);
   const inverses: InternalOp[][] = [];
-  // Each op re-parses the entry, so the batch is charged the entry's size per
-  // op: apply runs in-process (guarantee (c)).
-  let reparsed = 0;
   parsedOps.forEach((op, i) => {
-    reparsed += (session.files[session.entry] as string).length;
-    if (reparsed > LIMITS.applyParseBytes) {
-      throw new OpError(
-        `op ${i}: the batch re-parses more than ${LIMITS.applyParseBytes} characters of source; split it`,
-        i
-      );
-    }
     if (options.allowInternal) {
       session.rebase();
     }

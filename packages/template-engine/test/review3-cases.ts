@@ -2,7 +2,15 @@
 // `test/output.test.ts` runs them in vitest; `test/run-review-case.ts` runs
 // one in a child process under a timeout, which is how the red run on
 // 48c21cac recorded the inputs that hang.
-import { compile, type ModuleSet, parse, verifyHtml } from "../src/index";
+import {
+  apply,
+  bundleHash,
+  compile,
+  LIMITS,
+  type ModuleSet,
+  parse,
+  verifyHtml,
+} from "../src/index";
 import type { Case, CaseResult } from "./review2-cases";
 
 // A doctype, so verifyHtml's parse gets past missing-doctype to parse5's
@@ -214,6 +222,76 @@ export default function T() {
           c.compiledHtml === "" &&
           c.issues.length > 0,
         detail: `render: ${r.html.length} chars, issues ${r.issues.map((i) => i.message).join(" | ") || "none"}; compile: ${c.compiledHtml.length} chars, issues ${c.issues.map((i) => i.message).join(" | ") || "none"}`,
+      };
+    },
+  },
+  // Found writing the bounds table: defaultComponent scanned the whole
+  // body once per `export default <name>` that names nothing, and Babel
+  // accepts duplicates. apply re-parses the entry once per op.
+  {
+    name: "R3-gate2 apply on an entry with 21k `export default Missing;` before the component",
+    finding: 3,
+    run: async () => {
+      const dupes = "export default Missing;\n".repeat(21_000);
+      const ms: ModuleSet = {
+        entry: "templates/t.tsx",
+        files: {
+          "templates/t.tsx": `import { Html, Text } from "@react-email/components";\n${dupes}export default function T() {\n  return <Html><Text>hi</Text></Html>;\n}\n`,
+        },
+      };
+      const size = (ms.files["templates/t.tsx"] as string).length;
+      const count = Math.floor(LIMITS.applyParseBytes / size);
+      // The whole store write: parse for an id, then apply up to
+      // LIMITS.applyParseBytes of re-parses.
+      const r = timed(() => {
+        const doc = parse(ms);
+        const text = [...doc.nodes.values()].find((n) => n.kind === "text");
+        const ops = Array.from({ length: count }, (_, k) => ({
+          op: "setText",
+          id: text?.id,
+          text: `t${k}`,
+        }));
+        return apply(ms, ops, { bundleHash: bundleHash(ms) });
+      });
+      return {
+        ok: r.ms < BOUND_MS,
+        detail: `${size} chars; ${count} setText ops; ${r.ms} ms; ${r.error ?? "applied"}`,
+      };
+    },
+  },
+  // Found writing the bounds table: a batch of moves at the jsxNodes cap,
+  // up to LIMITS.applyParseBytes of re-parses.
+  {
+    name: "R3-gate2 apply: moves among 19.9k siblings, up to LIMITS.applyParseBytes",
+    finding: 3,
+    run: async () => {
+      const src = `import { Html, Body } from "@react-email/components";\nexport default function T() {\n  return <Html><Body>${"<b/>".repeat(19_900)}</Body></Html>;\n}\n`;
+      const ms: ModuleSet = {
+        entry: "templates/t.tsx",
+        files: { "templates/t.tsx": src },
+      };
+      const doc = parse(ms);
+      const body = [...doc.nodes.values()].find(
+        (n) => "children" in n && n.children.length > 1000
+      );
+      if (body === undefined || !("children" in body)) {
+        return { ok: false, detail: "no parent of the leaves" };
+      }
+      const kids = body.children.map((c) => c.id);
+      const count = Math.min(
+        LIMITS.opsPerApply,
+        Math.floor(LIMITS.applyParseBytes / src.length)
+      );
+      const ops = Array.from({ length: count }, (_, k) => ({
+        op: "move",
+        id: kids[k],
+        parentId: body.id,
+        index: kids.length - 1,
+      }));
+      const r = timed(() => apply(ms, ops, { bundleHash: bundleHash(ms) }));
+      return {
+        ok: r.ms < BOUND_MS,
+        detail: `${src.length} chars, ${doc.nodes.size} nodes; ${count} moves; ${r.ms} ms; ${r.error ?? "applied"}`,
       };
     },
   },

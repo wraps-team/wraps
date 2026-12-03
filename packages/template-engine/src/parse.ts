@@ -918,11 +918,33 @@ export function fileInfo(path: string, source: string, cache = true): FileInfo {
   return info;
 }
 
+/** How many default exports a statement makes: `export default`, or `{ x as default }`. */
+function defaultExports(n: t.Statement): number {
+  if (n.type === "ExportDefaultDeclaration") {
+    return 1;
+  }
+  if (n.type !== "ExportNamedDeclaration") {
+    return 0;
+  }
+  return n.specifiers.filter((s) => {
+    const name = s.exported;
+    return (name.type === "Identifier" ? name.name : name.value) === "default";
+  }).length;
+}
+
 function buildFileInfo(path: string, source: string): FileInfo {
   const ast = parseTsx(source, path);
   const imports = new Map<string, { from: string; imported: string }>();
   const localDecls = new Set<string>();
+  let defaults = 0;
   for (const n of ast.program.body) {
+    // A module has one default export; a second is a SyntaxError in
+    // JavaScript, but Babel accepts it. Refused so parse and the
+    // interpreter can't pick different ones.
+    defaults += defaultExports(n);
+    if (defaults > 1) {
+      throw new TemplateParseError(path, "has more than one default export");
+    }
     if (n.type === "ImportDeclaration") {
       if (n.importKind === "type") {
         continue;
@@ -1114,10 +1136,10 @@ export type ParsedEntry = {
 };
 
 function defaultComponent(ast: t.File): t.Function | null {
-  for (const n of ast.program.body) {
-    if (n.type !== "ExportDefaultDeclaration") {
-      continue;
-    }
+  // Only the first `export default` counts. Babel accepts duplicates, and
+  // scanning the body once per duplicate was quadratic (087 revision 3).
+  const n = ast.program.body.find((x) => x.type === "ExportDefaultDeclaration");
+  if (n !== undefined) {
     const d = n.declaration;
     if (
       d.type === "FunctionDeclaration" ||
