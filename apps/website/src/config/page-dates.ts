@@ -106,7 +106,7 @@ export const PAGE_DATES: Record<string, string> = {
   "/docs/infrastructure/email": "2026-11-25T11:15:34-07:00",
   "/docs/infrastructure/events": "2026-11-22T11:03:47-07:00",
   "/docs/infrastructure/sms": "2026-11-22T11:03:47-07:00",
-  "/docs/mcp-reference": "2026-11-22T11:03:47-07:00",
+  "/docs/mcp-reference": "2026-12-02T21:34:35-07:00",
   "/docs/pulumi-reference": "2026-11-22T11:03:47-07:00",
   "/docs/python-sdk-reference": "2026-11-25T11:15:34-07:00",
   "/docs/quickstart": "2026-11-22T11:03:47-07:00",
