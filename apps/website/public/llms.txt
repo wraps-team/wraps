@@ -179,8 +179,8 @@ and removing suppressions, inbound email, brand kits, metrics and account
 health. Send an
 API key as `Authorization: Bearer wraps_...`; a session token gets 401. A
 hand-written HTTP client must send `Accept: application/json, text/event-stream`.
-The key's scopes decide what a call may change, and destructive tools still
-need `confirm: true`. It has no AWS tools, no `estimate_cost` and none of the
+The key's scopes and your plan decide what a call may change, and destructive
+tools still need `confirm: true`. It has no AWS tools, no `estimate_cost` and none of the
 agent approval and admin tools. If you run the Wraps API yourself, it is your
 API's `/mcp`.
 

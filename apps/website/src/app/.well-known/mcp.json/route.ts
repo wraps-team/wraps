@@ -48,7 +48,7 @@ export function GET() {
         transport: "streamable-http",
         url: "https://api.wraps.dev/mcp",
         authentication:
-          "Authorization: Bearer wraps_... (a Wraps API key; session tokens get 401). The key's scopes decide what a call may read or change.",
+          "Authorization: Bearer wraps_... (a Wraps API key; session tokens get 401). The key's scopes and the organization's plan decide what a call may read or change.",
         documentation: "https://wraps.dev/docs/mcp-reference#hosted-mcp",
       },
       {
