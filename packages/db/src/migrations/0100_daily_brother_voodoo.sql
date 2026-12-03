@@ -1,3 +1,13 @@
+-- Template editor (plan 088): bound every lock wait in this migration.
+-- drizzle-kit migrate applies pending migrations in one transaction, so the
+-- ALTER TABLE "template" / "template_version" ACCESS EXCLUSIVE locks are held
+-- through the backfill until commit. Behind a long open transaction on either
+-- table, an ALTER without a timeout would queue every template query behind
+-- it; with one, the migration fails after 5 s and is re-run at a quiet time.
+-- SET LOCAL ends with the transaction. Added by hand after drizzle-kit
+-- generate, like the backfill at the end.
+SET LOCAL lock_timeout = '5s';
+--> statement-breakpoint
 CREATE TABLE "template_library_file" (
 	"id" text PRIMARY KEY NOT NULL,
 	"organization_id" text NOT NULL,
