@@ -1802,6 +1802,12 @@ importers:
       '@react-email/button':
         specifier: 0.2.1
         version: 0.2.1(react@19.2.8)
+      '@react-email/code-block':
+        specifier: 0.2.1
+        version: 0.2.1(react@19.2.8)
+      '@react-email/code-inline':
+        specifier: 0.0.6
+        version: 0.0.6(react@19.2.8)
       '@react-email/column':
         specifier: 0.0.14
         version: 0.0.14(react@19.2.8)

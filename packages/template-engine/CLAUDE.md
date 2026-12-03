@@ -42,6 +42,7 @@ Templates are untrusted code from any org. The guarantees are split three ways:
 
 This is guarantee (a). `src/` never hands template code to the JavaScript engine: no `eval`, no `Function` constructor, no dynamic `import()`, no `require`. `src/interpreter.ts` walks the Babel AST.
 
+- **Components (`src/interpreter.ts`).** `RE_COMPONENTS` is the allowlist of `@react-email/components` names a template may import. `src/` imports each one from its own package (`@react-email/body`, ...), pinned in `dependencies` at the version the `@react-email/components` barrel pins, plus `code-block` and `code-inline`, which `@react-email/tailwind` imports statically. The barrel is a devDependency only, for the reference renders in the corpus tests. `test/security.test.ts` fails if `src/` imports it or if a pin drifts from the barrel's. Tailwind's import still loads Prism through `code-block`; 097 aliases `@react-email/code-block` to a stub in its own bundle.
 - **Values (`src/values.ts`).** A template only holds:
   - primitives;
   - arrays and null-prototype objects the interpreter built;

@@ -185,3 +185,88 @@ describe("source hygiene", () => {
     }
   });
 });
+
+describe("@react-email packages (087 review 8)", () => {
+  const PKG = resolve(import.meta.dirname, "..");
+  const readJson = (path: string) =>
+    JSON.parse(readFileSync(path, "utf8")) as {
+      dependencies: Record<string, string>;
+      devDependencies: Record<string, string>;
+    };
+  const engine = readJson(join(PKG, "package.json"));
+  // The barrel's exports map only ".", so read its package.json from disk.
+  const barrel = readJson(
+    join(PKG, "node_modules/@react-email/components/package.json")
+  );
+  // render follows the workspace catalog, not the barrel.
+  const pinned = Object.entries(engine.dependencies).filter(
+    ([name]) =>
+      name.startsWith("@react-email/") && name !== "@react-email/render"
+  );
+
+  it("pins each allowlisted component, plus what Tailwind imports", () => {
+    expect(
+      pinned.map(([name]) => name.slice("@react-email/".length)).sort()
+    ).toEqual(
+      [
+        "body",
+        "button",
+        "code-block",
+        "code-inline",
+        "column",
+        "container",
+        "head",
+        "heading",
+        "hr",
+        "html",
+        "img",
+        "link",
+        "preview",
+        "row",
+        "section",
+        "tailwind",
+        "text",
+      ].sort()
+    );
+  });
+
+  it.each(pinned)("pins %s at the barrel's version", (name, version) => {
+    expect(version).toBe(barrel.dependencies[name]);
+  });
+
+  it("keeps the barrel a devDependency", () => {
+    expect(engine.dependencies["@react-email/components"]).toBeUndefined();
+    expect(engine.devDependencies["@react-email/components"]).toBeDefined();
+  });
+
+  const SRC = resolve(PKG, "src");
+  const sources = readdirSync(SRC, { recursive: true, encoding: "utf8" })
+    .filter((f) => f.endsWith(".ts"))
+    .map((f) => [f, readFileSync(join(SRC, f), "utf8")] as const);
+  // Import and re-export statements, static or type-only; apply.ts writes the
+  // barrel's name into template source, which is not an import of src/.
+  const FROM =
+    /^\s*(?:import|export)\b[^;]*?\bfrom\s+["'](@react-email\/[^"']+)["']/gm;
+
+  it("finds src/'s @react-email imports", () => {
+    const found = sources.flatMap(([, text]) =>
+      [...text.matchAll(FROM)].map((m) => m[1])
+    );
+    expect(found).toContain("@react-email/tailwind");
+  });
+
+  it("src/ imports only pinned packages, never the barrel", () => {
+    const allowed = new Set([
+      ...pinned.map(([name]) => name),
+      "@react-email/render",
+    ]);
+    for (const [f, text] of sources) {
+      for (const m of text.matchAll(FROM)) {
+        expect(m[1], `${f} imports ${m[1]}`).not.toBe(
+          "@react-email/components"
+        );
+        expect(allowed.has(m[1] as string), `${f} imports ${m[1]}`).toBe(true);
+      }
+    }
+  });
+});

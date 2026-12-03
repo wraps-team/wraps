@@ -7,8 +7,10 @@
 
 import type * as t from "@babel/types";
 // The allowlisted components only, each from its own package at the
-// version @react-email/components pins: the barrel also loads CodeBlock,
-// Markdown and Font, which templates can't use (087; 097's measurement).
+// version @react-email/components pins (test/security.test.ts checks the
+// pins). This narrows what src/ depends on, not what loads: Tailwind imports
+// @react-email/code-block statically, so Prism still loads, and 097 aliases
+// that package to a stub in its own bundle (087 evidence, "Import cost").
 import { Body } from "@react-email/body";
 import { Button } from "@react-email/button";
 import { Column } from "@react-email/column";
@@ -60,24 +62,23 @@ import {
 // renders a bare <style> in the body, which verifyHtml always refuses
 // (087 review 3, finding 5).
 /** The @react-email/components names a template may import, and what each renders. */
-const RE_COMPONENTS: Record<string, unknown> = {
-  Body,
-  Button,
-  Column,
-  Container,
-  Head,
-  Heading,
-  Hr,
-  Html,
-  Img,
-  Link,
-  Preview,
-  Row,
-  Section,
-  Tailwind,
-  Text,
-};
-const RE_ALLOWED = new Set(Object.keys(RE_COMPONENTS));
+const RE_COMPONENTS = new Map<string, unknown>([
+  ["Body", Body],
+  ["Button", Button],
+  ["Column", Column],
+  ["Container", Container],
+  ["Head", Head],
+  ["Heading", Heading],
+  ["Hr", Hr],
+  ["Html", Html],
+  ["Img", Img],
+  ["Link", Link],
+  ["Preview", Preview],
+  ["Row", Row],
+  ["Section", Section],
+  ["Tailwind", Tailwind],
+  ["Text", Text],
+]);
 const HTML_ALLOWED = new Set([
   "a",
   "b",
@@ -1074,13 +1075,13 @@ function resolveTag(name: string, scope: Scope): Tag {
   }
   const v = scope.get(name);
   if (v instanceof ReactEmailBinding) {
-    if (!RE_ALLOWED.has(v.name)) {
+    const component = RE_COMPONENTS.get(v.name);
+    if (component === undefined) {
       throw new Unsupported(
         `@react-email/components "${v.name}" is not allowed`
       );
     }
-    const type =
-      v.name === "Tailwind" ? CheckedTailwind : RE_COMPONENTS[v.name];
+    const type = v.name === "Tailwind" ? CheckedTailwind : component;
     return { type, name: v.name };
   }
   if (v instanceof ReactBinding && v.name === "Fragment") {
