@@ -38,6 +38,7 @@ import {
   cleanupBaseOrg,
   seedBaseOrg,
 } from "../(ee)/__tests__/fixtures/real-db";
+import { createAuthenticatedRoutes } from "../middleware/auth";
 import { errorContract } from "../middleware/error-contract";
 import { contactsRoutes } from "../routes/contacts";
 import { createMcpRoutes } from "../routes/mcp";
@@ -85,7 +86,10 @@ const testApp = new Elysia()
         return res;
       }
     )
-  );
+  )
+  // A group mounted after /mcp: if anything in createMcpRoutes leaked an
+  // `auth` onto later groups, a bogus key would get through here.
+  .use(createAuthenticatedRoutes("/canary").get("/", () => ({ ok: true })));
 
 let ids: BaseOrgIds;
 let orgAContactEmail: string;
@@ -236,6 +240,40 @@ describe("POST /mcp auth", () => {
 });
 
 describe("POST /mcp protocol (read-only key)", () => {
+  it("rejects a JSON-RPC batch with 400 before any inner call", async () => {
+    const res = await testApp.handle(
+      new Request("http://localhost/mcp", {
+        method: "POST",
+        headers: {
+          accept: "application/json, text/event-stream",
+          "content-type": "application/json",
+          authorization: `Bearer ${keys.readonly}`,
+        },
+        body: JSON.stringify([
+          {
+            jsonrpc: "2.0",
+            id: 1,
+            method: "tools/call",
+            params: { name: "list_contacts", arguments: {} },
+          },
+          {
+            jsonrpc: "2.0",
+            id: 2,
+            method: "tools/call",
+            params: { name: "list_contacts", arguments: {} },
+          },
+        ]),
+      })
+    );
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({
+      jsonrpc: "2.0",
+      error: { code: -32_600, message: "Batch requests are not supported." },
+      id: null,
+    });
+    expect(innerCalls).toEqual([]);
+  });
+
   it("answers initialize alone with server info", async () => {
     const result = await rpc<{
       serverInfo: { name: string };
@@ -362,6 +400,25 @@ describe("mounting /mcp leaves other groups' auth intact", () => {
     );
     expect(res.status).toBe(401);
   });
+
+  it("GET /canary, mounted after /mcp, answers 401 to a bogus wraps_ key", async () => {
+    const res = await testApp.handle(
+      new Request("http://localhost/canary", {
+        headers: { authorization: `Bearer ${BOGUS_KEY}` },
+      })
+    );
+    expect(res.status).toBe(401);
+  });
+
+  it("GET /canary, mounted after /mcp, answers 200 to a valid key", async () => {
+    const res = await testApp.handle(
+      new Request("http://localhost/canary", {
+        headers: { authorization: `Bearer ${keys.readonly}` },
+      })
+    );
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ ok: true });
+  });
 });
 
 describe("GET /mcp", () => {
@@ -377,6 +434,26 @@ describe("GET /mcp", () => {
 
   it("answers 401 without a key", async () => {
     const res = await testApp.handle(new Request("http://localhost/mcp"));
+    expect(res.status).toBe(401);
+  });
+});
+
+describe("DELETE /mcp", () => {
+  it("answers 405 with Allow: POST for a valid key", async () => {
+    const res = await testApp.handle(
+      new Request("http://localhost/mcp", {
+        method: "DELETE",
+        headers: { authorization: `Bearer ${keys.readonly}` },
+      })
+    );
+    expect(res.status).toBe(405);
+    expect(res.headers.get("allow")).toBe("POST");
+  });
+
+  it("answers 401 without a key", async () => {
+    const res = await testApp.handle(
+      new Request("http://localhost/mcp", { method: "DELETE" })
+    );
     expect(res.status).toBe(401);
   });
 });

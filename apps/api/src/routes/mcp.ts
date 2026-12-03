@@ -30,6 +30,11 @@ const API_KEY_REQUIRED = "The hosted MCP takes a wraps_ API key as Bearer.";
 
 const METHOD_NOT_ALLOWED = 405;
 
+const BAD_REQUEST = 400;
+
+/** JSON-RPC 2.0 "Invalid Request". */
+const INVALID_REQUEST = -32_600;
+
 /** Outer headers every inner call carries, so IP limits and audit stay per caller. */
 const FORWARDED_HEADERS = [
   "x-source-ip",
@@ -111,6 +116,21 @@ export function createMcpRoutes(getHandle: () => AppHandle) {
           orgId: auth.organizationId,
           source: "hosted",
         };
+
+        // No batches: protocol 2025-06-18 dropped them, and the transport
+        // would take up to 100 messages per POST, so one rate-limit count
+        // could fan out to 100 inner calls.
+        if (Array.isArray(ctx.body)) {
+          ctx.set.status = BAD_REQUEST;
+          return {
+            jsonrpc: "2.0",
+            error: {
+              code: INVALID_REQUEST,
+              message: "Batch requests are not supported.",
+            },
+            id: null,
+          };
+        }
 
         // Elysia has already read the body, so hand the transport the parsed JSON.
         return handleHostedMcpRequest(ctx.request, target, {

@@ -19,6 +19,7 @@ minimumReleaseAgeExclude:
   - '@wraps.dev/better-auth'
   - '@wraps.dev/email@0.15.1'
   - '@wraps.dev/sms@0.2.0'
+  - '@wraps.dev/mcp@0.12.0'
   - cn@0.2.4
   - '@shadcn/lint@0.1.0'
   # better-auth security release 2026-11-03 (12 advisories):
@@ -38,7 +39,6 @@ minimumReleaseAgeExclude:
   - '@better-auth/stripe@1.7.16'
   - '@better-auth/telemetry@1.7.16'
   - better-call@1.4.5
-  - '@wraps.dev/mcp@0.12.0'
 
 # Version pins for transitive deps: advisory/CVE floors for indirect packages.
 overrides:

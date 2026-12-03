@@ -2772,7 +2772,7 @@ describe("api route auth coverage", () => {
       // directly: `return createAuthenticatedRoutes(` must open its body, so a
       // later or nested mention does not count.
       if (
-        !/^export (?:const \w+ = |function \w+\([^{]*\{\s*return )createAuthenticatedRoutes\(/m.test(
+        !/^export (?:const \w+ = |function \w+\([^{;]*\{\s*return )createAuthenticatedRoutes\(/m.test(
           content
         )
       ) {
