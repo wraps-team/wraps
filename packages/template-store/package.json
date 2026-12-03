@@ -1,0 +1,34 @@
+{
+  "name": "@wraps/template-store",
+  "version": "0.1.0",
+  "private": true,
+  "description": "The one write path for template rows: compiles with @wraps/template-engine, keeps sourceHash/bundleHash/libraryImports right, checks ifMatch and writes version rows.",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./src/index.ts"
+    }
+  },
+  "scripts": {
+    "build": "tsdown",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@react-email/render": "catalog:",
+    "@wraps/db": "workspace:*",
+    "@wraps/template-engine": "workspace:*",
+    "@wraps/template-render": "workspace:*",
+    "drizzle-orm": "catalog:"
+  },
+  "devDependencies": {
+    "@types/node": "catalog:",
+    "dotenv": "catalog:",
+    "tsdown": "catalog:",
+    "vitest": "catalog:"
+  },
+  "peerDependencies": {
+    "typescript": "catalog:"
+  }
+}

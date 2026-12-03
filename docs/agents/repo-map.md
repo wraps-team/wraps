@@ -31,6 +31,7 @@ and except `packages/observability` has its own CLAUDE.md.
 | `packages/mail-audit` | Mailbox auditing |
 | `packages/pulumi` | Pulumi provider for email infra (mirrors `cdk`) |
 | `packages/template-engine` | Parse, edit (ops to source patches), render and compile React Email TSX without executing it; the template editor's engine |
+| `packages/template-store` | The one write path for template rows: compiles with the engine, keeps hashes and versions right, checks `ifMatch` |
 | `packages/template-render` | React Email → HTML rendering |
 | `packages/ui` | Shared React component library |
 | `packages/unsubscribe-token` | Signed unsubscribe token mint/verify |

@@ -1,0 +1,48 @@
+import type { DbOrTx } from "@wraps/db";
+import type { CompileResult, ModuleSet } from "@wraps/template-engine";
+
+/**
+ * Compiles a module set. Injected so the render can run outside the request
+ * process (an isolated renderer); the store never imports the engine's
+ * `compile`. A rejection or a timeout is "not compiled": the write still
+ * succeeds with the writer's fallback.
+ */
+export type TemplateCompiler = (
+  moduleSet: ModuleSet,
+  opts: { timeoutMs: number }
+) => Promise<CompileResult>;
+
+/** Default budget for one compile. */
+export const DEFAULT_COMPILE_TIMEOUT_MS = 5000;
+
+/** Where a write came from. MCP tools reach the store through the REST API, so they are `api`. */
+export type TemplateOrigin = "dashboard" | "api" | "cli";
+
+/**
+ * The app's logger, adapted to one shape: apps/api's `log` already is this;
+ * apps/web adapts its pino logger (`log.warn(obj, msg)`).
+ */
+export type StoreLogger = {
+  warn(message: string, data?: Record<string, unknown>): void;
+  error(message: string, error?: unknown, data?: Record<string, unknown>): void;
+};
+
+/**
+ * Every store function takes one. `organizationId` scopes every query
+ * (invariant 4), including lookups by id. Pass a transaction as `db` to make
+ * the store's writes part of the caller's (an audit-log row, say); the store
+ * nests its own multi-statement writes in a savepoint either way.
+ */
+export type StoreContext = {
+  db: DbOrTx;
+  organizationId: string;
+  /** The acting user (`lastEditedBy`, `createdBy`), or null for a key whose creator is gone, or a worker. */
+  userId: string | null;
+  /** Set when an API key made the request. Not stored yet (the op log, plan 089, will record it). */
+  apiKeyId: string | null;
+  origin: TemplateOrigin;
+  compile: TemplateCompiler;
+  /** Per compile; defaults to DEFAULT_COMPILE_TIMEOUT_MS. */
+  compileTimeoutMs?: number;
+  log?: StoreLogger;
+};

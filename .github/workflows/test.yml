@@ -320,6 +320,11 @@ jobs:
         env:
           DATABASE_URL: ${{ env.CI_DATABASE_URL || secrets.TEST_DATABASE_URL }}
 
+      - name: Run template-store tests
+        run: pnpm --filter @wraps/template-store test
+        env:
+          DATABASE_URL: ${{ env.CI_DATABASE_URL || secrets.TEST_DATABASE_URL }}
+
   # Deletes this run's Neon branch once every job that used it has finished,
   # pass or fail. Nothing here may turn the run red, because deploy-api.yml
   # deploys only after a green Test run, and Neon expires the branch on its
