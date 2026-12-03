@@ -89,6 +89,7 @@ Each form's Zod schema and TanStack `formOptions` live in `src/lib/forms/`: for 
 
 - React Email TSX source edited in Monaco, with an AI chat panel that writes the source
 - Source compiles to `compiledHtml` / `compiledText` on save (`lib/compile-template.ts`)
+- Template writes go through `@wraps/template-store`, which compiles server-side through `lib/template-compiler.ts` (the seam plan 097's renderer replaces); when that compile succeeds, its output replaces the browser's
 - Variables: `{{variableName}}` or `{{variableName|fallback}}` for SES substitution
 - `transformVariablesForSes(html)` flattens nested vars: `{{contact.email}}` to `{{contactEmail}}`
 - SMS templates are separate — no SES publishing needed
