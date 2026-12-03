@@ -1,0 +1,196 @@
+import type * as t from "@babel/types";
+import { render as renderEmail } from "@react-email/render";
+import type { ReactElement } from "react";
+import {
+  bindPattern,
+  execBlock,
+  issueMessage,
+  Runtime,
+  renderNode,
+  Scope,
+} from "./interpreter";
+import { type ParsedEntry, parseEntry } from "./parse";
+import type { Issue, ModuleSet } from "./types";
+
+export type RenderOptions = {
+  /**
+   * Props to render with (test data). Omit to render with placeholder props:
+   * every prop read returns `{{name}}`, as the CLI's push does.
+   */
+  props?: Record<string, unknown>;
+};
+
+export type RenderResult = {
+  html: string;
+  text: string;
+  /** Props the template read, in first-read order (React/JS internals excluded). */
+  variables: string[];
+  issues: Issue[];
+};
+
+// Props read by React internals or the JS runtime, not template variables
+// (same list as the CLI's push.ts INTERNAL_PROPS).
+export const INTERNAL_PROPS = new Set([
+  "$$typeof",
+  "_owner",
+  "_store",
+  "_self",
+  "_source",
+  "key",
+  "ref",
+  "children",
+  "type",
+  "props",
+  "__esModule",
+  "default",
+  "toString",
+  "valueOf",
+  "toJSON",
+  "then",
+  "constructor",
+  "prototype",
+  "__proto__",
+  "hasOwnProperty",
+  "isPrototypeOf",
+  "propertyIsEnumerable",
+  "toLocaleString",
+  "nodeType",
+  "tagName",
+]);
+
+function trackingProps(
+  accessed: Set<string>,
+  data: Record<string, unknown> | undefined
+): Record<string, unknown> {
+  return new Proxy({} as Record<string, unknown>, {
+    get: (_target, prop) => {
+      if (typeof prop === "symbol") {
+        return;
+      }
+      const name = String(prop);
+      accessed.add(name);
+      if (data === undefined) {
+        return `{{${name}}}`;
+      }
+      return Object.hasOwn(data, name) ? data[name] : undefined;
+    },
+  });
+}
+
+export type Evaluated = {
+  parsed: ParsedEntry;
+  runtime: Runtime;
+  element: unknown;
+  accessed: Set<string>;
+  moduleScope: Scope | null;
+};
+
+/** Interpret the entry component into a React element. Never throws for template problems. */
+export function evaluate(
+  moduleSet: ModuleSet,
+  options: RenderOptions,
+  parsed: ParsedEntry = parseEntry(moduleSet)
+): Evaluated {
+  const runtime = new Runtime(moduleSet.files, parsed.closure.files);
+  runtime.issues.push(...parsed.issues);
+  const accessed = new Set<string>();
+  const result: Evaluated = {
+    parsed,
+    runtime,
+    element: null,
+    accessed,
+    moduleScope: null,
+  };
+  if (!(parsed.root && parsed.component)) {
+    return result;
+  }
+  try {
+    const moduleScope = runtime.module(moduleSet.entry).scope;
+    result.moduleScope = moduleScope;
+    const fnScope = new Scope(moduleScope);
+    const props = trackingProps(accessed, options.props);
+    parsed.params.forEach((p, i) => {
+      bindPattern(runtime, p as t.Node, i === 0 ? props : undefined, fnScope);
+    });
+    for (const st of parsed.preamble) {
+      try {
+        execBlock(runtime, [st], fnScope);
+      } catch (err) {
+        const message = issueMessage(err);
+        if (message === null) {
+          throw err;
+        }
+        runtime.issues.push({ at: "preamble", message });
+      }
+    }
+    result.element = renderNode(runtime, parsed.root, fnScope);
+  } catch (err) {
+    const message = issueMessage(err) ?? `render failed: ${String(err)}`;
+    runtime.issues.push({ at: "root", message });
+  }
+  return result;
+}
+
+export function templateVariables(accessed: Iterable<string>): string[] {
+  return [...accessed].filter(
+    (p) => !INTERNAL_PROPS.has(p) && /^[a-zA-Z]/.test(p)
+  );
+}
+
+/**
+ * Render a template to HTML and plain text with the safe interpreter: no
+ * eval, no Function constructor, no dynamic import. Unknown constructs render
+ * as nothing and are listed in `issues`; this function does not throw for
+ * template problems (a syntax error is reported as an issue too).
+ */
+export async function render(
+  moduleSet: ModuleSet,
+  options: RenderOptions = {}
+): Promise<RenderResult> {
+  let ev: Evaluated;
+  try {
+    ev = evaluate(moduleSet, options);
+  } catch (err) {
+    return {
+      html: "",
+      text: "",
+      variables: [],
+      issues: [
+        {
+          at: "module",
+          message: err instanceof Error ? err.message : String(err),
+        },
+      ],
+    };
+  }
+  return renderEvaluated(ev);
+}
+
+export async function renderEvaluated(ev: Evaluated): Promise<RenderResult> {
+  const issues = ev.runtime.issues;
+  if (ev.element === null || ev.element === undefined) {
+    return {
+      html: "",
+      text: "",
+      variables: templateVariables(ev.accessed),
+      issues,
+    };
+  }
+  try {
+    const element = ev.element as ReactElement;
+    const html = await renderEmail(element);
+    const text = await renderEmail(element, { plainText: true });
+    return { html, text, variables: templateVariables(ev.accessed), issues };
+  } catch (err) {
+    issues.push({
+      at: "root",
+      message: `React render failed: ${err instanceof Error ? err.message : String(err)}`,
+    });
+    return {
+      html: "",
+      text: "",
+      variables: templateVariables(ev.accessed),
+      issues,
+    };
+  }
+}
