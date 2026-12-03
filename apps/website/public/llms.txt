@@ -174,8 +174,9 @@ returns is public product data; nothing it exposes can change anything.
 ### Remote: your Wraps account (API key)
 
 `https://api.wraps.dev/mcp` runs the Wraps API tools for your organization:
-contacts, segments, topics, templates, broadcasts, events, workflows,
-suppressions, inbound email, brand kits, metrics and account health. Send an
+contacts, segments, topics, templates, broadcasts, events, workflows, adding
+and removing suppressions, inbound email, brand kits, metrics and account
+health. Send an
 API key as `Authorization: Bearer wraps_...`; a session token gets 401. A
 hand-written HTTP client must send `Accept: application/json, text/event-stream`.
 The key's scopes decide what a call may change, and destructive tools still
