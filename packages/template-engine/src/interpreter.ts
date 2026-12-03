@@ -7,7 +7,7 @@
 
 import type * as t from "@babel/types";
 import * as ReactEmail from "@react-email/components";
-import { createElement, Fragment, type ReactNode } from "react";
+import { createElement, Fragment, isValidElement, type ReactNode } from "react";
 import { isRelative, resolveRelative } from "./module-set";
 import { GLOBAL_CALLS, GLOBAL_NS, type Meter, nativeMethod } from "./natives";
 import {
@@ -17,10 +17,10 @@ import {
   type INode,
   unwrap,
 } from "./parse";
+import { buttonPaddingProblem, isBlockedName, propProblem } from "./props";
 import type { Issue, ModuleSet } from "./types";
 import {
   assertKey,
-  BLOCKED_KEYS,
   BudgetExceeded,
   capString,
   domainEntries,
@@ -94,125 +94,138 @@ const HTML_ALLOWED = new Set([
 // Markdown and Font are left out: both write strings into raw HTML (a
 // dangerously-set inner HTML prop) without escaping them.
 
-const URL_PROPS = new Set(["href", "src"]);
-const ALLOWED_SCHEMES = new Set(["http", "https", "mailto", "tel"]);
-const SCHEME = /^([a-z][a-z0-9+.-]*):/;
-/** Drops ASCII control characters and spaces, which browsers ignore inside a scheme. */
-function withoutNoise(value: string): string {
-  let out = "";
-  for (let i = 0; i < value.length; i++) {
-    const c = value.charCodeAt(i);
-    if (c > 0x20 && c !== 0x7f) {
-      out += value.charAt(i);
+/** Props no element or component may receive, checked as JSX props are collected. */
+function isBlockedProp(name: string): boolean {
+  return isBlockedName(name);
+}
+
+/** Props refused for a specific React Email component, beyond the allowlist. */
+function checkComponentProps(
+  name: string,
+  props: Record<string, unknown>
+): void {
+  if (name === "Button") {
+    const problem = buttonPaddingProblem(props.style);
+    if (problem !== null) {
+      throw new Unsupported(problem);
     }
   }
-  return out;
 }
 
-/** http, https, mailto and tel URLs, fragments and relative URLs (including `{{placeholder}}`). */
-export function isAllowedUrl(value: string): boolean {
-  const scheme = SCHEME.exec(withoutNoise(value).toLowerCase());
-  return scheme === null || ALLOWED_SCHEMES.has(scheme[1] as string);
+const ReactEmailTailwind = ReactEmail.Tailwind as unknown as (
+  props: Record<string, unknown>
+) => ReactNode;
+
+/**
+ * Tailwind, with the CSS it generates checked before React writes it into
+ * <style> unescaped. css-tree decodes CSS escapes, so the class name check
+ * alone can't promise the CSS has no `<`.
+ */
+export function CheckedTailwind(props: Record<string, unknown>): ReactNode {
+  const tree = ReactEmailTailwind(props);
+  const stack: unknown[] = [tree];
+  while (stack.length > 0) {
+    const n = stack.pop();
+    if (Array.isArray(n)) {
+      for (let i = 0; i < n.length; i++) {
+        stack.push(n[i]);
+      }
+      continue;
+    }
+    if (!isValidElement(n)) {
+      continue;
+    }
+    const p = n.props as {
+      children?: unknown;
+      dangerouslySetInnerHTML?: { __html?: unknown };
+    };
+    const css = p.dangerouslySetInnerHTML?.__html;
+    if (typeof css === "string" && css.includes("<")) {
+      throw new Error("Tailwind generated CSS containing <");
+    }
+    stack.push(p.children);
+  }
+  return tree;
 }
 
-function isBlockedProp(name: string, value: unknown): boolean {
-  if (
-    BLOCKED_KEYS.has(name) ||
-    // Any React escape hatch named dangerously* (raw HTML injection).
-    name.startsWith("dangerously") ||
-    name === "ref" ||
-    /^on[A-Z]/i.test(name)
-  ) {
-    return true;
+/** Elements already placed once; each further placement renders them again. */
+const USED = new WeakSet<object>();
+/** Characters an element renders: 64, its props, and its children's (twice for CodeInline). */
+const COSTS = new WeakMap<object, number>();
+
+function elementCost(el: object): number {
+  return COSTS.get(el) ?? 64;
+}
+
+function subtreeCost(v: unknown): number {
+  if (typeof v === "string") {
+    return v.length;
   }
-  if (typeof value !== "string") {
-    return false;
+  if (isPrimitive(v)) {
+    return 8;
   }
-  if (URL_PROPS.has(name)) {
-    return !isAllowedUrl(value);
+  if (Array.isArray(v)) {
+    let n = 0;
+    for (let i = 0; i < v.length; i++) {
+      n += subtreeCost(v[i]);
+    }
+    return n;
   }
-  if (name === "className") {
-    // Tailwind copies arbitrary values from class names into the <head>
-    // <style> unescaped, so `<` (as in `</style>`) is refused there.
-    return value.includes("<") || hasHugeArbitraryPadding(value);
+  if (typeof v === "object" && v !== null && ELEMENTS.has(v)) {
+    return elementCost(v);
   }
-  return false;
+  return 0;
 }
 
 /**
- * Button turns its padding into a loop and a repeated string, outside the
- * interpreter's budgets (`computeFontWidthAndSpaceCount` in
- * @react-email/button loops once per 10px, forever on Infinity). Paddings
- * reaching it, from `style` or from a Tailwind arbitrary value, are capped.
+ * Tailwind's work grows with the elements and class tokens under it (its
+ * class list is copied per element, and its compiler is shared by the
+ * process), so both are capped per <Tailwind>.
  */
-const MAX_PADDING_PX = 1000;
-
-/** Button's own conversion (`convertToPx`): a number, or `<n>px|em|rem|%`; anything else is 0. */
-function paddingPx(v: unknown): number {
-  if (typeof v === "number") {
-    return v;
-  }
-  if (typeof v !== "string") {
-    return 0;
-  }
-  const m = /^([\d.]{1,32})(px|em|rem|%)$/.exec(v);
-  if (!m) {
-    return 0;
-  }
-  const n = Number.parseFloat(m[1] as string);
-  if (m[2] === "px") {
-    return n;
-  }
-  return m[2] === "%" ? (n / 100) * 600 : n * 16;
-}
-
-function paddingTooLarge(v: unknown): boolean {
-  if (typeof v === "string") {
-    for (const part of v.trim().split(/\s+/)) {
-      if (!(Math.abs(paddingPx(part)) <= MAX_PADDING_PX)) {
-        return true;
+function checkTailwindLoad(rt: Runtime, kids: unknown[]): void {
+  let elements = 0;
+  let tokens = 0;
+  const distinct = new Set<string>();
+  const stack: unknown[] = [kids];
+  while (stack.length > 0) {
+    const v = stack.pop();
+    rt.tick();
+    if (Array.isArray(v)) {
+      for (let i = 0; i < v.length; i++) {
+        stack.push(v[i]);
+      }
+      continue;
+    }
+    if (typeof v !== "object" || v === null || !ELEMENTS.has(v)) {
+      continue;
+    }
+    elements += 1;
+    if (elements > LIMITS.tailwindElements) {
+      throw new Unsupported(
+        `more than ${LIMITS.tailwindElements} elements under <Tailwind>`
+      );
+    }
+    const props = (v as { props: Record<string, unknown> }).props;
+    const cls = props.className;
+    if (typeof cls === "string") {
+      for (const token of cls.split(/\s+/)) {
+        if (token !== "") {
+          tokens += 1;
+          distinct.add(token);
+        }
+      }
+      if (tokens > LIMITS.tailwindClassTokens) {
+        throw new Unsupported(
+          `more than ${LIMITS.tailwindClassTokens} class names under <Tailwind>`
+        );
+      }
+      if (distinct.size > LIMITS.tailwindDistinctClasses) {
+        throw new Unsupported(
+          `more than ${LIMITS.tailwindDistinctClasses} distinct class names under <Tailwind>`
+        );
       }
     }
-    return false;
-  }
-  return !(Math.abs(paddingPx(v)) <= MAX_PADDING_PX);
-}
-
-function hasHugeArbitraryPadding(className: string): boolean {
-  for (const token of className.split(/\s+/)) {
-    const utility = (token.split(":").pop() as string).replace(/^[!-]+/, "");
-    const m = /^p[xytrblse]?-\[([^\]]{0,64})\]$/.exec(utility);
-    if (m && paddingTooLarge(m[1])) {
-      return true;
-    }
-  }
-  return false;
-}
-
-const PADDING_KEYS = [
-  "padding",
-  "paddingTop",
-  "paddingRight",
-  "paddingBottom",
-  "paddingLeft",
-];
-
-/** Props refused for a specific React Email component. */
-function checkComponentProps(
-  type: unknown,
-  props: Record<string, unknown>
-): void {
-  if (type === ReactEmail.Tailwind && Object.hasOwn(props, "config")) {
-    // The config's theme values are written into <style> unescaped.
-    throw new Unsupported("Tailwind config is not allowed");
-  }
-  if (type === ReactEmail.Button && isRecord(props.style)) {
-    for (const key of PADDING_KEYS) {
-      const v = Object.hasOwn(props.style, key) ? props.style[key] : undefined;
-      if (v !== undefined && paddingTooLarge(v)) {
-        throw new Unsupported(`Button ${key} over ${MAX_PADDING_PX}px`);
-      }
-    }
+    stack.push(props.children);
   }
 }
 
@@ -340,6 +353,11 @@ export class Runtime implements Meter {
         throw new BudgetExceeded(`time budget of ${LIMITS.timeMs} ms exceeded`);
       }
     }
+  }
+
+  /** Bytes counted against the output budget so far. */
+  outputUsed(): number {
+    return this.output;
   }
 
   /** Count bytes handed to React (text, attribute values, elements) against the output budget. */
@@ -476,11 +494,14 @@ export class Runtime implements Meter {
           const from = n.source?.value;
           exports.set(
             name,
-            new Lazy(() =>
-              from === undefined
-                ? scope.get(local)
-                : this.importBinding(from, local, info.path)
-            )
+            new Lazy(() => {
+              const v =
+                from === undefined
+                  ? scope.get(local)
+                  : this.importBinding(from, local, info.path);
+              // A re-export (`export { x } from "./y"`) imports a Lazy.
+              return v instanceof Lazy ? v.get() : v;
+            })
           );
         }
         continue;
@@ -1012,17 +1033,17 @@ function evalCall(
 // ---------------------------------------------------------------------------
 // JSX.
 
-type Tag = { type: unknown } | { fn: InterpFn };
+type Tag = { type: unknown; name: string } | { fn: InterpFn };
 
 function resolveTag(name: string, scope: Scope): Tag {
   if (name === "") {
-    return { type: Fragment };
+    return { type: Fragment, name: "Fragment" };
   }
   if (/^[a-z]/.test(name)) {
     if (!HTML_ALLOWED.has(name)) {
       throw new Unsupported(`html tag <${name}> is not allowed`);
     }
-    return { type: name };
+    return { type: name, name };
   }
   if (name.includes(".") || name.includes(":")) {
     throw new Unsupported(`member tag <${name}>`);
@@ -1034,10 +1055,14 @@ function resolveTag(name: string, scope: Scope): Tag {
         `@react-email/components "${v.name}" is not allowed`
       );
     }
-    return { type: (ReactEmail as Record<string, unknown>)[v.name] };
+    const type =
+      v.name === "Tailwind"
+        ? CheckedTailwind
+        : (ReactEmail as Record<string, unknown>)[v.name];
+    return { type, name: v.name };
   }
   if (v instanceof ReactBinding && v.name === "Fragment") {
-    return { type: Fragment };
+    return { type: Fragment, name: "Fragment" };
   }
   if (isInterp(v)) {
     return { fn: v };
@@ -1065,7 +1090,7 @@ function setProp(
   name: string,
   value: unknown
 ): void {
-  if (isBlockedProp(name, value)) {
+  if (isBlockedProp(name)) {
     throw new Unsupported(`blocked prop ${name}`);
   }
   props[name] = value;
@@ -1102,6 +1127,13 @@ function checkForReact(
     return;
   }
   if (typeof v === "object" && v !== null && ELEMENTS.has(v)) {
+    // The first use of an element was charged when it was built; every
+    // further use renders it again, so it costs its whole subtree.
+    if (USED.has(v)) {
+      rt.emit(elementCost(v));
+    } else {
+      USED.add(v);
+    }
     return;
   }
   if (child || !isRecord(v) || Object.hasOwn(v, "$$typeof")) {
@@ -1137,14 +1169,30 @@ function build(
     }
     return tag.fn(p);
   }
-  checkComponentProps(tag.type, props);
+  for (const k of Object.keys(props)) {
+    const problem = propProblem(tag.name, k, props[k]);
+    if (problem !== null) {
+      throw new Unsupported(problem);
+    }
+  }
+  checkComponentProps(tag.name, props);
+  const before = rt.outputUsed();
   rt.emit(64);
   for (const k of Object.keys(props)) {
     rt.emit(k.length);
     checkForReact(rt, props[k], false);
   }
+  const kidsFrom = rt.outputUsed();
   for (const kid of kids) {
     checkForReact(rt, kid, true);
+  }
+  const kidsCost = subtreeCost(kids);
+  if (tag.name === "CodeInline") {
+    // CodeInline renders its children twice (in <code> and in <span>).
+    rt.emit(kidsCost);
+  }
+  if (tag.name === "Tailwind") {
+    checkTailwindLoad(rt, kids);
   }
   const el = createElement(
     tag.type as Parameters<typeof createElement>[0],
@@ -1152,6 +1200,8 @@ function build(
     ...(kids as ReactNode[])
   );
   ELEMENTS.add(el);
+  const own = kidsFrom - before;
+  COSTS.set(el, own + (tag.name === "CodeInline" ? 2 : 1) * kidsCost);
   return el;
 }
 

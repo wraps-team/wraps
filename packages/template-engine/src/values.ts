@@ -44,6 +44,21 @@ export const LIMITS = {
   outputBytes: 4_000_000,
   /** Wall-clock budget for interpreting one template, checked in the step loop. */
   timeMs: 5000,
+  /** Characters in any one file of the import closure; checked before parsing. */
+  sourceBytes: 512_000,
+  /** Characters in the whole import closure (entry included); checked before parsing. */
+  closureBytes: 2_000_000,
+  /** Ops in one `apply` call (each re-parses the entry). */
+  opsPerApply: 1000,
+  /** Elements, class names and distinct class names under one <Tailwind> (corpus maxima: 118, 497, 61). */
+  tailwindElements: 2000,
+  tailwindClassTokens: 8000,
+  tailwindDistinctClasses: 800,
+  /** Variables `compile` reports, and the length of each name. */
+  variables: 500,
+  variableName: 64,
+  /** Characters of the `testData` export once serialised. */
+  testDataBytes: 256_000,
 };
 
 /** Characters or array elements of work per extra step. */
@@ -91,14 +106,18 @@ export function nullObject(): Record<string, unknown> {
   return Object.create(null) as Record<string, unknown>;
 }
 
-/** A null-prototype object or array the interpreter can read (not an element, function or Proxy). */
+/**
+ * A null-prototype object the interpreter built (not an array, element, the
+ * props Proxy, or an engine object such as a module binding).
+ */
 export function isRecord(v: unknown): v is Record<string, unknown> {
   return (
     typeof v === "object" &&
     v !== null &&
     !Array.isArray(v) &&
     !ELEMENTS.has(v) &&
-    !PROPS.has(v)
+    !PROPS.has(v) &&
+    Object.getPrototypeOf(v) === null
   );
 }
 
@@ -264,4 +283,89 @@ export function toDomain(v: unknown, depth = 0): unknown {
     return o;
   }
   return;
+}
+
+/**
+ * A template value (the `testData` export) out of the domain as plain JSON
+ * data: the inverse of `toDomain`. Primitives, arrays and records only;
+ * functions, elements and the props Proxy are refused, `toJSON` is never
+ * called, and the serialised size is charged and capped.
+ */
+export function toJson(
+  v: unknown,
+  meter: { charge(units: number): void }
+): unknown {
+  const budget = { left: LIMITS.testDataBytes };
+  return toJsonAt(v, meter, budget, 0);
+}
+
+function spend(
+  budget: { left: number },
+  meter: { charge(units: number): void },
+  n: number
+): void {
+  budget.left -= n;
+  meter.charge(n);
+  if (budget.left < 0) {
+    throw new Unsupported(
+      `testData larger than ${LIMITS.testDataBytes} characters`
+    );
+  }
+}
+
+function toJsonAt(
+  v: unknown,
+  meter: { charge(units: number): void },
+  budget: { left: number },
+  depth: number
+): unknown {
+  if (v === undefined) {
+    return;
+  }
+  if (v === null || typeof v === "boolean") {
+    spend(budget, meter, 5);
+    return v;
+  }
+  if (typeof v === "number") {
+    spend(budget, meter, 24);
+    return Number.isFinite(v) ? v : null;
+  }
+  if (typeof v === "string") {
+    spend(budget, meter, v.length + 2);
+    return v;
+  }
+  if (depth > 32) {
+    throw new Unsupported("testData nested too deeply");
+  }
+  if (typeof v !== "object") {
+    throw new Unsupported(`testData holds a ${typeof v}`);
+  }
+  if (ELEMENTS.has(v)) {
+    throw new Unsupported("testData holds a React element");
+  }
+  if (PROPS.has(v)) {
+    throw new Unsupported("testData holds the component's props");
+  }
+  if (Array.isArray(v)) {
+    const out: unknown[] = [];
+    for (let i = 0; i < v.length; i++) {
+      spend(budget, meter, 1);
+      const x = toJsonAt(ownValue(v, String(i)), meter, budget, depth + 1);
+      out.push(x === undefined ? null : x);
+    }
+    return out;
+  }
+  if (!isRecord(v)) {
+    throw new Unsupported("testData holds a value that is not plain data");
+  }
+  const out: Record<string, unknown> = {};
+  for (const k of Object.keys(v)) {
+    assertKey(k, "testData key");
+    spend(budget, meter, k.length + 4);
+    const x = toJsonAt(ownValue(v, k), meter, budget, depth + 1);
+    if (x !== undefined) {
+      out[k] = x;
+    }
+  }
+  return out;
 }

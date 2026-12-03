@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { compile, type ModuleSet, parse, render } from "../src/index";
+import { LIMITS } from "../src/values";
 import { FIXTURES, loadFiles } from "./helpers";
 
 const small: ModuleSet = {
@@ -130,5 +131,27 @@ describe("parse cost", () => {
     expect(out.html).toContain("c");
     // Quadratic backtracking on 300k spaces takes minutes; linear takes milliseconds.
     expect(Date.now() - started).toBeLessThan(5000);
+  });
+});
+
+describe("source size and never throwing (087 review 2)", () => {
+  const big = () =>
+    solo(
+      `import { Html, Text } from "@react-email/components";\n// ${"x".repeat(LIMITS.sourceBytes)}\nexport default function T() { return <Html><Text>hi</Text></Html>; }\n`
+    );
+
+  it("checks the source size before parsing, in parse, render and compile", async () => {
+    expect(() => parse(big())).toThrow(/limit is/);
+    const r = await render(big());
+    expect(r.issues[0]?.message).toMatch(/limit is/);
+    const c = await compile(big());
+    expect(c.issues[0]?.message).toMatch(/limit is/);
+    expect(c.compiledHtml).toBe("");
+  });
+
+  it("compile never throws, even for a module set with no entry", async () => {
+    const c = await compile({ entry: "templates/missing.tsx", files: {} });
+    expect(c.issues.length).toBeGreaterThan(0);
+    expect(c.compiledHtml).toBe("");
   });
 });

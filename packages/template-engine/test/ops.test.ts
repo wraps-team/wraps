@@ -10,6 +10,7 @@ import {
   render,
   StaleOpError,
 } from "../src/index";
+import { LIMITS } from "../src/values";
 import { FIXTURES, loadFiles } from "./helpers";
 
 const small: ModuleSet = {
@@ -560,5 +561,120 @@ describe("stale and internal ops", () => {
       bundleHash: bundleHash(small),
     });
     expect(small.files[ENTRY]).toBe(original);
+  });
+});
+
+describe("the prop allowlist in apply (087 review 2)", () => {
+  const hb = { bundleHash: bundleHash(small) };
+  const one = (op: Record<string, unknown>) => () => apply(small, [op], hb);
+
+  it.each([
+    [
+      "Button href javascript:",
+      "Button",
+      "href",
+      "javascript:alert(1)",
+      /scheme/,
+    ],
+    ["Button href data:", "Button", "href", "data:text/html,x", /scheme/],
+    [
+      "a className with a backslash",
+      "Text",
+      "className",
+      "hover:bg-[url('\\3c')]",
+      /className/,
+    ],
+    ["a className with <", "Text", "className", "a<b", /className/],
+    [
+      "an attribute Text doesn't take",
+      "Text",
+      "srcDoc",
+      "<script>x</script>",
+      /not allowed on <Text>/,
+    ],
+    ["Button target other than the four", "Button", "target", "evil", /target/],
+    [
+      "a huge Button padding class",
+      "Button",
+      "className",
+      "pl-[900000000px]",
+      /padding/,
+    ],
+  ])("refuses setProp: %s", (_name, tag, name, value, message) => {
+    expect(one({ op: "setProp", id: element(tag).id, name, value })).toThrow(
+      message
+    );
+  });
+
+  it("refuses setProp as=script on a Heading", () => {
+    const ms: ModuleSet = {
+      entry: "templates/h.tsx",
+      files: {
+        "templates/h.tsx": `import { Html, Heading } from "@react-email/components";\nexport default function T() { return <Html><Heading as="h2">x</Heading></Html>; }\n`,
+      },
+    };
+    const heading = [...parse(ms).nodes.values()].find(
+      (n) => n.kind === "element" && n.tag === "Heading"
+    ) as ElementNode;
+    expect(() =>
+      apply(
+        ms,
+        [{ op: "setProp", id: heading.id, name: "as", value: "script" }],
+        {
+          bundleHash: bundleHash(ms),
+        }
+      )
+    ).toThrow(/h1 to h6/);
+    const ok = apply(
+      ms,
+      [{ op: "setProp", id: heading.id, name: "as", value: "h3" }],
+      {
+        bundleHash: bundleHash(ms),
+      }
+    );
+    expect(ok.moduleSet.files["templates/h.tsx"]).toContain('as="h3"');
+  });
+
+  it("refuses setComponentProp with an unsafe className or URL", () => {
+    const footer = element("Footer").id;
+    expect(
+      one({
+        op: "setComponentProp",
+        id: footer,
+        name: "className",
+        value: "a\\b",
+      })
+    ).toThrow(/className/);
+    expect(
+      one({
+        op: "setComponentProp",
+        id: footer,
+        name: "href",
+        value: "vbscript:x",
+      })
+    ).toThrow(/scheme/);
+    expect(
+      one({ op: "setComponentProp", id: footer, name: "onClick", value: "x" })
+    ).toThrow(OpError);
+  });
+
+  it("refuses more ops than LIMITS.opsPerApply", () => {
+    const t = textNode("building blocks");
+    const ops = Array.from({ length: LIMITS.opsPerApply + 1 }, () => ({
+      op: "setText",
+      id: t.id,
+      text: "x",
+    }));
+    expect(() => apply(small, ops, hb)).toThrow(/more than/);
+  });
+
+  it("refuses a replaceSource text over LIMITS.sourceBytes", () => {
+    expect(
+      one({
+        op: "replaceSource",
+        path: ENTRY,
+        text: `// ${"x".repeat(LIMITS.sourceBytes)}\n${original}`,
+      })
+    ).toThrow(/over/);
   });
 });

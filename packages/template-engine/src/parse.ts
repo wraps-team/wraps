@@ -20,6 +20,7 @@ import type {
   PropValue,
   SourceRange,
 } from "./types";
+import { BLOCKED_KEYS, LIMITS, nullObject } from "./values";
 
 export class TemplateParseError extends Error {
   readonly path: string;
@@ -209,13 +210,14 @@ function pureJson(node: t.Node): unknown {
         return pureJson(x);
       });
     case "ObjectExpression": {
-      const out: Record<string, unknown> = {};
+      // Null-prototype, like every object in the interpreter's domain.
+      const out = nullObject();
       for (const p of e.properties) {
         if (p.type !== "ObjectProperty" || p.computed) {
           throw new NotJson();
         }
         const k = keyName(p.key);
-        if (k === null) {
+        if (k === null || BLOCKED_KEYS.has(k)) {
           throw new NotJson();
         }
         out[k] = pureJson(p.value);
@@ -346,8 +348,9 @@ type BuildCtx = {
   files: ModuleSet["files"];
 };
 
-const HB_IF =
-  /^([\s\S]*?)\{\{#if\s+([\w.]+)\s*\}\}([\s\S]*?)(?:\{\{else\}\}([\s\S]*?))?\{\{\/if\}\}([\s\S]*)$/;
+// `{{#if name}}` at a known position. Sticky, so each try scans only the
+// tag itself.
+const IF_OPEN = /\{\{#if\s+([\w.]+)\s*\}\}/y;
 const HB_BLOCK = /\{\{[#/]\s*(\w+)/g;
 
 type TextClass =
@@ -371,25 +374,61 @@ function classifyText(value: string): TextClass {
   if (opens !== closes) {
     return { kind: "code", reason: "handlebars block spans elements" };
   }
-  if (opens === 1 && HB_IF.test(value)) {
+  if (opens === 1 && matchIf(value) !== null) {
     return { kind: "handlebars" };
   }
   // Several complete runs in one text: editable as plain text.
   return { kind: "text" };
 }
 
-export function parseHandlebars(value: string) {
-  const m = HB_IF.exec(value);
-  if (!m) {
-    return null;
+type IfRun = {
+  prefix: string;
+  variable: string;
+  whenSet: string;
+  otherwise: string;
+  suffix: string;
+};
+
+/**
+ * The first `{{#if name}}…{{else}}…{{/if}}` run in `value` (the `{{else}}`
+ * part optional), split around its tags. A linear scan with `indexOf`: it
+ * gives what the regex
+ * `^([\s\S]*?)\{\{#if\s+([\w.]+)\s*\}\}([\s\S]*?)(?:\{\{else\}\}([\s\S]*?))?\{\{\/if\}\}([\s\S]*)$`
+ * gives, without its O(n) cost per `{{else}}` when the match fails
+ * (087 review 2, finding 8).
+ */
+function matchIf(value: string): IfRun | null {
+  let from = 0;
+  for (;;) {
+    const at = value.indexOf("{{#if", from);
+    if (at === -1) {
+      return null;
+    }
+    IF_OPEN.lastIndex = at;
+    const m = IF_OPEN.exec(value);
+    if (m) {
+      const body = at + m[0].length;
+      const close = value.indexOf("{{/if}}", body);
+      if (close === -1) {
+        // No later `{{#if` can find a `{{/if}}` either.
+        return null;
+      }
+      const els = value.indexOf("{{else}}", body);
+      const hasElse = els !== -1 && els < close;
+      return {
+        prefix: value.slice(0, at),
+        variable: m[1] as string,
+        whenSet: value.slice(body, hasElse ? els : close),
+        otherwise: hasElse ? value.slice(els + 8, close) : "",
+        suffix: value.slice(close + 7),
+      };
+    }
+    from = at + 1;
   }
-  return {
-    prefix: m[1] ?? "",
-    variable: m[2] ?? "",
-    whenSet: m[3] ?? "",
-    otherwise: m[4] ?? "",
-    suffix: m[5] ?? "",
-  };
+}
+
+export function parseHandlebars(value: string): IfRun | null {
+  return matchIf(value);
 }
 
 function tagName(n: t.Node): string {
@@ -940,12 +979,28 @@ export function importClosure(moduleSet: ModuleSet): Closure {
   const files = new Map<string, FileInfo>();
   const reasons: string[] = [];
   const queue = [moduleSet.entry];
+  let bytes = 0;
   while (queue.length > 0) {
     const path = queue.shift() as string;
     if (files.has(path)) {
       continue;
     }
-    const info = fileInfo(path, moduleSet.files[path] as string);
+    const source = moduleSet.files[path] as string;
+    // Sizes are checked before anything is parsed (087 review 2, finding 8).
+    if (source.length > LIMITS.sourceBytes) {
+      throw new TemplateParseError(
+        path,
+        `is ${source.length} characters; the limit is ${LIMITS.sourceBytes}`
+      );
+    }
+    bytes += source.length;
+    if (bytes > LIMITS.closureBytes) {
+      throw new TemplateParseError(
+        path,
+        `the import closure reaches past ${LIMITS.closureBytes} characters here`
+      );
+    }
+    const info = fileInfo(path, source);
     files.set(path, info);
     for (const imp of runtimeImports(info)) {
       if (imp.typeOnly) {

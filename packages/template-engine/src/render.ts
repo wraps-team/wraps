@@ -11,7 +11,8 @@ import {
 } from "./interpreter";
 import { type ParsedEntry, parseEntry } from "./parse";
 import type { Issue, ModuleSet } from "./types";
-import { BudgetExceeded, nullObject, PROPS, toDomain } from "./values";
+import { BudgetExceeded, LIMITS, nullObject, PROPS, toDomain } from "./values";
+import { verifyHtml } from "./verify";
 
 export type RenderOptions = {
   /**
@@ -59,9 +60,13 @@ export const INTERNAL_PROPS = new Set([
   "tagName",
 ]);
 
+/** A prop name worth reporting as a variable; longer names and later ones past the cap are counted, not kept. */
+const VARIABLE_NAME = /^[A-Za-z_$][\w$.]*$/;
+
 function trackingProps(
   accessed: Set<string>,
-  provided: Record<string, unknown> | undefined
+  provided: Record<string, unknown> | undefined,
+  dropped: { count: number }
 ): Record<string, unknown> {
   // Test data enters the closed value domain (values.ts) once, here.
   const data =
@@ -74,7 +79,17 @@ function trackingProps(
         return;
       }
       const name = String(prop);
-      accessed.add(name);
+      if (!accessed.has(name)) {
+        if (
+          name.length <= LIMITS.variableName &&
+          accessed.size < LIMITS.variables &&
+          VARIABLE_NAME.test(name)
+        ) {
+          accessed.add(name);
+        } else if (/^[a-zA-Z]/.test(name)) {
+          dropped.count += 1;
+        }
+      }
       if (data === undefined) {
         return `{{${name}}}`;
       }
@@ -90,6 +105,8 @@ export type Evaluated = {
   runtime: Runtime;
   element: unknown;
   accessed: Set<string>;
+  /** Prop names read but not kept: too long, or past `LIMITS.variables`. */
+  dropped: { count: number };
   moduleScope: Scope | null;
 };
 
@@ -102,11 +119,13 @@ export function evaluate(
   const runtime = new Runtime(moduleSet.files, parsed.closure.files);
   runtime.issues.push(...parsed.issues);
   const accessed = new Set<string>();
+  const dropped = { count: 0 };
   const result: Evaluated = {
     parsed,
     runtime,
     element: null,
     accessed,
+    dropped,
     moduleScope: null,
   };
   if (!(parsed.root && parsed.component)) {
@@ -116,7 +135,7 @@ export function evaluate(
     const moduleScope = runtime.module(moduleSet.entry).scope;
     result.moduleScope = moduleScope;
     const fnScope = new Scope(moduleScope);
-    const props = trackingProps(accessed, options.props);
+    const props = trackingProps(accessed, options.props, dropped);
     parsed.params.forEach((p, i) => {
       bindPattern(runtime, p as t.Node, i === 0 ? props : undefined, fnScope);
     });
@@ -179,6 +198,12 @@ export async function render(
 
 export async function renderEvaluated(ev: Evaluated): Promise<RenderResult> {
   const issues = ev.runtime.issues;
+  if (ev.dropped.count > 0) {
+    issues.push({
+      at: "root",
+      message: `the template reads ${ev.dropped.count} props past the variable limits (${LIMITS.variables} names of up to ${LIMITS.variableName} characters)`,
+    });
+  }
   if (ev.element === null || ev.element === undefined) {
     return {
       html: "",
@@ -190,6 +215,18 @@ export async function renderEvaluated(ev: Evaluated): Promise<RenderResult> {
   try {
     const element = ev.element as ReactElement;
     const html = await renderEmail(element);
+    // The backstop behind the prop allowlist: the finished HTML is checked on
+    // an HTML5 parser, and refused (never rewritten) on any finding.
+    const problems = verifyHtml(html);
+    if (problems.length > 0) {
+      issues.push(...problems);
+      return {
+        html: "",
+        text: "",
+        variables: templateVariables(ev.accessed),
+        issues,
+      };
+    }
     const text = await renderEmail(element, { plainText: true });
     return { html, text, variables: templateVariables(ev.accessed), issues };
   } catch (err) {

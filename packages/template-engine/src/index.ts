@@ -33,3 +33,4 @@ export type {
   TextNode,
 } from "./types";
 export { LIMITS } from "./values";
+export { verifyHtml } from "./verify";

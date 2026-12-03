@@ -2,13 +2,28 @@
 
 Parses, edits, renders and compiles React Email TSX templates without executing them. The TSX is the document: edits are byte-range patches to the source, and the visual editor, the API and the MCP server all go through `apply`. Design: template-editor design §1.1, §2.1-2.4, §2.7, §5.3.
 
-Public API (`src/index.ts`): `parse`, `apply`, `render`, `compile`, `bundleHash`, `sourceHash`, `opSchema`, `internalOpSchema`, `LIMITS`.
+Public API (`src/index.ts`): `parse`, `apply`, `render`, `compile`, `verifyHtml`, `bundleHash`, `sourceHash`, `opSchema`, `internalOpSchema`, `LIMITS`.
+
+## Threat model (design §5.13)
+
+Templates are untrusted code from any org. The guarantees are split three ways:
+
+- **(a) The interpreter alone** guarantees two things, with no outer sandbox:
+  - no native reach: a template can't get a native object or function, a prototype, `Function`, `process` or `globalThis`, and can't change an intrinsic;
+  - no script or unsafe URL in the output.
+- **(b) Compile's CPU and memory** are bounded in production by where it runs. `compile` (and any `render` on the API) runs only inside plan 097's renderer: a fresh `worker_thread` per call, with `resourceLimits`, a timeout and `terminate()`.
+  - The engine's budgets (`LIMITS`) still stop the cases they can see.
+  - Work inside React, Tailwind and Button happens after interpretation, and (b) is what bounds it.
+- **(c) What runs in-process** in the API and web must be bounded on its own: `parse`, `importClosure`, `bundleHash` and `sourceHash`.
+  - The closure's sizes are checked before any parse: `LIMITS.sourceBytes` per file and `LIMITS.closureBytes` in total.
+  - No template-controlled regex can backtrack: they are bounded or replaced with `indexOf` scans.
+  - `sourceHash` is linear.
 
 ## Critical Rules
 
 ### 1. Templates are untrusted code, interpreted inside a closed value domain
 
-`src/` never hands template code to the JavaScript engine: no `eval`, no `Function` constructor, no dynamic `import()`, no `require`. `src/interpreter.ts` walks the Babel AST, and it must stay safe on its own, in-process. No outer sandbox is assumed.
+This is guarantee (a). `src/` never hands template code to the JavaScript engine: no `eval`, no `Function` constructor, no dynamic `import()`, no `require`. `src/interpreter.ts` walks the Babel AST.
 
 - **Values (`src/values.ts`).** A template only holds:
   - primitives;
@@ -17,32 +32,44 @@ Public API (`src/index.ts`): `parse`, `apply`, `render`, `compile`, `bundleHash`
   - the props Proxy;
   - React elements the interpreter built (a `WeakSet`).
 
-  Elements are opaque. Property reads take own data properties only. `constructor`, `prototype`, `__proto__` and `$$typeof` are refused as identifiers, keys and members.
+  Elements are opaque. Property reads take own data properties only. `isRecord` requires a null prototype, so engine objects such as module bindings never count as data. `constructor`, `prototype`, `__proto__` and `$$typeof` are refused as identifiers, keys and members.
 - **Methods (`src/natives.ts`).** These are our own per-type tables. Arguments must be primitives, or a template function where a callback goes. Results are capped. Nothing is ever looked up on a native receiver: never write `recv[name]`. Walk template arrays with index loops.
 - **Adding a method or global.** Add it to a table in `natives.ts` with the same checks, plus a hostile case in `test/sandbox.test.ts`. Never pass a native object or function into the domain.
-- **React (`build`).** React only receives primitives, elements from the `WeakSet`, and arrays and records of those.
-- **Components.** Some React Email components write strings into raw HTML unescaped, or loop outside the budgets:
-  - `Markdown` and `Font` are not allowed;
-  - `Tailwind`'s `config` prop is refused, because its theme values reach `<style>`;
-  - `Button` paddings over 1000px are refused, whether from `style` or a Tailwind arbitrary value, because Button loops once per 10px of padding.
+- **Props (`src/props.ts`).** Each React Email component and HTML tag has a prop allowlist (`propProblem`). `render` checks it before React sees an element, and `apply` checks it before `setProp` writes an attribute.
+  - URL props (React's URL attributes plus `srcSet`, `poster` and `background`) must be strings with an allowed scheme.
+  - `className` must be a string from a character allowlist: no `\`, `<`, quotes or braces. css-tree decodes CSS escapes inside Tailwind's `<style>`.
+  - `Heading`'s `as` takes only `h1` to `h6`.
+  - `Tailwind`, `Preview` and `Head` take no props, so `config` is refused.
+  - Button paddings over 1000px are refused, read the way Button and Tailwind read them.
+  - To allow a new component or prop, first read its `dist` for:
+    - raw HTML (`dangerouslySetInnerHTML`);
+    - a tag taken from a prop;
+    - loops driven by props.
 
-  Before allowing a new component or prop, read its `dist` for `dangerouslySetInnerHTML` and for loops driven by props.
+    Then add it to `props.ts` with a hostile test.
+- **React (`build`).** React only receives primitives, elements from the `WeakSet`, and arrays and records of those.
+  - Each element stores its rendered cost. Placing an element a second time charges its whole subtree again, and CodeInline's children count twice.
+  - The elements and class names under one `<Tailwind>` are capped.
+  - Tailwind runs through `CheckedTailwind`, which refuses generated CSS containing `<` before React writes it out.
+- **Components.** `Markdown` and `Font` are not allowed, because they write unescaped strings into raw HTML.
 - **Budgets (`LIMITS`).** These cover steps (charged in proportion to size), call depth, string length, array length, output bytes and wall-clock time. Steps, time and output are whole-render budgets: running out stops the render with one issue.
 - **Tests.**
-  - `test/sandbox.test.ts` and `test/security.test.ts` hold the hostile cases, and check after each test that no intrinsic prototype changed.
+  - `test/sandbox.test.ts`, `test/security.test.ts` and `test/output.test.ts` hold the hostile cases (`test/review2-cases.ts`), and check after each test that no intrinsic prototype changed.
   - `test/security.test.ts` also greps `src/` for the forbidden calls.
-  - Keep both suites passing.
+  - `test/verify.test.ts` holds the HTML verifier's cases.
 
 esbuild is a dev dependency used only by `test/corpus.test.ts` to build the byte-identical reference. Never import it from `src/`.
 
-### 2. Rendered HTML is untrusted
+### 2. Rendered HTML is untrusted, and verified before it is returned
 
-Like `packages/template-render` rule 2, the HTML that `render` and `compile` produce is only allowlisted, not sanitised:
-- `href` and `src` take only http, https, mailto and tel URLs, fragments and relative URLs;
-- `on*`, `dangerously*` and `ref` props are refused;
-- a `className` containing `<` is refused, and so is a `Tailwind` `config`.
-
-Anything showing it in a browser must isolate it in a sandboxed iframe. Never inject it with `dangerouslySetInnerHTML`.
+- **Prevention:** the prop allowlist (rule 1).
+- **Backstop:** `verifyHtml` (`src/verify.ts`) parses the finished HTML with parse5.
+  - It allowlists tags, attributes, comments and parse errors, and checks every URL-bearing attribute's final value against the scheme allowlist.
+  - `<style>` is allowed only in `<head>`, with no `<` in it, and every `</style` in the text must close a `<style>`.
+  - On any finding, `render` and `compile` return no HTML and an issue. It never rewrites.
+  - The allowlists are the 46 corpus renders, widened to what the interpreter's own allowlists can emit.
+- **Re-running it:** `verifyHtml` is exported so a host (097's API adapter) can re-run it on the trusted side of the worker.
+- **Still untrusted:** the HTML can be slow or large to show, and it carries arbitrary CSS. Anything showing it in a browser must isolate it in a sandboxed iframe. Never inject it with `dangerouslySetInnerHTML`.
 
 ### 3. Trust `compile` only when `codeOnly` is false and `issues` is empty
 
@@ -70,11 +97,21 @@ They give no extra power over the source, because public `replaceSource` already
 
 ### 6. What callers must bound
 
+This is guarantee (c) in practice.
 - **The module set** must contain only the calling org's rows.
-- **`apply` re-parses the entry once per op.** Callers (088) must cap template source size and ops per request.
+- **Sizes before parsing.** `importClosure` checks sizes before parsing anything: `LIMITS.sourceBytes` per file and `LIMITS.closureBytes` per closure. That covers `parse`, `render`, `compile`, `bundleHash` and `apply`.
+- **`apply`** re-parses the entry once per op. It caps ops at `LIMITS.opsPerApply`, and caps `replaceSource` text at `LIMITS.sourceBytes`.
+- **What the store calls in-process on a write** (088 `packages/template-store/src/engine.ts`):
+  - `parse` (the import closure);
+  - `bundleHash`;
+  - `sourceHash`.
+
+  `compile` goes through the injected 097 compiler, and the store adds its own timeout.
 - **The module-level caches are bounded:**
   - parsed files: about 1 MB of source plus their ASTs; files over 200 kB and intermediate `apply` states are not cached;
-  - node hashes: inputs over 256 characters are not memoised.
+  - node hashes: inputs over 256 characters are not memoised;
+  - Tailwind's compiler: its class set is process-wide and grows with every distinct class it sees. The per-render caps bound one render; 097's per-call worker bounds the rest.
+- **What `compile` returns is capped:** `testData` (`LIMITS.testDataBytes`, walked without `JSON.stringify` or `toJSON`) and `variables` (`LIMITS.variables` names of up to `LIMITS.variableName` characters).
 
 ### 7. `bundleHash` is a persisted contract
 
@@ -85,16 +122,16 @@ They give no extra power over the source, because public `replaceSource` already
 `test/fixtures/corpus/` is a copy of `wraps/templates`.
 - Every template must render HTML, text and variables byte-identical to the esbuild reference, with no issues.
 - `compiledHtml` and `compiledText` must equal the CLI push pipeline's.
-- Ops round-trip through their inverse on a sample of nodes per template; `test:corpus-full` runs every node, in about 90 s.
+- Ops round-trip through their inverse on a sample of nodes per template; `test:corpus-full` runs every node, in 2-3 minutes.
 
 When `wraps/templates` changes, re-copy it and keep the gate green.
 
 ## Commands
 
 ```bash
-pnpm --filter @wraps/template-engine test        # vitest: corpus gate, ops, sandbox, security, hash
+pnpm --filter @wraps/template-engine test        # vitest: corpus gate, ops, sandbox, output, verify, security, hash
 pnpm --filter @wraps/template-engine typecheck
 pnpm --filter @wraps/template-engine build       # tsdown
-pnpm --filter @wraps/template-engine test:corpus-full   # op round-trips on every node of every template (~90 s)
+pnpm --filter @wraps/template-engine test:corpus-full   # op round-trips on every node of every template (2-3 min)
 CORPUS_TABLE=1 pnpm --filter @wraps/template-engine test  # also write the corpus and op-count reports to node_modules/.cache/template-engine-reports/
 ```

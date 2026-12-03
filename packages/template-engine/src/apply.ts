@@ -1,5 +1,6 @@
 // Ops -> minimal `{start, end, text}` patches on the original text, re-parsed
 // after each op (ported from plans/template-editor/ui-spike/engine/edit.mjs).
+
 import { createTwoFilesPatch } from "diff";
 import { bundleHash as computeBundleHash } from "./hash";
 import {
@@ -20,7 +21,15 @@ import {
   parseEntryTree,
   parseTsx,
 } from "./parse";
+import {
+  classNameProblem,
+  isAllowedUrl,
+  isBlockedName,
+  propProblem,
+  URL_PROPS,
+} from "./props";
 import type { ModuleSet } from "./types";
+import { LIMITS } from "./values";
 
 /** An op addresses a node, or a bundle, that no longer matches (design §2.1: the client re-parses and retries). */
 export class StaleOpError extends Error {
@@ -255,9 +264,18 @@ class Session {
   /** base node -> its current start, or null once removed. */
   private track = new Map<INode, number | null>();
 
+  /** The files `bundleHash` covered for this call: the input's entry and import closure. */
+  readonly closure: ReadonlySet<string>;
+
   constructor(moduleSet: ModuleSet) {
     this.files = { ...moduleSet.files };
     this.entry = moduleSet.entry;
+    // Computed once, from the input (087 review 2, finding 10): a batch can't
+    // widen it by first adding an import to the entry.
+    this.closure = new Set([
+      moduleSet.entry,
+      ...importClosure(moduleSet).libraryImports,
+    ]);
     this.cur = indexTree(parseEntryTree(this.files, this.entry));
     this.base = this.cur;
     this.rebase();
@@ -562,6 +580,31 @@ function encodeAttrValue(value: string | number | boolean | null): string {
 // Event handlers, React's dangerously* escape hatches, ref, key and style (setStyle owns style).
 const BLOCKED_PROP = /^(on[A-Z].*|dangerously\w*|ref|key|style)$/i;
 
+/** The name `propProblem` keys by: a React Email export name, or the HTML tag. */
+function allowlistTag(s: Session, n: IElement): string {
+  if (n.origin === "react-email") {
+    return s.cur.tree.file.imports.get(n.tag)?.imported ?? n.tag;
+  }
+  return n.tag;
+}
+
+function libraryPropProblem(name: string, value: unknown): string | null {
+  if (isBlockedName(name)) {
+    return `prop ${name} is not allowed`;
+  }
+  if (name === "className") {
+    return classNameProblem(value);
+  }
+  if (
+    URL_PROPS.has(name) &&
+    typeof value === "string" &&
+    !isAllowedUrl(value)
+  ) {
+    return `${name} URL scheme is not allowed`;
+  }
+  return null;
+}
+
 /** An outcome whose inverse restores the element's opening tag exactly. */
 function openingTagOutcome(
   s: Session,
@@ -600,6 +643,16 @@ function setPropOn(
     throw new Refused(
       `prop "${name}" can't be set with setProp${name === "style" ? "; use setStyle" : ""}`
     );
+  }
+  // The render-side allowlist (props.ts), so an op can't write what render
+  // would refuse. A library component's props are its own; only names and
+  // values that are unsafe anywhere are refused there.
+  const problem =
+    n.kind === "libraryComponent"
+      ? libraryPropProblem(name, value)
+      : propProblem(allowlistTag(s, n), name, value);
+  if (problem !== null) {
+    throw new Refused(problem);
   }
   const src = s.source;
   const p = n.props.find((x) => x.name === name);
@@ -1330,16 +1383,15 @@ function runOp(s: Session, op: AnyOp): InternalOp[] {
           `replaceSource: "${op.path}" is not in the module set`
         );
       }
-      // Only files bundleHash covers: the entry and its import closure.
-      if (
-        op.path !== s.entry &&
-        !importClosure({
-          entry: s.entry,
-          files: s.files,
-        }).libraryImports.includes(op.path)
-      ) {
+      // Only files bundleHash covered: the input's entry and import closure.
+      if (!s.closure.has(op.path)) {
         throw new Refused(
           `replaceSource: "${op.path}" is not the entry or a file it imports`
+        );
+      }
+      if (op.text.length > LIMITS.sourceBytes) {
+        throw new Refused(
+          `replaceSource: the text is over ${LIMITS.sourceBytes} characters`
         );
       }
       parseTsx(op.text, op.path);
@@ -1369,6 +1421,12 @@ export function apply(
   ops: readonly unknown[],
   options: ApplyOptions
 ): ApplyResult {
+  if (ops.length > LIMITS.opsPerApply) {
+    throw new OpError(
+      `more than ${LIMITS.opsPerApply} ops in one apply`,
+      LIMITS.opsPerApply
+    );
+  }
   const parsedOps = ops.map((raw, i) => {
     const result = (options.allowInternal ? anyOpSchema : opSchema).safeParse(
       raw

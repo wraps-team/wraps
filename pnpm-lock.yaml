@@ -1808,6 +1808,9 @@ importers:
       diff:
         specifier: ^8.0.3
         version: 8.0.4
+      parse5:
+        specifier: 8.0.1
+        version: 8.0.1
       react:
         specifier: 19.2.8
         version: 19.2.8
