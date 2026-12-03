@@ -31,6 +31,13 @@ const tools = [
     prompt: "“Who complained in the last import?”",
   },
   {
+    name: "get_setup_status",
+    write: false,
+    description:
+      "Whether the SES account is still in the sandbox, with the one next step that unblocks a first send.",
+    prompt: "“Can this account send to real customers yet?”",
+  },
+  {
     name: "estimate_cost",
     write: false,
     description:
@@ -80,7 +87,7 @@ const hostedGroups = [
     tools:
       "get_account_health, get_email_metrics, list_inbound_emails, email_check",
     description:
-      "Account health, email metrics, inbound email, brand kits, suppressions and the email_check pre-send check.",
+      "Account health, email metrics, inbound email, brand kits, adding and removing suppressions and the email_check pre-send check.",
     prompt: "“Is the account healthy enough to send to the full list?”",
   },
 ];
@@ -136,8 +143,12 @@ export function McpToolsSection() {
               https://api.wraps.dev/mcp
             </code>{" "}
             serves the API-backed tools with a Wraps API key and no AWS
-            credentials. It has none of the SES tools above, and what a call may
-            change comes from the key&apos;s scopes.
+            credentials. It has none of the local tools above (
+            <code className="font-mono text-foreground text-sm">
+              estimate_cost
+            </code>{" "}
+            is on the public docs server), and what a call may change comes from
+            the key&apos;s scopes and your plan.
           </p>
         </div>
         <div className="grid gap-4 md:grid-cols-2">

@@ -26,6 +26,11 @@ const tools = [
     write: false,
   },
   {
+    name: "get_setup_status",
+    description: "SES sandbox status and the next step to send",
+    write: false,
+  },
+  {
     name: "estimate_cost",
     description: "Real Wraps + AWS cost for a volume",
     write: false,
@@ -70,10 +75,12 @@ export function McpHeroSection() {
             </pre>
 
             <p className="mb-3 max-w-md text-muted-foreground">
-              Run it locally for six tools over the AWS SES stack in your
-              account, seven in enforced mode: send history, delivery events,
-              domain status, suppressions, and guarded sending. It runs over
-              stdio, and your AWS credentials never leave your machine.
+              Run it locally for seven tools over the AWS SES stack in your
+              account, eight in enforced mode: send history, delivery events,
+              domain status, suppressions, setup status, cost estimates and
+              guarded sending. It runs over stdio, and your AWS credentials
+              never leave your machine. With a Wraps API key it serves the
+              account tools too.
             </p>
             <p className="mb-6 max-w-md text-muted-foreground">
               Or connect to{" "}
@@ -112,7 +119,7 @@ export function McpHeroSection() {
               <div className="flex items-center gap-2 border-border border-b px-4 py-2.5">
                 <span className="size-1.5 rounded-full bg-brand" />
                 <span className="font-mono text-muted-foreground text-xs">
-                  local · 6 tools · 7 in enforced mode
+                  local · 7 tools · 8 in enforced mode
                 </span>
               </div>
               <ul className="divide-y divide-border">

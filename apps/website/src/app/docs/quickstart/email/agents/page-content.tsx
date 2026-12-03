@@ -438,12 +438,12 @@ export default function AgentEmailQuickstartPageContent() {
         <p className="mb-4 text-muted-foreground">
           To work with your Wraps account instead (contacts, templates,
           broadcasts, workflows), connect the hosted server at{" "}
-          <code className="rounded bg-muted px-1.5 py-0.5">
+          <code className="bg-muted px-1.5 py-0.5">
             https://api.wraps.dev/mcp
           </code>
           . It needs a Wraps API key, no AWS credentials and nothing to install,
-          and the key&apos;s scopes decide what the agent may change. Keep the
-          key out of a config file you commit.
+          and the key&apos;s scopes and your plan decide what the agent may
+          change. Keep the key out of a config file you commit.
         </p>
         <CodeBlock
           className="mb-4 h-auto"

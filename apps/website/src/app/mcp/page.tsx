@@ -42,7 +42,7 @@ export const metadata: Metadata = pageMetadata({
       "Give your AI agent your email infrastructure. The local server runs against your AWS account: send history, delivery events, domain status, suppressions and guarded sending. The hosted one at api.wraps.dev/mcp serves your Wraps account tools with an API key.",
     twitterCopy: {
       description:
-        "Local: six MCP tools over the AWS SES stack in your account, seven in enforced mode, read by default. Hosted: your Wraps account tools at api.wraps.dev/mcp, nothing to install.",
+        "Local: seven MCP tools over the AWS SES stack in your account, eight in enforced mode, read by default. Hosted: your Wraps account tools at api.wraps.dev/mcp, nothing to install.",
     },
   },
 });

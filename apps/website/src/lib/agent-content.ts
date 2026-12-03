@@ -278,7 +278,7 @@ Context7 gives your editor the docs; \`@wraps.dev/mcp\` gives your agent the inf
 
 Set \`AWS_REGION\` to the region your Wraps stack is deployed in. The server reads it from its own environment (\`AWS_REGION\` or \`AWS_DEFAULT_REGION\`), never from your AWS config file, and exits on startup without one.
 
-To work with your Wraps account instead (contacts, templates, broadcasts, workflows), connect the hosted server at \`https://api.wraps.dev/mcp\`. It needs a Wraps API key, no AWS credentials and nothing to install, and the key's scopes decide what the agent may change. Keep the key out of a config file you commit:
+To work with your Wraps account instead (contacts, templates, broadcasts, workflows), connect the hosted server at \`https://api.wraps.dev/mcp\`. It needs a Wraps API key, no AWS credentials and nothing to install, and the key's scopes and your plan decide what the agent may change. Keep the key out of a config file you commit:
 
 \`\`\`json
 {

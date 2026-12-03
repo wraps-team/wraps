@@ -179,7 +179,7 @@ export function AgentsRecipeSection() {
                 you enable it. Run locally, your AWS credentials never leave
                 your machine. For your Wraps account tools with no install and
                 no AWS credentials, connect{" "}
-                <code className="rounded bg-muted px-1 py-0.5 font-mono text-xs">
+                <code className="bg-muted px-1 py-0.5 font-mono text-xs">
                   https://api.wraps.dev/mcp
                 </code>{" "}
                 with a Wraps API key.{" "}

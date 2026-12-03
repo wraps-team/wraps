@@ -185,19 +185,19 @@ export function McpSetupSection() {
           </h3>
           <p className="text-muted-foreground">
             Nothing to install and no AWS credentials. Send a Wraps API key as{" "}
-            <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-sm">
+            <code className="bg-muted px-1.5 py-0.5 font-mono text-sm">
               Authorization: Bearer wraps_...
             </code>
             ; a session token from{" "}
-            <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-sm">
+            <code className="bg-muted px-1.5 py-0.5 font-mono text-sm">
               wraps auth login
             </code>{" "}
             gets 401. The server is named{" "}
-            <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-sm">
+            <code className="bg-muted px-1.5 py-0.5 font-mono text-sm">
               wraps-hosted
             </code>{" "}
             so it can sit beside the local{" "}
-            <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-sm">
+            <code className="bg-muted px-1.5 py-0.5 font-mono text-sm">
               wraps
             </code>{" "}
             entry.

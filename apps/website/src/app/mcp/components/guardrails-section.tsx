@@ -25,7 +25,7 @@ const layers = [
     icon: KeyRound,
     title: "Key scopes and confirm on the hosted server",
     description:
-      "The hosted server has no write switch. The API key's scopes decide what a call may read or change, so give an agent that should only look a key with read scopes. Destructive tools, such as delete_contact and send_broadcast, refuse to run without confirm: true.",
+      "The hosted server has no write switch. The API key's scopes decide what a call may read or change, so give an agent that should only look a key with read scopes. Your plan decides which features a call can use: segments, topics and scheduled broadcasts need Pro. Destructive tools, such as delete_contact and send_broadcast, refuse to run without confirm: true.",
   },
 ];
 
@@ -41,7 +41,7 @@ export function McpGuardrailsSection() {
             Your SES account carries your domain reputation. The local Wraps MCP
             server treats sending as the privileged operation it is — three
             layers, from cautious default to hard enforcement. The hosted server
-            has its own: the scopes on your API key.
+            has its own: the scopes on your API key, and your plan.
           </p>
         </div>
 
