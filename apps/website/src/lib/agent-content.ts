@@ -260,7 +260,7 @@ Full setup at [Context7 Guide](https://wraps.dev/docs/guides/context7).
 
 ## Step 5: Give Your Agent Live Access with the Wraps MCP Server
 
-Context7 gives your editor the docs; \`@wraps.dev/mcp\` gives your agent the infrastructure itself. It exposes your send history, delivery events, domain status, and suppression list as MCP tools — plus guarded sending, disabled by default:
+Context7 gives your editor the docs; \`@wraps.dev/mcp\` gives your agent the infrastructure itself. Run locally with your AWS credentials, it exposes your send history, delivery events, domain status, and suppression list as MCP tools — plus guarded sending, disabled by default:
 
 \`\`\`json
 {
@@ -277,6 +277,22 @@ Context7 gives your editor the docs; \`@wraps.dev/mcp\` gives your agent the inf
 \`\`\`
 
 Set \`AWS_REGION\` to the region your Wraps stack is deployed in. The server reads it from its own environment (\`AWS_REGION\` or \`AWS_DEFAULT_REGION\`), never from your AWS config file, and exits on startup without one.
+
+To work with your Wraps account instead (contacts, templates, broadcasts, workflows), connect the hosted server at \`https://api.wraps.dev/mcp\`. It needs a Wraps API key, no AWS credentials and nothing to install, and the key's scopes decide what the agent may change. Keep the key out of a config file you commit:
+
+\`\`\`json
+{
+  "mcpServers": {
+    "wraps-hosted": {
+      "type": "http",
+      "url": "https://api.wraps.dev/mcp",
+      "headers": {
+        "Authorization": "Bearer wraps_..."
+      }
+    }
+  }
+}
+\`\`\`
 
 Tools, configuration, and write-mode guardrails: [MCP Server Reference](https://wraps.dev/docs/mcp-reference).
 
