@@ -146,7 +146,7 @@ export const releases: Release[] = [
         and removing suppressions, <Code>email_check</Code> and account health
       </>,
       <>
-        Give an agent that should only look a key with read scopes. The
+        For an agent that should only read, use a key with read scopes. The
         key&apos;s scopes and your plan decide what each call may do, and
         destructive tools such as <Code>delete_contact</Code> and{" "}
         <Code>send_broadcast</Code> still need <Code>confirm: true</Code>
