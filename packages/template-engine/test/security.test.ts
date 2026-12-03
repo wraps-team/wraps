@@ -4,6 +4,9 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { type ModuleSet, render } from "../src/index";
+import { guardIntrinsics } from "./intrinsics";
+
+guardIntrinsics();
 
 const MARK = "PWNED_MARKER";
 

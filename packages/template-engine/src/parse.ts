@@ -44,6 +44,28 @@ export function parseTsx(source: string, path = "template.tsx"): t.File {
   }
 }
 
+/**
+ * Length of the run of `chars` at the end of `s`. A backwards loop: an
+ * unanchored `/[ ]+$/` backtracks quadratically on a long run of spaces
+ * followed by another character.
+ */
+export function trailingRun(s: string, chars: string): number {
+  let i = s.length;
+  while (i > 0 && chars.includes(s.charAt(i - 1))) {
+    i -= 1;
+  }
+  return s.length - i;
+}
+
+/** Length of the run of `chars` at the start of `s`. */
+export function leadingRun(s: string, chars: string): number {
+  let i = 0;
+  while (i < s.length && chars.includes(s.charAt(i))) {
+    i += 1;
+  }
+  return i;
+}
+
 /** Babel's JSX whitespace algorithm (what React's JSX transform does to JSXText). */
 export function cleanJSXText(str: string): string {
   const lines = str.split(/\r\n|\n|\r/);
@@ -59,10 +81,10 @@ export function cleanJSXText(str: string): string {
     const isLast = i === lines.length - 1;
     let text = line.replace(/\t/g, " ");
     if (!isFirst) {
-      text = text.replace(/^[ ]+/, "");
+      text = text.slice(leadingRun(text, " "));
     }
     if (!isLast) {
-      text = text.replace(/[ ]+$/, "");
+      text = text.slice(0, text.length - trailingRun(text, " "));
     }
     if (text) {
       if (i !== lastNonEmpty) {
@@ -610,8 +632,8 @@ function buildElement(
       const raw = source.slice(start(ch), end(ch));
       // JSX drops surrounding whitespace only when it holds a line break, and
       // only spaces, tabs and line breaks (not NBSP, which trim() strips).
-      const leadWs = /^[ \t\r\n]*/.exec(raw)?.[0] ?? "";
-      const trailWs = /[ \t\r\n]*$/.exec(raw)?.[0] ?? "";
+      const leadWs = raw.slice(0, leadingRun(raw, " \t\r\n"));
+      const trailWs = raw.slice(raw.length - trailingRun(raw, " \t\r\n"));
       const lead = leadWs.includes("\n") ? leadWs.length : 0;
       const trail = trailWs.includes("\n") ? trailWs.length : 0;
       const range: [number, number] = [start(ch), end(ch)];
@@ -728,11 +750,18 @@ function hashInput(n: INode, source: string): unknown {
   }
 }
 
+// Memoised node hashes. Only short inputs are kept (at most
+// HASH_MEMO_SIZE x HASH_MEMO_INPUT characters), so long text or code never
+// stays in memory between calls.
 const HASH_MEMO_SIZE = 10_000;
+const HASH_MEMO_INPUT = 256;
 const hashMemo = new Map<string, string>();
 
 export function nodeHash(n: INode, source: string): string {
   const input = JSON.stringify(hashInput(n, source));
+  if (input.length > HASH_MEMO_INPUT) {
+    return sha256Hex(input).slice(0, 6);
+  }
   let hash = hashMemo.get(input);
   if (hash === undefined) {
     hash = sha256Hex(input).slice(0, 6);
@@ -775,24 +804,33 @@ function findLastIndex<T>(arr: readonly T[], pred: (x: T) => boolean): number {
   return -1;
 }
 
-// Parsed files keyed by path and content. A FileInfo is never mutated after
-// it is built, so sharing one between renders and applies is safe; apply and
-// bundleHash re-parse the same library files on every call otherwise.
-const FILE_CACHE_SIZE = 128;
-const fileCache = new Map<string, FileInfo>();
+// Parsed module-set files, shared across calls and bounded by source size
+// (a Babel AST is many times its source, so the cache holds at most about
+// FILE_CACHE_BYTES of source plus their ASTs). Files over FILE_CACHE_MAX_FILE
+// and the intermediate states of an apply are never cached. A FileInfo is
+// never mutated after it is built, so sharing one is safe.
+const FILE_CACHE_BYTES = 1_000_000;
+const FILE_CACHE_MAX_FILE = 200_000;
+const fileCache: FileInfo[] = [];
+let fileCacheBytes = 0;
 
-export function fileInfo(path: string, source: string): FileInfo {
-  const key = `${path}\u0000${source}`;
-  const hit = fileCache.get(key);
-  if (hit) {
-    fileCache.delete(key);
-    fileCache.set(key, hit);
+/** The parsed file. `cache: false` parses without reading or filling the shared cache. */
+export function fileInfo(path: string, source: string, cache = true): FileInfo {
+  if (!cache || source.length > FILE_CACHE_MAX_FILE) {
+    return buildFileInfo(path, source);
+  }
+  const i = fileCache.findIndex((f) => f.path === path && f.source === source);
+  if (i !== -1) {
+    const hit = fileCache[i] as FileInfo;
+    fileCache.splice(i, 1);
+    fileCache.push(hit);
     return hit;
   }
   const info = buildFileInfo(path, source);
-  fileCache.set(key, info);
-  if (fileCache.size > FILE_CACHE_SIZE) {
-    fileCache.delete(fileCache.keys().next().value as string);
+  fileCache.push(info);
+  fileCacheBytes += source.length;
+  while (fileCacheBytes > FILE_CACHE_BYTES && fileCache.length > 1) {
+    fileCacheBytes -= (fileCache.shift() as FileInfo).source.length;
   }
   return info;
 }
@@ -1010,9 +1048,10 @@ export type EntryTree = Omit<ParsedEntry, "closure">;
 export function parseEntryTree(
   files: ModuleSet["files"],
   entry: string,
-  source: string = files[entry] as string
+  source: string = files[entry] as string,
+  cache = true
 ): EntryTree {
-  const file = fileInfo(entry, source);
+  const file = fileInfo(entry, source, cache);
   const issues: Issue[] = [];
   const component = defaultComponent(file.ast);
   const empty: EntryTree = {

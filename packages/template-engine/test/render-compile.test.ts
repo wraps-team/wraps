@@ -116,3 +116,19 @@ export default function T() { return <Html><Text>kept</Text><Text>{format(new Da
     expect(out.compiledHtml).toBe("");
   });
 });
+
+describe("parse cost", () => {
+  it("handles a long run of spaces inside JSX text in linear time", async () => {
+    const spaces = " ".repeat(300_000);
+    const ms = solo(
+      `import { Html, Text } from "@react-email/components";\nexport default function T() { return <Html><Text>\n  a${spaces}b\n  c\n</Text></Html>; }\n`
+    );
+    const started = Date.now();
+    const doc = parse(ms);
+    const out = await render(ms);
+    expect(doc.issues).toEqual([]);
+    expect(out.html).toContain("c");
+    // Quadratic backtracking on 300k spaces takes minutes; linear takes milliseconds.
+    expect(Date.now() - started).toBeLessThan(5000);
+  });
+});

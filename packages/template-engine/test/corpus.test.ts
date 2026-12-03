@@ -1,7 +1,10 @@
 // Corpus gate (plan 087 step 8): every repo template renders byte-identical
 // to the CLI's esbuild + @react-email/render path (the no-op apply and the
 // op round-trips are in corpus-ops.test.ts). Port of the spike's run.mjs.
-import { transformVariablesForSes } from "@wraps/template-render";
+import {
+  normalizePlainTextMustaches,
+  transformVariablesForSes,
+} from "@wraps/template-render";
 import { describe, expect, it } from "vitest";
 import { compile, parse, render } from "../src/index";
 import {
@@ -57,6 +60,18 @@ describe("corpus", () => {
 
       const compiled = await compile(moduleSet);
       expect(compiled.issues).toEqual([]);
+      // The CLI push pipeline, restated from
+      // packages/cli/src/utils/email/template-render.ts and push.ts.
+      const cliVars = new Set<string>(ref.accessed);
+      for (const m of ref.html.matchAll(
+        /\{\{([a-zA-Z0-9_.]+)(?:\|[^}]*)?\}\}/g
+      )) {
+        cliVars.add(m[1] as string);
+      }
+      expect(compiled.compiledHtml).toBe(transformVariablesForSes(ref.html));
+      expect(compiled.compiledText).toBe(
+        transformVariablesForSes(normalizePlainTextMustaches(ref.text, cliVars))
+      );
       expect(compiled.subject.length).toBeGreaterThan(0);
       const refSubject =
         typeof ref.exports.subject === "string"

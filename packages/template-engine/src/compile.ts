@@ -1,5 +1,5 @@
 import {
-  normalizePlainTextForSes,
+  normalizePlainTextMustaches,
   transformVariablesForSes,
 } from "@wraps/template-render";
 import { issueMessage } from "./interpreter";
@@ -10,10 +10,32 @@ import { BudgetExceeded } from "./values";
 
 export type TemplateVariable = { name: string; fallback?: string };
 
+const HTML_VAR = /\{\{([a-zA-Z0-9_.]+)(?:\|[^}]*)?\}\}/g;
+
+/**
+ * The canonical variable set the CLI uses to restore plain-text casing
+ * (packages/cli/src/utils/email/template-render.ts): `{{name}}` and
+ * `{{name|fallback}}` in the HTML, plus every prop name the template read.
+ */
+export function cliCanonicalVars(
+  html: string,
+  accessed: Iterable<string>
+): Set<string> {
+  const vars = new Set<string>(accessed);
+  for (const m of html.matchAll(HTML_VAR)) {
+    vars.add(m[1] as string);
+  }
+  return vars;
+}
+
 export type CompileResult = {
   /** SES-ready HTML: rendered with placeholder props, then `transformVariablesForSes`. */
   compiledHtml: string;
-  /** SES-ready plain text: `normalizePlainTextForSes`, then `transformVariablesForSes`. */
+  /**
+   * SES-ready plain text, normalised as the CLI's push does
+   * (`normalizePlainTextMustaches` over the HTML's `{{var}}` names plus every
+   * prop the template read), then `transformVariablesForSes`.
+   */
   compiledText: string;
   /** Same shape and order as the CLI push: variables in the HTML first, then props read only in code. */
   variables: TemplateVariable[];
@@ -145,7 +167,10 @@ export async function compile(moduleSet: ModuleSet): Promise<CompileResult> {
   }
 
   const html = rendered.html;
-  const text = normalizePlainTextForSes(rendered.text, html);
+  const text = normalizePlainTextMustaches(
+    rendered.text,
+    cliCanonicalVars(html, ev.accessed)
+  );
   return {
     compiledHtml: transformVariablesForSes(html),
     compiledText: transformVariablesForSes(text),

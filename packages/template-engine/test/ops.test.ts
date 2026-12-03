@@ -453,6 +453,26 @@ describe("ops", () => {
     ).toThrow(/not in the module set/);
   });
 
+  it("replaceSource on a module-set file outside the import closure throws", () => {
+    const withExtra: ModuleSet = {
+      ...small,
+      files: { ...small.files, "templates/other.tsx": "export default 1;\n" },
+    };
+    expect(() =>
+      apply(
+        withExtra,
+        [
+          {
+            op: "replaceSource",
+            path: "templates/other.tsx",
+            text: "export default 2;\n",
+          },
+        ],
+        { bundleHash: bundleHash(withExtra) }
+      )
+    ).toThrow(/not the entry or a file it imports/);
+  });
+
   it("addresses every op in a set against the input module set", async () => {
     const btn = element("Button");
     const hr = element("Hr");

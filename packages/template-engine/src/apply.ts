@@ -15,6 +15,8 @@ import {
   type IElement,
   type INode,
   type IText,
+  importClosure,
+  leadingRun,
   parseEntryTree,
   parseTsx,
 } from "./parse";
@@ -344,7 +346,8 @@ class Session {
       return [];
     }
     const nextSource = applyPatches(this.source, outcome.patches);
-    const nextTree = parseEntryTree(this.files, this.entry, nextSource);
+    // An intermediate state: parsed without the shared cache.
+    const nextTree = parseEntryTree(this.files, this.entry, nextSource, false);
     const next = indexTree(nextTree);
     outcome.validate?.(next);
 
@@ -387,7 +390,9 @@ class Session {
       for (const k of this.track.keys()) {
         this.track.set(k, null);
       }
-      this.cur = indexTree(parseEntryTree(this.files, this.entry));
+      this.cur = indexTree(
+        parseEntryTree(this.files, this.entry, this.files[this.entry], false)
+      );
     }
   }
 }
@@ -1148,7 +1153,7 @@ function restoreNode(
   if (at > limit) {
     throw new Refused("restoreNode offset crosses a sibling");
   }
-  const lead = /^[ \t\r\n]*/.exec(op.source)?.[0].length ?? 0;
+  const lead = leadingRun(op.source, " \t\r\n");
   return insertionOutcome(
     s,
     parent,
@@ -1198,7 +1203,7 @@ function move(s: Session, op: Extract<Op, { op: "move" }>): OpOutcome {
   // Taking the node out must leave its siblings as they were (an inline node
   // between two text runs would merge them).
   const removedOnly = indexTree(
-    parseEntryTree(s.files, s.entry, applyPatches(src, [removal]))
+    parseEntryTree(s.files, s.entry, applyPatches(src, [removal]), false)
   );
   const oldParentAfter = removedOnly.byStart.get(
     mapPos([removal], oldParentPos) as number
@@ -1323,6 +1328,18 @@ function runOp(s: Session, op: AnyOp): InternalOp[] {
       if (!Object.hasOwn(s.files, op.path)) {
         throw new Refused(
           `replaceSource: "${op.path}" is not in the module set`
+        );
+      }
+      // Only files bundleHash covers: the entry and its import closure.
+      if (
+        op.path !== s.entry &&
+        !importClosure({
+          entry: s.entry,
+          files: s.files,
+        }).libraryImports.includes(op.path)
+      ) {
+        throw new Refused(
+          `replaceSource: "${op.path}" is not the entry or a file it imports`
         );
       }
       parseTsx(op.text, op.path);

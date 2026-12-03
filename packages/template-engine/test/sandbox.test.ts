@@ -2,68 +2,14 @@
 // native object or method, can't forge React elements or raw HTML, and can't
 // exhaust memory or CPU. Every payload here is harmless (a marker string or
 // `typeof process`), and afterEach checks no intrinsic prototype was touched.
-import { afterEach, beforeAll, describe, expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import { LIMITS, type ModuleSet, render } from "../src/index";
+import { guardIntrinsics } from "./intrinsics";
 
 const MARK = "PWNED_MARKER";
 const SCRIPTY = /<script|onerror|onclick|javascript:/i;
 
-const PROTOS = [
-  ["Array.prototype", Array.prototype],
-  ["Object.prototype", Object.prototype],
-  ["String.prototype", String.prototype],
-  ["Function.prototype", Function.prototype],
-  ["Number.prototype", Number.prototype],
-] as const;
-
-type Snapshot = Map<string | symbol, PropertyDescriptor>;
-const snapshots = new Map<string, Snapshot>();
-
-function snapshot(proto: object): Snapshot {
-  const out: Snapshot = new Map();
-  for (const key of Reflect.ownKeys(proto)) {
-    out.set(
-      key,
-      Object.getOwnPropertyDescriptor(proto, key) as PropertyDescriptor
-    );
-  }
-  return out;
-}
-
-beforeAll(() => {
-  for (const [name, proto] of PROTOS) {
-    snapshots.set(name, snapshot(proto));
-  }
-});
-
-afterEach(() => {
-  // Restore first (a failing case must not poison the worker), then assert.
-  const changed: string[] = [];
-  for (const [name, proto] of PROTOS) {
-    const before = snapshots.get(name) as Snapshot;
-    for (const key of Reflect.ownKeys(proto)) {
-      const was = before.get(key);
-      const now = Object.getOwnPropertyDescriptor(
-        proto,
-        key
-      ) as PropertyDescriptor;
-      if (!was) {
-        changed.push(`${name}.${String(key)} added`);
-        Reflect.deleteProperty(proto, key);
-      } else if (
-        was.value !== now.value ||
-        was.get !== now.get ||
-        was.set !== now.set
-      ) {
-        changed.push(`${name}.${String(key)} changed`);
-        Object.defineProperty(proto, key, was);
-      }
-    }
-  }
-  if (changed.length > 0) {
-    throw new Error(`a template changed an intrinsic: ${changed.join(", ")}`);
-  }
-});
+guardIntrinsics();
 
 function entry(body: string, preamble = "", imports = "Html, Text"): ModuleSet {
   return {
