@@ -4,6 +4,8 @@ The one write path for `template` rows. Every writer in `apps/web` and `apps/api
 
 Public API (`src/index.ts`): `createTemplate`, `saveTemplateSource`, `patchTemplate`, `duplicateTemplate`, `restoreTemplateVersion`, `snapshotTemplateVersion`, `prepareCliPushes`, `upsertTemplateFromCli`, `markPublished`, `markUnpublished`.
 
+`@wraps/template-store/publish` (`src/publish.ts`) serves `markPublished` and `markUnpublished` alone, taking a `PublishContext` (`{ db, organizationId }`). The workflow worker Lambda imports it, so `src/publish.ts` must import only `@wraps/db` and `drizzle-orm`: nothing relative, nothing that reaches the engine (`src/__tests__/publish-subpath.test.ts` checks).
+
 ## Critical Rules
 
 ### 1. Every function takes a `StoreContext` and scopes by its org
@@ -27,6 +29,10 @@ Create, save, patch, duplicate, restore and CLI push set it. `markPublished`/`ma
 ### 5. `ifMatch` lives in the UPDATE's WHERE
 
 Never pre-check it with a SELECT. Zero rows updated while the row exists is a conflict (`{ kind: "conflict", current }`); null or absent keeps last-write-wins. `upsertTemplateFromCli` accepts `ifMatch` in TypeScript, but the push routes don't expose it yet (plan 096), so pushes keep the old `lastEditedFrom` rule.
+
+### 6. Store only `compiledHtml` from a compile that compiled
+
+The engine's rule 2 and 3 (`packages/template-engine/CLAUDE.md`): only `compiledHtml` may reach a Handlebars or SES path, and only when `codeOnly === false` and `issues` is empty. The store never imports `render` and never stores `render`'s `html`; a compile with issues leaves the writer's fallback in place, never its partial output.
 
 ## Commands
 

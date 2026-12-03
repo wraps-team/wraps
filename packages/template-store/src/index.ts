@@ -19,7 +19,12 @@ export {
   loadLibraryFiles,
   runEngine,
 } from "./engine";
-export { markPublished, markUnpublished, type PublishFields } from "./publish";
+export {
+  markPublished,
+  markUnpublished,
+  type PublishContext,
+  type PublishFields,
+} from "./publish";
 export {
   type CreateTemplateInput,
   createTemplate,

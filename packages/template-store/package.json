@@ -8,6 +8,10 @@
     ".": {
       "types": "./dist/index.d.ts",
       "default": "./src/index.ts"
+    },
+    "./publish": {
+      "types": "./dist/publish.d.ts",
+      "default": "./src/publish.ts"
     }
   },
   "scripts": {

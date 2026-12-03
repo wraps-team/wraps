@@ -1,6 +1,14 @@
-import { and, eq, sqlExpr, template } from "@wraps/db";
+/**
+ * Publish and unpublish, also served alone as `@wraps/template-store/publish`.
+ * This module must not import the engine (or anything that does): the
+ * workflow worker Lambda imports it to record an auto-publish, and the
+ * subpath keeps the engine out of that bundle.
+ */
+import { and, type DbOrTx, eq, sqlExpr, template } from "@wraps/db";
 import { inArray } from "drizzle-orm";
-import type { StoreContext } from "./context";
+
+/** All a publish needs: no compiler, no origin (publishing never touches lastEditedFrom). */
+export type PublishContext = { db: DbOrTx; organizationId: string };
 
 /**
  * The fields a publish or unpublish writes today, by caller. Publishing and
@@ -25,7 +33,7 @@ type MarkInput = { ids: readonly string[]; fields: PublishFields };
  * rows updated.
  */
 export async function markPublished(
-  ctx: StoreContext,
+  ctx: PublishContext,
   input: MarkInput
 ): Promise<number> {
   if (input.ids.length === 0) {
@@ -49,7 +57,7 @@ export async function markPublished(
 
 /** Record an unpublish: the caller's fields, and publishedBundleHash = null. */
 export async function markUnpublished(
-  ctx: StoreContext,
+  ctx: PublishContext,
   input: MarkInput
 ): Promise<number> {
   if (input.ids.length === 0) {

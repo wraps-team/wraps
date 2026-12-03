@@ -143,6 +143,29 @@ describe("engine", () => {
     expect(row.visualEditable).toBe(false);
     expect(row.sourceHash).toBe(sha(SIMPLE));
   });
+
+  it("partial output from a compile with issues is never stored (engine rule 3)", async () => {
+    const real = await inProcessCompiler(
+      { entry: "templates/x.tsx", files: { "templates/x.tsx": SIMPLE } },
+      { timeoutMs: 5000 }
+    );
+    const row = await createTemplate(
+      ctxFor(ids, "dashboard", {
+        compile: async () => ({
+          ...real,
+          compiledHtml: "<p>partial</p>",
+          compiledText: "partial",
+          issues: [{ at: "x", message: "refused" }],
+        }),
+      }),
+      { name: "T", content: {}, source: SIMPLE, compiledHtml: CLIENT_HTML }
+    );
+    expect(row.compiledHtml).toBe(CLIENT_HTML);
+    expect(row.compiledText).toBeNull();
+    expect(row.visualEditable).toBe(false);
+    expect(row.bundleHash).toBeNull();
+    expect(row.engineIssues).toEqual([{ at: "x", message: "refused" }]);
+  });
 });
 
 describe("createTemplate", () => {

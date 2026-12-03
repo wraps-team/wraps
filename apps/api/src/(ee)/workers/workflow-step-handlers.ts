@@ -44,13 +44,12 @@ import {
   extractCanonicalVars,
   normalizePlainTextForSes,
 } from "@wraps/template-render";
-import { markPublished } from "@wraps/template-store";
+import { markPublished } from "@wraps/template-store/publish";
 import { resolveApiBaseUrl } from "@wraps/unsubscribe-token";
 import { and, isNull, sql } from "drizzle-orm";
 import { trackFirstEmailSent } from "../../lib/activation-tracking";
 import { awsDefaults } from "../../lib/aws-defaults";
 import { log } from "../../lib/logger";
-import { templateStoreContext } from "../../lib/template-compiler";
 import { generateUnsubscribeToken } from "../../lib/unsubscribe-token";
 import { getCredentials } from "../../services/credentials";
 import {
@@ -838,11 +837,9 @@ async function autoPublishTemplate(
 
     // 3. Record the publish (sesTemplateName, publishedAt and
     // publishedBundleHash), scoped by the caller's organizationId.
+    // The publish subpath keeps the template engine out of this Lambda.
     await markPublished(
-      templateStoreContext(
-        { organizationId, userId: null, apiKeyId: null },
-        "api"
-      ),
+      { db, organizationId },
       {
         ids: [tmpl.id],
         fields: { sesTemplateName, publishedAt: new Date() },
