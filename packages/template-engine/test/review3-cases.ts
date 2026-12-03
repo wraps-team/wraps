@@ -5,8 +5,9 @@
 import { compile, type ModuleSet, parse, verifyHtml } from "../src/index";
 import type { Case, CaseResult } from "./review2-cases";
 
-const DOCTYPE =
-  '<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Transitional//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-transitional.dtd">';
+// A doctype, so verifyHtml's parse gets past missing-doctype to parse5's
+// tree builder.
+const DOCTYPE = "<!DOCTYPE html>";
 const BOUND_MS = 5000;
 
 function entry(body: string): ModuleSet {

@@ -9,6 +9,7 @@
 import {
   type DefaultTreeAdapterMap,
   defaultTreeAdapter,
+  html as htmlSpec,
   Parser,
   type Token,
   type TokenHandler,
@@ -136,7 +137,7 @@ class StopParse extends Error {
   }
 }
 
-const HTML_NS = "http://www.w3.org/1999/xhtml";
+const HTML_NS = htmlSpec.NS.HTML;
 
 /**
  * parse5's default tree adapter, with the work counted where it happens: one
