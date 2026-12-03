@@ -133,50 +133,91 @@ class StopParse extends Error {
 }
 
 /**
- * The deepest element nesting in `html`, counted with a linear scan: every
- * start tag of a non-void element opens one level (HTML ignores a `/>` on
- * those), and every end tag closes one. Over-counts are harmless (a
- * refusal); misnesting that would under-count is a parse error, which stops
- * the parse.
+ * Why the tag structure can't go to parse5, or null. A linear scan with a
+ * stack of open element names: every start tag must be in `TAGS` (so there
+ * is no raw text but <style>, and no foreign content), every end tag must
+ * close the innermost open element, and nesting stops at `MAX_DEPTH`. React
+ * writes every end tag, in order, so its output always passes; anything
+ * else could make the scan and parse5 disagree about depth.
  */
-function nestingDepth(html: string): number {
-  let depth = 0;
-  let max = 0;
+function structureProblem(html: string): string | null {
+  // Lowercased once: tag names and `</style` are matched case-insensitively.
+  const lower = html.toLowerCase();
+  const open: string[] = [];
   let at = html.indexOf("<");
   while (at !== -1) {
-    const next = html.charCodeAt(at + 1);
     if (html.startsWith("<!--", at)) {
       const end = html.indexOf("-->", at + 4);
       if (end === -1) {
-        break;
+        return "unterminated HTML comment";
       }
       at = html.indexOf("<", end + 3);
       continue;
     }
-    if (next === 0x2f) {
-      depth -= 1;
-    } else if (
-      (next >= 0x41 && next <= 0x5a) ||
-      (next >= 0x61 && next <= 0x7a)
+    if (html.charAt(at + 1) === "!") {
+      // The doctype.
+      at = html.indexOf("<", at + 2);
+      continue;
+    }
+    const closing = html.charAt(at + 1) === "/";
+    const from = at + (closing ? 2 : 1);
+    if (!isAsciiLetter(html.charCodeAt(from))) {
+      at = html.indexOf("<", at + 1);
+      continue;
+    }
+    let end = from;
+    while (
+      end < html.length &&
+      end - from <= 16 &&
+      !isTagNameEnd(html.charCodeAt(end))
     ) {
-      let end = at + 1;
-      while (
-        end < html.length &&
-        end - at < 16 &&
-        /[A-Za-z0-9]/.test(html.charAt(end))
-      ) {
-        end += 1;
+      end += 1;
+    }
+    const name = lower.slice(from, end);
+    if (closing) {
+      if (open.pop() !== name) {
+        return `</${name.slice(0, 16)}> does not close the innermost element`;
       }
-      if (!VOID.has(html.slice(at + 1, end).toLowerCase())) {
-        depth += 1;
-        if (depth > max) {
-          max = depth;
+    } else {
+      if (!TAGS.has(name)) {
+        return `<${name.slice(0, 16)}> is not allowed in rendered HTML`;
+      }
+      if (!VOID.has(name)) {
+        open.push(name);
+        if (open.length > MAX_DEPTH) {
+          return `HTML nested deeper than ${MAX_DEPTH}`;
         }
       }
+      if (name === "style") {
+        // Raw text: nothing inside is a tag, up to the first `</style`.
+        const close = lower.indexOf("</style", end);
+        if (close === -1) {
+          return "unterminated <style>";
+        }
+        at = close;
+        continue;
+      }
     }
-    at = html.indexOf("<", at + 1);
+    at = html.indexOf("<", end);
   }
-  return max;
+  return null;
+}
+
+function isAsciiLetter(c: number): boolean {
+  return (c >= 0x41 && c <= 0x5a) || (c >= 0x61 && c <= 0x7a);
+}
+
+/** Whitespace, `/` and `>` end a tag name, as in the HTML tokenizer. */
+function isTagNameEnd(c: number): boolean {
+  return (
+    c === 0x20 ||
+    c === 0x09 ||
+    c === 0x0a ||
+    c === 0x0c ||
+    c === 0x0d ||
+    c === 0x2f ||
+    c === 0x3e
+  );
 }
 
 /** Four times the interpreter's output budget: React adds markup around what it counts. */
@@ -209,9 +250,11 @@ export function verifyHtml(html: string): Issue[] {
     return [{ at: "html", message: `HTML over ${MAX_HTML} characters` }];
   }
   // parse5 checks scope by walking its stack of open elements, so deeply
-  // nested input costs O(depth) per tag. Nesting is capped before parsing.
-  if (nestingDepth(html) > MAX_DEPTH) {
-    return [{ at: "html", message: `HTML nested deeper than ${MAX_DEPTH}` }];
+  // nested input costs O(depth) per tag. The structure is checked, and
+  // nesting capped, before parsing.
+  const structure = structureProblem(html);
+  if (structure !== null) {
+    return [{ at: "html", message: structure }];
   }
   let doc: Node;
   try {
@@ -220,7 +263,7 @@ export function verifyHtml(html: string): Issue[] {
         if (!ALLOWED_PARSE_ERRORS.has(e.code)) {
           // The first refused error ends the parse: misnested input (a
           // stray end tag per open element) can't grow the stack past
-          // what nestingDepth counted.
+          // what structureProblem counted.
           throw new StopParse(e.code);
         }
       },

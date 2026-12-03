@@ -137,6 +137,24 @@ describe("in-process calls are bounded at the size caps (guarantee (c))", () => 
     ["deeply nested", `${"<div>".repeat(200_000)}${"</div>".repeat(200_000)}`],
     ["all '<'", "<".repeat(LIMITS.outputBytes * 2)],
     ["over its cap", "x".repeat(LIMITS.outputBytes * 4 + 1)],
+    // End tags the parser wouldn't act on (in raw text, in an attribute)
+    // must not offset the nesting count (087 revision 2 gate probe).
+    [
+      "with </a in a head <style>, then 300k divs",
+      `<!DOCTYPE html><html><head><style>${"</a".repeat(300_000)}</style></head><body>${"<div>".repeat(300_000)}</body></html>`,
+    ],
+    [
+      "with </a in a <textarea>, then 300k divs",
+      `<html><head></head><body><textarea>${"</a".repeat(300_000)}</textarea>${"<div>".repeat(300_000)}</body></html>`,
+    ],
+    [
+      "with </a in an attribute, then 300k divs",
+      `<html><head></head><body><p title="${"</a".repeat(300_000)}">${"<div>".repeat(300_000)}</p></body></html>`,
+    ],
+    [
+      "with 200k <style> elements",
+      `<html><head>${"<STYLE>a{}</style>".repeat(200_000)}</head></html>`,
+    ],
   ])(
     "verifyHtml on HTML %s finishes fast",
     (_name, html) => {

@@ -183,6 +183,9 @@ describe("verifyHtml", () => {
       ),
     ],
     ["an svg element", SHELL("", "<svg><a href='#'>x</a></svg>")],
+    ["an upper-case script", SHELL("", "<SCRIPT>alert(1)</SCRIPT>")],
+    ["a textarea hiding end tags", SHELL("", "<textarea></p></textarea>")],
+    ["misnested end tags", SHELL("", "<div><p>x</div></p>")],
   ])("refuses %s in raw HTML", (_name, html) => {
     expect(verifyHtml(html).length).toBeGreaterThan(0);
   });

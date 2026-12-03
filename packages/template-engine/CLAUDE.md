@@ -18,7 +18,12 @@ Templates are untrusted code from any org. The guarantees are split three ways:
   - The closure's sizes are checked before any parse: `LIMITS.sourceBytes` per file and `LIMITS.closureBytes` in total.
   - No template-controlled regex can backtrack: they are bounded or replaced with `indexOf` scans.
   - `sourceHash` is linear.
-  - `verifyHtml` caps its input at 4 x `LIMITS.outputBytes` and element nesting at 256 before parse5 runs, and stops at the first refused parse error.
+  - `verifyHtml` caps its input at 4 x `LIMITS.outputBytes` before parse5 runs. A linear scan with a stack of tag names also runs first:
+    - every start tag must be allowed, so the only raw text is `<style>`;
+    - every end tag must close the innermost element;
+    - nesting stops at 256.
+
+    The parse then stops at the first refused parse error.
   - `test/in-process.test.ts` times each of these at the caps, on the worst-case content the reviews found.
 
 ## Critical Rules
