@@ -45,9 +45,51 @@ function withoutNoise(value: string, max: number): string {
   return out;
 }
 
-/** http, https, mailto and tel URLs, fragments and relative URLs (including `{{placeholder}}`). */
+const TOKEN_NAME = /^\s*[A-Za-z0-9_.]{1,128}\s*$/;
+
+/**
+ * The URL with its `{{name}}` placeholders removed, or null when it holds
+ * any other handlebars: a `{{name|fallback}}` becomes
+ * `{{#if name}}…{{else}}fallback{{/if}}` in SES, so the fallback would be
+ * the URL when the variable is unset, and `#`/`/`/`else` blocks can split a
+ * scheme (`java{{#if x}}{{/if}}script:`). A placeholder right before a `:`
+ * is refused too, since its value would supply the scheme.
+ */
+function withoutPlaceholders(value: string): string | null {
+  let out = "";
+  let from = 0;
+  for (;;) {
+    const open = value.indexOf("{{", from);
+    if (open === -1) {
+      out += value.slice(from);
+      break;
+    }
+    const close = value.indexOf("}}", open + 2);
+    if (close === -1 || !TOKEN_NAME.test(value.slice(open + 2, close))) {
+      return null;
+    }
+    if (/^\s*:/.test(value.slice(close + 2, close + 66))) {
+      return null;
+    }
+    out += value.slice(from, open);
+    from = close + 2;
+  }
+  return out.includes("}}") ? null : out;
+}
+
+/**
+ * http, https, mailto and tel URLs, fragments and relative URLs. Simple
+ * `{{name}}` placeholders are allowed anywhere except right before a `:`,
+ * and the scheme is checked with them removed (`javascript{{x}}:` is
+ * refused). Used on props before render and on the finished HTML, before
+ * and after `transformVariablesForSes`.
+ */
 export function isAllowedUrl(value: string): boolean {
-  const scheme = SCHEME.exec(withoutNoise(value, 40).toLowerCase());
+  const bare = withoutPlaceholders(value);
+  if (bare === null) {
+    return false;
+  }
+  const scheme = SCHEME.exec(withoutNoise(bare, 40).toLowerCase());
   return scheme === null || ALLOWED_SCHEMES.has(scheme[1] as string);
 }
 

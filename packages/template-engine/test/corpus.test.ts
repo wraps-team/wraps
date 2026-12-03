@@ -6,7 +6,7 @@ import {
   transformVariablesForSes,
 } from "@wraps/template-render";
 import { describe, expect, it } from "vitest";
-import { compile, parse, render } from "../src/index";
+import { compile, parse, render, verifyHtml } from "../src/index";
 import {
   CORPUS,
   corpusTemplates,
@@ -69,6 +69,8 @@ describe("corpus", () => {
         cliVars.add(m[1] as string);
       }
       expect(compiled.compiledHtml).toBe(transformVariablesForSes(ref.html));
+      // What 097's adapter re-checks on the trusted side: the stored HTML.
+      expect(verifyHtml(compiled.compiledHtml)).toEqual([]);
       expect(compiled.compiledText).toBe(
         transformVariablesForSes(normalizePlainTextMustaches(ref.text, cliVars))
       );

@@ -1448,7 +1448,17 @@ export function apply(
   }
   const session = new Session(moduleSet);
   const inverses: InternalOp[][] = [];
+  // Each op re-parses the entry, so the batch is charged the entry's size per
+  // op: apply runs in-process (guarantee (c)).
+  let reparsed = 0;
   parsedOps.forEach((op, i) => {
+    reparsed += (session.files[session.entry] as string).length;
+    if (reparsed > LIMITS.applyParseBytes) {
+      throw new OpError(
+        `op ${i}: the batch re-parses more than ${LIMITS.applyParseBytes} characters of source; split it`,
+        i
+      );
+    }
     if (options.allowInternal) {
       session.rebase();
     }
@@ -1475,15 +1485,7 @@ export function apply(
     if (before !== after) {
       diffs.push({
         path,
-        patch: createTwoFilesPatch(
-          `a/${path}`,
-          `b/${path}`,
-          before,
-          after,
-          "",
-          "",
-          { context: 3 }
-        ),
+        patch: patchFor(path, before, after),
       });
     }
   }
@@ -1492,4 +1494,55 @@ export function apply(
     diffs,
     inverse: inverses.reverse().flat(),
   };
+}
+
+/**
+ * Myers' diff costs O(size x edits), which a large replaceSource makes
+ * quadratic (a 60k-character rewrite ran past two minutes). Past
+ * `MAX_EDIT_LENGTH` edits the patch is the whole file, removed and re-added:
+ * the same text a full diff would apply, without the search.
+ */
+const MAX_EDIT_LENGTH = 2000;
+
+function patchFor(path: string, before: string, after: string): string {
+  return (
+    createTwoFilesPatch(`a/${path}`, `b/${path}`, before, after, "", "", {
+      context: 3,
+      maxEditLength: MAX_EDIT_LENGTH,
+    }) ?? wholeFilePatch(path, before, after)
+  );
+}
+
+function patchLines(text: string, sign: "-" | "+"): string[] {
+  if (text === "") {
+    return [];
+  }
+  const lines = text.split("\n");
+  const eol = lines.at(-1) === "";
+  if (eol) {
+    lines.pop();
+  }
+  const out = lines.map((l) => sign + l);
+  if (!eol) {
+    out.push("\\ No newline at end of file");
+  }
+  return out;
+}
+
+/** `createTwoFilesPatch`'s output for a diff that replaces every line. */
+function wholeFilePatch(path: string, before: string, after: string): string {
+  const removed = patchLines(before, "-");
+  const added = patchLines(after, "+");
+  const count = (lines: string[]) =>
+    lines.filter((l) => !l.startsWith("\\")).length;
+  const range = (n: number) => `${n === 0 ? 0 : 1},${n}`;
+  return [
+    "===================================================================",
+    `--- a/${path}\t`,
+    `+++ b/${path}\t`,
+    `@@ -${range(count(removed))} +${range(count(added))} @@`,
+    ...removed,
+    ...added,
+    "",
+  ].join("\n");
 }

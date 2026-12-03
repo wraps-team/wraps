@@ -221,3 +221,19 @@ describe("CheckedTailwind", () => {
     expect(checked).toBe(plain);
   });
 });
+
+describe("URLs with placeholders", () => {
+  it.each([
+    ["{{unsubscribeUrl}}", true],
+    ["https://x.test/?u={{contact.id}}", true],
+    ["{{ base }}/path", true],
+    ["{{#if x}}{{x}}{{else}}data:text/html,x{{/if}}", false],
+    ["{{x|data:text/html,x}}", false],
+    ["javascript{{x}}:alert(1)", false],
+    ["{{x}}:alert(1)", false],
+    ["https://x.test/{{", false],
+  ])("%s allowed: %s", async (url, allowed) => {
+    const { isAllowedUrl } = await import("../src/props");
+    expect(isAllowedUrl(url)).toBe(allowed);
+  });
+});

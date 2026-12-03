@@ -9,6 +9,7 @@
 import { parse } from "parse5";
 import { isAllowedUrl, URL_PROPS } from "./props";
 import type { Issue } from "./types";
+import { LIMITS } from "./values";
 
 const TAGS = new Set([
   // Document shell from @react-email/render and Html, Head, Body.
@@ -106,6 +107,80 @@ const MSO_COMMENT =
 const ALLOWED_PARSE_ERRORS = new Set(["non-conforming-doctype"]);
 
 const MAX_ISSUES = 20;
+/** Element nesting the parser is given; the corpus nests at most 23 deep. */
+const MAX_DEPTH = 256;
+
+const VOID = new Set([
+  "area",
+  "base",
+  "br",
+  "col",
+  "embed",
+  "hr",
+  "img",
+  "input",
+  "link",
+  "meta",
+  "source",
+  "track",
+  "wbr",
+]);
+
+class StopParse extends Error {
+  constructor(readonly code: string) {
+    super(code);
+  }
+}
+
+/**
+ * The deepest element nesting in `html`, counted with a linear scan: every
+ * start tag of a non-void element opens one level (HTML ignores a `/>` on
+ * those), and every end tag closes one. Over-counts are harmless (a
+ * refusal); misnesting that would under-count is a parse error, which stops
+ * the parse.
+ */
+function nestingDepth(html: string): number {
+  let depth = 0;
+  let max = 0;
+  let at = html.indexOf("<");
+  while (at !== -1) {
+    const next = html.charCodeAt(at + 1);
+    if (html.startsWith("<!--", at)) {
+      const end = html.indexOf("-->", at + 4);
+      if (end === -1) {
+        break;
+      }
+      at = html.indexOf("<", end + 3);
+      continue;
+    }
+    if (next === 0x2f) {
+      depth -= 1;
+    } else if (
+      (next >= 0x41 && next <= 0x5a) ||
+      (next >= 0x61 && next <= 0x7a)
+    ) {
+      let end = at + 1;
+      while (
+        end < html.length &&
+        end - at < 16 &&
+        /[A-Za-z0-9]/.test(html.charAt(end))
+      ) {
+        end += 1;
+      }
+      if (!VOID.has(html.slice(at + 1, end).toLowerCase())) {
+        depth += 1;
+        if (depth > max) {
+          max = depth;
+        }
+      }
+    }
+    at = html.indexOf("<", at + 1);
+  }
+  return max;
+}
+
+/** Four times the interpreter's output budget: React adds markup around what it counts. */
+const MAX_HTML = 4 * LIMITS.outputBytes;
 
 type Node = {
   nodeName: string;
@@ -128,16 +203,32 @@ export function verifyHtml(html: string): Issue[] {
   if (html === "") {
     return issues;
   }
+  // verifyHtml also runs in-process on the host (guarantee (c)), so the
+  // input is capped before parse5 sees it.
+  if (html.length > MAX_HTML) {
+    return [{ at: "html", message: `HTML over ${MAX_HTML} characters` }];
+  }
+  // parse5 checks scope by walking its stack of open elements, so deeply
+  // nested input costs O(depth) per tag. Nesting is capped before parsing.
+  if (nestingDepth(html) > MAX_DEPTH) {
+    return [{ at: "html", message: `HTML nested deeper than ${MAX_DEPTH}` }];
+  }
   let doc: Node;
   try {
     doc = parse(html, {
       onParseError: (e: { code: string }) => {
         if (!ALLOWED_PARSE_ERRORS.has(e.code)) {
-          add(`HTML parse error ${e.code}`);
+          // The first refused error ends the parse: misnested input (a
+          // stray end tag per open element) can't grow the stack past
+          // what nestingDepth counted.
+          throw new StopParse(e.code);
         }
       },
     }) as unknown as Node;
   } catch (err) {
+    if (err instanceof StopParse) {
+      return [{ at: "html", message: `HTML parse error ${err.code}` }];
+    }
     return [
       { at: "html", message: `HTML could not be parsed: ${String(err)}` },
     ];

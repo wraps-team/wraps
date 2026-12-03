@@ -14,10 +14,12 @@ Templates are untrusted code from any org. The guarantees are split three ways:
 - **(b) Compile's CPU and memory** are bounded in production by where it runs. `compile` (and any `render` on the API) runs only inside plan 097's renderer: a fresh `worker_thread` per call, with `resourceLimits`, a timeout and `terminate()`.
   - The engine's budgets (`LIMITS`) still stop the cases they can see.
   - Work inside React, Tailwind and Button happens after interpretation, and (b) is what bounds it.
-- **(c) What runs in-process** in the API and web must be bounded on its own: `parse`, `importClosure`, `bundleHash` and `sourceHash`.
+- **(c) What runs in-process** in the API and web must be bounded on its own: `parse`, `importClosure`, `bundleHash`, `sourceHash`, `apply`, and `verifyHtml` when a host re-runs it.
   - The closure's sizes are checked before any parse: `LIMITS.sourceBytes` per file and `LIMITS.closureBytes` in total.
   - No template-controlled regex can backtrack: they are bounded or replaced with `indexOf` scans.
   - `sourceHash` is linear.
+  - `verifyHtml` caps its input at 4 x `LIMITS.outputBytes` and element nesting at 256 before parse5 runs, and stops at the first refused parse error.
+  - `test/in-process.test.ts` times each of these at the caps, on the worst-case content the reviews found.
 
 ## Critical Rules
 
@@ -100,7 +102,9 @@ They give no extra power over the source, because public `replaceSource` already
 This is guarantee (c) in practice.
 - **The module set** must contain only the calling org's rows.
 - **Sizes before parsing.** `importClosure` checks sizes before parsing anything: `LIMITS.sourceBytes` per file and `LIMITS.closureBytes` per closure. That covers `parse`, `render`, `compile`, `bundleHash` and `apply`.
-- **`apply`** re-parses the entry once per op. It caps ops at `LIMITS.opsPerApply`, and caps `replaceSource` text at `LIMITS.sourceBytes`.
+- **`apply`** re-parses the entry once per op.
+  - It caps ops at `LIMITS.opsPerApply`, the source it re-parses at `LIMITS.applyParseBytes` per call, and `replaceSource` text at `LIMITS.sourceBytes`.
+  - Its patches stop searching past 2000 edits and fall back to a whole-file patch, since Myers' diff is quadratic on a large rewrite.
 - **What the store calls in-process on a write** (088 `packages/template-store/src/engine.ts`):
   - `parse` (the import closure);
   - `bundleHash`;

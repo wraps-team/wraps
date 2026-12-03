@@ -50,6 +50,8 @@ export const LIMITS = {
   closureBytes: 2_000_000,
   /** Ops in one `apply` call (each re-parses the entry). */
   opsPerApply: 1000,
+  /** Entry source one `apply` call may re-parse in total (its size, once per op). */
+  applyParseBytes: 8_000_000,
   /** Elements, class names and distinct class names under one <Tailwind> (corpus maxima: 118, 497, 61). */
   tailwindElements: 2000,
   tailwindClassTokens: 8000,

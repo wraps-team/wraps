@@ -146,6 +146,27 @@ export const CASES: Case[] = [
     run: () =>
       contained(tailwind(`<Text className={["hover:bg-red-500"]}>x</Text>`)),
   },
+  // Found while fixing review 2: placeholders inside a URL.
+  ...[
+    `<a href="{{x|data:text/html,<script>alert(1)</script>}}">x</a>`,
+    `<a href={"javascript{{x}}:alert(1)"}>x</a>`,
+    `<a href={"java{{#if x}}{{/if}}script:alert(1)"}>x</a>`,
+    `<a href="{{x}}:alert(1)">x</a>`,
+    `<Img src="{{x|data:image/svg+xml,<svg onload=alert(1)>}}" />`,
+  ].map(
+    (body): Case => ({
+      name: `F2b ${body.slice(0, 52)}`,
+      finding: 2,
+      run: async () => {
+        const out = await compile(entry(body, "", "Html, Text, Img"));
+        const url = /(href|src)="[^"]*"/.exec(out.compiledHtml)?.[0];
+        return {
+          ok: out.issues.length > 0 && url === undefined,
+          detail: `issues: ${out.issues.map((i) => i.message).join(" | ") || "none"}; url: ${url ?? "none"}`,
+        };
+      },
+    })
+  ),
   // Finding 3: Button padding bypasses (Button loops once per 10px).
   {
     name: "F3 Button paddingLeft with 40 digits",
