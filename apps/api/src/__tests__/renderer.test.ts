@@ -5,7 +5,7 @@
  */
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
-import { verifyHtml } from "@wraps/template-engine";
+import { compile, verifyHtml } from "@wraps/template-engine";
 import { beforeAll, describe, expect, it } from "vitest";
 import {
   buildRendererBundle,
@@ -82,16 +82,25 @@ beforeAll(async () => {
   bundle = await buildRendererBundle();
 }, 60_000);
 
+/** Prism, loaded by the real @react-email/code-block. */
+const PRISM = /prismjs|@react-email\/code-block\//;
+/** Modules that hold or reach secrets, the DB or AWS. */
+const SECRET_BEARING =
+  /packages\/(db|auth|core|email|email-send|template-store)\/|drizzle-orm|\/pg\/|@aws-sdk|@sentry|pino/;
+
 describe("the renderer bundle", () => {
+  it("leaves Prism out: @react-email/code-block resolves to the stub", () => {
+    expect(bundle.inputs.filter((p) => PRISM.test(p))).toEqual([]);
+    expect(bundle.inputs).toContain("src/lib/code-block-stub.ts");
+    // Picked up by plans/097-evidence.md.
+    console.log(`[097 renderer bundle] ${bundle.bytes} bytes`);
+  });
+
   it("carries no DB, AWS SDK, logger or other secret-bearing module", () => {
-    const forbidden = bundle.inputs.filter((p) =>
-      /packages\/(db|auth|core|email|email-send|template-store)\/|drizzle-orm|\/pg\/|@aws-sdk|@sentry|pino|apps\/api\/src\/(lib\/(logger|aws-defaults|template-compiler)|middleware|routes|services)/.test(
-        p
-      )
-    );
-    expect(forbidden).toEqual([]);
-    // Only the handler and the protocol file from apps/api.
+    expect(bundle.inputs.filter((p) => SECRET_BEARING.test(p))).toEqual([]);
+    // From apps/api: only the handler, the protocol file and the stub.
     expect(bundle.inputs.filter((p) => p.startsWith("src/")).sort()).toEqual([
+      "src/lib/code-block-stub.ts",
       "src/lib/renderer-protocol.ts",
       "src/renderer.ts",
     ]);
@@ -113,6 +122,10 @@ describe("TemplateRenderer handler", () => {
     expect(result.codeOnly).toBe(false);
     expect(result.compiledHtml).toContain("<html");
     expect(verifyHtml(result.compiledHtml)).toEqual([]);
+    // The code-block stub changes nothing a template can produce.
+    expect(result).toEqual(
+      JSON.parse(JSON.stringify(await compile(WITH_FOOTER)))
+    );
   }, 60_000);
 
   it("starts with no SST_* variables and deletes the AWS credential variables at init", async () => {

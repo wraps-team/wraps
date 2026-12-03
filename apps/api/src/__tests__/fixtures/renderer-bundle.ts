@@ -1,7 +1,8 @@
 /**
  * Builds `src/renderer.ts` the way SST's nodejs build does for a function
  * (one esbuild bundle, ESM, platform node, minified, with SST's
- * createRequire banner), and runs the built handler in a child process.
+ * createRequire banner and the renderer's `nodejs.plugins` file), and runs
+ * the built handler in a child process.
  *
  * A child process because the handler deletes AWS credential variables and
  * calls `process.exit` by design; neither may touch the vitest worker.
@@ -10,7 +11,9 @@ import { spawn } from "node:child_process";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { build } from "esbuild";
+import { build, type Plugin } from "esbuild";
+// The plugin file both SST configs pass as the renderer's nodejs.plugins.
+import rendererPlugins from "../../../../../infra/renderer-esbuild-plugins.mjs";
 
 const API_ROOT = path.resolve(import.meta.dirname, "../../..");
 
@@ -52,6 +55,7 @@ export async function buildRendererBundle(): Promise<RendererBundle> {
     outfile: file,
     metafile: true,
     logLevel: "silent",
+    plugins: rendererPlugins as Plugin[],
     banner: {
       js: "import { createRequire as topLevelCreateRequire } from 'module';const require = topLevelCreateRequire(import.meta.url);",
     },
