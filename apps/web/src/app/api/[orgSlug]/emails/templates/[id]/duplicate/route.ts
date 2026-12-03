@@ -1,12 +1,13 @@
 import { auth } from "@wraps/auth";
-import { auditLog, db, template } from "@wraps/db";
-import { and, eq } from "drizzle-orm";
+import { auditLog, db } from "@wraps/db";
+import { duplicateTemplate } from "@wraps/template-store";
 import { headers } from "next/headers";
 import { NextResponse } from "next/server";
 import { requireRoutePermission } from "@/app/api/shared/route-permission";
 import { auditLogEntry, getAuditContext } from "@/lib/audit";
 import { createRequestLogger } from "@/lib/logger";
 import { getOrganizationWithMembership } from "@/lib/organization";
+import { templateStoreContext } from "@/lib/template-compiler";
 
 type RouteContext = {
   params: Promise<{
@@ -46,45 +47,38 @@ export async function POST(_request: Request, context: RouteContext) {
     );
     if (denied) return denied;
 
-    // Get the original template
-    const original = await db.query.template.findFirst({
-      where: and(
-        eq(template.id, id),
-        eq(template.organizationId, orgWithMembership.id)
-      ),
-    });
-
-    if (!original) {
-      return NextResponse.json(
-        { error: "Template not found" },
-        { status: 404 }
-      );
-    }
-
     const auditCtx = await getAuditContext();
 
-    // Create duplicate + write audit log in one transaction
-    const [duplicated] = await db.transaction(async (tx) => {
-      const [r] = await tx
-        .insert(template)
-        .values({
+    // Create duplicate + write audit log in one transaction. The store
+    // compiles the copy's source when it can and sets its hashes; this
+    // route's copied field set is unchanged (it still omits channel and
+    // previewText, unlike the API's duplicate).
+    const duplicated = await db.transaction(async (tx) => {
+      const r = await duplicateTemplate(
+        templateStoreContext({
           organizationId: orgWithMembership.id,
-          name: `${original.name} (Copy)`,
-          description: original.description,
-          subject: original.subject,
-          emailType: original.emailType,
-          content: original.content,
-          variables: original.variables,
-          testData: original.testData,
-          source: original.source,
-          sourceFormat: original.sourceFormat,
-          compiledHtml: original.compiledHtml,
-          compiledText: original.compiledText,
-          aiGenerated: original.aiGenerated,
-          createdBy: session.user.id,
-          status: "DRAFT",
-        })
-        .returning();
+          userId: session.user.id,
+          db: tx,
+        }),
+        {
+          id,
+          copy: (original) => ({
+            name: `${original.name} (Copy)`,
+            description: original.description,
+            subject: original.subject,
+            emailType: original.emailType,
+            content: original.content,
+            variables: original.variables,
+            testData: original.testData,
+            source: original.source,
+            sourceFormat: original.sourceFormat,
+            aiGenerated: original.aiGenerated,
+          }),
+        }
+      );
+      if (!r) {
+        return null;
+      }
 
       await tx.insert(auditLog).values(
         auditLogEntry(auditCtx, {
@@ -98,8 +92,15 @@ export async function POST(_request: Request, context: RouteContext) {
         })
       );
 
-      return [r];
+      return r;
     });
+
+    if (!duplicated) {
+      return NextResponse.json(
+        { error: "Template not found" },
+        { status: 404 }
+      );
+    }
 
     return NextResponse.json(duplicated, { status: 201 });
   } catch (error) {

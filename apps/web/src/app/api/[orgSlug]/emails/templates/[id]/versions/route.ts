@@ -1,5 +1,6 @@
 import { auth } from "@wraps/auth";
 import { auditLog, db, template, templateVersion } from "@wraps/db";
+import { snapshotTemplateVersion } from "@wraps/template-store";
 import { and, desc, eq } from "drizzle-orm";
 import { headers } from "next/headers";
 import { NextResponse } from "next/server";
@@ -7,6 +8,7 @@ import { requireRoutePermission } from "@/app/api/shared/route-permission";
 import { auditLogEntry, getAuditContext } from "@/lib/audit";
 import { createRequestLogger } from "@/lib/logger";
 import { getOrganizationWithMembership } from "@/lib/organization";
+import { templateStoreContext } from "@/lib/template-compiler";
 
 type RouteContext = {
   params: Promise<{
@@ -121,46 +123,23 @@ export async function POST(request: Request, context: RouteContext) {
     const body = await request.json();
     const { changeNote } = body;
 
-    // Get current template
-    const existingTemplate = await db.query.template.findFirst({
-      where: and(
-        eq(template.id, id),
-        eq(template.organizationId, orgWithMembership.id)
-      ),
-    });
-
-    if (!existingTemplate) {
-      return NextResponse.json(
-        { error: "Template not found" },
-        { status: 404 }
-      );
-    }
-
-    // Get the latest version number
-    const versions = await db.query.templateVersion.findMany({
-      where: eq(templateVersion.templateId, id),
-      orderBy: [desc(templateVersion.version)],
-      limit: 1,
-    });
-
-    const nextVersion = versions[0] ? versions[0].version + 1 : 1;
-
+    const note: string | null = changeNote?.trim() || null;
     const auditCtx = await getAuditContext();
 
-    // Create new version + write audit log in one transaction
-    const [newVersion] = await db.transaction(async (tx) => {
-      const [r] = await tx
-        .insert(templateVersion)
-        .values({
-          templateId: id,
-          content: existingTemplate.content,
-          source: existingTemplate.source,
-          compiledHtml: existingTemplate.compiledHtml,
-          version: nextVersion,
-          createdBy: session.user.id,
-          changeNote: changeNote?.trim() || null,
-        })
-        .returning();
+    // Create new version + write audit log in one transaction. The store
+    // resolves the template under the org and numbers the version.
+    const newVersion = await db.transaction(async (tx) => {
+      const snap = await snapshotTemplateVersion(
+        templateStoreContext({
+          organizationId: orgWithMembership.id,
+          userId: session.user.id,
+          db: tx,
+        }),
+        { id, changeNote: note }
+      );
+      if (snap.kind !== "ok") {
+        return null;
+      }
 
       await tx.insert(auditLog).values(
         auditLogEntry(auditCtx, {
@@ -172,14 +151,21 @@ export async function POST(request: Request, context: RouteContext) {
           resourceId: id,
           metadata: {
             templateId: id,
-            version: nextVersion,
-            changeNote: changeNote?.trim() || null,
+            version: snap.version.version,
+            changeNote: note,
           },
         })
       );
 
-      return [r];
+      return snap.version;
     });
+
+    if (!newVersion) {
+      return NextResponse.json(
+        { error: "Template not found" },
+        { status: 404 }
+      );
+    }
 
     return NextResponse.json(newVersion);
   } catch (error) {

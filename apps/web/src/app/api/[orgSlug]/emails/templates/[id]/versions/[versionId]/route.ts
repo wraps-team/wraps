@@ -1,12 +1,14 @@
 import { auth } from "@wraps/auth";
 import { auditLog, db, template, templateVersion } from "@wraps/db";
-import { and, desc, eq } from "drizzle-orm";
+import { restoreTemplateVersion } from "@wraps/template-store";
+import { and, eq } from "drizzle-orm";
 import { headers } from "next/headers";
 import { NextResponse } from "next/server";
 import { requireRoutePermission } from "@/app/api/shared/route-permission";
 import { auditLogEntry, getAuditContext } from "@/lib/audit";
 import { createRequestLogger } from "@/lib/logger";
 import { getOrganizationWithMembership } from "@/lib/organization";
+import { templateStoreContext } from "@/lib/template-compiler";
 
 type RouteContext = {
   params: Promise<{
@@ -124,85 +126,24 @@ export async function POST(_request: Request, context: RouteContext) {
     );
     if (denied) return denied;
 
-    // Get version to restore
-    const versionToRestore = await db.query.templateVersion.findFirst({
-      where: and(
-        eq(templateVersion.id, versionId),
-        eq(templateVersion.templateId, id)
-      ),
-    });
-
-    if (!versionToRestore) {
-      return NextResponse.json({ error: "Version not found" }, { status: 404 });
-    }
-
-    // Verify template belongs to org
-    const existingTemplate = await db.query.template.findFirst({
-      where: and(
-        eq(template.id, id),
-        eq(template.organizationId, orgWithMembership.id)
-      ),
-    });
-
-    if (!existingTemplate) {
-      return NextResponse.json(
-        { error: "Template not found" },
-        { status: 404 }
-      );
-    }
-
-    // Get the latest version number for creating a new version
-    const versions = await db.query.templateVersion.findMany({
-      where: eq(templateVersion.templateId, id),
-      orderBy: [desc(templateVersion.version)],
-      limit: 1,
-    });
-
-    const nextVersion = versions[0] ? versions[0].version + 1 : 1;
-
     const auditCtx = await getAuditContext();
 
-    const [updated] = await db.transaction(async (tx) => {
-      // Create a new version with current content before restoring (backup)
-      await tx.insert(templateVersion).values({
-        templateId: id,
-        content: existingTemplate.content,
-        source: existingTemplate.source,
-        compiledHtml: existingTemplate.compiledHtml,
-        version: nextVersion,
-        createdBy: session.user.id,
-        changeNote: `Backup before restoring to v${versionToRestore.version}`,
-      });
-
-      // Update template with restored content
-      const [r] = await tx
-        .update(template)
-        .set({
-          content: versionToRestore.content,
-          source: versionToRestore.source,
-          compiledHtml: versionToRestore.compiledHtml,
-          updatedAt: new Date(),
-          lastEditedBy: session.user.id,
-          lastEditedFrom: "dashboard",
-        })
-        .where(
-          and(
-            eq(template.id, id),
-            eq(template.organizationId, orgWithMembership.id)
-          )
-        )
-        .returning();
-
-      // Create a version for the restore
-      await tx.insert(templateVersion).values({
-        templateId: id,
-        content: versionToRestore.content,
-        source: versionToRestore.source,
-        compiledHtml: versionToRestore.compiledHtml,
-        version: nextVersion + 1,
-        createdBy: session.user.id,
-        changeNote: `Restored from v${versionToRestore.version}`,
-      });
+    // The store resolves the template under the org first, reads the version
+    // through it, and writes the backup row, the restored template (with a
+    // fresh sourceHash and compiledText) and the "Restored from" row; the
+    // audit row joins its transaction.
+    const result = await db.transaction(async (tx) => {
+      const restored = await restoreTemplateVersion(
+        templateStoreContext({
+          organizationId: orgWithMembership.id,
+          userId: session.user.id,
+          db: tx,
+        }),
+        { id, versionId }
+      );
+      if (restored.kind !== "ok") {
+        return restored;
+      }
 
       await tx.insert(auditLog).values(
         auditLogEntry(auditCtx, {
@@ -214,18 +155,28 @@ export async function POST(_request: Request, context: RouteContext) {
           resourceId: id,
           metadata: {
             templateId: id,
-            restoredFromVersion: versionToRestore.version,
+            restoredFromVersion: restored.restoredFromVersion,
           },
         })
       );
 
-      return [r];
+      return restored;
     });
+
+    if (result.kind === "template_not_found") {
+      return NextResponse.json(
+        { error: "Template not found" },
+        { status: 404 }
+      );
+    }
+    if (result.kind === "version_not_found") {
+      return NextResponse.json({ error: "Version not found" }, { status: 404 });
+    }
 
     return NextResponse.json({
       success: true,
-      template: updated,
-      restoredFromVersion: versionToRestore.version,
+      template: result.template,
+      restoredFromVersion: result.restoredFromVersion,
     });
   } catch (error) {
     const orgSlug = (await context.params).orgSlug;

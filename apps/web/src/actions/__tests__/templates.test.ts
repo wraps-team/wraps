@@ -777,6 +777,29 @@ describe("publishTemplateToSES - SMS Channel", () => {
     expect(updated?.status).toBe("PUBLISHED");
     expect(updated?.sesTemplateName).not.toBeNull();
   });
+
+  it("records publishedBundleHash = bundleHash on publish (plan 088) and leaves lastEditedFrom alone", async () => {
+    for (const channel of ["email", "sms"] as const) {
+      const id = await createTestTemplate({
+        name: `Bundle ${channel}`,
+        channel,
+        subject: "Hi",
+        compiledText: "Hi",
+        status: "DRAFT",
+      });
+      await db
+        .update(template)
+        .set({ bundleHash: "b".repeat(64), lastEditedFrom: "cli" })
+        .where(eq(template.id, id));
+      const result = await publishTemplateToSES(id, testOrganization.id);
+      expect(result.success).toBe(true);
+      const updated = await db.query.template.findFirst({
+        where: eq(template.id, id),
+      });
+      expect(updated?.publishedBundleHash).toBe("b".repeat(64));
+      expect(updated?.lastEditedFrom).toBe("cli");
+    }
+  });
 });
 
 describe("publishTemplateToSES - Handlebars conditionals and render check", () => {

@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { auditLog, db, member, organization, template, user } from "@wraps/db";
 import { and, eq } from "drizzle-orm";
 import {
@@ -180,7 +181,10 @@ describe("Save Source API - POST /api/[orgSlug]/emails/templates/[id]/save-sourc
     expect(data.success).toBe(true);
     expect(data.template.lastEditedFrom).toBe("dashboard");
     expect(data.template.source).toBe(newSource);
-    expect(data.template.compiledHtml).toBe("<html></html>");
+    // Plan 088: the server compiles the source, so the engine's HTML
+    // replaces the editor's "<html></html>".
+    expect(data.template.compiledHtml).toContain('<html dir="ltr" lang="en">');
+    expect(data.template.visualEditable).toBe(true);
     expect(data.template.sourceHash).toBeDefined();
     expect(data.template.sourceHash).toHaveLength(64); // SHA-256 hex
 
@@ -435,5 +439,114 @@ describe("Save Source API - POST /api/[orgSlug]/emails/templates/[id]/save-sourc
 
     const response = await POST(request, context);
     expect(response.status).toBe(404);
+  });
+});
+
+describe("Save Source API - plan 088 (template store)", () => {
+  const SOURCE =
+    'import { Html, Text } from "@react-email/components";\nexport default () => <Html><Text>Hi</Text></Html>;';
+  const sha = (s: string) =>
+    createHash("sha256").update(s, "utf8").digest("hex");
+
+  async function seed(id: string) {
+    await db.insert(template).values({
+      id,
+      organizationId: testOrganization.id,
+      name: "Store Test",
+      content: {},
+      status: "DRAFT",
+      createdBy: testUser.id,
+      sourceFormat: "react-email",
+      source: SOURCE,
+      sourceHash: sha(SOURCE),
+      lastEditedFrom: "cli",
+    });
+  }
+
+  async function save(id: string, body: Record<string, unknown>) {
+    const { POST } = await import(
+      "../[orgSlug]/emails/templates/[id]/save-source/route"
+    );
+    return POST(
+      new Request("http://localhost/api/save-source", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ compiledHtml: "<p>editor</p>", ...body }),
+      }),
+      { params: Promise.resolve({ orgSlug: testOrganization.slug, id }) }
+    );
+  }
+
+  it("ifMatch: a stale hash is 409 with sourceHash/updatedAt/lastEditedFrom and writes nothing", async () => {
+    await seed("test-savesrc-ifmatch-stale");
+    const res = await save("test-savesrc-ifmatch-stale", {
+      source: `${SOURCE}\n// edit`,
+      ifMatch: sha("an older source"),
+    });
+    expect(res.status).toBe(409);
+    const body = await res.json();
+    expect(Object.keys(body).sort()).toEqual([
+      "error",
+      "lastEditedFrom",
+      "sourceHash",
+      "updatedAt",
+    ]);
+    expect(body).toMatchObject({
+      error: "conflict",
+      sourceHash: sha(SOURCE),
+      lastEditedFrom: "cli",
+    });
+    const [row] = await db
+      .select()
+      .from(template)
+      .where(eq(template.id, "test-savesrc-ifmatch-stale"));
+    expect(row.source).toBe(SOURCE);
+    const audits = await db
+      .select()
+      .from(auditLog)
+      .where(eq(auditLog.resourceId, "test-savesrc-ifmatch-stale"));
+    expect(audits).toHaveLength(0);
+  });
+
+  it("ifMatch: the current hash saves (same response keys); null keeps last-write-wins", async () => {
+    await seed("test-savesrc-ifmatch-ok");
+    const ok = await save("test-savesrc-ifmatch-ok", {
+      source: `${SOURCE}\n// one`,
+      ifMatch: sha(SOURCE),
+    });
+    expect(ok.status).toBe(200);
+    const data = await ok.json();
+    expect(Object.keys(data).sort()).toEqual(["success", "template"]);
+    expect(data.template.sourceHash).toBe(sha(`${SOURCE}\n// one`));
+    const again = await save("test-savesrc-ifmatch-ok", {
+      source: `${SOURCE}\n// two`,
+      ifMatch: null,
+    });
+    expect(again.status).toBe(200);
+  });
+
+  it("a source the server can't compile keeps the editor's compiledHtml", async () => {
+    await seed("test-savesrc-local-import");
+    const source = `import { Html } from "@react-email/components";
+import { Footer } from "./_components/footer";
+export default () => <Html><Footer /></Html>;`;
+    const res = await save("test-savesrc-local-import", {
+      source,
+      compiledText: "editor",
+    });
+    expect(res.status).toBe(200);
+    const data = await res.json();
+    expect(data.template.compiledHtml).toBe("<p>editor</p>");
+    expect(data.template.compiledText).toBe("editor");
+    expect(data.template.visualEditable).toBe(false);
+  });
+
+  it("still rejects unknown keys (.strict())", async () => {
+    await seed("test-savesrc-strict");
+    const res = await save("test-savesrc-strict", {
+      source: SOURCE,
+      sourceHash: "client-sent",
+    });
+    expect(res.status).toBe(400);
   });
 });

@@ -1,6 +1,7 @@
 import { auth } from "@wraps/auth";
 import type { WorkflowStep } from "@wraps/db";
 import { auditLog, batchSend, db, template, workflow } from "@wraps/db";
+import { createTemplate } from "@wraps/template-store";
 import { and, desc, eq, ne, sql } from "drizzle-orm";
 import { headers } from "next/headers";
 import { NextResponse } from "next/server";
@@ -9,6 +10,7 @@ import { trackTemplateCreated } from "@/lib/activation-tracking";
 import { auditLogEntry, getAuditContext } from "@/lib/audit";
 import { createRequestLogger } from "@/lib/logger";
 import { getOrganizationWithMembership } from "@/lib/organization";
+import { templateStoreContext } from "@/lib/template-compiler";
 
 type RouteContext = {
   params: Promise<{
@@ -212,12 +214,16 @@ export async function POST(request: Request, context: RouteContext) {
 
     const auditCtx = await getAuditContext();
 
-    // Create template with empty content (or pre-populated from starter)
+    // Create template with empty content (or pre-populated from starter).
+    // The store compiles the source when it can and sets the hashes.
     const [newTemplate] = await db.transaction(async (tx) => {
-      const [r] = await tx
-        .insert(template)
-        .values({
+      const r = await createTemplate(
+        templateStoreContext({
           organizationId: orgWithMembership.id,
+          userId: session.user.id,
+          db: tx,
+        }),
+        {
           name: name.trim(),
           description: description?.trim() || null,
           subject: templateChannel === "sms" ? null : subject?.trim() || null,
@@ -230,11 +236,8 @@ export async function POST(request: Request, context: RouteContext) {
           content: defaultContent,
           source: typeof source === "string" ? source : null,
           compiledHtml: typeof compiledHtml === "string" ? compiledHtml : null,
-          sourceFormat: "react-email",
-          createdBy: session.user.id,
-          status: "DRAFT",
-        })
-        .returning();
+        }
+      );
       await tx.insert(auditLog).values(
         auditLogEntry(auditCtx, {
           organizationId: orgWithMembership.id,

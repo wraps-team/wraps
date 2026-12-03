@@ -22,12 +22,14 @@ import {
   extractCanonicalVars,
   normalizePlainTextForSes,
 } from "@wraps/template-render";
+import { markPublished } from "@wraps/template-store";
 import { and, eq, inArray } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { headers } from "next/headers";
 import { trackTemplatePublished } from "@/lib/activation-tracking";
 import { auditLogEntry, getAuditContext } from "@/lib/audit";
 import { getOrAssumeRole } from "@/lib/aws/credential-cache";
+import { templateStoreContext } from "@/lib/template-compiler";
 import {
   lockTemplatesForDelete,
   removePublishedSesTemplates,
@@ -106,19 +108,13 @@ export const publishTemplateToSES = orgAction(
     // SMS templates don't need SES publishing
     if (templateData.channel === "sms") {
       const now = new Date();
-      await db
-        .update(template)
-        .set({
-          status: "PUBLISHED",
-          publishedAt: now,
-          updatedAt: now,
-        })
-        .where(
-          and(
-            eq(template.id, templateId),
-            eq(template.organizationId, organizationId)
-          )
-        );
+      await markPublished(
+        templateStoreContext({ organizationId, userId: ctx.access.userId }),
+        {
+          ids: [templateId],
+          fields: { status: "PUBLISHED", publishedAt: now, updatedAt: now },
+        }
+      );
       return { success: true, sesTemplateName: "" };
     }
 
@@ -260,22 +256,24 @@ export const publishTemplateToSES = orgAction(
     const now = new Date();
     await ctx.audited(
       async (tx) => {
-        await tx
-          .update(template)
-          .set({
-            status: "PUBLISHED",
-            sesTemplateName,
-            publishedAt: now,
-            compiledHtml: sesHtml, // Store SES-compatible HTML
-            compiledText: sesText,
-            updatedAt: now,
-          })
-          .where(
-            and(
-              eq(template.id, templateId),
-              eq(template.organizationId, organizationId)
-            )
-          );
+        await markPublished(
+          templateStoreContext({
+            organizationId,
+            userId: ctx.access.userId,
+            db: tx,
+          }),
+          {
+            ids: [templateId],
+            fields: {
+              status: "PUBLISHED",
+              sesTemplateName,
+              publishedAt: now,
+              compiledHtml: sesHtml, // Store SES-compatible HTML
+              compiledText: sesText,
+              updatedAt: now,
+            },
+          }
+        );
       },
       () => ({
         action: "template.published" as const,
@@ -532,7 +530,10 @@ export const bulkUpdateTemplateStatus = orgAction(
       return { success: false, error: "Invalid status" };
     }
 
-    // For DRAFT or ARCHIVED, just update the status + audit in one transaction
+    // For DRAFT or ARCHIVED, just update the status + audit in one transaction.
+    // A status-only write, so it stays outside @wraps/template-store: it moves
+    // neither the source nor publishedAt, and publishedBundleHash moves only
+    // when publishedAt does.
     if (status !== "PUBLISHED") {
       const auditCtx = await getAuditContext();
       await db.transaction(async (tx) => {
@@ -586,7 +587,9 @@ export const bulkUpdateTemplateStatus = orgAction(
     const templatesWithoutSubject = templates.filter((t) => !t.subject);
     const skipped = templatesWithoutSubject.map((t) => t.name);
 
-    // Update status to PUBLISHED for templates without subjects (they still get the status)
+    // Update status to PUBLISHED for templates without subjects (they still get the status).
+    // Status only, as above: publishedAt doesn't move, so neither does
+    // publishedBundleHash, and the write stays outside the store.
     if (templatesWithoutSubject.length > 0) {
       await db
         .update(template)

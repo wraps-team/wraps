@@ -8,6 +8,7 @@ import {
   upsertSESTemplate,
 } from "@wraps/email";
 import { normalizePlainTextForSes } from "@wraps/template-render";
+import { markPublished, markUnpublished } from "@wraps/template-store";
 import { and, eq } from "drizzle-orm";
 import { headers } from "next/headers";
 import { NextResponse } from "next/server";
@@ -16,6 +17,7 @@ import { auditLogEntry, getAuditContext } from "@/lib/audit";
 import { getOrAssumeRole } from "@/lib/aws/credential-cache";
 import { createRequestLogger } from "@/lib/logger";
 import { getOrganizationWithMembership } from "@/lib/organization";
+import { templateStoreContext } from "@/lib/template-compiler";
 
 type RouteContext = {
   params: Promise<{
@@ -159,22 +161,24 @@ export async function POST(_request: Request, context: RouteContext) {
     const now = new Date();
     const auditCtx = await getAuditContext();
     await db.transaction(async (tx) => {
-      await tx
-        .update(template)
-        .set({
-          status: "PUBLISHED",
-          sesTemplateName,
-          publishedAt: now,
-          compiledHtml: sesHtml,
-          compiledText: sesText,
-          updatedAt: now,
-        })
-        .where(
-          and(
-            eq(template.id, id),
-            eq(template.organizationId, orgWithMembership.id)
-          )
-        );
+      await markPublished(
+        templateStoreContext({
+          organizationId: orgWithMembership.id,
+          userId: session.user.id,
+          db: tx,
+        }),
+        {
+          ids: [id],
+          fields: {
+            status: "PUBLISHED",
+            sesTemplateName,
+            publishedAt: now,
+            compiledHtml: sesHtml,
+            compiledText: sesText,
+            updatedAt: now,
+          },
+        }
+      );
       await tx.insert(auditLog).values(
         auditLogEntry(auditCtx, {
           organizationId: orgWithMembership.id,
@@ -299,20 +303,22 @@ export async function DELETE(_request: Request, context: RouteContext) {
     const now = new Date();
     const auditCtx = await getAuditContext();
     await db.transaction(async (tx) => {
-      await tx
-        .update(template)
-        .set({
-          status: "DRAFT",
-          sesTemplateName: null,
-          publishedAt: null,
-          updatedAt: now,
-        })
-        .where(
-          and(
-            eq(template.id, id),
-            eq(template.organizationId, orgWithMembership.id)
-          )
-        );
+      await markUnpublished(
+        templateStoreContext({
+          organizationId: orgWithMembership.id,
+          userId: session.user.id,
+          db: tx,
+        }),
+        {
+          ids: [id],
+          fields: {
+            status: "DRAFT",
+            sesTemplateName: null,
+            publishedAt: null,
+            updatedAt: now,
+          },
+        }
+      );
       await tx.insert(auditLog).values(
         auditLogEntry(auditCtx, {
           organizationId: orgWithMembership.id,

@@ -1,7 +1,7 @@
-import { createHash } from "node:crypto";
 import { auth } from "@wraps/auth";
-import { auditLog, db, template, templateVersion } from "@wraps/db";
-import { and, desc, eq } from "drizzle-orm";
+import { auditLog, db, template } from "@wraps/db";
+import { saveTemplateSource } from "@wraps/template-store";
+import { and, eq } from "drizzle-orm";
 import { headers } from "next/headers";
 import { NextResponse } from "next/server";
 import { z } from "zod";
@@ -9,6 +9,7 @@ import { requireRoutePermission } from "@/app/api/shared/route-permission";
 import { auditLogEntry, getAuditContext } from "@/lib/audit";
 import { createRequestLogger } from "@/lib/logger";
 import { getOrganizationWithMembership } from "@/lib/organization";
+import { templateStoreContext } from "@/lib/template-compiler";
 
 const saveSourceSchema = z
   .object({
@@ -20,6 +21,12 @@ const saveSourceSchema = z
       .optional()
       .default([]),
     testData: z.record(z.string(), z.unknown()).optional().default({}),
+    /**
+     * The sourceHash the editor last loaded. When present and the stored
+     * source has moved on, the save is refused with 409. Null or absent
+     * keeps last-write-wins.
+     */
+    ifMatch: z.string().nullable().optional(),
   })
   .strict();
 
@@ -99,7 +106,7 @@ export async function POST(request: Request, context: RouteContext) {
       );
     }
 
-    const { source, compiledHtml, compiledText, variables, testData } =
+    const { source, compiledHtml, compiledText, variables, testData, ifMatch } =
       parsed.data;
 
     // Reject oversized testData payloads (DoS protection — the column is
@@ -112,57 +119,33 @@ export async function POST(request: Request, context: RouteContext) {
       );
     }
 
-    // Compute source hash
-    const sourceHash = createHash("sha256").update(source).digest("hex");
-
     const auditCtx = await getAuditContext();
 
-    // Update template, version and audit row in one transaction
-    const now = new Date();
-    const updated = await db.transaction(async (tx) => {
-      const [row] = await tx
-        .update(template)
-        .set({
+    // The store compiles the source when it can (the engine's output then
+    // replaces the editor's), sets sourceHash, enforces ifMatch and writes
+    // a version row when the source changed; the audit row joins its
+    // transaction.
+    const result = await db.transaction(async (tx) => {
+      const saved = await saveTemplateSource(
+        templateStoreContext({
+          organizationId: orgWithMembership.id,
+          userId: session.user.id,
+          db: tx,
+          log,
+        }),
+        {
+          id,
           source,
-          sourceHash,
           compiledHtml,
           compiledText,
           variables: variables as Record<string, unknown>[],
           testData,
-          lastEditedFrom: "dashboard",
-          lastEditedBy: session.user.id,
-          updatedAt: now,
-        })
-        .where(
-          and(
-            eq(template.id, id),
-            eq(template.organizationId, orgWithMembership.id)
-          )
-        )
-        .returning();
-
-      if (!row) return;
-
-      // Auto-create version if source changed from last version
-      const latestVersion = await tx.query.templateVersion.findFirst({
-        where: eq(templateVersion.templateId, id),
-        orderBy: [desc(templateVersion.version)],
-        columns: { version: true, source: true },
-      });
-
-      if (!latestVersion || latestVersion.source !== source) {
-        const nextVersion = latestVersion ? latestVersion.version + 1 : 1;
-        await tx.insert(templateVersion).values({
-          templateId: id,
-          content: row.content,
-          source,
-          compiledHtml,
-          version: nextVersion,
-          createdBy: session.user.id,
-          changeNote: null,
-        });
+          ifMatch,
+        }
+      );
+      if (saved.kind !== "ok") {
+        return saved;
       }
-
       await tx.insert(auditLog).values(
         auditLogEntry(auditCtx, {
           organizationId: orgWithMembership.id,
@@ -171,12 +154,28 @@ export async function POST(request: Request, context: RouteContext) {
           action: "template.updated",
           resource: "template",
           resourceId: id,
-          metadata: { templateId: id, name: row.name, via: "code-editor" },
+          metadata: {
+            templateId: id,
+            name: saved.template.name,
+            via: "code-editor",
+          },
         })
       );
-
-      return row;
+      return saved;
     });
+
+    if (result.kind === "conflict") {
+      return NextResponse.json(
+        {
+          error: "conflict",
+          sourceHash: result.current.sourceHash,
+          updatedAt: result.current.updatedAt.toISOString(),
+          lastEditedFrom: result.current.lastEditedFrom,
+        },
+        { status: 409 }
+      );
+    }
+    const updated = result.kind === "ok" ? result.template : null;
 
     if (!updated) {
       return NextResponse.json(
