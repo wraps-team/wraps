@@ -3,7 +3,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
-import { LIMITS, type ModuleSet, render } from "../src/index";
+import { type ModuleSet, render } from "../src/index";
 
 const MARK = "PWNED_MARKER";
 
@@ -150,7 +150,6 @@ describe("hostile templates", () => {
       )
     );
     expect(summary).toEqual(REFUSED);
-    expect(LIMITS.callDepth).toBeGreaterThan(0);
   });
 
   it("does not let a template reach the props Proxy's internals", async () => {

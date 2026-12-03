@@ -219,15 +219,13 @@ describe("corpus ops", () => {
     "%s inverse round-trips byte for byte",
     (kind) => {
       it.each(templates)("%s", (entry) => {
+        // roundTrip throws on anything but an exact restore or an OpError refusal.
         const { ms, nodes } = contexts(entry);
-        let tried = 0;
         for (const c of nodes) {
           for (const op of (OPS[kind] as (c: Context) => Op[])(c)) {
             record(kind, roundTrip(ms, op));
-            tried += 1;
           }
         }
-        expect(tried).toBeGreaterThanOrEqual(0);
       });
     }
   );
@@ -249,6 +247,64 @@ describe("corpus ops", () => {
       expect(tallies.replaceSource?.applied ?? 0).toBeGreaterThan(0);
     }
   );
+
+  // One apply carrying several ops: input addressing for the batch, then the
+  // sequential inverse. Built greedily: an op joins the batch only if the batch
+  // still applies with it (a refusal, or a target an earlier op removed, drops it).
+  const batchSizes: number[] = [];
+  it.each(templates)(
+    "%s: a multi-op batch's inverse round-trips byte for byte",
+    (entry) => {
+      const { ms, nodes } = contexts(entry);
+      const kinds = [
+        "setText",
+        "setStyle",
+        "setProp",
+        "insert",
+        "move",
+        "remove",
+        "setComponentProp",
+      ];
+      const batch: Op[] = [];
+      const used = new Set<string>();
+      for (const kind of kinds) {
+        for (const c of nodes) {
+          if (used.has(c.node.id)) {
+            continue;
+          }
+          const op = (OPS[kind] as (c: Context) => Op[])(c)[0];
+          if (!op) {
+            continue;
+          }
+          try {
+            apply(ms, [...batch, op], { bundleHash: bundleHash(ms) });
+          } catch (err) {
+            const name = err instanceof Error ? err.name : "";
+            if (name === "OpError" || name === "StaleOpError") {
+              continue;
+            }
+            throw err;
+          }
+          batch.push(op);
+          used.add(c.node.id);
+          break;
+        }
+      }
+      batchSizes.push(batch.length);
+      const r = apply(ms, batch, { bundleHash: bundleHash(ms) });
+      const back = apply(r.moduleSet, r.inverse, {
+        bundleHash: bundleHash(r.moduleSet),
+        allowInternal: true,
+      });
+      expect(back.moduleSet.files).toEqual(ms.files);
+    }
+  );
+
+  it("built real batches (at least three ops) for most templates", () => {
+    const big = batchSizes.filter((n) => n >= 3).length;
+    expect(big).toBeGreaterThanOrEqual(Math.ceil(templates.length * 0.9));
+    writeReport("corpus-batches", batchSizes);
+  });
 
   it("applied every op kind across the corpus", () => {
     for (const kind of [...Object.keys(OPS), "replaceSource"]) {

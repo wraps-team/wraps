@@ -1094,6 +1094,8 @@ function remove(
     end = n.outer[1] + op.after;
     const [cs, ce] = contentSpan(n);
     if (
+      start < 0 ||
+      end > src.length ||
       start > cs ||
       end < ce ||
       !WHITESPACE_ONLY.test(src.slice(start, cs) + src.slice(ce, end))
