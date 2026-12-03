@@ -154,7 +154,7 @@ changed=$(git diff --name-only --no-renames "$last" "$HEAD_SHA") ||
 # pnpm catalog: a catalog-only bump touches neither apps/api nor packages/. Any
 # dependency bump therefore deploys; that cost is accepted.
 if grep -qE \
-  '^(apps/api/|packages/(analytics|auth|core|db|email|email-check|email-send|template-render|unsubscribe-token)/|infra/|sst\.config\.ts$|\.github/workflows/deploy-api\.yml$|pnpm-lock\.yaml$|pnpm-workspace\.yaml$)' \
+  '^(apps/api/|packages/(analytics|auth|core|db|email|email-check|email-send|template-engine|template-render|template-store|unsubscribe-token)/|infra/|sst\.config\.ts$|\.github/workflows/deploy-api\.yml$|pnpm-lock\.yaml$|pnpm-workspace\.yaml$)' \
   <<<"$changed"; then
   deploy "api-relevant paths changed"
 fi

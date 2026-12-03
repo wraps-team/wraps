@@ -385,6 +385,9 @@ describe("deploy-gate.sh", () => {
         "packages/db/src/schema.ts",
         "packages/core/src/index.ts",
         "packages/unsubscribe-token/src/index.ts",
+        // The API renders templates through these two (plan 097).
+        "packages/template-engine/src/x.ts",
+        "packages/template-store/src/x.ts",
         "infra/api.ts",
         "sst.config.ts",
         ".github/workflows/deploy-api.yml",
