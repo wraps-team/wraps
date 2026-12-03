@@ -2,7 +2,7 @@
 
 Parses, edits, renders and compiles React Email TSX templates without executing them. The TSX is the document: edits are byte-range patches to the source, and the visual editor, the API and the MCP server all go through `apply`. Design: template-editor design §1.1, §2.1-2.4, §2.7, §5.3.
 
-Public API (`src/index.ts`): `parse`, `apply`, `render`, `compile`, `verifyHtml`, `bundleHash`, `sourceHash`, `opSchema`, `internalOpSchema`, `LIMITS`.
+Public API (`src/index.ts`): `parse`, `apply`, `render`, `compile`, `verifyHtml`, `bundleHash`, `bundleHashOf` (the same hash over a closure the caller already has), `sourceHash`, `opSchema`, `internalOpSchema`, `LIMITS`.
 
 ## Threat model (design §5.13)
 

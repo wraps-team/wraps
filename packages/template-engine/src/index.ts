@@ -7,7 +7,7 @@ export {
   StaleOpError,
 } from "./apply";
 export { type CompileResult, compile, type TemplateVariable } from "./compile";
-export { bundleHash, sourceHash } from "./hash";
+export { bundleHash, bundleHashOf, sourceHash } from "./hash";
 export {
   type InternalOp,
   internalOpSchema,
