@@ -91,8 +91,8 @@ const HTML_ALLOWED = new Set([
   "ul",
   "center",
 ]);
-// Markdown and Font are left out: both write strings into raw HTML
-// (dangerouslySetInnerHTML) without escaping them.
+// Markdown and Font are left out: both write strings into raw HTML (a
+// dangerously-set inner HTML prop) without escaping them.
 
 const URL_PROPS = new Set(["href", "src"]);
 const ALLOWED_SCHEMES = new Set(["http", "https", "mailto", "tel"]);
