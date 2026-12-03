@@ -244,6 +244,15 @@ describe("in-process calls are bounded at the size caps (guarantee (c))", () => 
       null,
     ],
     [
+      "with 64 data-* attributes on each of 19k tags (the attribute cap)",
+      doc(
+        `<p${Array.from({ length: 64 }, (_, i) => ` data-a${i}=""`).join("")}>x</p>`.repeat(
+          19_000
+        )
+      ),
+      null,
+    ],
+    [
       "of 3M {{a}} in one text run (the stray --}} search, gate check)",
       doc(`<p>${"{{a}}".repeat(3_000_000)}</p>`),
       null,
@@ -254,6 +263,13 @@ describe("in-process calls are bounded at the size caps (guarantee (c))", () => 
       null,
     ],
     // Past a cap.
+    [
+      "with 80k attributes on one tag (parse5's duplicate check)",
+      doc(
+        `<p${Array.from({ length: 80_000 }, (_, i) => ` data-${i.toString(36)}`).join("")}>x</p>`
+      ),
+      /^HTML tag with more than 64 attributes$/,
+    ],
     ["past the node cap", doc(repeatTo("<p>x</p>")), /more than 50000 nodes/],
     [
       "past the tag cap (3.9M stray end tags at depth 62)",

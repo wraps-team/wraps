@@ -24,6 +24,7 @@ Templates are untrusted code from any org. The guarantees are split three ways:
     - depth on parse5's own stack (`onItemPush`/`onItemPop`): 64;
     - nodes built: 50,000;
     - tags read: 100,000;
+    - attributes on one tag: 64, counted in the tokenizer before its quadratic duplicate-name check runs (parse5 is pinned at 8.0.1 because this hooks `_leaveAttrName`);
     - every element must be in the tag allowlist, so the only raw text is `<style>`.
 
     The parse also stops at the first refused parse error. parse5 reports few tree-construction errors, so the caps, not the errors, are what bound misnested input.

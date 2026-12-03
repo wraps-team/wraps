@@ -130,6 +130,13 @@ const MAX_NODES = 50_000;
  * 2.7 s and built nothing. The corpus reads at most 446.
  */
 const MAX_TAGS = 100_000;
+/**
+ * Attributes on one tag. parse5's tokenizer checks each new attribute name
+ * against every earlier one on the tag (`getTokenAttr`), before the tag
+ * reaches any hook: 80k distinct attributes on one tag took 50 s. The corpus
+ * writes at most 8.
+ */
+const MAX_ATTRS = 64;
 
 class StopParse extends Error {
   constructor(readonly code: string) {
@@ -235,8 +242,21 @@ export function verifyHtml(html: string): Issue[] {
     // The handlebars rule sees the tokens in source order, as the tokenizer
     // hands them to the tree builder (its states, such as <style>'s raw
     // text, still set by the real parser).
-    const tokenizer = parser.tokenizer as unknown as { handler: TokenHandler };
+    const tokenizer = parser.tokenizer as unknown as {
+      handler: TokenHandler;
+      currentToken: { attrs?: unknown[] } | null;
+      _leaveAttrName(): void;
+    };
     tokenizer.handler = hb.observe(tokenizer.handler);
+    // parse5 8.0.1 (pinned): every attribute name goes through
+    // _leaveAttrName, which runs the quadratic duplicate check.
+    const leaveAttrName = tokenizer._leaveAttrName.bind(tokenizer);
+    tokenizer._leaveAttrName = () => {
+      if ((tokenizer.currentToken?.attrs?.length ?? 0) >= MAX_ATTRS) {
+        throw new StopParse(`tag with more than ${MAX_ATTRS} attributes`);
+      }
+      leaveAttrName();
+    };
     parser.tokenizer.write(html, true);
     doc = parser.document as unknown as Node;
   } catch (err) {
