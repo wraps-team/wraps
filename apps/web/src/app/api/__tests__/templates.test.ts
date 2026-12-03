@@ -18,6 +18,7 @@ import {
   it,
   vi,
 } from "vitest";
+import { stubCompileApi } from "@/__tests__/helpers/compile-api-stub";
 
 // Test data
 const testUser = {
@@ -120,6 +121,9 @@ const testAwsAccount = {
 };
 
 // Set up test database
+// The store forwards compile to the API; answer it in process (plan 097).
+stubCompileApi();
+
 beforeAll(async () => {
   // Insert test user
   await db

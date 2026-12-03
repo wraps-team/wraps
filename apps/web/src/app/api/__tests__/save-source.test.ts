@@ -10,6 +10,7 @@ import {
   it,
   vi,
 } from "vitest";
+import { stubCompileApi } from "@/__tests__/helpers/compile-api-stub";
 
 // Test data
 const testUser = {
@@ -91,6 +92,9 @@ vi.mock("@/lib/logger", () => ({
 }));
 
 // Set up test database
+// The store forwards compile to the API; answer it in process (plan 097).
+stubCompileApi();
+
 beforeAll(async () => {
   await db
     .insert(user)
