@@ -243,6 +243,16 @@ describe("in-process calls are bounded at the size caps (guarantee (c))", () => 
       doc(`${"<span>".repeat(62)}${"</b>".repeat(99_000)}`),
       null,
     ],
+    [
+      "of 3M {{a}} in one text run (the stray --}} search, gate check)",
+      doc(`<p>${"{{a}}".repeat(3_000_000)}</p>`),
+      null,
+    ],
+    [
+      "of 3M {{a}} in one attribute value",
+      doc(`<p title="${"{{a}}".repeat(3_000_000)}">x</p>`),
+      null,
+    ],
     // Past a cap.
     ["past the node cap", doc(repeatTo("<p>x</p>")), /more than 50000 nodes/],
     [

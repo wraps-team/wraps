@@ -48,10 +48,19 @@ export function scanHandlebars(
   depth = 0
 ): string | null {
   let i = 0;
+  // The next `--}}` at or after `i`, searched again only once `i` passes
+  // it (-1 once there is none): searching from every tag was quadratic.
+  let dashes = text.indexOf("--}}");
+  const nextDashes = (): number => {
+    if (dashes !== -1 && dashes < i) {
+      dashes = text.indexOf("--}}", i);
+    }
+    return dashes;
+  };
   for (;;) {
     const top = open.at(-1);
     if (top?.kind === "comment") {
-      const end = text.indexOf("--}}", i);
+      const end = nextDashes();
       if (end === -1) {
         return null;
       }
@@ -63,7 +72,7 @@ export function scanHandlebars(
       continue;
     }
     const at = text.indexOf("{{", i);
-    const stray = text.indexOf("--}}", i);
+    const stray = nextDashes();
     if (stray !== -1 && (at === -1 || stray < at)) {
       return "--}} that closes no {{!--";
     }

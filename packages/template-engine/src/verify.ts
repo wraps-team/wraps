@@ -120,13 +120,13 @@ const MAX_ISSUES = 20;
  * The corpus nests at most 23 deep.
  */
 const MAX_DEPTH = 64;
-/** Elements, comments and text insertions parse5 builds (the corpus: under 1000). */
+/** Elements, comments and text insertions parse5 builds (the corpus: at most 2,496). */
 const MAX_NODES = 50_000;
 /**
  * Tags and comments the tokenizer reads. An end tag that closes nothing
  * builds no node but still walks the open-element stack (up to MAX_DEPTH),
  * so tags are capped on their own: 3.9M stray end tags at depth 62 took
- * 2.7 s and built nothing.
+ * 2.7 s and built nothing. The corpus reads at most 446.
  */
 const MAX_TAGS = 100_000;
 

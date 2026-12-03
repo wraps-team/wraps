@@ -178,4 +178,42 @@ export default function T() {
       };
     },
   },
+  // Found at the revision 3 gate check: the stray `--}}` search in
+  // scanHandlebars restarted from every tag, so one long text run or
+  // attribute value of tags was quadratic.
+  ...(["text", "attribute"] as const).map(
+    (where): Case => ({
+      name: `R3-gate 3M {{a}} in one ${where} in verifyHtml`,
+      finding: 1,
+      run: async () => {
+        const tags = "{{a}}".repeat(3_000_000);
+        const body =
+          where === "text" ? `<p>${tags}</p>` : `<p title="${tags}">x</p>`;
+        const html = `${DOCTYPE}<html dir="ltr" lang="en"><head></head><body>${body}</body></html>`;
+        const r = timed(() => verifyHtml(html));
+        return {
+          ok: r.ms < BOUND_MS && r.value?.length === 0,
+          detail: `${html.length} chars; ${r.ms} ms; ${r.error ?? `issues: ${r.value?.map((i) => i.message).join(" | ") || "none"}`}`,
+        };
+      },
+    })
+  ),
+  {
+    name: "R3-gate {{{x|y}}} passes render and is refused by compile after the transform",
+    finding: 1,
+    run: async () => {
+      const ms = entry(`<p>{"{{{x|y}}}"}</p>`);
+      const { render } = await import("../src/index");
+      const r = await render(ms);
+      const c = await compile(ms);
+      return {
+        ok:
+          r.issues.length === 0 &&
+          r.html.length > 0 &&
+          c.compiledHtml === "" &&
+          c.issues.length > 0,
+        detail: `render: ${r.html.length} chars, issues ${r.issues.map((i) => i.message).join(" | ") || "none"}; compile: ${c.compiledHtml.length} chars, issues ${c.issues.map((i) => i.message).join(" | ") || "none"}`,
+      };
+    },
+  },
 ];
