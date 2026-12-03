@@ -61,7 +61,7 @@ export function GET() {
         args: ["-y", "@wraps.dev/mcp"],
         env: { AWS_REGION: EXAMPLE_AWS_REGION },
         authentication:
-          "AWS credentials resolved from the caller's own environment. No Wraps API key.",
+          "AWS credentials resolved from the caller's own environment. The API-backed tools also take a Wraps API key (WRAPS_API_KEY) or the session from `wraps auth login`.",
         tools: [
           {
             name: "list_recent_sends",

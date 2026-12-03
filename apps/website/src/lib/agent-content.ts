@@ -299,16 +299,16 @@ Wraps runs three MCP servers: a public docs server for questions about Wraps, a 
 - **Included**: the API-backed tools (contacts, segments, topics, templates, broadcasts, custom events, adding and removing suppressions, workflows and their executions, email metrics, inbound email, brand kits, account health, \`email_check\`), plus the read tools \`list_agents\` and \`list_agent_approvals\`.
 - **Left out**: the AWS tools (\`send_email\`, \`list_recent_sends\`, \`get_email_event_log\`, \`verify_domain_status\`, \`list_suppressions\`, \`get_setup_status\`, \`check_send_status\`), which stay in the local server; \`estimate_cost\`, which the public docs server has; and \`approve_agent_approval\`, \`reject_agent_approval\`, \`create_agent\`, \`kill_agent\` and \`set_agent_policy\`, so a held send is approved in the Wraps dashboard.
 - **Writes**: there is no write switch. The key's scopes decide what a call may read or change. Destructive tools still need \`confirm: true\`.
-- **Requests**: \`POST /mcp\` only. \`GET\` and \`DELETE\` answer 405 and a JSON-RPC batch answers 400. Stateless, JSON responses. A hand-written HTTP client must send \`Accept: application/json, text/event-stream\`, or the request answers 406.
+- **Requests**: \`POST /mcp\` only. With a valid key, \`GET\` and \`DELETE\` answer 405 and a JSON-RPC batch answers 400; without one every method answers 401. Stateless; responses are JSON, and a notification gets 202 with no body. A hand-written HTTP client must send \`Accept: application/json, text/event-stream\`, or the request answers 406.
 
 \`\`\`bash
-claude mcp add --transport http wraps https://api.wraps.dev/mcp --header "Authorization: Bearer $WRAPS_API_KEY"
+claude mcp add --transport http wraps-hosted https://api.wraps.dev/mcp --header "Authorization: Bearer $WRAPS_API_KEY"
 \`\`\`
 
 \`\`\`json
 {
   "mcpServers": {
-    "wraps": {
+    "wraps-hosted": {
       "type": "http",
       "url": "https://api.wraps.dev/mcp",
       "headers": { "Authorization": "Bearer wraps_..." }
@@ -317,7 +317,7 @@ claude mcp add --transport http wraps https://api.wraps.dev/mcp --header "Author
 }
 \`\`\`
 
-Cursor uses the same entry without \`type\`, in \`.cursor/mcp.json\`.
+Cursor takes the same entry without \`type\`, in your user-level \`~/.cursor/mcp.json\`. Keep the key out of a project \`.cursor/mcp.json\` that gets committed.
 
 ## Docs server: docs and pricing (no auth)
 

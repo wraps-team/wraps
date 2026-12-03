@@ -36,11 +36,11 @@ const hostedCurl = `curl -s https://wraps.dev/mcp \\
   -H 'accept: application/json' \\
   -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'`;
 
-const hostedClaudeCodeCommand = `claude mcp add --transport http wraps https://api.wraps.dev/mcp --header "Authorization: Bearer $WRAPS_API_KEY"`;
+const hostedClaudeCodeCommand = `claude mcp add --transport http wraps-hosted https://api.wraps.dev/mcp --header "Authorization: Bearer $WRAPS_API_KEY"`;
 
 const hostedCursorConfig = `{
   "mcpServers": {
-    "wraps": {
+    "wraps-hosted": {
       "url": "https://api.wraps.dev/mcp",
       "headers": {
         "Authorization": "Bearer wraps_..."
@@ -51,7 +51,7 @@ const hostedCursorConfig = `{
 
 const hostedGenericConfig = `{
   "mcpServers": {
-    "wraps": {
+    "wraps-hosted": {
       "type": "http",
       "url": "https://api.wraps.dev/mcp",
       "headers": {
@@ -866,14 +866,15 @@ export default function McpReferencePageContent() {
         <ul className="mb-4 list-disc space-y-2 pl-6 text-muted-foreground">
           <li>
             <code className="rounded bg-muted px-1.5 py-0.5">POST /mcp</code>{" "}
-            only, one JSON-RPC message per request.{" "}
+            only, one JSON-RPC message per request. With a valid key,{" "}
             <code className="rounded bg-muted px-1.5 py-0.5">GET</code> and{" "}
             <code className="rounded bg-muted px-1.5 py-0.5">DELETE</code>{" "}
-            answer 405. A JSON-RPC batch (an array) answers 400.
+            answer 405 and a JSON-RPC batch (an array) answers 400. Without one,
+            every method answers 401.
           </li>
           <li>
-            Stateless: there are no sessions and no streaming. Every response is
-            JSON.
+            Stateless: there are no sessions and no streaming. Responses are
+            JSON; a notification gets 202 with no body.
           </li>
           <li>
             A hand-written HTTP client must send{" "}
@@ -883,8 +884,9 @@ export default function McpReferencePageContent() {
             , or the request answers 406.
           </li>
           <li>
-            The usual API rate limits apply: the MCP request counts, and so do
-            the API calls a tool makes on routes that have their own limit.
+            On api.wraps.dev the usual API rate limits apply: the MCP request
+            counts, and so do the API calls a tool makes on routes that have
+            their own limit.
           </li>
         </ul>
         <div className="mb-6">
@@ -896,7 +898,12 @@ export default function McpReferencePageContent() {
         </div>
 
         <h3 className="mb-3 font-medium text-lg">Client setup</h3>
-        <p className="mb-4 text-muted-foreground">Claude Code:</p>
+        <p className="mb-4 text-muted-foreground">
+          Claude Code (the server is named{" "}
+          <code className="rounded bg-muted px-1.5 py-0.5">wraps-hosted</code>{" "}
+          so it can sit beside the local{" "}
+          <code className="rounded bg-muted px-1.5 py-0.5">wraps</code> entry):
+        </p>
         <div className="mb-4">
           <ConfigBlock
             code={hostedClaudeCodeCommand}
@@ -905,17 +912,31 @@ export default function McpReferencePageContent() {
           />
         </div>
         <p className="mb-4 text-muted-foreground">
-          Cursor, in{" "}
+          Cursor, in your user-level{" "}
+          <code className="rounded bg-muted px-1.5 py-0.5">
+            ~/.cursor/mcp.json
+          </code>
+          . Keep the key out of a project{" "}
           <code className="rounded bg-muted px-1.5 py-0.5">
             .cursor/mcp.json
-          </code>
-          :
+          </code>{" "}
+          that gets committed:
         </p>
         <div className="mb-4">
-          <ConfigBlock code={hostedCursorConfig} filename=".cursor/mcp.json" />
+          <ConfigBlock
+            code={hostedCursorConfig}
+            filename="~/.cursor/mcp.json"
+          />
         </div>
         <p className="mb-4 text-muted-foreground">
-          Any other client that takes a remote server with headers:
+          Clients that read an{" "}
+          <code className="rounded bg-muted px-1.5 py-0.5">mcpServers</code>{" "}
+          entry with{" "}
+          <code className="rounded bg-muted px-1.5 py-0.5">
+            type: &quot;http&quot;
+          </code>
+          , such as Claude Code&apos;s project{" "}
+          <code className="rounded bg-muted px-1.5 py-0.5">.mcp.json</code>:
         </p>
         <ConfigBlock code={hostedGenericConfig} filename=".mcp.json" />
       </section>

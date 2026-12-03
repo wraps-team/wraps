@@ -187,7 +187,7 @@ API's `/mcp`.
 ```json
 {
   "mcpServers": {
-    "wraps": {
+    "wraps-hosted": {
       "type": "http",
       "url": "https://api.wraps.dev/mcp",
       "headers": { "Authorization": "Bearer wraps_..." }

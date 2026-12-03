@@ -1202,10 +1202,10 @@ There is no write switch. `WRAPS_WRITE_ENABLED` belongs to the local server and 
 
 ### Requests
 
-- `POST /mcp` only, one JSON-RPC message per request. `GET` and `DELETE` answer 405. A JSON-RPC batch (an array) answers 400.
-- Stateless: there are no sessions and no streaming. Every response is JSON.
+- `POST /mcp` only, one JSON-RPC message per request. With a valid key, `GET` and `DELETE` answer 405 and a JSON-RPC batch (an array) answers 400. Without one, every method answers 401.
+- Stateless: there are no sessions and no streaming. Responses are JSON; a notification gets 202 with no body.
 - A hand-written HTTP client must send `Accept: application/json, text/event-stream`, or the request answers 406.
-- The usual API rate limits apply: the MCP request counts, and so do the API calls a tool makes on routes that have their own limit.
+- On `api.wraps.dev` the usual API rate limits apply: the MCP request counts, and so do the API calls a tool makes on routes that have their own limit.
 
 ```bash
 curl -s https://api.wraps.dev/mcp \
@@ -1217,18 +1217,18 @@ curl -s https://api.wraps.dev/mcp \
 
 ### Client setup
 
-Claude Code:
+Claude Code (the server is named `wraps-hosted` so it can sit beside the local `wraps` entry):
 
 ```bash
-claude mcp add --transport http wraps https://api.wraps.dev/mcp --header "Authorization: Bearer $WRAPS_API_KEY"
+claude mcp add --transport http wraps-hosted https://api.wraps.dev/mcp --header "Authorization: Bearer $WRAPS_API_KEY"
 ```
 
-Cursor (`.cursor/mcp.json`):
+Cursor, in your user-level `~/.cursor/mcp.json`. Keep the key out of a project `.cursor/mcp.json` that gets committed:
 
 ```json
 {
   "mcpServers": {
-    "wraps": {
+    "wraps-hosted": {
       "url": "https://api.wraps.dev/mcp",
       "headers": {
         "Authorization": "Bearer wraps_..."
@@ -1238,12 +1238,12 @@ Cursor (`.cursor/mcp.json`):
 }
 ```
 
-Any other client that takes a remote server with headers:
+Clients that read an `mcpServers` entry with `type: "http"`, such as Claude Code's project `.mcp.json`:
 
 ```json
 {
   "mcpServers": {
-    "wraps": {
+    "wraps-hosted": {
       "type": "http",
       "url": "https://api.wraps.dev/mcp",
       "headers": {
