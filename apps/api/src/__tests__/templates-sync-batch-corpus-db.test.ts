@@ -1,5 +1,6 @@
 /**
- * Plan 088: push the repo's template corpus (wraps/templates, 46 templates)
+ * Plan 088: push the repo's template corpus (wraps/templates, 46 templates
+ * when written; it grows with each monthly update email)
  * as one batch through POST /v1/templates/push/batch, with its _components
  * and brand.ts as the org's library files so the engine really compiles
  * every template. Records the compile phase and the request's wall time.
@@ -92,10 +93,10 @@ afterAll(async () => {
   await cleanupBaseOrg(PREFIX);
 });
 
-describe("POST /v1/templates/push/batch with the 46-template corpus", () => {
+describe("POST /v1/templates/push/batch with the template corpus", () => {
   it("compiles every template under 10 s and writes them all in one request", async () => {
     const templates = corpus();
-    expect(templates).toHaveLength(46);
+    expect(templates.length).toBeGreaterThanOrEqual(46);
 
     const t0 = performance.now();
     const prepared = await prepareCliPushes(
@@ -131,7 +132,7 @@ describe("POST /v1/templates/push/batch with the 46-template corpus", () => {
     );
     const requestMs = performance.now() - t1;
     expect(res.status).toBe(200);
-    expect((await res.json()).results).toHaveLength(46);
+    expect((await res.json()).results).toHaveLength(templates.length);
 
     const rows = await db
       .select({
@@ -141,7 +142,7 @@ describe("POST /v1/templates/push/batch with the 46-template corpus", () => {
       })
       .from(template)
       .where(eq(template.organizationId, ids.org));
-    expect(rows).toHaveLength(46);
+    expect(rows).toHaveLength(templates.length);
     expect(rows.every((r) => r.bundleHash !== null)).toBe(true);
     const versions = await db
       .select({ id: templateVersion.id })
@@ -152,11 +153,11 @@ describe("POST /v1/templates/push/batch with the 46-template corpus", () => {
           rows.map((r) => r.id)
         )
       );
-    expect(versions).toHaveLength(46);
+    expect(versions).toHaveLength(templates.length);
 
     // Picked up by plans/088-evidence.md.
     console.log(
-      `[088 batch timing] compile (in process, 46 templates): ${Math.round(compileMs)} ms; POST /push/batch wall time: ${Math.round(requestMs)} ms; templates importing a library file: ${rows.filter((r) => (r.libraryImports?.length ?? 0) > 0).length}`
+      `[088 batch timing] compile (in process, ${templates.length} templates): ${Math.round(compileMs)} ms; POST /push/batch wall time: ${Math.round(requestMs)} ms; templates importing a library file: ${rows.filter((r) => (r.libraryImports?.length ?? 0) > 0).length}`
     );
     expect(compileMs).toBeLessThan(10_000);
   }, 180_000);
