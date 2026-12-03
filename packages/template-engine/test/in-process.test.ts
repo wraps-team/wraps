@@ -59,10 +59,13 @@ const ms: ModuleSet = {
 };
 
 /**
- * Times `run` on the input at full size and at a quarter (twice, keeping the
- * slower), and requires the full run under BOUND_MS and under `ratio` x the
+ * Times `run` on the input at full size and at a quarter, interleaved
+ * (quarter, full, quarter, full, quarter), and keeps the fastest of each:
+ * load only adds time, so the minimum is the best estimate on a busy CI
+ * runner, and interleaving keeps a burst of load from landing on one size
+ * only. Requires the full run under BOUND_MS and under `ratio` x the
  * quarter, plus 100 ms of noise. Linear work grows about 4x and a quadratic
- * step about 16x. Returns the full run's result.
+ * step about 16x. Returns the last full run's result.
  */
 function scales<I, R>(
   prepare: (scale: number) => I,
@@ -70,21 +73,27 @@ function scales<I, R>(
   ratio = 8
 ): R {
   const small = prepare(0.25);
-  let quarter = 0;
-  for (let k = 0; k < 2; k++) {
-    const t = performance.now();
-    run(small);
-    quarter = Math.max(quarter, performance.now() - t);
-  }
   const big = prepare(1);
-  const t = performance.now();
-  const result = run(big);
-  const full = performance.now() - t;
+  let quarter = Number.POSITIVE_INFINITY;
+  let full = Number.POSITIVE_INFINITY;
+  let result: R | undefined;
+  for (let k = 0; k < 5; k++) {
+    const isFull = k % 2 === 1;
+    const t = performance.now();
+    const r = run(isFull ? big : small);
+    const ms = performance.now() - t;
+    if (isFull) {
+      full = Math.min(full, ms);
+      result = r;
+    } else {
+      quarter = Math.min(quarter, ms);
+    }
+  }
   // biome-ignore lint/suspicious/noMisplacedAssertion: only called inside tests
   expect(full).toBeLessThan(BOUND_MS);
   // biome-ignore lint/suspicious/noMisplacedAssertion: only called inside tests
   expect(full).toBeLessThan(ratio * quarter + 100);
-  return result;
+  return result as R;
 }
 
 function timed(fn: () => unknown): number {
@@ -159,20 +168,19 @@ describe("in-process calls are bounded at the size caps (guarantee (c))", () => 
     `import { Html } from "@react-email/components";\nexport default function T() {\n  return <Html>${"<b>".repeat(depth)}${"<b/>".repeat(leaves)}${"</b>".repeat(depth)}</Html>;\n}\n`;
 
   it("parses at the JSX caps (126 nested <b> over 19.8k leaves) fast, and linearly", () => {
-    let chars = 0;
-    let count = 0;
-    scales(
+    // `scales` returns the full-size run's result.
+    const { count, chars } = scales(
       (f): ModuleSet => ({
         entry: "templates/t.tsx",
         files: { "templates/t.tsx": tree(126, Math.round(19_800 * f)) },
       }),
       (one) => {
         const doc = parse(one);
-        count = doc.nodes.size;
-        chars = 0;
+        let ids = 0;
         for (const n of doc.nodes.values()) {
-          chars += n.id.length;
+          ids += n.id.length;
         }
+        return { count: doc.nodes.size, chars: ids };
       }
     );
     expect(count).toBeGreaterThan(19_000);
