@@ -54,7 +54,11 @@ export function extractHandlebarsVariables(
 ): Array<{ name: string; fallback?: string }> {
   const vars: Array<{ name: string; fallback?: string }> = [];
   const seen = new Set<string>();
-  const regex = /\{\{\s*([a-zA-Z0-9_.]+)(?:\s*\|\s*([^}]*?))?\s*\}\}/g;
+  // The fallback is bounded at 256 characters, as in template-render's
+  // mustache-case.ts: an unbounded `[^}]*?` costs O(rest of the text) for
+  // every `{{a|` with no `}` after it, so 100k of them took minutes. This runs
+  // server-side on user HTML (actions/batch.ts coverage check).
+  const regex = /\{\{\s*([a-zA-Z0-9_.]+)(?:\s*\|\s*([^}]{0,256}?))?\s*\}\}/g;
   let match = regex.exec(source);
 
   while (match !== null) {

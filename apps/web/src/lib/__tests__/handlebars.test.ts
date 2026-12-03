@@ -71,6 +71,29 @@ describe("HANDLEBARS_KEYWORDS", () => {
 });
 
 describe("extractHandlebarsVariables", () => {
+  it("stays linear on 100k unclosed `{{a|` (bounded fallback)", () => {
+    const time = (n: number) => {
+      const input = "{{a|".repeat(n);
+      const start = performance.now();
+      expect(extractHandlebarsVariables(input)).toEqual([]);
+      return performance.now() - start;
+    };
+    time(1000); // warm up the regex
+    const small = time(25_000);
+    const large = time(100_000);
+    // Unbounded, 20k took ~5 s and 100k minutes. The ratio catches a
+    // quadratic step on any machine; the absolute bound is generous for CI.
+    expect(large).toBeLessThan(2000);
+    expect(large).toBeLessThan(Math.max(small, 5) * 8);
+  });
+
+  it("still reads a fallback up to 256 characters", () => {
+    const fallback = "x".repeat(256);
+    expect(extractHandlebarsVariables(`{{name|${fallback}}}`)).toEqual([
+      { name: "name", fallback },
+    ]);
+  });
+
   it("never extracts block helper tags as variables", () => {
     // The literal regression: the broadcast pre-flight check parsed the
     // subject line with a loose regex and reported "#if firstName" and
