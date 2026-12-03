@@ -458,7 +458,7 @@ export default $config({
       }),
       tags: rendererTags,
     });
-    new aws.iam.RolePolicy("SelfhostRendererPolicy", {
+    const rendererPolicy = new aws.iam.RolePolicy("SelfhostRendererPolicy", {
       role: rendererRole.name,
       policy: $jsonStringify({
         Version: "2012-10-17",
@@ -468,28 +468,43 @@ export default $config({
             Action: ["logs:CreateLogStream", "logs:PutLogEvents"],
             Resource: [$interpolate`${rendererLogGroup.arn}:*`],
           },
-          {
-            Effect: "Allow",
-            Action: ["ec2:CreateNetworkInterface"],
-            Resource: [
-              "arn:aws:ec2:*:*:network-interface/*",
-              ...rendererSubnets.map((subnet) => subnet.arn),
-              rendererSg.arn,
-            ],
-          },
+          // VPC placement: the actions and "*" resource AWS documents as required
+          // (configuration-vpc.html, "Required IAM permissions"), the same as
+          // AWSLambdaVPCAccessExecutionRole.
           {
             Effect: "Allow",
             Action: [
+              "ec2:CreateNetworkInterface",
+              "ec2:DescribeNetworkInterfaces",
+              "ec2:DescribeSubnets",
               "ec2:DeleteNetworkInterface",
               "ec2:AssignPrivateIpAddresses",
               "ec2:UnassignPrivateIpAddresses",
             ],
-            Resource: ["arn:aws:ec2:*:*:network-interface/*"],
-          },
-          {
-            Effect: "Allow",
-            Action: ["ec2:DescribeNetworkInterfaces", "ec2:DescribeSubnets"],
             Resource: ["*"],
+          },
+          // ...but never from the function's own code: lambda:SourceFunctionArn
+          // is set only on calls the code makes, not on Lambda's own ENI work
+          // (AWS's recommended least-privilege deny).
+          {
+            Effect: "Deny",
+            Action: [
+              "ec2:CreateNetworkInterface",
+              "ec2:DeleteNetworkInterface",
+              "ec2:DescribeNetworkInterfaces",
+              "ec2:DescribeSubnets",
+              "ec2:DetachNetworkInterface",
+              "ec2:AssignPrivateIpAddresses",
+              "ec2:UnassignPrivateIpAddresses",
+            ],
+            Resource: ["*"],
+            Condition: {
+              ArnLike: {
+                "lambda:SourceFunctionArn": [
+                  "arn:aws:lambda:*:*:function:wraps-selfhost-renderer",
+                ],
+              },
+            },
           },
         ],
       }),
@@ -506,7 +521,10 @@ export default $config({
       memory: "1024 MB",
       timeout: "10 seconds",
       environment: rendererEnvironment,
-      role: rendererRole.arn,
+      // Waits for the inline policy: Lambda checks ENI permissions at create.
+      role: $resolve([rendererRole.arn, rendererPolicy.id]).apply(
+        ([arn]) => arn
+      ),
       logging: { logGroup: rendererLogGroup.name },
       vpc: {
         privateSubnets: rendererSubnets.map((subnet) => subnet.id),

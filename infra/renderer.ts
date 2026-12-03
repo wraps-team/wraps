@@ -88,7 +88,7 @@ export const rendererRole = new aws.iam.Role("TemplateRendererRole", {
   tags,
 });
 
-new aws.iam.RolePolicy("TemplateRendererPolicy", {
+const rendererPolicy = new aws.iam.RolePolicy("TemplateRendererPolicy", {
   role: rendererRole.name,
   policy: $jsonStringify({
     Version: "2012-10-17",
@@ -98,31 +98,43 @@ new aws.iam.RolePolicy("TemplateRendererPolicy", {
         Action: ["logs:CreateLogStream", "logs:PutLogEvents"],
         Resource: [$interpolate`${rendererLogGroup.arn}:*`],
       },
-      // VPC placement. Create is scoped to the renderer's subnets and
-      // security group; the other ENI actions to network interfaces.
-      {
-        Effect: "Allow",
-        Action: ["ec2:CreateNetworkInterface"],
-        Resource: [
-          "arn:aws:ec2:*:*:network-interface/*",
-          ...rendererSubnets.map((s) => s.arn),
-          rendererSg.arn,
-        ],
-      },
+      // VPC placement: the actions and "*" resource AWS documents as required
+      // (configuration-vpc.html, "Required IAM permissions"), the same as
+      // AWSLambdaVPCAccessExecutionRole.
       {
         Effect: "Allow",
         Action: [
+          "ec2:CreateNetworkInterface",
+          "ec2:DescribeNetworkInterfaces",
+          "ec2:DescribeSubnets",
           "ec2:DeleteNetworkInterface",
           "ec2:AssignPrivateIpAddresses",
           "ec2:UnassignPrivateIpAddresses",
         ],
-        Resource: ["arn:aws:ec2:*:*:network-interface/*"],
-      },
-      // Describe actions have no resource-level permissions.
-      {
-        Effect: "Allow",
-        Action: ["ec2:DescribeNetworkInterfaces", "ec2:DescribeSubnets"],
         Resource: ["*"],
+      },
+      // ...but never from the function's own code: lambda:SourceFunctionArn
+      // is set only on calls the code makes, not on Lambda's own ENI work
+      // (AWS's recommended least-privilege deny).
+      {
+        Effect: "Deny",
+        Action: [
+          "ec2:CreateNetworkInterface",
+          "ec2:DeleteNetworkInterface",
+          "ec2:DescribeNetworkInterfaces",
+          "ec2:DescribeSubnets",
+          "ec2:DetachNetworkInterface",
+          "ec2:AssignPrivateIpAddresses",
+          "ec2:UnassignPrivateIpAddresses",
+        ],
+        Resource: ["*"],
+        Condition: {
+          ArnLike: {
+            "lambda:SourceFunctionArn": [
+              $interpolate`arn:aws:lambda:*:*:function:${functionName}`,
+            ],
+          },
+        },
       },
     ],
   }),
@@ -144,7 +156,9 @@ export const templateRenderer = new sst.aws.Function("TemplateRenderer", {
   memory: "1024 MB",
   timeout: "10 seconds",
   environment: rendererEnvironment,
-  role: rendererRole.arn,
+  // Waits for the inline policy too: with `vpc` set, Lambda checks the ENI
+  // permissions when it creates the function.
+  role: $resolve([rendererRole.arn, rendererPolicy.id]).apply(([arn]) => arn),
   logging: { logGroup: rendererLogGroup.name },
   vpc: {
     privateSubnets: rendererSubnets.map((s) => s.id),

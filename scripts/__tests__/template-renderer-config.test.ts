@@ -58,18 +58,26 @@ const insideAny = (
   blocks: Array<{ start: number; end: number }>
 ) => blocks.some((b) => index > b.start && index < b.end);
 
-/** Every action the renderer role's inline policy grants. */
-function policyActions(source: string, policyName: string): string[] {
+/** The actions the renderer role's inline policy allows, and denies. */
+function policyActions(source: string, policyName: string) {
   const block = objectAt(
     source,
     source.indexOf(`new aws.iam.RolePolicy("${policyName}"`)
-  );
-  return [...block.text.matchAll(/"([a-z0-9-]+:[A-Za-z*]+)"/g)].map(
-    (m) => m[1]
-  );
+  ).text;
+  const actions = { Allow: [] as string[], Deny: [] as string[] };
+  for (const m of block.matchAll(
+    /Effect: "(Allow|Deny)",\s*Action: \[([^\]]*)\]/g
+  )) {
+    const effect = m[1] as "Allow" | "Deny";
+    actions[effect].push(
+      ...[...(m[2] ?? "").matchAll(/"([^"]+)"/g)].map((a) => a[1] as string)
+    );
+  }
+  return { ...actions, text: block };
 }
 
-const RENDERER_ACTIONS = [
+/** What AWS documents as required for VPC placement, plus its own log writes. */
+const RENDERER_ALLOWS = [
   "logs:CreateLogStream",
   "logs:PutLogEvents",
   "ec2:CreateNetworkInterface",
@@ -89,7 +97,9 @@ function expectIsolatedRenderer(
   const fn = functionBlock(source, fnName).text;
   expect(fn).not.toMatch(/\blink:/);
   expect(fn).not.toMatch(/\bpermissions:/);
-  expect(fn).toMatch(/\brole: \w+Role\.arn/);
+  expect(fn).toMatch(
+    /\brole: \$resolve\(\[rendererRole\.arn, rendererPolicy\.id\]\)/
+  );
   expect(fn).toMatch(/logging: \{ logGroup: \w+LogGroup\.name \}/);
   expect(fn).toContain("url: false");
   expect(fn).toContain('memory: "1024 MB"');
@@ -110,9 +120,16 @@ function expectIsolatedRenderer(
     "RENDERER_RSS_LIMIT_MB",
   ]);
 
-  expect(policyActions(source, policyName).sort()).toEqual(
-    [...RENDERER_ACTIONS].sort()
+  const policy = policyActions(source, policyName);
+  expect(policy.Allow.sort()).toEqual([...RENDERER_ALLOWS].sort());
+  // Every EC2 action is denied to the function's own code.
+  expect(policy.Deny.filter((a) => a.startsWith("ec2:")).sort()).toEqual(
+    [
+      ...RENDERER_ALLOWS.filter((a) => a.startsWith("ec2:")),
+      "ec2:DetachNetworkInterface",
+    ].sort()
   );
+  expect(policy.text).toMatch(/ArnLike: \{\s*"lambda:SourceFunctionArn":/);
 
   // No route out of the VPC, and a security group with no rules.
   expect(source).not.toMatch(
