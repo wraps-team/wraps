@@ -54,11 +54,16 @@ export function extractHandlebarsVariables(
 ): Array<{ name: string; fallback?: string }> {
   const vars: Array<{ name: string; fallback?: string }> = [];
   const seen = new Set<string>();
-  // The fallback is bounded at 256 characters, as in template-render's
-  // mustache-case.ts: an unbounded `[^}]*?` costs O(rest of the text) for
-  // every `{{a|` with no `}` after it, so 100k of them took minutes. This runs
-  // server-side on user HTML (actions/batch.ts coverage check).
-  const regex = /\{\{\s*([a-zA-Z0-9_.]+)(?:\s*\|\s*([^}]{0,256}?))?\s*\}\}/g;
+  // Every quantifier that can overlap another is bounded (plan 088): the
+  // fallback at 256 characters, as in template-render's mustache-case.ts, and
+  // the whitespace around the name and pipe at 16. Unbounded, each `{{a|`
+  // with no `}` after it scanned the rest of the text (100k of them took
+  // minutes), and one `{{a|` before 4,000 spaces took 2.5 s because `\s*` on
+  // both sides of the pipe overlapped the fallback. This runs server-side on
+  // user HTML (actions/batch.ts coverage check). The fallback keeps its
+  // surrounding spaces in the match and is trimmed below.
+  const regex =
+    /\{\{\s{0,16}([a-zA-Z0-9_.]+)(?:\s{0,16}\|([^}]{0,256}))?\s{0,16}\}\}/g;
   let match = regex.exec(source);
 
   while (match !== null) {

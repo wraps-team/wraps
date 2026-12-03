@@ -87,6 +87,34 @@ describe("extractHandlebarsVariables", () => {
     expect(large).toBeLessThan(Math.max(small, 5) * 8);
   });
 
+  it("stays linear on one `{{a|` before a long run of whitespace", () => {
+    const time = (n: number) => {
+      const input = `{{a|${" ".repeat(n)}`;
+      const start = performance.now();
+      expect(extractHandlebarsVariables(input)).toEqual([]);
+      return performance.now() - start;
+    };
+    time(1000);
+    const small = time(25_000);
+    const large = time(100_000);
+    // With `\s*` on both sides of the pipe, 4,000 spaces took 2.5 s.
+    expect(large).toBeLessThan(2000);
+    expect(large).toBeLessThan(Math.max(small, 5) * 8);
+  });
+
+  it("keeps whitespace tolerance around the name and pipe", () => {
+    expect(
+      extractHandlebarsVariables(
+        "{{ first }} {{second|there}} {{third | friend }} {{a.b|x y}}"
+      )
+    ).toEqual([
+      { name: "first" },
+      { name: "second", fallback: "there" },
+      { name: "third", fallback: "friend" },
+      { name: "a.b", fallback: "x y" },
+    ]);
+  });
+
   it("still reads a fallback up to 256 characters", () => {
     const fallback = "x".repeat(256);
     expect(extractHandlebarsVariables(`{{name|${fallback}}}`)).toEqual([
