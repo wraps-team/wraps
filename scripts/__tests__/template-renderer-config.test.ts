@@ -1,0 +1,234 @@
+import { existsSync, readFileSync } from "node:fs";
+import { describe, expect, it } from "vitest";
+
+/**
+ * Plan 097: the TemplateRenderer's deploy config, read as text (both SST
+ * configs sit outside the workspace, and nothing short of a deploy runs
+ * them). It pins:
+ * - which functions may reach the renderer: only the API, never the workflow
+ *   processor or any other handler;
+ * - what the renderer itself carries: no links, no SST-made grants, an
+ *   explicit role and log group, an empty security group, a VPC with no
+ *   route out, and an environment of exactly three variables.
+ */
+
+const read = (path: string) =>
+  readFileSync(new URL(`../../${path}`, import.meta.url), "utf-8");
+
+/** The `{ ... }` object literal that starts at the first `{` after `from`. */
+function objectAt(
+  source: string,
+  from: number
+): { start: number; end: number; text: string } {
+  const start = source.indexOf("{", from);
+  let depth = 0;
+  for (let i = start; i < source.length; i += 1) {
+    if (source[i] === "{") {
+      depth += 1;
+    } else if (source[i] === "}") {
+      depth -= 1;
+      if (depth === 0) {
+        return { start, end: i + 1, text: source.slice(start, i + 1) };
+      }
+    }
+  }
+  throw new Error("unbalanced braces");
+}
+
+function functionBlock(source: string, name: string) {
+  const at = source.indexOf(`new sst.aws.Function("${name}"`);
+  expect(at, `sst.aws.Function("${name}")`).toBeGreaterThan(-1);
+  return objectAt(source, at);
+}
+
+function workflowProcessorBlock(source: string) {
+  const handler = source.search(
+    /handler: "[./]*apps\/api\/src\/\(ee\)\/workers\/workflow-processor\.handler"/
+  );
+  expect(handler).toBeGreaterThan(-1);
+  return objectAt(source, source.lastIndexOf(".subscribe(", handler));
+}
+
+function indexesOf(source: string, needle: RegExp): number[] {
+  return [...source.matchAll(new RegExp(needle, "g"))].map((m) => m.index);
+}
+
+const insideAny = (
+  index: number,
+  blocks: Array<{ start: number; end: number }>
+) => blocks.some((b) => index > b.start && index < b.end);
+
+/** Every action the renderer role's inline policy grants. */
+function policyActions(source: string, policyName: string): string[] {
+  const block = objectAt(
+    source,
+    source.indexOf(`new aws.iam.RolePolicy("${policyName}"`)
+  );
+  return [...block.text.matchAll(/"([a-z0-9-]+:[A-Za-z*]+)"/g)].map(
+    (m) => m[1]
+  );
+}
+
+const RENDERER_ACTIONS = [
+  "logs:CreateLogStream",
+  "logs:PutLogEvents",
+  "ec2:CreateNetworkInterface",
+  "ec2:DeleteNetworkInterface",
+  "ec2:AssignPrivateIpAddresses",
+  "ec2:UnassignPrivateIpAddresses",
+  "ec2:DescribeNetworkInterfaces",
+  "ec2:DescribeSubnets",
+];
+
+/** Checks shared by the SaaS and self-host renderer definitions. */
+function expectIsolatedRenderer(
+  source: string,
+  fnName: string,
+  policyName: string
+) {
+  const fn = functionBlock(source, fnName).text;
+  expect(fn).not.toMatch(/\blink:/);
+  expect(fn).not.toMatch(/\bpermissions:/);
+  expect(fn).toMatch(/\brole: \w+Role\.arn/);
+  expect(fn).toMatch(/logging: \{ logGroup: \w+LogGroup\.name \}/);
+  expect(fn).toContain("url: false");
+  expect(fn).toContain('memory: "1024 MB"');
+  expect(fn).toContain('timeout: "10 seconds"');
+  // The environment is replaced wholesale outside `sst dev`, dropping SST's
+  // SST_RESOURCE_App, SST_KEY and SST_KEY_FILE.
+  expect(fn).toMatch(
+    /if \(!\$dev\) \{\s*args\.environment = \{ variables: rendererEnvironment \};/
+  );
+
+  const env = objectAt(
+    source,
+    source.indexOf("const rendererEnvironment =")
+  ).text;
+  expect([...env.matchAll(/^\s*(\w+):/gm)].map((m) => m[1])).toEqual([
+    "NODE_ENV",
+    "TEMPLATE_RENDERER_ISOLATION",
+    "RENDERER_RSS_LIMIT_MB",
+  ]);
+
+  expect(policyActions(source, policyName).sort()).toEqual(
+    [...RENDERER_ACTIONS].sort()
+  );
+
+  // No route out of the VPC, and a security group with no rules.
+  expect(source).not.toMatch(
+    /aws\.ec2\.(InternetGateway|NatGateway|VpcEndpoint|Route|RouteTable|EgressOnlyInternetGateway|VpcPeeringConnection)\(/
+  );
+  expect(source).toMatch(/ingress: \[\],\s*egress: \[\],/);
+  expect(source).toContain('cidrBlock: "10.42.0.0/24"');
+  expect(source).toContain("enableDnsSupport: false");
+}
+
+describe("SaaS (sst.config.ts + infra/)", () => {
+  const api = read("infra/api.ts");
+  const renderer = read("infra/renderer.ts");
+  const queues = read("infra/queues.ts");
+
+  it("gives the API, and only the API, the renderer's name and invoke grant", () => {
+    const apiHandler = functionBlock(api, "ApiHandler");
+    expect(apiHandler.text).toContain(
+      "TEMPLATE_RENDERER_FUNCTION: templateRenderer.name"
+    );
+    expect(apiHandler.text).toContain(
+      'TEMPLATE_RENDERER_ISOLATION: "per-tenant"'
+    );
+    expect(apiHandler.text).toMatch(
+      /actions: \["lambda:InvokeFunction"\],\s*resources: \[templateRenderer\.arn\]/
+    );
+
+    for (const file of [
+      api,
+      queues,
+      read("infra/cron.ts"),
+      read("infra/marketplace.ts"),
+    ]) {
+      const allowed = file === api ? [apiHandler] : [];
+      for (const i of indexesOf(
+        file,
+        /TEMPLATE_RENDERER_FUNCTION|templateRenderer\.arn/
+      )) {
+        expect(insideAny(i, allowed)).toBe(true);
+      }
+    }
+    const processor = workflowProcessorBlock(queues).text;
+    expect(processor).not.toContain("TEMPLATE_RENDERER");
+    expect(processor).not.toContain("lambda:InvokeFunction");
+  });
+
+  it("isolates the renderer", () => {
+    expectIsolatedRenderer(
+      renderer,
+      "TemplateRenderer",
+      "TemplateRendererPolicy"
+    );
+    const fn = functionBlock(renderer, "TemplateRenderer").text;
+    expect(fn).toContain(
+      'args.tenancyConfig = { tenantIsolationMode: "PER_TENANT" }'
+    );
+    expect(fn).toContain("concurrency: { reserved: 50 }");
+    expect(fn).toContain('plugins: "infra/renderer-esbuild-plugins.mjs"');
+    expect(
+      existsSync(
+        new URL("../../infra/renderer-esbuild-plugins.mjs", import.meta.url)
+      )
+    ).toBe(true);
+  });
+
+  it("alarms on renderer throttles", () => {
+    const alarm = objectAt(
+      read("infra/alarms.ts"),
+      read("infra/alarms.ts").indexOf('"TemplateRendererThrottlesAlarm"')
+    ).text;
+    expect(alarm).toContain('metricName: "Throttles"');
+    expect(alarm).toContain("FunctionName: templateRenderer.name");
+    expect(alarm).toContain("threshold: 0");
+    expect(alarm).toContain('comparisonOperator: "GreaterThanThreshold"');
+  });
+});
+
+describe("self-host (infra/selfhost.config.ts)", () => {
+  const config = read("infra/selfhost.config.ts");
+
+  it("gives SelfhostApi, and only it, the renderer's name and invoke grant", () => {
+    const selfhostApi = functionBlock(config, "SelfhostApi");
+    expect(selfhostApi.text).toContain(
+      "TEMPLATE_RENDERER_FUNCTION: renderer.name"
+    );
+    expect(selfhostApi.text).toContain('TEMPLATE_RENDERER_ISOLATION: "none"');
+    expect(selfhostApi.text).toMatch(
+      /actions: \["lambda:InvokeFunction"\],\s*resources: \[renderer\.arn\]/
+    );
+    for (const i of indexesOf(
+      config,
+      /TEMPLATE_RENDERER_FUNCTION|\brenderer\.arn/
+    )) {
+      expect(insideAny(i, [selfhostApi])).toBe(true);
+    }
+    const processor = workflowProcessorBlock(config).text;
+    expect(processor).not.toContain("TEMPLATE_RENDERER");
+    expect(processor).not.toContain("lambda:InvokeFunction");
+  });
+
+  it("isolates the renderer, single-tenant", () => {
+    expectIsolatedRenderer(
+      config,
+      "SelfhostRenderer",
+      "SelfhostRendererPolicy"
+    );
+    const fn = functionBlock(config, "SelfhostRenderer").text;
+    expect(fn).not.toContain("tenancyConfig");
+    expect(fn).not.toContain("reserved");
+    expect(fn).toContain('plugins: "renderer-esbuild-plugins.mjs"');
+    expect(config).toContain(
+      'TEMPLATE_RENDERER_ISOLATION: "none",\n      RENDERER_RSS_LIMIT_MB'
+    );
+    for (const name of ["vpc", "sg", "role"]) {
+      expect(config).toContain(`"wraps-selfhost-renderer-${name}"`);
+    }
+    expect(config).toContain("`wraps-selfhost-renderer-subnet-${zone}`");
+  });
+});

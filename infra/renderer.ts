@@ -1,0 +1,170 @@
+/**
+ * TemplateRenderer: the isolated Lambda that compiles template TSX (plan 097,
+ * design §5.13.1).
+ *
+ * Templates are untrusted code from any org. If one escapes the engine's
+ * interpreter, this function is where it lands, so it has nothing to steal:
+ * - No secrets. The environment is set explicitly below, and SST's own
+ *   SST_RESOURCE_App, SST_KEY and SST_KEY_FILE are dropped. The handler
+ *   deletes the role's AWS credential variables at init.
+ * - No grants. An explicit role whose only policy writes this function's log
+ *   group and manages its ENIs. No managed policies.
+ * - No network. A VPC with no internet gateway, NAT, endpoints or DNS, and a
+ *   security group with no rules. Logs still reach CloudWatch through the
+ *   Lambda service. Lambda creates the Hyperplane ENIs when the function is
+ *   created or updated, so deploys and `sst remove` are slower, but calls pay
+ *   no per-cold-start VPC cost.
+ * - No other org. The function is tenant-isolated (PER_TENANT): the API
+ *   invokes it with TenantId = organizationId, and an execution environment
+ *   only ever serves one tenant. Tenancy is set at creation and can't be
+ *   changed; changing it means replacing the function.
+ *
+ * Reserved concurrency 50 also bounds tenant environments: Lambda allows
+ * 2,500 of them (active or idle) per 1,000 concurrency, so about 125 here.
+ * When the Throttles alarm (infra/alarms.ts) fires, raise `reserved`; each +1
+ * buys 2.5 environments.
+ */
+
+const tags = { ManagedBy: "sst", Service: "wraps-api" };
+const functionName = $interpolate`wraps-template-renderer-${$app.stage}`;
+
+const zones = aws.getAvailabilityZonesOutput({ state: "available" });
+
+export const rendererVpc = new aws.ec2.Vpc("RendererVpc", {
+  cidrBlock: "10.42.0.0/24",
+  enableDnsSupport: false,
+  enableDnsHostnames: false,
+  tags: { ...tags, Name: $interpolate`wraps-renderer-${$app.stage}` },
+});
+
+// Both subnets use the VPC's main route table, which holds only the `local`
+// route: nothing here routes anywhere else.
+const rendererSubnets = [0, 1].map(
+  (i) =>
+    new aws.ec2.Subnet(`RendererSubnet${i === 0 ? "A" : "B"}`, {
+      vpcId: rendererVpc.id,
+      cidrBlock: i === 0 ? "10.42.0.0/25" : "10.42.0.128/25",
+      availabilityZone: zones.names[i],
+      mapPublicIpOnLaunch: false,
+      tags: {
+        ...tags,
+        Name: $interpolate`wraps-renderer-${$app.stage}-${i === 0 ? "a" : "b"}`,
+      },
+    })
+);
+
+// Explicit empty lists: an omitted `egress` would leave AWS's default
+// allow-all egress rule in place.
+export const rendererSg = new aws.ec2.SecurityGroup("RendererSg", {
+  vpcId: rendererVpc.id,
+  description: "TemplateRenderer: no inbound, no outbound",
+  ingress: [],
+  egress: [],
+  tags: { ...tags, Name: $interpolate`wraps-renderer-${$app.stage}` },
+});
+
+// Named as Lambda names it, so the function writes here and SST creates none.
+export const rendererLogGroup = new aws.cloudwatch.LogGroup(
+  "TemplateRendererLogGroup",
+  {
+    name: $interpolate`/aws/lambda/${functionName}`,
+    retentionInDays: 7,
+    tags,
+  }
+);
+
+export const rendererRole = new aws.iam.Role("TemplateRendererRole", {
+  name: $interpolate`wraps-renderer-${$app.stage}`,
+  assumeRolePolicy: JSON.stringify({
+    Version: "2012-10-17",
+    Statement: [
+      {
+        Effect: "Allow",
+        Principal: { Service: "lambda.amazonaws.com" },
+        Action: "sts:AssumeRole",
+      },
+    ],
+  }),
+  tags,
+});
+
+new aws.iam.RolePolicy("TemplateRendererPolicy", {
+  role: rendererRole.name,
+  policy: $jsonStringify({
+    Version: "2012-10-17",
+    Statement: [
+      {
+        Effect: "Allow",
+        Action: ["logs:CreateLogStream", "logs:PutLogEvents"],
+        Resource: [$interpolate`${rendererLogGroup.arn}:*`],
+      },
+      // VPC placement. Create is scoped to the renderer's subnets and
+      // security group; the other ENI actions to network interfaces.
+      {
+        Effect: "Allow",
+        Action: ["ec2:CreateNetworkInterface"],
+        Resource: [
+          "arn:aws:ec2:*:*:network-interface/*",
+          ...rendererSubnets.map((s) => s.arn),
+          rendererSg.arn,
+        ],
+      },
+      {
+        Effect: "Allow",
+        Action: [
+          "ec2:DeleteNetworkInterface",
+          "ec2:AssignPrivateIpAddresses",
+          "ec2:UnassignPrivateIpAddresses",
+        ],
+        Resource: ["arn:aws:ec2:*:*:network-interface/*"],
+      },
+      // Describe actions have no resource-level permissions.
+      {
+        Effect: "Allow",
+        Action: ["ec2:DescribeNetworkInterfaces", "ec2:DescribeSubnets"],
+        Resource: ["*"],
+      },
+    ],
+  }),
+});
+
+/** The renderer's whole environment. Nothing else is set; see transform below. */
+const rendererEnvironment = {
+  NODE_ENV: "production",
+  TEMPLATE_RENDERER_ISOLATION: "per-tenant",
+  RENDERER_RSS_LIMIT_MB: "768",
+};
+
+export const templateRenderer = new sst.aws.Function("TemplateRenderer", {
+  name: functionName,
+  handler: "apps/api/src/renderer.handler",
+  runtime: "nodejs24.x",
+  // 1024 MB for CPU, not memory: at 512 MB a cold first call took 6 s and RSS
+  // passed 512 MB (plans/097-evidence.md).
+  memory: "1024 MB",
+  timeout: "10 seconds",
+  environment: rendererEnvironment,
+  role: rendererRole.arn,
+  logging: { logGroup: rendererLogGroup.name },
+  vpc: {
+    privateSubnets: rendererSubnets.map((s) => s.id),
+    securityGroups: [rendererSg.id],
+  },
+  url: false,
+  concurrency: { reserved: 50 },
+  nodejs: {
+    // Resolves @react-email/code-block to a stub, leaving Prism out.
+    plugins: "infra/renderer-esbuild-plugins.mjs",
+  },
+  transform: {
+    function: (args) => {
+      args.tenancyConfig = { tenantIsolationMode: "PER_TENANT" };
+      // Drop SST_RESOURCE_App, SST_KEY and SST_KEY_FILE: the handler links
+      // nothing and starts without them. `sst dev`'s stub needs them.
+      if (!$dev) {
+        args.environment = { variables: rendererEnvironment };
+      }
+      args.tags = tags;
+    },
+  },
+});

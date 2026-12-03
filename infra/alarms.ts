@@ -14,6 +14,7 @@ import {
   workflowDlq,
   workflowQueue,
 } from "./queues";
+import { templateRenderer } from "./renderer";
 
 // SNS topic for alarm notifications
 export const alertsTopic = new aws.sns.Topic("AlertsTopic", {
@@ -190,6 +191,33 @@ new aws.cloudwatch.MetricAlarm("BatchSenderRecursionDroppedAlarm", {
   evaluationPeriods: 1,
   threshold: 1,
   comparisonOperator: "GreaterThanOrEqualToThreshold",
+  treatMissingData: "notBreaching",
+  alarmActions: [alertsTopic.arn],
+  okActions: [alertsTopic.arn],
+  tags: {
+    ManagedBy: "sst",
+    Service: "wraps-api",
+  },
+});
+
+// Alarm: the template renderer throttled. Its reserved concurrency (50) also
+// caps tenant environments at about 125, since each org gets its own
+// (infra/renderer.ts). A throttle means compiles failed with 503. Raise
+// `reserved`; each +1 buys 2.5 environments.
+new aws.cloudwatch.MetricAlarm("TemplateRendererThrottlesAlarm", {
+  name: $interpolate`wraps-template-renderer-throttles-${$app.stage}`,
+  alarmDescription:
+    "The template renderer throttled: template compiles failed. Raise its reserved concurrency (infra/renderer.ts)",
+  namespace: "AWS/Lambda",
+  metricName: "Throttles",
+  dimensions: {
+    FunctionName: templateRenderer.name,
+  },
+  statistic: "Sum",
+  period: 300,
+  evaluationPeriods: 1,
+  threshold: 0,
+  comparisonOperator: "GreaterThanThreshold",
   treatMissingData: "notBreaching",
   alarmActions: [alertsTopic.arn],
   okActions: [alertsTopic.arn],

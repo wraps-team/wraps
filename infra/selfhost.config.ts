@@ -393,6 +393,141 @@ export default $config({
       }),
     });
 
+    // Template renderer (plan 097): compiles template TSX in a Lambda with no
+    // secrets, no grants and no network. Same shape as infra/renderer.ts,
+    // minus two SaaS-only parts:
+    // - No tenant isolation (TEMPLATE_RENDERER_ISOLATION=none). Self-host is
+    //   single-tenant: every template belongs to the operator's own orgs, so
+    //   one org's template reaching another's environment crosses no trust
+    //   boundary worth a per-tenant environment.
+    // - No reserved concurrency: it would come out of the account's
+    //   unreserved pool, which the operator owns.
+    // 10.42.0.0/24 can overlap the operator's own ranges: the VPC is never
+    // peered or routed anywhere.
+    const rendererTags = { ManagedBy: "sst", Service: "wraps-selfhost" };
+    const rendererVpc = new aws.ec2.Vpc("SelfhostRendererVpc", {
+      cidrBlock: "10.42.0.0/24",
+      enableDnsSupport: false,
+      enableDnsHostnames: false,
+      tags: { ...rendererTags, Name: "wraps-selfhost-renderer-vpc" },
+    });
+    const rendererZones = aws.getAvailabilityZonesOutput({
+      state: "available",
+    });
+    // Only the main route table's `local` route applies to these subnets.
+    const rendererSubnets = (["a", "b"] as const).map(
+      (zone, i) =>
+        new aws.ec2.Subnet(`SelfhostRendererSubnet${zone.toUpperCase()}`, {
+          vpcId: rendererVpc.id,
+          cidrBlock: i === 0 ? "10.42.0.0/25" : "10.42.0.128/25",
+          availabilityZone: rendererZones.names[i],
+          mapPublicIpOnLaunch: false,
+          tags: {
+            ...rendererTags,
+            Name: `wraps-selfhost-renderer-subnet-${zone}`,
+          },
+        })
+    );
+    // Explicit empty lists: an omitted egress keeps AWS's allow-all rule.
+    const rendererSg = new aws.ec2.SecurityGroup("SelfhostRendererSg", {
+      vpcId: rendererVpc.id,
+      description: "TemplateRenderer: no inbound, no outbound",
+      ingress: [],
+      egress: [],
+      tags: { ...rendererTags, Name: "wraps-selfhost-renderer-sg" },
+    });
+    const rendererLogGroup = new aws.cloudwatch.LogGroup(
+      "SelfhostRendererLogGroup",
+      {
+        name: "/aws/lambda/wraps-selfhost-renderer",
+        retentionInDays: 7,
+        tags: rendererTags,
+      }
+    );
+    const rendererRole = new aws.iam.Role("SelfhostRendererRole", {
+      name: "wraps-selfhost-renderer-role",
+      assumeRolePolicy: JSON.stringify({
+        Version: "2012-10-17",
+        Statement: [
+          {
+            Effect: "Allow",
+            Principal: { Service: "lambda.amazonaws.com" },
+            Action: "sts:AssumeRole",
+          },
+        ],
+      }),
+      tags: rendererTags,
+    });
+    new aws.iam.RolePolicy("SelfhostRendererPolicy", {
+      role: rendererRole.name,
+      policy: $jsonStringify({
+        Version: "2012-10-17",
+        Statement: [
+          {
+            Effect: "Allow",
+            Action: ["logs:CreateLogStream", "logs:PutLogEvents"],
+            Resource: [$interpolate`${rendererLogGroup.arn}:*`],
+          },
+          {
+            Effect: "Allow",
+            Action: ["ec2:CreateNetworkInterface"],
+            Resource: [
+              "arn:aws:ec2:*:*:network-interface/*",
+              ...rendererSubnets.map((subnet) => subnet.arn),
+              rendererSg.arn,
+            ],
+          },
+          {
+            Effect: "Allow",
+            Action: [
+              "ec2:DeleteNetworkInterface",
+              "ec2:AssignPrivateIpAddresses",
+              "ec2:UnassignPrivateIpAddresses",
+            ],
+            Resource: ["arn:aws:ec2:*:*:network-interface/*"],
+          },
+          {
+            Effect: "Allow",
+            Action: ["ec2:DescribeNetworkInterfaces", "ec2:DescribeSubnets"],
+            Resource: ["*"],
+          },
+        ],
+      }),
+    });
+    const rendererEnvironment = {
+      NODE_ENV: "production",
+      TEMPLATE_RENDERER_ISOLATION: "none",
+      RENDERER_RSS_LIMIT_MB: "768",
+    };
+    const renderer = new sst.aws.Function("SelfhostRenderer", {
+      name: "wraps-selfhost-renderer",
+      handler: "../apps/api/src/renderer.handler",
+      runtime: "nodejs24.x",
+      memory: "1024 MB",
+      timeout: "10 seconds",
+      environment: rendererEnvironment,
+      role: rendererRole.arn,
+      logging: { logGroup: rendererLogGroup.name },
+      vpc: {
+        privateSubnets: rendererSubnets.map((subnet) => subnet.id),
+        securityGroups: [rendererSg.id],
+      },
+      url: false,
+      nodejs: {
+        // Resolves @react-email/code-block to a stub, leaving Prism out.
+        plugins: "renderer-esbuild-plugins.mjs",
+      },
+      transform: {
+        function: (args) => {
+          // Drop SST_RESOURCE_App, SST_KEY and SST_KEY_FILE.
+          if (!$dev) {
+            args.environment = { variables: rendererEnvironment };
+          }
+          args.tags = rendererTags;
+        },
+      },
+    });
+
     // API Lambda with function URL (no API Gateway — single-tenant, cost-free)
     const api = new sst.aws.Function("SelfhostApi", {
       handler: "../apps/api/src/lambda.handler",
@@ -439,6 +574,10 @@ export default $config({
         // Pinned to SELFHOST_CONSOLE_ACCESS_ROLE_NAME by
         // scripts/selfhost/__tests__/selfhost-config-role-name.test.ts
         WRAPS_CONSOLE_ROLE_NAME: "wraps-selfhost-console-access-role",
+        // Template compile runs in SelfhostRenderer, single-tenant.
+        TEMPLATE_RENDERER_FUNCTION: renderer.name,
+        TEMPLATE_RENDERER_ISOLATION: "none",
+        TEMPLATE_RENDER_CONCURRENCY: "2",
         // No AI provider config here on purpose: all inference lives in the
         // three apps/web routes, so the keys go on SelfhostWeb below. This
         // lambda carried them for a generator that never existed.
@@ -467,6 +606,10 @@ export default $config({
         {
           actions: ["sts:AssumeRole"],
           resources: ["arn:aws:iam::*:role/wraps-*"],
+        },
+        {
+          actions: ["lambda:InvokeFunction"],
+          resources: [renderer.arn],
         },
       ],
     });
