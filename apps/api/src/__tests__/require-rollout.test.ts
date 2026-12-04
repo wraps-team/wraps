@@ -5,12 +5,16 @@ vi.mock("../middleware/auth", () => ({
   getAuth: (ctx: { auth: unknown }) => ctx.auth,
 }));
 
-import { normalizeErrorPayload } from "../lib/error-handler";
 import { requireRollout } from "../lib/require-rollout";
+
+// No requestId, even though the request has one: an unknown route's body has
+// none (see require-rollout-app.test.ts).
+const NOT_FOUND = { error: "Not found", code: "NOT_FOUND" };
 
 function ctxFor(organizationId: string, apiKeyId: string | null = null) {
   return {
     auth: { apiKeyId, organizationId, userId: "user-1", planId: "pro" },
+    requestId: "req-1",
     set: { status: 200 },
   };
 }
@@ -34,21 +38,14 @@ afterEach(() => {
   resetRolloutCacheForTests();
 });
 
+// Parity with a real unknown route is pinned against the app itself in
+// require-rollout-app.test.ts.
 describe("requireRollout", () => {
   it("returns 404 with the not-found body for an org outside the rollout", () => {
     withAllowlist("org-dogfood");
     const ctx = ctxFor("org-other");
-    expect(gatedHandler(ctx)).toEqual({ error: "Not found" });
+    expect(gatedHandler(ctx)).toEqual(NOT_FOUND);
     expect(ctx.set.status).toBe(404);
-  });
-
-  it("answers like an unknown route once the error code is filled in", () => {
-    withAllowlist("org-dogfood");
-    const ctx = ctxFor("org-other");
-    expect(normalizeErrorPayload(gatedHandler(ctx), ctx.set.status)).toEqual({
-      error: "Not found",
-      code: "NOT_FOUND",
-    });
   });
 
   it("runs the handler for an org in the rollout and leaves the status alone", () => {
@@ -63,14 +60,14 @@ describe("requireRollout", () => {
     const allowed = ctxFor("org-dogfood", "key-1");
     const denied = ctxFor("org-other", "key-2");
     expect(gatedHandler(allowed)).toEqual({ data: "editor payload" });
-    expect(gatedHandler(denied)).toEqual({ error: "Not found" });
+    expect(gatedHandler(denied)).toEqual(NOT_FOUND);
     expect(denied.set.status).toBe(404);
   });
 
   it("404s every org while the rollout is off", () => {
     withAllowlist("");
     const ctx = ctxFor("org-dogfood");
-    expect(gatedHandler(ctx)).toEqual({ error: "Not found" });
+    expect(gatedHandler(ctx)).toEqual(NOT_FOUND);
     expect(ctx.set.status).toBe(404);
   });
 });

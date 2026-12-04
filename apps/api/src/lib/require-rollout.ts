@@ -1,10 +1,8 @@
 import { orgInRollout, type Rollout } from "@wraps/auth/rollout";
 import { getAuth } from "../middleware/auth";
+import { type ApiErrorBody, notFoundBody } from "./error-handler";
 
-/** The body an unmatched route gets; `normalizeErrorPayload` adds `code`. */
-const NOT_FOUND_BODY = { error: "Not found" };
-
-export type RolloutGate = { ok: true } | { ok: false; body: { error: string } };
+export type RolloutGate = { ok: true } | { ok: false; body: ApiErrorBody };
 
 /**
  * Gate a route on a rollout (`@wraps/auth/rollout`): the org-ID allowlist for
@@ -12,14 +10,25 @@ export type RolloutGate = { ok: true } | { ok: false; body: { error: string } };
  *
  * The org comes from the auth context (session or API key), never from the
  * request. When the org is not in the rollout this sets 404 on `ctx.set` and
- * returns `{ ok: false, body }`, the same answer as a route that does not
- * exist; the caller returns `body`. Call it first, before `requirePermission`,
- * or a disallowed caller gets a 403 that reveals the route.
+ * returns `{ ok: false, body }`; the caller returns `body`.
+ *
+ * The body is the one an unmatched route gets: `handleApiError` builds it with
+ * `notFoundBody(requestId)`, and on an unmatched path the app's root derive
+ * never runs, so that `requestId` is undefined. Passing the request's own
+ * `requestId` here would add a field the unknown-route body lacks and reveal
+ * the route. `require-rollout-app.test.ts` checks both answers are
+ * byte-identical against the real app, so it fails if either side changes.
+ *
+ * Call it first in the handler, before `requirePermission`, or a disallowed
+ * caller gets a 403 that reveals the route. Schema validation (422) and
+ * authentication (401) run before any handler, so the 404 hides the route
+ * only from authenticated callers that send valid input; a refused org can
+ * still see those statuses where an unknown path gives 404.
  */
 export function requireRollout(ctx: unknown, rollout: Rollout): RolloutGate {
   if (orgInRollout(getAuth(ctx).organizationId, rollout)) {
     return { ok: true };
   }
   (ctx as { set: { status: number } }).set.status = 404;
-  return { ok: false, body: NOT_FOUND_BODY };
+  return { ok: false, body: notFoundBody(undefined) };
 }
