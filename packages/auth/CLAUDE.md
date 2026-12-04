@@ -112,7 +112,24 @@ days: typecheck, tests and CI were green, and better-auth swallowed the error.
 |------|---------|
 | `user.create.after` | Track signup (PostHog + Platform API), parse attribution cookie |
 | `session.create.before` | Auto-set `activeOrganizationId` to user's first org |
-| `session.create.after` | Send login alert SMS for new devices (if enabled) |
+| `session.create.after` | Stamp `session.verified_at` when the creating path is a sign-in (step-up, below); send login alert SMS for new devices (if enabled) |
+
+### Step-up (`@wraps/auth/step-up/session`)
+
+`session.verified_at` records when a session last proved who the user is; null
+means stale. `requireRecentAuth(sessionId)` reads it from the DB and fails
+closed (`REAUTH_REQUIRED`) unless it is under 10 minutes old;
+`markSessionVerified` moves it forward. The module imports only `@wraps/db`,
+so `apps/api` can use it.
+
+- The column is not declared to better-auth (no `additionalFields`).
+  `session.create.after` stamps it only for the route templates in
+  `SIGN_IN_PATHS`; the 2FA verify paths count only with the two-factor cookie
+  and no session cookie. Rotations (`/change-password`, 2FA enable) stay stale.
+- A failed stamp is reported and leaves the session stale; it never fails
+  sign-in.
+- Ship order: the PR adding the column merges alone, and its migration runs in
+  production before any gate that calls `requireRecentAuth` merges.
 
 ### Key Exports
 ```typescript
