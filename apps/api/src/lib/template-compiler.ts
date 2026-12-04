@@ -30,6 +30,7 @@ import {
   verifyHtml,
 } from "@wraps/template-engine";
 import type {
+  CompilerResult,
   StoreContext,
   TemplateCompiler,
   TemplateOrigin,
@@ -284,7 +285,7 @@ export async function compileWithRenderer(
   organizationId: string,
   moduleSet: ModuleSet,
   opts: { timeoutMs: number }
-): Promise<CompileResult> {
+): Promise<CompilerResult> {
   const functionName = process.env.TEMPLATE_RENDERER_FUNCTION;
   if (!functionName) {
     if (inProcessAllowed()) {
@@ -330,9 +331,16 @@ export async function compileWithRenderer(
       data
     );
   }
-  const result: CompileResult = {
-    ...parsed.data,
-    previewText: parsed.data.previewText,
+  const { variableSchema, ...rest } = parsed.data;
+  const result: CompilerResult = {
+    ...rest,
+    previewText: rest.previewText,
+    // Untrusted output: keep the schema only when it describes exactly these
+    // variables, in order; otherwise store "not derived".
+    variableSchema:
+      variableSchema !== undefined && sameNames(variableSchema, rest.variables)
+        ? variableSchema
+        : null,
   };
 
   if (verifyHtml(result.compiledHtml).length > 0) {
@@ -350,6 +358,16 @@ export async function compileWithRenderer(
     );
   }
   return result;
+}
+
+function sameNames(
+  entries: readonly { name: string }[],
+  variables: readonly { name: string }[]
+): boolean {
+  return (
+    entries.length === variables.length &&
+    entries.every((e, i) => e.name === variables[i]?.name)
+  );
 }
 
 /** The store's compiler for one org. */

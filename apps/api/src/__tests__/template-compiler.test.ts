@@ -138,7 +138,8 @@ async function failure(promise: Promise<unknown>) {
 describe("compileWithRenderer", () => {
   it("invokes the renderer with the org as tenant and returns its verified output", async () => {
     const result = await compileWithRenderer(ORG, SET, { timeoutMs: 5000 });
-    expect(result).toEqual(good);
+    // This engine doesn't derive a variable schema yet: stored as null.
+    expect(result).toEqual({ ...good, variableSchema: null });
     expect(sends).toHaveLength(1);
     expect(sends[0]).toMatchObject({
       FunctionName: "wraps-renderer",
@@ -149,6 +150,88 @@ describe("compileWithRenderer", () => {
       organizationId: ORG,
       moduleSet: SET,
       timeoutMs: 5000,
+    });
+  });
+
+  describe("variableSchema (plan 099a)", () => {
+    const schemaFor = (variables: CompileResult["variables"]) =>
+      variables.map((v, i) => ({
+        name: v.name,
+        sesName: v.name,
+        type: "string" as const,
+        required: i === 0,
+        example: "x",
+        ...(v.fallback === undefined ? {} : { fallback: v.fallback }),
+      }));
+
+    it("keeps a schema whose names equal the variables', in order", async () => {
+      expect(good.variables.length).toBeGreaterThan(1);
+      const variableSchema = schemaFor(good.variables);
+      respond = async () => ({ Payload: encode({ ...good, variableSchema }) });
+      const result = await compileWithRenderer(ORG, SET, { timeoutMs: 5000 });
+      expect(result.variableSchema).toEqual(variableSchema);
+    });
+
+    it("stores null when the renderer sends none", async () => {
+      const result = await compileWithRenderer(ORG, SET, { timeoutMs: 5000 });
+      expect("variableSchema" in good).toBe(false);
+      expect(result.variableSchema).toBeNull();
+    });
+
+    it.each([
+      ["reordered", (s: ReturnType<typeof schemaFor>) => [...s].reverse()],
+      ["one short", (s: ReturnType<typeof schemaFor>) => s.slice(1)],
+      [
+        "renamed",
+        (s: ReturnType<typeof schemaFor>) =>
+          s.map((e, i) => (i === 0 ? { ...e, name: "other" } : e)),
+      ],
+    ])("stores null when the names are %s", async (_label, change) => {
+      const variableSchema = change(schemaFor(good.variables));
+      respond = async () => ({ Payload: encode({ ...good, variableSchema }) });
+      const result = await compileWithRenderer(ORG, SET, { timeoutMs: 5000 });
+      expect(result.issues).toEqual([]);
+      expect(result.variableSchema).toBeNull();
+    });
+
+    it.each([
+      ["a label", { label: "First name" }],
+      ["an example over 1024 characters", { example: "a".repeat(1025) }],
+      ["a null example (what JSON makes of Infinity)", { example: null }],
+      ["an unknown type", { type: "date" }],
+    ])(
+      "rejects an entry with %s as malformed output",
+      async (_label, extra) => {
+        const [first, ...others] = schemaFor(good.variables);
+        respond = async () => ({
+          Payload: encode({
+            ...good,
+            variableSchema: [{ ...first, ...extra }, ...others],
+          }),
+        });
+        const err = await failure(
+          compileWithRenderer(ORG, SET, { timeoutMs: 5000 })
+        );
+        expect(err.kind).toBe("malformed");
+      }
+    );
+
+    it("rejects over 1,000 entries as malformed output", async () => {
+      respond = async () => ({
+        Payload: encode({
+          ...good,
+          variableSchema: Array.from({ length: 1001 }, (_, i) => ({
+            name: `v${i}`,
+            sesName: `v${i}`,
+            type: "unknown",
+            required: false,
+          })),
+        }),
+      });
+      const err = await failure(
+        compileWithRenderer(ORG, SET, { timeoutMs: 5000 })
+      );
+      expect(err.kind).toBe("malformed");
     });
   });
 
@@ -206,7 +289,7 @@ describe("compileWithRenderer", () => {
     broken.files["templates/t.tsx"] = "export default function T( {";
     await expect(
       compileWithRenderer(ORG, broken, { timeoutMs: 5000 })
-    ).resolves.toEqual(issues);
+    ).resolves.toEqual({ ...issues, variableSchema: null });
   });
 
   it("rejects a set over the renderer's cap without invoking it", async () => {
@@ -315,7 +398,7 @@ describe("compileWithRenderer", () => {
         : { Payload: encode(good) };
     await expect(
       compileWithRenderer(ORG, SET, { timeoutMs: 5000 })
-    ).resolves.toEqual(good);
+    ).resolves.toEqual({ ...good, variableSchema: null });
     expect(sends).toHaveLength(2);
   });
 

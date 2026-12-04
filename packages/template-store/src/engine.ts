@@ -6,12 +6,12 @@ import {
 } from "@wraps/db";
 import {
   bundleHashOf,
-  type CompileResult,
   type ModuleSet,
   parse,
   sourceHash,
 } from "@wraps/template-engine";
 import {
+  type CompilerResult,
   DEFAULT_COMPILE_TIMEOUT_MS,
   type StoreLogger,
   type TemplateCompiler,
@@ -50,7 +50,7 @@ export type EngineRan = {
   /** `codeOnly === false` and no issues: the only output a caller may store as compiled. */
   compiled: boolean;
   /** Null when the engine threw. */
-  result: CompileResult | null;
+  result: CompilerResult | null;
   /**
    * Resolved import closure (module-set paths), even for a code-only template
    * or a compile that was rejected or timed out. Null only when the closure
@@ -91,7 +91,7 @@ async function compileWithin(
   compile: TemplateCompiler,
   moduleSet: ModuleSet,
   timeoutMs: number
-): Promise<CompileResult> {
+): Promise<CompilerResult> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timeout = new Promise<never>((_, reject) => {
     timer = setTimeout(
@@ -147,7 +147,7 @@ export async function runEngine(input: EngineInput): Promise<EngineOutcome> {
     entry: input.entry,
     files: { ...input.library, [input.entry]: input.source as string },
   };
-  let result: CompileResult;
+  let result: CompilerResult;
   try {
     // A compiler reports template problems (syntax errors included) as
     // issues; a rejection is the renderer failing or timing out.

@@ -95,6 +95,20 @@ const issueSchema = z
  * (an escaped template could write anything), so every field is typed and
  * capped; anything else is "renderer returned malformed output".
  */
+/** One `VariableSchemaEntry` from `@wraps/template-engine`, without `label`. */
+const variableSchemaEntrySchema = z
+  .object({
+    name: z.string().max(256),
+    sesName: z.string().max(256),
+    type: z.enum(["string", "number", "boolean", "unknown"]),
+    required: z.boolean(),
+    example: z
+      .union([z.string().max(1024), z.number().finite(), z.boolean()])
+      .optional(),
+    fallback: z.string().max(1024).optional(),
+  })
+  .strict();
+
 export const compileResultSchema = z
   .object({
     compiledHtml: z.string().max(MAX_OUTPUT_CHARS),
@@ -115,6 +129,10 @@ export const compileResultSchema = z
     testData: testDataSchema,
     issues: z.array(issueSchema).max(500),
     codeOnly: z.boolean(),
+    // Optional: an engine that doesn't derive it yet omits it (plan 099a's
+    // two deploys). `label` is the API's, added at read time, never the
+    // renderer's.
+    variableSchema: z.array(variableSchemaEntrySchema).max(1000).optional(),
   })
   .strict();
 

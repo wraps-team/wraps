@@ -7,6 +7,7 @@ export {
   upsertTemplateFromCli,
 } from "./cli";
 export {
+  type CompilerResult,
   DEFAULT_COMPILE_TIMEOUT_MS,
   type StoreContext,
   type StoreLogger,
