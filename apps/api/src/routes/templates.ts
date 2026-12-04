@@ -111,7 +111,7 @@ const VARIABLE_SCHEMA_ENTRY = t.Object({
   }),
   sesName: t.String({
     description:
-      "The key a send's data must use for it (the name with dots camel-cased, e.g. contactFirstName)",
+      "The flattened key SES renders it from (contact.firstName → contactFirstName); nested or dotted data keys are flattened to it",
   }),
   type: t.Union(
     [
@@ -127,7 +127,7 @@ const VARIABLE_SCHEMA_ENTRY = t.Object({
   ),
   required: t.Boolean({
     description:
-      "True when Props declares it non-optional, the template renders it outside an {{#if}} on its own name, it has no |fallback, and Wraps doesn't fill it on batch sends (unsubscribeUrl, preferencesUrl, organizationName, email, contact*)",
+      "True when Props declares it non-optional, the HTML renders it at least once outside the then-branch of an {{#if}} on its own name (a use in that {{else}} branch counts), no occurrence has a |fallback, and Wraps doesn't fill it on batch sends (unsubscribeUrl, preferencesUrl, organizationName, email, contactEmail, contactFirstName, contactLastName, contactCompany, contactJobTitle, contactProperties*). The subject is not considered",
   }),
   example: t.Optional(
     t.Union([t.String(), t.Number(), t.Boolean()], {
@@ -167,7 +167,7 @@ const DETAIL_ITEM = t.Object({
   compiledText: t.Optional(t.Union([t.String(), t.Null()])),
   variableSchema: t.Union([t.Array(VARIABLE_SCHEMA_ENTRY), t.Null()], {
     description:
-      "One entry per variable, derived when the template engine last compiled the source; null when it hasn't (never compiled since, couldn't compile, or a CLI push whose HTML differs from the engine's)",
+      "One entry per variable in the stored HTML; null when the schema is unknown for this template",
   }),
 });
 
