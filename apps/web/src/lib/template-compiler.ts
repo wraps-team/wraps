@@ -61,7 +61,11 @@ const MIN_RENDERER_BUDGET_MS = 1000;
 
 /** The renderer budget the API gets for a store budget of `timeoutMs`. */
 export function apiBudgetFor(timeoutMs: number): number {
-  return Math.max(MIN_RENDERER_BUDGET_MS, timeoutMs - WEB_HOP_RESERVE_MS);
+  // 9,000 is RENDERER_MAX_TIMEOUT_MS in the API, whose route refuses more.
+  return Math.min(
+    9000,
+    Math.max(MIN_RENDERER_BUDGET_MS, timeoutMs - WEB_HOP_RESERVE_MS)
+  );
 }
 
 /** The store's compiler for one org: each call forwards the current request's session. */

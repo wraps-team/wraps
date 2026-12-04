@@ -135,5 +135,6 @@ describe("compilerFor (apps/web)", () => {
     expect(apiBudgetFor(5000)).toBe(4250);
     expect(apiBudgetFor(1500)).toBe(1000);
     expect(apiBudgetFor(800)).toBe(1000);
+    expect(apiBudgetFor(20000)).toBe(9000);
   });
 });
