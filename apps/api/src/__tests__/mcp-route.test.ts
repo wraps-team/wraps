@@ -13,7 +13,15 @@
  */
 
 import { createHash, randomBytes } from "node:crypto";
-import { apiKey, auditLog, db, session, subscription, topic } from "@wraps/db";
+import {
+  apiKey,
+  auditLog,
+  db,
+  session,
+  subscription,
+  template,
+  topic,
+} from "@wraps/db";
 import { eq, inArray } from "drizzle-orm";
 import { Elysia } from "elysia";
 import {
@@ -31,6 +39,16 @@ vi.mock("@aws-sdk/client-dynamodb", async (importOriginal) => ({
   DynamoDBClient: class {
     send = vi.fn(async () => ({ Attributes: { count: { N: "1" } } }));
   },
+}));
+
+const { mockCapture } = vi.hoisted(() => ({ mockCapture: vi.fn() }));
+
+vi.mock("../lib/posthog", () => ({
+  getPostHogClient: vi.fn(() => ({
+    capture: mockCapture,
+    groupIdentify: vi.fn(),
+    captureException: vi.fn(),
+  })),
 }));
 
 import {
@@ -202,12 +220,14 @@ beforeAll(async () => {
 
 beforeEach(() => {
   innerCalls.length = 0;
+  mockCapture.mockClear();
 });
 
 afterAll(async () => {
   vi.unstubAllEnvs();
   const orgIds = [ids.org, ids.otherOrg];
   await db.delete(topic).where(inArray(topic.organizationId, orgIds));
+  await db.delete(template).where(inArray(template.organizationId, orgIds));
   await db.delete(auditLog).where(inArray(auditLog.organizationId, orgIds));
   await db.delete(apiKey).where(inArray(apiKey.organizationId, orgIds));
   await db.delete(session).where(eq(session.id, SESSION_ID));
@@ -388,6 +408,55 @@ describe("POST /mcp tool calls run as the key's org", () => {
     const rows = await topicRows();
     expect(rows).toHaveLength(1);
     expect(rows[0]?.organizationId).toBe(ids.org);
+  });
+});
+
+describe("POST /mcp telemetry", () => {
+  it("one tools/call produces one mcp_tool_called for the key's org", async () => {
+    await callTool(keys.readonly, "list_contacts");
+    const events = mockCapture.mock.calls
+      .map(([arg]) => arg)
+      .filter((e) => e.event === "mcp_tool_called");
+    expect(events).toHaveLength(1);
+    expect(events[0].distinctId).toBe(ids.org);
+    expect(events[0].properties).toMatchObject({
+      organization_id: ids.org,
+      tool: "list_contacts",
+      outcome: "ok",
+      source: "hosted",
+    });
+  });
+
+  it("a read-only key calling a write tool records outcome tool_error", async () => {
+    const result = await callTool(keys.readonly, "create_topic", {
+      name: `${PREFIX} denied telemetry topic`,
+    });
+    expect(result.isError).toBe(true);
+    const events = mockCapture.mock.calls
+      .map(([arg]) => arg)
+      .filter((e) => e.event === "mcp_tool_called");
+    expect(events).toHaveLength(1);
+    expect(events[0].properties).toMatchObject({
+      tool: "create_topic",
+      outcome: "tool_error",
+    });
+  });
+
+  it("create_template through the hosted MCP records activation source mcp", async () => {
+    const result = await callTool(keys.write, "create_template", {
+      name: `${PREFIX} template`,
+      slug: `${PREFIX}-template`,
+      subject: "Welcome",
+      compiledHtml: "<html>hi</html>",
+    });
+    expect(result.isError).toBeFalsy();
+    const activation = mockCapture.mock.calls
+      .map(([arg]) => arg)
+      .find((e) => e.event === "activation_first_template");
+    expect(activation?.properties).toMatchObject({
+      organization_id: ids.org,
+      source: "mcp",
+    });
   });
 });
 

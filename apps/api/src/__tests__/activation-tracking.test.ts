@@ -107,6 +107,7 @@ vi.mock("../lib/logger", () => ({
 const {
   trackFirstEmailSent,
   trackFirstEmailDelivered,
+  activationSourceFromRequest,
   trackFirstResourceCreated,
   trackAwsConnected,
   trackProductionAccess,
@@ -253,6 +254,21 @@ describe("activation tracking", () => {
 
     expect(mockCapture).not.toHaveBeenCalled();
     expect(mockGroupIdentify).not.toHaveBeenCalled();
+  });
+
+  it("activationSourceFromRequest returns mcp for the wraps-mcp user agent, else the fallback", () => {
+    const req = (ua?: string) =>
+      new Request("http://localhost/v1/templates", {
+        headers: ua ? { "user-agent": ua } : {},
+      });
+    expect(activationSourceFromRequest(req("wraps-mcp/0.12.1"), "api")).toBe(
+      "mcp"
+    );
+    expect(activationSourceFromRequest(req("curl/8.0"), "api")).toBe("api");
+    expect(activationSourceFromRequest(req(), "cli")).toBe("cli");
+    expect(activationSourceFromRequest(req("not-wraps-mcp/1"), "api")).toBe(
+      "api"
+    );
   });
 
   it("emits first template activation with CLI source", async () => {

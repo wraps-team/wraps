@@ -7,20 +7,19 @@
 
 import { cors } from "@elysiajs/cors";
 import { swagger } from "@elysiajs/swagger";
-import * as Sentry from "@sentry/aws-serverless";
 import { Elysia } from "elysia";
 import { workflowScheduleRoutes } from "./(ee)/routes/workflow-schedules";
 import { workflowsRoutes } from "./(ee)/routes/workflows";
 import { workflowsReadRoutes } from "./(ee)/routes/workflows-read";
 import { workflowsSyncRoutes } from "./(ee)/routes/workflows-sync";
-import { type ApiErrorSinks, handleApiError } from "./lib/error-handler";
+import { apiErrorSinks } from "./lib/api-error-sinks";
+import { handleApiError } from "./lib/error-handler";
 import { log } from "./lib/logger";
 import {
   ERROR_RESPONSES,
   ERROR_SCHEMAS,
   injectErrorResponses,
 } from "./lib/openapi-errors";
-import { getPostHogClient } from "./lib/posthog";
 import { resolveApiUrl } from "./lib/urls";
 import { getAuthOptional } from "./middleware/auth";
 import { errorContract } from "./middleware/error-contract";
@@ -210,21 +209,6 @@ const OPENAPI_SPEC_PATH = "/swagger/json";
  * browsers, and cookie auth on this API would require an allowlist instead.
  */
 
-/**
- * Incident sinks for the error handler. Sentry and PostHog always fire
- * together, so they are one dependency from the handler's point of view.
- */
-const apiErrorSinks: ApiErrorSinks = {
-  log,
-  captureException: (error, context) => {
-    Sentry.captureException(error, { extra: { ...context } });
-    getPostHogClient().captureException(error, "api-error", {
-      url: context.url,
-      method: context.method,
-    });
-  },
-};
-
 export const app = new Elysia()
   .derive(({ request }) => ({
     startTime: performance.now(),
@@ -257,7 +241,7 @@ export const app = new Elysia()
   // the machine-readable `code` the OpenAPI contract promises is filled in
   // there rather than in each of them.
   .use(errorContract)
-  .onError(({ error, request, code, set, requestId, ...ctx }) =>
+  .onError(({ error, request, code, set, requestId, route, ...ctx }) =>
     handleApiError(
       {
         error,
@@ -265,6 +249,7 @@ export const app = new Elysia()
         code,
         setStatus: set.status,
         requestId,
+        route,
         auth: getAuthOptional(ctx) ?? null,
       },
       apiErrorSinks

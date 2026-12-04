@@ -73,6 +73,8 @@ export type ApiErrorInput = {
   /** Absent when the failure happened before the derive that assigns it. */
   requestId: string | undefined;
   auth: AuthLike | null;
+  /** Elysia's registered route pattern (e.g. `/v1/suppressions/:email`), never the raw path. */
+  route?: string;
 };
 
 export type ApiErrorSinks = {
@@ -93,6 +95,8 @@ export type ApiErrorContext = {
   url: string;
   method: string;
   path: string;
+  /** The registered route pattern, or `"unmatched"`. Safe for analytics; `path` and `url` are not. */
+  route: string;
   status: number;
   organizationId?: string;
 };
@@ -296,6 +300,7 @@ export function handleApiError(
       url: request.url,
       method: request.method,
       path: url.pathname,
+      route: input.route || "unmatched",
       status,
       organizationId: auth?.organizationId,
     });

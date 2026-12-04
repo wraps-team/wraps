@@ -68,6 +68,9 @@ export const apiHandler = new sst.aws.Function("ApiHandler", {
     AXIOM_TOKEN: axiomToken.value,
     AXIOM_DATASET: "wraps",
     BATCH_QUEUE_URL: batchQueue.url,
+    // PostHog for activation tracking, MCP telemetry and captureException.
+    // Unset means the no-op client, so every capture is silently dropped.
+    POSTHOG_KEY: process.env.POSTHOG_KEY ?? "",
     RATE_LIMIT_TABLE_NAME: rateLimitTable.name,
     // EventBridge Scheduler config for scheduled broadcasts
     BATCH_QUEUE_ARN: batchQueue.arn,
