@@ -143,8 +143,9 @@ async function failure(promise: Promise<unknown>) {
 describe("compileWithRenderer", () => {
   it("invokes the renderer with the org as tenant and returns its verified output", async () => {
     const result = await compileWithRenderer(ORG, SET, { timeoutMs: 5000 });
-    // This engine doesn't derive a variable schema yet: stored as null.
-    expect(result).toEqual({ ...good, variableSchema: null });
+    // The engine's own schema passes the adapter's checks, so it is kept.
+    expect(good.variableSchema.length).toBe(good.variables.length);
+    expect(result).toEqual(good);
     expect(sends).toHaveLength(1);
     expect(sends[0]).toMatchObject({
       FunctionName: "wraps-renderer",
@@ -178,10 +179,13 @@ describe("compileWithRenderer", () => {
     });
 
     it("stores null when the renderer sends none", async () => {
+      // An older renderer (the engine before 099a step 7) omits the key.
+      const { variableSchema: _omitted, ...older } = good;
+      respond = async () => ({ Payload: encode(older) });
       const result = await compileWithRenderer(ORG, SET, { timeoutMs: 5000 });
-      expect("variableSchema" in good).toBe(false);
+      expect("variableSchema" in older).toBe(false);
       expect(result.variableSchema).toBeNull();
-      // Absent is the PR 1 engine, not a rejection: no warning.
+      // Absent is an older engine, not a rejection: no warning.
       expect(logged.warn).toEqual([]);
     });
 
@@ -344,7 +348,7 @@ describe("compileWithRenderer", () => {
     broken.files["templates/t.tsx"] = "export default function T( {";
     await expect(
       compileWithRenderer(ORG, broken, { timeoutMs: 5000 })
-    ).resolves.toEqual({ ...issues, variableSchema: null });
+    ).resolves.toEqual(issues);
   });
 
   it("rejects a set over the renderer's cap without invoking it", async () => {
@@ -453,7 +457,7 @@ describe("compileWithRenderer", () => {
         : { Payload: encode(good) };
     await expect(
       compileWithRenderer(ORG, SET, { timeoutMs: 5000 })
-    ).resolves.toEqual({ ...good, variableSchema: null });
+    ).resolves.toEqual(good);
     expect(sends).toHaveLength(2);
   });
 
@@ -534,6 +538,27 @@ describe("compileWithRenderer", () => {
     expect(
       new TextEncoder().encode(JSON.stringify(result.testData)).length
     ).toBeGreaterThan(100_000);
+    expect(compileResultSchema.safeParse(result).success).toBe(true);
+  });
+
+  it("accepts what the engine compiled for a 5,000-character testData string, and omits it as an example", async () => {
+    const source = read("templates/password-reset.tsx").replace(
+      /resetPasswordUrl: "[^"]*"/,
+      `resetPasswordUrl: "${"a".repeat(5000)}"`
+    );
+    const result = await compile({
+      entry: SET.entry,
+      files: { [SET.entry]: source },
+    });
+    expect(result.issues).toEqual([]);
+    expect(
+      (result.testData as { resetPasswordUrl: string }).resetPasswordUrl
+    ).toHaveLength(5000);
+    const entry = result.variableSchema.find(
+      (e) => e.name === "resetPasswordUrl"
+    );
+    expect(entry).toBeDefined();
+    expect("example" in (entry ?? {})).toBe(false);
     expect(compileResultSchema.safeParse(result).success).toBe(true);
   });
 

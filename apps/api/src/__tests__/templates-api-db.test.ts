@@ -982,23 +982,34 @@ describe("variableSchema on the detail routes (plan 099a)", () => {
     expect((await lean.json()).variableSchema).toEqual(SCHEMA);
   });
 
-  it("is null for a template that was never compiled, and from create, PATCH and duplicate while the engine sends none", async () => {
+  it("is null for a template that was never compiled, and the engine's schema from create, PATCH and duplicate", async () => {
     await db.insert(template).values(templateRow(`${PREFIX}-vn`, ids.org));
     const res = await send("GET", `/${PREFIX}-vn`);
     expect((await res.json()).variableSchema).toBeNull();
 
+    // COMPILABLE uses {{firstName|there}} and declares no Props: the entry
+    // carries the fallback, an unknown type, and is not required.
+    const ENGINE_SCHEMA = [
+      {
+        name: "firstName",
+        sesName: "firstName",
+        type: "unknown",
+        required: false,
+        fallback: "there",
+      },
+    ];
     const created = await send("POST", "/", {
       name: "Compiled",
       source: COMPILABLE,
     });
     const body = await created.json();
-    expect(body.variableSchema).toBeNull();
+    expect(body.variableSchema).toEqual(ENGINE_SCHEMA);
     const patched = await send("PATCH", `/${body.id}`, {
       source: COMPILABLE.replace("Hello", "Hey"),
     });
-    expect((await patched.json()).variableSchema).toBeNull();
+    expect((await patched.json()).variableSchema).toEqual(ENGINE_SCHEMA);
     const dup = await send("POST", `/${body.id}/duplicate`);
-    expect((await dup.json()).variableSchema).toBeNull();
+    expect((await dup.json()).variableSchema).toEqual(ENGINE_SCHEMA);
   });
 
   it("labels entries from this org's template variables only, on GET, PATCH and duplicate", async () => {

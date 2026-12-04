@@ -210,7 +210,18 @@ const templateDetailExample = `// GET /v1/templates/:id response
   "lastEditedFrom": "api",
   "source": "export default function Welcome() { ... }",
   "compiledHtml": "<html>...</html>",
-  "compiledText": "Welcome to Acme!..."
+  "compiledText": "Welcome to Acme!...",
+  "variableSchema": [
+    {
+      "name": "firstName",
+      "sesName": "firstName",
+      "type": "string",
+      "required": false,
+      "example": "Ada",
+      "fallback": "there",
+      "label": "First name"
+    }
+  ]
 }`;
 
 const templatePatchConflictExample = `// PATCH /v1/templates/:id response (409)
@@ -530,7 +541,7 @@ Sending identity (domain and email address) verification state, read live from S
 
 CRUD, publish, and duplicate for email/SMS templates. Same table the dashboard's React Email editor and the CLI's \`wraps push\`/\`wraps pull\` protocol read and write -- an API-created template shows up in the editor, and an editor-saved template is readable here.
 
-The API does **not** compile TSX -- \`compiledHtml\`/\`compiledText\` must be supplied by the caller (the CLI renders locally with React Email; the dashboard compiles in the editor). \`POST /v1/templates/:id/publish\` refuses a template with no \`compiledHtml\`. AI generation is dashboard-only; there is no generation endpoint here. Templates can be deleted, one at a time or in bulk (see Delete Templates below). A delete is refused with 409 while a draft, scheduled, queued, or processing broadcast, or an enabled workflow, still uses the template.
+The API compiles a template's \`source\` with the template engine when it can. Send \`compiledHtml\`/\`compiledText\` only for templates that import files the server doesn't have (the CLI renders locally with React Email; the dashboard compiles in the editor). \`POST /v1/templates/:id/publish\` refuses a template with no \`compiledHtml\`. AI generation is dashboard-only; there is no generation endpoint here. Templates can be deleted, one at a time or in bulk (see Delete Templates below). A delete is refused with 409 while a draft, scheduled, queued, or processing broadcast, or an enabled workflow, still uses the template.
 
 ### List Templates
 
@@ -542,6 +553,8 @@ The API does **not** compile TSX -- \`compiledHtml\`/\`compiledText\` must be su
 
 \`GET /v1/templates/:id\` -- Full detail, org-scoped, 404 if not found. \`?source=false\` omits \`source\`, \`compiledHtml\`, and \`compiledText\` -- \`sourceHash\` still comes back so a caller can tell whether the source changed without fetching it.
 
+Template detail responses (\`GET /v1/templates/:id\`, create, \`PATCH\` and duplicate) include \`variableSchema\`: one entry per variable, with \`name\`, \`sesName\` (its name in the compiled HTML, dots camel-cased), \`type\` (\`string\`, \`number\` or \`boolean\` from the template's \`Props\` type, else \`unknown\`), \`required\`, and \`example\` (from \`testData\`), \`fallback\` (the \`|fallback\` default on the variable's first occurrence in the HTML (omitted when that occurrence has none), HTML-escaped as in the HTML) and \`label\` (from the organization's template variable of the same name), each only when known. An \`example\` is left out when the value is a string over 1,024 characters or isn't a string, number or boolean. It is derived when the server's template engine compiles the source, and is \`null\` when no such compile produced the stored HTML: a template with no source, an SMS template, a template whose source format isn't React Email, a source the engine can't render statically (it reported issues, or it imports something outside the allowlist), a template not compiled since this field shipped, a CLI push whose HTML differs from the engine's, or compiled output later set by hand (a source-less \`PATCH\` that changes \`compiledHtml\`, \`compiledText\` or \`variables\`, or a dashboard edit of \`variables\`). \`required\` is true only when all four hold: \`Props\` declares the variable non-optional (no \`?\`, \`| undefined\` or \`| null\`), the HTML renders it at least once outside the then-branch of an \`{{#if}}\` on its own name (a use in that \`{{else}}\` branch counts), no occurrence has a \`|fallback\`, and Wraps doesn't fill it on batch sends (\`unsubscribeUrl\`, \`preferencesUrl\`, \`organizationName\`, \`email\`, \`contactEmail\`, \`contactFirstName\`, \`contactLastName\`, \`contactCompany\`, \`contactJobTitle\`, and any name starting \`contactProperties\`). The subject is not considered. A template with no readable \`Props\` type requires nothing.
+
 ### Create a Template
 
 \`POST /v1/templates\` -- Creates a \`DRAFT\`, always \`react-email\` format. A duplicate \`slug\` in the org returns 409. \`variables\` is an array of \`{ name, fallback? }\`.
@@ -552,7 +565,7 @@ The API does **not** compile TSX -- \`compiledHtml\`/\`compiledText\` must be su
 
 ### Publish to SES
 
-\`POST /v1/templates/:id/publish\` -- Creates or updates the SES email template from the row's \`compiledHtml\`/\`compiledText\`, then marks the template \`PUBLISHED\`. Requires a \`subject\`, a connected AWS account (optionally \`{ awsAccountId }\` in the body to pick one), and \`compiledHtml\` already set via \`PATCH\`.
+\`POST /v1/templates/:id/publish\` -- Creates or updates the SES email template from the row's \`compiledHtml\`/\`compiledText\`, then marks the template \`PUBLISHED\`. Requires a \`subject\`, a connected AWS account (optionally \`{ awsAccountId }\` in the body to pick one), and \`compiledHtml\` already set (compiled from the source, or sent via \`PATCH\`).
 
 ### Duplicate a Template
 
@@ -2066,13 +2079,17 @@ export default function PageContent() {
           protocol read and write.
         </p>
         <div className="mb-4 rounded-lg border-warning border-l-4 bg-warning/10 p-4">
-          <p className="font-medium text-sm">The API does not compile TSX</p>
+          <p className="font-medium text-sm">
+            The API compiles TSX when it can
+          </p>
           <p className="mt-2 text-muted-foreground text-sm">
-            Supply{" "}
+            The API compiles a template&apos;s{" "}
+            <code className="rounded bg-muted px-1 py-0.5">source</code> with
+            the template engine when it can. Supply{" "}
             <code className="rounded bg-muted px-1 py-0.5">compiledHtml</code>/
             <code className="rounded bg-muted px-1 py-0.5">compiledText</code>{" "}
-            yourself (the CLI renders locally; the dashboard compiles in the
-            editor).{" "}
+            only for templates that import files the server doesn&apos;t have
+            (the CLI renders locally; the dashboard compiles in the editor).{" "}
             <code className="rounded bg-muted px-1 py-0.5">
               POST /:id/publish
             </code>{" "}
@@ -2115,6 +2132,124 @@ export default function PageContent() {
           ) never returns source, content, compiledHtml, compiledText,
           createdBy, or lastEditedBy — those five stay on this detail route
           only.
+        </p>
+        <p className="mb-4 text-muted-foreground">
+          Template detail responses (this route, create, PATCH and duplicate)
+          include{" "}
+          <code className="rounded bg-muted px-1 py-0.5 text-xs">
+            variableSchema
+          </code>
+          : one entry per variable, with its{" "}
+          <code className="rounded bg-muted px-1 py-0.5 text-xs">name</code>,{" "}
+          <code className="rounded bg-muted px-1 py-0.5 text-xs">sesName</code>{" "}
+          (its name in the compiled HTML, dots camel-cased),{" "}
+          <code className="rounded bg-muted px-1 py-0.5 text-xs">type</code>{" "}
+          from the template&apos;s{" "}
+          <code className="rounded bg-muted px-1 py-0.5 text-xs">Props</code>{" "}
+          type,{" "}
+          <code className="rounded bg-muted px-1 py-0.5 text-xs">required</code>
+          , and an{" "}
+          <code className="rounded bg-muted px-1 py-0.5 text-xs">example</code>{" "}
+          from{" "}
+          <code className="rounded bg-muted px-1 py-0.5 text-xs">testData</code>
+          , a{" "}
+          <code className="rounded bg-muted px-1 py-0.5 text-xs">fallback</code>{" "}
+          (the{" "}
+          <code className="rounded bg-muted px-1 py-0.5 text-xs">
+            |fallback
+          </code>{" "}
+          default on the variable&apos;s first occurrence in the HTML (omitted
+          when that occurrence has none), HTML-escaped as in the HTML) and a{" "}
+          <code className="rounded bg-muted px-1 py-0.5 text-xs">label</code>{" "}
+          (from the organization&apos;s template variable of the same name),
+          each only when known. An{" "}
+          <code className="rounded bg-muted px-1 py-0.5 text-xs">example</code>{" "}
+          is left out when the value is a string over 1,024 characters or
+          isn&apos;t a string, number or boolean. It is derived when the
+          server&apos;s template engine compiles the source, and is{" "}
+          <code className="rounded bg-muted px-1 py-0.5 text-xs">null</code>{" "}
+          when no such compile produced the stored HTML: a template with no
+          source, an SMS template, a template whose source format isn&apos;t
+          React Email, a source the engine can&apos;t render statically (it
+          reported issues, or it imports something outside the allowlist), a
+          template not compiled since this field shipped, a CLI push whose HTML
+          differs from the engine&apos;s, or compiled output later set by hand
+          (a source-less PATCH that changes{" "}
+          <code className="rounded bg-muted px-1 py-0.5 text-xs">
+            compiledHtml
+          </code>
+          ,{" "}
+          <code className="rounded bg-muted px-1 py-0.5 text-xs">
+            compiledText
+          </code>{" "}
+          or{" "}
+          <code className="rounded bg-muted px-1 py-0.5 text-xs">
+            variables
+          </code>
+          , or a dashboard edit of{" "}
+          <code className="rounded bg-muted px-1 py-0.5 text-xs">
+            variables
+          </code>
+          ). A variable is required only when{" "}
+          <code className="rounded bg-muted px-1 py-0.5 text-xs">Props</code>{" "}
+          declares it non-optional (no{" "}
+          <code className="rounded bg-muted px-1 py-0.5 text-xs">?</code>,{" "}
+          <code className="rounded bg-muted px-1 py-0.5 text-xs">
+            | undefined
+          </code>{" "}
+          or{" "}
+          <code className="rounded bg-muted px-1 py-0.5 text-xs">| null</code>),
+          the HTML renders it at least once outside the then-branch of an{" "}
+          <code className="rounded bg-muted px-1 py-0.5 text-xs">
+            {"{{#if}}"}
+          </code>{" "}
+          on its own name (a use in that{" "}
+          <code className="rounded bg-muted px-1 py-0.5 text-xs">
+            {"{{else}}"}
+          </code>{" "}
+          branch counts), no occurrence has a{" "}
+          <code className="rounded bg-muted px-1 py-0.5 text-xs">
+            |fallback
+          </code>
+          , and Wraps doesn&apos;t fill it on batch sends (
+          <code className="rounded bg-muted px-1 py-0.5 text-xs">
+            unsubscribeUrl
+          </code>
+          ,{" "}
+          <code className="rounded bg-muted px-1 py-0.5 text-xs">
+            preferencesUrl
+          </code>
+          ,{" "}
+          <code className="rounded bg-muted px-1 py-0.5 text-xs">
+            organizationName
+          </code>
+          , <code className="rounded bg-muted px-1 py-0.5 text-xs">email</code>,{" "}
+          <code className="rounded bg-muted px-1 py-0.5 text-xs">
+            contactEmail
+          </code>
+          ,{" "}
+          <code className="rounded bg-muted px-1 py-0.5 text-xs">
+            contactFirstName
+          </code>
+          ,{" "}
+          <code className="rounded bg-muted px-1 py-0.5 text-xs">
+            contactLastName
+          </code>
+          ,{" "}
+          <code className="rounded bg-muted px-1 py-0.5 text-xs">
+            contactCompany
+          </code>
+          ,{" "}
+          <code className="rounded bg-muted px-1 py-0.5 text-xs">
+            contactJobTitle
+          </code>
+          , and any name starting{" "}
+          <code className="rounded bg-muted px-1 py-0.5 text-xs">
+            contactProperties
+          </code>
+          ). The subject is not considered. A template with no readable{" "}
+          <code className="rounded bg-muted px-1 py-0.5 text-xs">Props</code>{" "}
+          type requires nothing.
         </p>
         <CodeBlock
           className="mb-8 h-auto"
@@ -2222,7 +2357,8 @@ export default function PageContent() {
           <code className="rounded bg-muted px-1 py-0.5 text-xs">
             {"{ awsAccountId }"}
           </code>{" "}
-          in the body to pick one), and compiledHtml already set via PATCH.
+          in the body to pick one), and compiledHtml already set (compiled from
+          the source, or sent via PATCH).
         </p>
         <CodeBlock
           className="mb-4 h-auto"

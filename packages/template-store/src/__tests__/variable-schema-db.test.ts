@@ -1,8 +1,9 @@
 /**
  * Plan 099a step 4: every write that stores compiled output stores the
  * compiler's variableSchema beside it (or null), on the template row and on
- * the version rows. The engine doesn't emit a schema yet (that is step 7),
- * so these tests compile through a wrapper that adds one.
+ * the version rows. The engine emits its own schema (step 7); these tests
+ * compile through a wrapper that swaps in a fixed, name-only one, so each
+ * assertion is about where the store writes it, not what the engine derives.
  */
 import { createHash } from "node:crypto";
 import {
@@ -52,7 +53,7 @@ const schemaOf = (names: string[]): TemplateVariableSchemaEntry[] =>
     required: true,
   }));
 
-/** The in-process engine, plus the schema step 7 will have it emit. */
+/** The in-process engine, with its schema replaced by a fixed one. */
 const withSchema: TemplateCompiler = async (moduleSet) => {
   const result = await compile(moduleSet);
   return {
@@ -128,12 +129,16 @@ describe("compile-on-write stores the variable schema", () => {
     expect(rejected.template.variableSchema).toBeNull();
   });
 
-  it("an engine that sends no schema stores null, never a stale one", async () => {
+  it("an older renderer that sends no schema stores null, never a stale one", async () => {
     const t = await create(uses("a"));
-    const r = await saveTemplateSource(ctxFor(ids, "dashboard"), {
-      id: t.id,
-      source: uses("b"),
-    });
+    const older: TemplateCompiler = async (moduleSet) => {
+      const { variableSchema: _omitted, ...result } = await compile(moduleSet);
+      return result;
+    };
+    const r = await saveTemplateSource(
+      ctxFor(ids, "dashboard", { compile: older }),
+      { id: t.id, source: uses("b") }
+    );
     if (r.kind !== "ok") throw new Error(r.kind);
     expect(r.template.visualEditable).toBe(true);
     expect(r.template.variableSchema).toBeNull();

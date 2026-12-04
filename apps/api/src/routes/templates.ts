@@ -136,7 +136,8 @@ const VARIABLE_SCHEMA_ENTRY = t.Object({
   ),
   fallback: t.Optional(
     t.String({
-      description: "Its {{name|fallback}} default, HTML-escaped as in the HTML",
+      description:
+        "The |fallback default on the variable's first occurrence in the HTML, HTML-escaped as in the HTML; omitted when that occurrence has none",
     })
   ),
   label: t.Optional(

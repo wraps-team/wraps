@@ -7,7 +7,7 @@ import type {
 
 /**
  * What a compiler resolves with: the engine's result, with `variableSchema`
- * widened. Undefined is an engine that doesn't derive it yet; null is one
+ * widened. Undefined is an older renderer that doesn't emit it; null is one
  * the trusted side refused to store (the renderer adapter's name check).
  */
 export type CompilerResult = Omit<CompileResult, "variableSchema"> & {

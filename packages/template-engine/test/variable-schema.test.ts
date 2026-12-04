@@ -26,7 +26,7 @@ function tpl(params: string, body: string, before = ""): ModuleSet {
   );
 }
 
-/** What step 7 will have `compile` return, derived from the real compile's parts. */
+/** The schema derived from the real compile's parts (what `compile` returns). */
 async function schemaOf(ms: ModuleSet): Promise<VariableSchemaEntry[]> {
   const { result, parsed, fallbackSesNames } = await compileParts(ms);
   // biome-ignore lint/suspicious/noMisplacedAssertion: only called inside tests
@@ -363,16 +363,25 @@ describe("deriveVariableSchema: examples and order", () => {
   });
 });
 
-describe("compile does not emit variableSchema yet (PR 1)", () => {
-  it("leaves the key off a compiled result and a failed one", async () => {
-    const good = await compile(
-      tpl("{ orderId }: { orderId: string }", "{orderId}")
+describe("compile emits variableSchema (plan 099a step 7)", () => {
+  it("returns the derived schema, in the order of variables", async () => {
+    const ms = tpl(
+      "{ orderId, note }: { orderId: string; note?: string }",
+      `{orderId} {note} {"{{extra|fallback}}"}`
     );
+    const good = await compile(ms);
     expect(good.issues).toEqual([]);
-    expect("variableSchema" in good).toBe(false);
+    expect(good.variableSchema).toEqual(await schemaOf(ms));
+    expect(good.variableSchema.map((e) => e.name)).toEqual(
+      good.variables.map((v) => v.name)
+    );
+    expect(byName(good.variableSchema).orderId?.required).toBe(true);
+  });
+
+  it("returns [] for a failed compile", async () => {
     const bad = await compile(solo("export default function T( {\n"));
     expect(bad.issues.length).toBeGreaterThan(0);
-    expect("variableSchema" in bad).toBe(false);
+    expect(bad.variableSchema).toEqual([]);
   });
 });
 
@@ -430,5 +439,74 @@ describe("the derived schema meets the renderer adapter's checks", () => {
     }
     expect(failed).toEqual([]);
     expect(withFallback).toBeGreaterThan(0);
+  }, 120_000);
+});
+
+// The (template, required name) pairs the 46 corpus templates derive: plan
+// 099a step 7, re-derived with `required` read from the HTML only.
+const EXPECTED_REQUIRED: [string, string][] = [
+  ["email-verification", "verificationUrl"],
+  ["kitchen-sink", "heading"],
+  ["kitchen-sink", "content"],
+  ["kitchen-sink", "bodyHtml"],
+  ["kitchen-sink", "legalName"],
+  ["kitchen-sink", "firstName"],
+  ["kitchen-sink", "lastName"],
+  ["kitchen-sink", "company"],
+  ["kitchen-sink", "jobTitle"],
+  ["kitchen-sink", "ctaLabel"],
+  ["kitchen-sink", "ctaUrl"],
+  ["member-welcome", "inviterName"],
+  ["mobile-rescue", "orgName"],
+  ["mobile-rescue", "dashboardUrl"],
+  ["password-reset", "resetPasswordUrl"],
+  ["password-reset", "privacyUrl"],
+  ["payment-failure", "amount"],
+  ["payment-failure", "billingUrl"],
+  ["team-invitation", "inviterName"],
+  ["team-invitation", "role"],
+  ["team-invitation", "roleArticle"],
+  ["team-invitation", "inviteLink"],
+  ["team-invitation", "declineLink"],
+];
+
+describe("the corpus's variable schemas", () => {
+  async function corpusSchemas(): Promise<
+    Record<string, VariableSchemaEntry[]>
+  > {
+    const files = loadFiles(CORPUS);
+    const out: Record<string, VariableSchemaEntry[]> = {};
+    for (const entry of corpusTemplates()) {
+      const r = await compile({ entry, files });
+      // biome-ignore lint/suspicious/noMisplacedAssertion: only called inside tests
+      expect(r.issues, entry).toEqual([]);
+      out[entry] = r.variableSchema;
+    }
+    return out;
+  }
+
+  it("requires exactly the 23 (template, name) pairs in the plan", async () => {
+    const schemas = await corpusSchemas();
+    expect(Object.keys(schemas)).toHaveLength(46);
+    const pairs = Object.entries(schemas)
+      .flatMap(([entry, schema]) =>
+        schema
+          .filter((e) => e.required)
+          .map((e): [string, string] => [
+            entry.replace(/^templates\//, "").replace(/\.tsx$/, ""),
+            e.name,
+          ])
+      )
+      .map((p) => p.join("\t"))
+      .sort();
+    expect(EXPECTED_REQUIRED).toHaveLength(23);
+    expect(pairs).toEqual(EXPECTED_REQUIRED.map((p) => p.join("\t")).sort());
+  }, 120_000);
+
+  it("matches the committed snapshot (update with vitest -u after a deliberate change)", async () => {
+    const schemas = await corpusSchemas();
+    await expect(`${JSON.stringify(schemas, null, 2)}\n`).toMatchFileSnapshot(
+      "./__snapshots__/corpus-variable-schema.json"
+    );
   }, 120_000);
 });

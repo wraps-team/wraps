@@ -1,0 +1,1259 @@
+{
+  "templates/2026-02-update.tsx": [
+    {
+      "name": "unsubscribeUrl",
+      "sesName": "unsubscribeUrl",
+      "type": "string",
+      "required": false,
+      "example": "https://wraps.dev/unsubscribe"
+    },
+    {
+      "name": "preferencesUrl",
+      "sesName": "preferencesUrl",
+      "type": "string",
+      "required": false,
+      "example": "https://wraps.dev/preferences"
+    }
+  ],
+  "templates/2026-03-update.tsx": [
+    {
+      "name": "unsubscribeUrl",
+      "sesName": "unsubscribeUrl",
+      "type": "string",
+      "required": false,
+      "example": "https://wraps.dev/unsubscribe"
+    },
+    {
+      "name": "preferencesUrl",
+      "sesName": "preferencesUrl",
+      "type": "string",
+      "required": false,
+      "example": "https://wraps.dev/preferences"
+    }
+  ],
+  "templates/2026-04-update.tsx": [
+    {
+      "name": "unsubscribeUrl",
+      "sesName": "unsubscribeUrl",
+      "type": "string",
+      "required": false,
+      "example": "https://wraps.dev/unsubscribe"
+    },
+    {
+      "name": "preferencesUrl",
+      "sesName": "preferencesUrl",
+      "type": "string",
+      "required": false,
+      "example": "https://wraps.dev/preferences"
+    }
+  ],
+  "templates/2026-06-update.tsx": [
+    {
+      "name": "unsubscribeUrl",
+      "sesName": "unsubscribeUrl",
+      "type": "string",
+      "required": false,
+      "example": "https://wraps.dev/unsubscribe"
+    },
+    {
+      "name": "preferencesUrl",
+      "sesName": "preferencesUrl",
+      "type": "string",
+      "required": false,
+      "example": "https://wraps.dev/preferences"
+    }
+  ],
+  "templates/2026-08-update.tsx": [
+    {
+      "name": "preferencesUrl",
+      "sesName": "preferencesUrl",
+      "type": "string",
+      "required": false,
+      "example": "https://app.wraps.dev/preferences"
+    },
+    {
+      "name": "unsubscribeUrl",
+      "sesName": "unsubscribeUrl",
+      "type": "string",
+      "required": false,
+      "example": "https://wraps.dev/unsubscribe"
+    }
+  ],
+  "templates/2026-09-update.tsx": [
+    {
+      "name": "preferencesUrl",
+      "sesName": "preferencesUrl",
+      "type": "string",
+      "required": false,
+      "example": "https://app.wraps.dev/preferences"
+    },
+    {
+      "name": "unsubscribeUrl",
+      "sesName": "unsubscribeUrl",
+      "type": "string",
+      "required": false,
+      "example": "https://wraps.dev/unsubscribe"
+    }
+  ],
+  "templates/2026-10-update.tsx": [
+    {
+      "name": "preferencesUrl",
+      "sesName": "preferencesUrl",
+      "type": "string",
+      "required": false,
+      "example": "https://app.wraps.dev/preferences"
+    },
+    {
+      "name": "unsubscribeUrl",
+      "sesName": "unsubscribeUrl",
+      "type": "string",
+      "required": false,
+      "example": "https://wraps.dev/unsubscribe"
+    }
+  ],
+  "templates/2026-11-update.tsx": [
+    {
+      "name": "preferencesUrl",
+      "sesName": "preferencesUrl",
+      "type": "string",
+      "required": false,
+      "example": "https://app.wraps.dev/preferences"
+    },
+    {
+      "name": "unsubscribeUrl",
+      "sesName": "unsubscribeUrl",
+      "type": "string",
+      "required": false,
+      "example": "https://wraps.dev/unsubscribe"
+    }
+  ],
+  "templates/activation-crushing-it.tsx": [
+    {
+      "name": "firstName",
+      "sesName": "firstName",
+      "type": "string",
+      "required": false,
+      "example": "Jane"
+    },
+    {
+      "name": "else",
+      "sesName": "else",
+      "type": "unknown",
+      "required": false
+    },
+    {
+      "name": "unsubscribeUrl",
+      "sesName": "unsubscribeUrl",
+      "type": "string",
+      "required": false,
+      "example": "https://wraps.dev/unsubscribe"
+    }
+  ],
+  "templates/activation-first-api-key.tsx": [
+    {
+      "name": "firstName",
+      "sesName": "firstName",
+      "type": "string",
+      "required": false,
+      "example": "Jane"
+    },
+    {
+      "name": "else",
+      "sesName": "else",
+      "type": "unknown",
+      "required": false
+    },
+    {
+      "name": "unsubscribeUrl",
+      "sesName": "unsubscribeUrl",
+      "type": "string",
+      "required": false,
+      "example": "https://wraps.dev/unsubscribe"
+    }
+  ],
+  "templates/activation-first-broadcast.tsx": [
+    {
+      "name": "recipientCount",
+      "sesName": "recipientCount",
+      "type": "string",
+      "required": false,
+      "example": "1,240"
+    },
+    {
+      "name": "else",
+      "sesName": "else",
+      "type": "unknown",
+      "required": false
+    },
+    {
+      "name": "firstName",
+      "sesName": "firstName",
+      "type": "string",
+      "required": false,
+      "example": "Jane"
+    },
+    {
+      "name": "templateName",
+      "sesName": "templateName",
+      "type": "string",
+      "required": false,
+      "example": "Product Launch"
+    },
+    {
+      "name": "unsubscribeUrl",
+      "sesName": "unsubscribeUrl",
+      "type": "string",
+      "required": false,
+      "example": "https://wraps.dev/unsubscribe"
+    }
+  ],
+  "templates/activation-first-contact.tsx": [
+    {
+      "name": "firstName",
+      "sesName": "firstName",
+      "type": "string",
+      "required": false,
+      "example": "Jane"
+    },
+    {
+      "name": "else",
+      "sesName": "else",
+      "type": "unknown",
+      "required": false
+    },
+    {
+      "name": "contactName",
+      "sesName": "contactName",
+      "type": "string",
+      "required": false,
+      "example": "Alex Smith"
+    },
+    {
+      "name": "unsubscribeUrl",
+      "sesName": "unsubscribeUrl",
+      "type": "string",
+      "required": false,
+      "example": "https://wraps.dev/unsubscribe"
+    }
+  ],
+  "templates/activation-first-template-published.tsx": [
+    {
+      "name": "templateName",
+      "sesName": "templateName",
+      "type": "string",
+      "required": false,
+      "example": "Welcome Email"
+    },
+    {
+      "name": "else",
+      "sesName": "else",
+      "type": "unknown",
+      "required": false
+    },
+    {
+      "name": "firstName",
+      "sesName": "firstName",
+      "type": "string",
+      "required": false,
+      "example": "Jane"
+    },
+    {
+      "name": "unsubscribeUrl",
+      "sesName": "unsubscribeUrl",
+      "type": "string",
+      "required": false,
+      "example": "https://wraps.dev/unsubscribe"
+    }
+  ],
+  "templates/activation-first-template.tsx": [
+    {
+      "name": "templateName",
+      "sesName": "templateName",
+      "type": "string",
+      "required": false,
+      "example": "Welcome Email"
+    },
+    {
+      "name": "else",
+      "sesName": "else",
+      "type": "unknown",
+      "required": false
+    },
+    {
+      "name": "firstName",
+      "sesName": "firstName",
+      "type": "string",
+      "required": false,
+      "example": "Jane"
+    },
+    {
+      "name": "unsubscribeUrl",
+      "sesName": "unsubscribeUrl",
+      "type": "string",
+      "required": false,
+      "example": "https://wraps.dev/unsubscribe"
+    }
+  ],
+  "templates/activation-first-workflow.tsx": [
+    {
+      "name": "firstName",
+      "sesName": "firstName",
+      "type": "string",
+      "required": false,
+      "example": "Jane"
+    },
+    {
+      "name": "else",
+      "sesName": "else",
+      "type": "unknown",
+      "required": false
+    },
+    {
+      "name": "workflowName",
+      "sesName": "workflowName",
+      "type": "string",
+      "required": false,
+      "example": "Welcome Sequence"
+    },
+    {
+      "name": "unsubscribeUrl",
+      "sesName": "unsubscribeUrl",
+      "type": "string",
+      "required": false,
+      "example": "https://wraps.dev/unsubscribe"
+    }
+  ],
+  "templates/activation-power-user.tsx": [
+    {
+      "name": "firstName",
+      "sesName": "firstName",
+      "type": "string",
+      "required": false,
+      "example": "Jane"
+    },
+    {
+      "name": "else",
+      "sesName": "else",
+      "type": "unknown",
+      "required": false
+    },
+    {
+      "name": "unsubscribeUrl",
+      "sesName": "unsubscribeUrl",
+      "type": "string",
+      "required": false,
+      "example": "https://wraps.dev/unsubscribe"
+    }
+  ],
+  "templates/activation-start-building.tsx": [
+    {
+      "name": "firstName",
+      "sesName": "firstName",
+      "type": "string",
+      "required": false,
+      "example": "Jane"
+    },
+    {
+      "name": "else",
+      "sesName": "else",
+      "type": "unknown",
+      "required": false
+    },
+    {
+      "name": "unsubscribeUrl",
+      "sesName": "unsubscribeUrl",
+      "type": "string",
+      "required": false,
+      "example": "https://wraps.dev/unsubscribe"
+    }
+  ],
+  "templates/email-verification.tsx": [
+    {
+      "name": "name",
+      "sesName": "name",
+      "type": "string",
+      "required": false,
+      "example": "Jane"
+    },
+    {
+      "name": "else",
+      "sesName": "else",
+      "type": "unknown",
+      "required": false
+    },
+    {
+      "name": "verificationUrl",
+      "sesName": "verificationUrl",
+      "type": "string",
+      "required": true,
+      "example": "https://app.wraps.dev/verify?token=abc123"
+    }
+  ],
+  "templates/kitchen-sink.tsx": [
+    {
+      "name": "previewText",
+      "sesName": "previewText",
+      "type": "unknown",
+      "required": false,
+      "example": "Every variable form in one email"
+    },
+    {
+      "name": "heading",
+      "sesName": "heading",
+      "type": "string",
+      "required": true,
+      "example": "Rendering checklist"
+    },
+    {
+      "name": "subject",
+      "sesName": "subject",
+      "type": "unknown",
+      "required": false,
+      "example": "Kitchen sink test"
+    },
+    {
+      "name": "content",
+      "sesName": "content",
+      "type": "string",
+      "required": true,
+      "example": "Line one of the long-form value.\nLine two, after a newline.\nLine three."
+    },
+    {
+      "name": "bodyHtml",
+      "sesName": "bodyHtml",
+      "type": "string",
+      "required": true,
+      "example": "Markup in a value: <strong>bold</strong>, then a break,<br />then a second line."
+    },
+    {
+      "name": "legalName",
+      "sesName": "legalName",
+      "type": "string",
+      "required": true,
+      "example": "O'Brien & Sons <Holdings>"
+    },
+    {
+      "name": "firstName",
+      "sesName": "firstName",
+      "type": "string",
+      "required": true,
+      "example": "Jane"
+    },
+    {
+      "name": "lastName",
+      "sesName": "lastName",
+      "type": "string",
+      "required": true,
+      "example": "Doe"
+    },
+    {
+      "name": "jobTitle",
+      "sesName": "jobTitle",
+      "type": "string",
+      "required": true,
+      "example": "Head of Rendering"
+    },
+    {
+      "name": "company",
+      "sesName": "company",
+      "type": "string",
+      "required": true,
+      "example": "ACME Inc"
+    },
+    {
+      "name": "email",
+      "sesName": "email",
+      "type": "string",
+      "required": false,
+      "example": "jane@acme.test"
+    },
+    {
+      "name": "greetingName",
+      "sesName": "greetingName",
+      "type": "unknown",
+      "required": false,
+      "fallback": "there"
+    },
+    {
+      "name": "else",
+      "sesName": "else",
+      "type": "unknown",
+      "required": false
+    },
+    {
+      "name": "contact.firstName",
+      "sesName": "contactFirstName",
+      "type": "unknown",
+      "required": false
+    },
+    {
+      "name": "organization.name",
+      "sesName": "organizationName",
+      "type": "unknown",
+      "required": false
+    },
+    {
+      "name": "ctaUrl",
+      "sesName": "ctaUrl",
+      "type": "string",
+      "required": true,
+      "example": "https://app.wraps.dev"
+    },
+    {
+      "name": "ctaLabel",
+      "sesName": "ctaLabel",
+      "type": "string",
+      "required": true,
+      "example": "Open the dashboard"
+    },
+    {
+      "name": "unsubscribeUrl",
+      "sesName": "unsubscribeUrl",
+      "type": "unknown",
+      "required": false
+    },
+    {
+      "name": "preferencesUrl",
+      "sesName": "preferencesUrl",
+      "type": "unknown",
+      "required": false
+    }
+  ],
+  "templates/member-getting-started.tsx": [
+    {
+      "name": "firstName",
+      "sesName": "firstName",
+      "type": "string",
+      "required": false,
+      "example": "Jane"
+    },
+    {
+      "name": "else",
+      "sesName": "else",
+      "type": "unknown",
+      "required": false
+    },
+    {
+      "name": "organizationName",
+      "sesName": "organizationName",
+      "type": "string",
+      "required": false,
+      "example": "Acme Corp"
+    },
+    {
+      "name": "unsubscribeUrl",
+      "sesName": "unsubscribeUrl",
+      "type": "string",
+      "required": false,
+      "example": "https://wraps.dev/unsubscribe"
+    }
+  ],
+  "templates/member-tips.tsx": [
+    {
+      "name": "firstName",
+      "sesName": "firstName",
+      "type": "string",
+      "required": false,
+      "example": "Jane"
+    },
+    {
+      "name": "else",
+      "sesName": "else",
+      "type": "unknown",
+      "required": false
+    },
+    {
+      "name": "organizationName",
+      "sesName": "organizationName",
+      "type": "string",
+      "required": false,
+      "example": "Acme Corp"
+    },
+    {
+      "name": "unsubscribeUrl",
+      "sesName": "unsubscribeUrl",
+      "type": "string",
+      "required": false,
+      "example": "https://wraps.dev/unsubscribe"
+    }
+  ],
+  "templates/member-welcome.tsx": [
+    {
+      "name": "organizationName",
+      "sesName": "organizationName",
+      "type": "string",
+      "required": false,
+      "example": "Acme Corp"
+    },
+    {
+      "name": "firstName",
+      "sesName": "firstName",
+      "type": "string",
+      "required": false,
+      "example": "Jane"
+    },
+    {
+      "name": "else",
+      "sesName": "else",
+      "type": "unknown",
+      "required": false
+    },
+    {
+      "name": "inviterName",
+      "sesName": "inviterName",
+      "type": "string",
+      "required": true,
+      "example": "Jarod"
+    },
+    {
+      "name": "unsubscribeUrl",
+      "sesName": "unsubscribeUrl",
+      "type": "string",
+      "required": false,
+      "example": "https://wraps.dev/unsubscribe"
+    }
+  ],
+  "templates/mobile-rescue.tsx": [
+    {
+      "name": "orgName",
+      "sesName": "orgName",
+      "type": "string",
+      "required": true,
+      "example": "Acme Corp"
+    },
+    {
+      "name": "dashboardUrl",
+      "sesName": "dashboardUrl",
+      "type": "string",
+      "required": true,
+      "example": "https://app.wraps.dev/acme-corp/onboarding"
+    }
+  ],
+  "templates/nudge-connect-aws-ready.tsx": [
+    {
+      "name": "firstName",
+      "sesName": "firstName",
+      "type": "string",
+      "required": false,
+      "example": "Jane"
+    },
+    {
+      "name": "else",
+      "sesName": "else",
+      "type": "unknown",
+      "required": false
+    },
+    {
+      "name": "unsubscribeUrl",
+      "sesName": "unsubscribeUrl",
+      "type": "string",
+      "required": false,
+      "example": "https://wraps.dev/unsubscribe"
+    }
+  ],
+  "templates/nudge-connect-aws.tsx": [
+    {
+      "name": "firstName",
+      "sesName": "firstName",
+      "type": "string",
+      "required": false,
+      "example": "Jane"
+    },
+    {
+      "name": "else",
+      "sesName": "else",
+      "type": "unknown",
+      "required": false
+    },
+    {
+      "name": "unsubscribeUrl",
+      "sesName": "unsubscribeUrl",
+      "type": "string",
+      "required": false,
+      "example": "https://wraps.dev/unsubscribe"
+    }
+  ],
+  "templates/nudge-create-template.tsx": [
+    {
+      "name": "firstName",
+      "sesName": "firstName",
+      "type": "string",
+      "required": false,
+      "example": "Jane"
+    },
+    {
+      "name": "else",
+      "sesName": "else",
+      "type": "unknown",
+      "required": false
+    },
+    {
+      "name": "unsubscribeUrl",
+      "sesName": "unsubscribeUrl",
+      "type": "string",
+      "required": false,
+      "example": "https://wraps.dev/unsubscribe"
+    }
+  ],
+  "templates/nudge-create-workflow.tsx": [
+    {
+      "name": "firstName",
+      "sesName": "firstName",
+      "type": "string",
+      "required": false,
+      "example": "Jane"
+    },
+    {
+      "name": "else",
+      "sesName": "else",
+      "type": "unknown",
+      "required": false
+    },
+    {
+      "name": "unsubscribeUrl",
+      "sesName": "unsubscribeUrl",
+      "type": "string",
+      "required": false,
+      "example": "https://wraps.dev/unsubscribe"
+    }
+  ],
+  "templates/nudge-invite-team.tsx": [
+    {
+      "name": "firstName",
+      "sesName": "firstName",
+      "type": "string",
+      "required": false,
+      "example": "Jane"
+    },
+    {
+      "name": "else",
+      "sesName": "else",
+      "type": "unknown",
+      "required": false
+    },
+    {
+      "name": "unsubscribeUrl",
+      "sesName": "unsubscribeUrl",
+      "type": "string",
+      "required": false,
+      "example": "https://wraps.dev/unsubscribe"
+    }
+  ],
+  "templates/nudge-send-broadcast.tsx": [
+    {
+      "name": "firstName",
+      "sesName": "firstName",
+      "type": "string",
+      "required": false,
+      "example": "Jane"
+    },
+    {
+      "name": "else",
+      "sesName": "else",
+      "type": "unknown",
+      "required": false
+    },
+    {
+      "name": "unsubscribeUrl",
+      "sesName": "unsubscribeUrl",
+      "type": "string",
+      "required": false,
+      "example": "https://wraps.dev/unsubscribe"
+    }
+  ],
+  "templates/nudge-send-first-email.tsx": [
+    {
+      "name": "firstName",
+      "sesName": "firstName",
+      "type": "string",
+      "required": false,
+      "example": "Jane"
+    },
+    {
+      "name": "else",
+      "sesName": "else",
+      "type": "unknown",
+      "required": false
+    },
+    {
+      "name": "unsubscribeUrl",
+      "sesName": "unsubscribeUrl",
+      "type": "string",
+      "required": false,
+      "example": "https://wraps.dev/unsubscribe"
+    }
+  ],
+  "templates/nudge-verify-domain.tsx": [
+    {
+      "name": "firstName",
+      "sesName": "firstName",
+      "type": "string",
+      "required": false,
+      "example": "Jane"
+    },
+    {
+      "name": "else",
+      "sesName": "else",
+      "type": "unknown",
+      "required": false
+    },
+    {
+      "name": "unsubscribeUrl",
+      "sesName": "unsubscribeUrl",
+      "type": "string",
+      "required": false,
+      "example": "https://wraps.dev/unsubscribe"
+    }
+  ],
+  "templates/password-changed.tsx": [
+    {
+      "name": "name",
+      "sesName": "name",
+      "type": "string",
+      "required": false,
+      "example": "Jane"
+    },
+    {
+      "name": "else",
+      "sesName": "else",
+      "type": "unknown",
+      "required": false
+    },
+    {
+      "name": "email",
+      "sesName": "email",
+      "type": "string",
+      "required": false,
+      "example": "jane@example.com"
+    }
+  ],
+  "templates/password-reset.tsx": [
+    {
+      "name": "name",
+      "sesName": "name",
+      "type": "string",
+      "required": false,
+      "example": "Jane"
+    },
+    {
+      "name": "else",
+      "sesName": "else",
+      "type": "unknown",
+      "required": false
+    },
+    {
+      "name": "email",
+      "sesName": "email",
+      "type": "string",
+      "required": false,
+      "example": "jane@example.com"
+    },
+    {
+      "name": "resetPasswordUrl",
+      "sesName": "resetPasswordUrl",
+      "type": "string",
+      "required": true,
+      "example": "https://app.wraps.dev/reset-password?token=abc123"
+    },
+    {
+      "name": "privacyUrl",
+      "sesName": "privacyUrl",
+      "type": "string",
+      "required": true,
+      "example": "https://wraps.dev/privacy"
+    }
+  ],
+  "templates/payment-failure.tsx": [
+    {
+      "name": "name",
+      "sesName": "name",
+      "type": "string",
+      "required": false,
+      "example": "Jane"
+    },
+    {
+      "name": "else",
+      "sesName": "else",
+      "type": "unknown",
+      "required": false
+    },
+    {
+      "name": "amount",
+      "sesName": "amount",
+      "type": "string",
+      "required": true,
+      "example": "USD $29.00"
+    },
+    {
+      "name": "organizationName",
+      "sesName": "organizationName",
+      "type": "string",
+      "required": false,
+      "example": "Acme Corp"
+    },
+    {
+      "name": "billingUrl",
+      "sesName": "billingUrl",
+      "type": "string",
+      "required": true,
+      "example": "https://app.wraps.dev/acme-corp/settings/billing"
+    },
+    {
+      "name": "invoiceUrl",
+      "sesName": "invoiceUrl",
+      "type": "string",
+      "required": false,
+      "example": "https://stripe.com/invoice/123"
+    }
+  ],
+  "templates/product-update.tsx": [
+    {
+      "name": "unsubscribeUrl",
+      "sesName": "unsubscribeUrl",
+      "type": "string",
+      "required": false,
+      "example": "https://wraps.dev/unsubscribe"
+    },
+    {
+      "name": "preferencesUrl",
+      "sesName": "preferencesUrl",
+      "type": "string",
+      "required": false,
+      "example": "https://wraps.dev/preferences"
+    }
+  ],
+  "templates/reengagement-activate-account.tsx": [
+    {
+      "name": "firstName",
+      "sesName": "firstName",
+      "type": "string",
+      "required": false,
+      "example": "Jane"
+    },
+    {
+      "name": "else",
+      "sesName": "else",
+      "type": "unknown",
+      "required": false
+    },
+    {
+      "name": "unsubscribeUrl",
+      "sesName": "unsubscribeUrl",
+      "type": "string",
+      "required": false,
+      "example": "https://wraps.dev/unsubscribe"
+    },
+    {
+      "name": "preferencesUrl",
+      "sesName": "preferencesUrl",
+      "type": "string",
+      "required": false,
+      "example": "https://wraps.dev/preferences"
+    }
+  ],
+  "templates/team-invitation.tsx": [
+    {
+      "name": "inviterName",
+      "sesName": "inviterName",
+      "type": "string",
+      "required": true,
+      "example": "Jarod"
+    },
+    {
+      "name": "organizationName",
+      "sesName": "organizationName",
+      "type": "string",
+      "required": false,
+      "example": "Acme Corp"
+    },
+    {
+      "name": "roleArticle",
+      "sesName": "roleArticle",
+      "type": "string",
+      "required": true,
+      "example": "an"
+    },
+    {
+      "name": "role",
+      "sesName": "role",
+      "type": "string",
+      "required": true,
+      "example": "admin"
+    },
+    {
+      "name": "workspaceItemsHtml",
+      "sesName": "workspaceItemsHtml",
+      "type": "string",
+      "required": false,
+      "example": "<li style=\"margin-bottom:4px;\">3 email templates</li><li style=\"margin-bottom:4px;\">150 contacts</li><li style=\"margin-bottom:4px;\">AWS connected</li>"
+    },
+    {
+      "name": "inviteLink",
+      "sesName": "inviteLink",
+      "type": "string",
+      "required": true,
+      "example": "https://app.wraps.dev/invitations/abc123/accept"
+    },
+    {
+      "name": "declineLink",
+      "sesName": "declineLink",
+      "type": "string",
+      "required": true,
+      "example": "https://app.wraps.dev/invitations/abc123/decline"
+    }
+  ],
+  "templates/welcome-series-aws-setup.tsx": [
+    {
+      "name": "firstName",
+      "sesName": "firstName",
+      "type": "string",
+      "required": false,
+      "example": "Jane"
+    },
+    {
+      "name": "else",
+      "sesName": "else",
+      "type": "unknown",
+      "required": false
+    },
+    {
+      "name": "preferencesUrl",
+      "sesName": "preferencesUrl",
+      "type": "string",
+      "required": false,
+      "example": "https://app.wraps.dev/preferences"
+    },
+    {
+      "name": "unsubscribeUrl",
+      "sesName": "unsubscribeUrl",
+      "type": "string",
+      "required": false,
+      "example": "https://wraps.dev/unsubscribe"
+    }
+  ],
+  "templates/welcome-series-last-call.tsx": [
+    {
+      "name": "firstName",
+      "sesName": "firstName",
+      "type": "string",
+      "required": false,
+      "example": "Jane"
+    },
+    {
+      "name": "else",
+      "sesName": "else",
+      "type": "unknown",
+      "required": false
+    },
+    {
+      "name": "preferencesUrl",
+      "sesName": "preferencesUrl",
+      "type": "string",
+      "required": false,
+      "example": "https://app.wraps.dev/preferences"
+    },
+    {
+      "name": "unsubscribeUrl",
+      "sesName": "unsubscribeUrl",
+      "type": "string",
+      "required": false,
+      "example": "https://wraps.dev/unsubscribe"
+    }
+  ],
+  "templates/welcome-series-mobile-rescue.tsx": [
+    {
+      "name": "firstName",
+      "sesName": "firstName",
+      "type": "string",
+      "required": false,
+      "example": "Jane"
+    },
+    {
+      "name": "else",
+      "sesName": "else",
+      "type": "unknown",
+      "required": false
+    },
+    {
+      "name": "preferencesUrl",
+      "sesName": "preferencesUrl",
+      "type": "string",
+      "required": false,
+      "example": "https://app.wraps.dev/preferences"
+    },
+    {
+      "name": "unsubscribeUrl",
+      "sesName": "unsubscribeUrl",
+      "type": "string",
+      "required": false,
+      "example": "https://wraps.dev/unsubscribe"
+    }
+  ],
+  "templates/welcome-series-product-updates.tsx": [
+    {
+      "name": "firstName",
+      "sesName": "firstName",
+      "type": "string",
+      "required": false,
+      "example": "Jane"
+    },
+    {
+      "name": "else",
+      "sesName": "else",
+      "type": "unknown",
+      "required": false
+    },
+    {
+      "name": "preferencesUrl",
+      "sesName": "preferencesUrl",
+      "type": "string",
+      "required": false,
+      "example": "https://app.wraps.dev/preferences"
+    },
+    {
+      "name": "unsubscribeUrl",
+      "sesName": "unsubscribeUrl",
+      "type": "string",
+      "required": false,
+      "example": "https://wraps.dev/unsubscribe"
+    }
+  ],
+  "templates/welcome-series-quickstart.tsx": [
+    {
+      "name": "firstName",
+      "sesName": "firstName",
+      "type": "string",
+      "required": false,
+      "example": "Jane"
+    },
+    {
+      "name": "else",
+      "sesName": "else",
+      "type": "unknown",
+      "required": false
+    },
+    {
+      "name": "preferencesUrl",
+      "sesName": "preferencesUrl",
+      "type": "string",
+      "required": false,
+      "example": "https://app.wraps.dev/preferences"
+    },
+    {
+      "name": "unsubscribeUrl",
+      "sesName": "unsubscribeUrl",
+      "type": "string",
+      "required": false,
+      "example": "https://wraps.dev/unsubscribe"
+    }
+  ],
+  "templates/welcome-series-reactivate.tsx": [
+    {
+      "name": "firstName",
+      "sesName": "firstName",
+      "type": "string",
+      "required": false,
+      "example": "Jane"
+    },
+    {
+      "name": "else",
+      "sesName": "else",
+      "type": "unknown",
+      "required": false
+    },
+    {
+      "name": "preferencesUrl",
+      "sesName": "preferencesUrl",
+      "type": "string",
+      "required": false,
+      "example": "https://app.wraps.dev/preferences"
+    },
+    {
+      "name": "unsubscribeUrl",
+      "sesName": "unsubscribeUrl",
+      "type": "string",
+      "required": false,
+      "example": "https://wraps.dev/unsubscribe"
+    }
+  ],
+  "templates/welcome-series-tips.tsx": [
+    {
+      "name": "firstName",
+      "sesName": "firstName",
+      "type": "string",
+      "required": false,
+      "example": "Jane"
+    },
+    {
+      "name": "else",
+      "sesName": "else",
+      "type": "unknown",
+      "required": false
+    },
+    {
+      "name": "preferencesUrl",
+      "sesName": "preferencesUrl",
+      "type": "string",
+      "required": false,
+      "example": "https://app.wraps.dev/preferences"
+    },
+    {
+      "name": "unsubscribeUrl",
+      "sesName": "unsubscribeUrl",
+      "type": "string",
+      "required": false,
+      "example": "https://wraps.dev/unsubscribe"
+    }
+  ],
+  "templates/welcome-series-welcome.tsx": [
+    {
+      "name": "firstName",
+      "sesName": "firstName",
+      "type": "string",
+      "required": false,
+      "example": "Jane"
+    },
+    {
+      "name": "else",
+      "sesName": "else",
+      "type": "unknown",
+      "required": false
+    },
+    {
+      "name": "preferencesUrl",
+      "sesName": "preferencesUrl",
+      "type": "string",
+      "required": false,
+      "example": "https://app.wraps.dev/preferences"
+    },
+    {
+      "name": "unsubscribeUrl",
+      "sesName": "unsubscribeUrl",
+      "type": "string",
+      "required": false,
+      "example": "https://wraps.dev/unsubscribe"
+    }
+  ],
+  "templates/welcome-test.tsx": [
+    {
+      "name": "firstName",
+      "sesName": "firstName",
+      "type": "string",
+      "required": false,
+      "example": "Jane"
+    },
+    {
+      "name": "else",
+      "sesName": "else",
+      "type": "unknown",
+      "required": false
+    },
+    {
+      "name": "unsubscribeUrl",
+      "sesName": "unsubscribeUrl",
+      "type": "string",
+      "required": false,
+      "example": "https://wraps.dev/unsubscribe"
+    }
+  ]
+}
