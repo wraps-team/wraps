@@ -1026,6 +1026,39 @@ describe("variableSchema on the detail routes (plan 099a)", () => {
     expect((await dup.json()).variableSchema).toEqual(expected);
   });
 
+  it("no request body can set it: create stores null, PATCH keeps the stored schema", async () => {
+    const forged = [
+      { name: "x", sesName: "x", type: "string", required: true },
+    ];
+    const created = await send("POST", "/", {
+      name: "Forged",
+      variableSchema: forged,
+    });
+    // Elysia drops body keys the route doesn't declare.
+    expect(created.status).toBe(201);
+    const body = await created.json();
+    expect(body.variableSchema).toBeNull();
+    const [stored] = await db
+      .select({ variableSchema: template.variableSchema })
+      .from(template)
+      .where(eq(template.id, body.id));
+    expect(stored?.variableSchema).toBeNull();
+
+    await db
+      .insert(template)
+      .values(templateRow(`${PREFIX}-vf`, ids.org, { variableSchema: SCHEMA }));
+    const patched = await send("PATCH", `/${PREFIX}-vf`, {
+      name: "Renamed",
+      variableSchema: forged,
+    });
+    expect(patched.status).toBe(200);
+    const [row] = await db
+      .select({ variableSchema: template.variableSchema })
+      .from(template)
+      .where(eq(template.id, `${PREFIX}-vf`));
+    expect(row?.variableSchema).toEqual(SCHEMA);
+  });
+
   it("runs no label query when the schema is null or empty", async () => {
     await db
       .insert(template)
