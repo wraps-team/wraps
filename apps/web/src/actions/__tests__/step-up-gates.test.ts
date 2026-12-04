@@ -129,20 +129,20 @@ beforeAll(async () => {
     })
     .onConflictDoNothing();
   await db.insert(ssoProvider).values(provider).onConflictDoNothing();
+  // Re-created each run: a leftover row from an aborted run would keep its
+  // old verified_at and turn the fresh session stale.
+  await db.delete(session).where(inArray(session.id, Object.values(SESSIONS)));
   const now = Date.now();
   for (const [which, id] of Object.entries(SESSIONS)) {
-    await db
-      .insert(session)
-      .values({
-        id,
-        token: `${id}-token`,
-        userId: testUser.id,
-        expiresAt: new Date(now + 60 * MINUTE),
-        createdAt: new Date(now - 2 * 24 * 60 * MINUTE),
-        updatedAt: new Date(now),
-        verifiedAt: new Date(now - (which === "fresh" ? 1 : 11) * MINUTE),
-      })
-      .onConflictDoNothing();
+    await db.insert(session).values({
+      id,
+      token: `${id}-token`,
+      userId: testUser.id,
+      expiresAt: new Date(now + 60 * MINUTE),
+      createdAt: new Date(now - 2 * 24 * 60 * MINUTE),
+      updatedAt: new Date(now),
+      verifiedAt: new Date(now - (which === "fresh" ? 1 : 11) * MINUTE),
+    });
   }
 });
 
