@@ -195,8 +195,7 @@ export default function SESCalculatorPage() {
                 Amazon SES Pricing
               </h1>
               <p className="mb-6 text-muted-foreground text-sm">
-                Updated December 2026. Plan rates checked against the AWS
-                pricing page on December 4, 2026.
+                Updated December 2026
               </p>
               <p className="mx-auto max-w-3xl text-pretty text-left text-foreground/90 text-lg leading-relaxed">
                 Amazon SES costs <strong>$0.10 per 1,000 emails</strong> on à la
@@ -286,7 +285,7 @@ export default function SESCalculatorPage() {
                 >
                   Amazon SES pricing
                 </a>
-                .
+                , checked December 4, 2026.
               </p>
             </section>
 
