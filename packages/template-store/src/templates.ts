@@ -213,16 +213,17 @@ export type PatchTemplateInput = {
 
 /**
  * What a source-less patch does to visualEditable, bundleHash and
- * variableSchema when it sends compiled output (compiledHtml, compiledText or variables). If every
- * sent field equals the stored value, both stay: a client that echoes the
- * row back with a new name hasn't changed what the engine produced. If any
- * differs, the row now holds output the engine didn't produce from its
- * source, so visualEditable = false and bundleHash = null ("unknown"); the
- * next publish then records publishedBundleHash = null rather than claiming
- * SES holds the engine's bundle, and the variable schema no longer describes
- * the stored HTML. Decided in SQL, against the row the UPDATE
- * locks, so no read can race it. engineIssues and libraryImports describe the
- * source, which hasn't changed, so they stay.
+ * variableSchema when it sends compiled output (compiledHtml, compiledText
+ * or variables). If every sent field equals the stored value, all three
+ * stay: a client that echoes the row back with a new name hasn't changed
+ * what the engine produced. If any differs, the row now holds output the
+ * engine didn't produce from its source, so visualEditable = false,
+ * bundleHash = null ("unknown") and variableSchema = null (it no longer
+ * describes the stored HTML); the next publish then records
+ * publishedBundleHash = null rather than claiming SES holds the engine's
+ * bundle. Decided in SQL, against the row the UPDATE locks, so no read can
+ * race it. engineIssues and libraryImports describe the source, which
+ * hasn't changed, so they stay.
  */
 function compiledOutputColumns(fields: PatchTemplateFields) {
   const same: SQL[] = [];
