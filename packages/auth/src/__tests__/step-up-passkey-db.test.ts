@@ -12,14 +12,14 @@ import {
   randomBytes,
   sign,
 } from "node:crypto";
+import { isoBase64URL, isoCBOR } from "@simplewebauthn/server/helpers";
 import { db, session } from "@wraps/db";
 import { passkey } from "@wraps/db/schema/auth";
-import { isoBase64URL, isoCBOR } from "@simplewebauthn/server/helpers";
 import { count, eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { requireRecentAuth } from "../step-up/session";
-import { type CookieJar, signUp } from "./step-up-flows";
 import { fixtures, rejection, stepUpApi } from "./step-up-fixtures";
+import { type CookieJar, signUp } from "./step-up-flows";
 
 vi.mock("@wraps/email", () => ({ getWrapsClient: vi.fn() }));
 vi.mock("posthog-node", () => ({ PostHog: vi.fn() }));
@@ -104,7 +104,12 @@ function assertion(
     ]),
   ]);
   const clientDataJSON = Buffer.from(
-    JSON.stringify({ type: "webauthn.get", challenge, origin, crossOrigin: false })
+    JSON.stringify({
+      type: "webauthn.get",
+      challenge,
+      origin,
+      crossOrigin: false,
+    })
   );
   const signature = sign(
     "sha256",

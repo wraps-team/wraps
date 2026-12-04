@@ -41,7 +41,10 @@ export async function beginStepUpAttempt(
     .select({ n: count() })
     .from(verification)
     .where(
-      and(eq(verification.identifier, identifier), gt(verification.expiresAt, now))
+      and(
+        eq(verification.identifier, identifier),
+        gt(verification.expiresAt, now)
+      )
     );
   if ((live?.n ?? 0) > MAX_STEP_UP_ATTEMPTS) {
     await db.delete(verification).where(eq(verification.id, id));
@@ -51,7 +54,10 @@ export async function beginStepUpAttempt(
   await db
     .delete(verification)
     .where(
-      and(eq(verification.identifier, identifier), lte(verification.expiresAt, now))
+      and(
+        eq(verification.identifier, identifier),
+        lte(verification.expiresAt, now)
+      )
     );
   return { locked: false };
 }

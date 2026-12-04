@@ -39,12 +39,12 @@ import { sendLoginAlertSms } from "./login-alert-sms";
 import { notificationsOptions } from "./notifications-config";
 import { notifyUser } from "./notify";
 import { findScimProviderByToken } from "./scim-token";
+import { stepUp } from "./step-up/plugin";
 import {
   isSignInPath,
   markSessionVerified,
   type SignInCookies,
 } from "./step-up/session";
-import { stepUp } from "./step-up/plugin";
 import { onStripeEvent } from "./stripe-webhooks";
 
 // --- Attribution tracking ---

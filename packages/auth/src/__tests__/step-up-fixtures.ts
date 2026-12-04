@@ -62,7 +62,9 @@ export function fixtures(prefix: string) {
     async removeMember(orgId: string, userId: string): Promise<void> {
       await db
         .delete(member)
-        .where(and(eq(member.organizationId, orgId), eq(member.userId, userId)));
+        .where(
+          and(eq(member.organizationId, orgId), eq(member.userId, userId))
+        );
     },
 
     /** Deletes this prefix's users (sessions, accounts, audit rows cascade or null), orgs and attempt rows. */

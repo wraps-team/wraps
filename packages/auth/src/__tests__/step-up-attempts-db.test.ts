@@ -94,10 +94,7 @@ describe("step-up attempt lock", () => {
 
 describe("step-up audit rows", () => {
   async function rowsFor(sessionId: string) {
-    return db
-      .select()
-      .from(auditLog)
-      .where(eq(auditLog.resourceId, sessionId));
+    return db.select().from(auditLog).where(eq(auditLog.resourceId, sessionId));
   }
 
   it("writes the row to the active org the user belongs to", async () => {

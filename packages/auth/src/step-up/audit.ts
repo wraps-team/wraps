@@ -65,8 +65,11 @@ export async function writeStepUpAudit(entry: StepUpAuditEntry): Promise<void> {
     });
   } catch (error) {
     console.error("[auth] step-up audit failed:", error);
-    captureException(error instanceof Error ? error : new Error(String(error)), {
-      tags: { feature: "better-auth", operation: "step-up-audit" },
-    });
+    captureException(
+      error instanceof Error ? error : new Error(String(error)),
+      {
+        tags: { feature: "better-auth", operation: "step-up-audit" },
+      }
+    );
   }
 }

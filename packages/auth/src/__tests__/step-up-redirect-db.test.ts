@@ -10,8 +10,8 @@ import { auditLog, db, session } from "@wraps/db";
 import { account, verification } from "@wraps/db/schema/auth";
 import { and, eq, like } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { CookieJar, signUp } from "./step-up-flows";
 import { fixtures, rejection, stepUpApi } from "./step-up-fixtures";
+import { CookieJar, signUp } from "./step-up-flows";
 
 vi.mock("@wraps/email", () => ({ getWrapsClient: vi.fn() }));
 vi.mock("posthog-node", () => ({ PostHog: vi.fn() }));
@@ -47,7 +47,10 @@ async function linkGoogle(userId: string) {
 
 async function signIn(email: string): Promise<Headers> {
   return (
-    await auth.api.signInEmail({ body: { email, password }, returnHeaders: true })
+    await auth.api.signInEmail({
+      body: { email, password },
+      returnHeaders: true,
+    })
   ).headers;
 }
 
@@ -56,7 +59,9 @@ async function currentSession(jar: CookieJar) {
   if (!s) {
     throw new Error("jar has no session");
   }
-  return s.session as typeof s.session & { activeOrganizationId?: string | null };
+  return s.session as typeof s.session & {
+    activeOrganizationId?: string | null;
+  };
 }
 
 async function sessionExists(id: string): Promise<boolean> {
@@ -130,22 +135,22 @@ describe("POST /step-up/redirect/start", () => {
     expect(names.some((n) => n.endsWith("step_up"))).toBe(true);
   });
 
-  it.each([
-    ["github"],
-    ["sso"],
-  ])("refuses %s when the user has no such account", async (provider) => {
-    const { userId, jar } = await signUp(auth, f.email(), password);
-    await linkGoogle(userId);
+  it.each([["github"], ["sso"]])(
+    "refuses %s when the user has no such account",
+    async (provider) => {
+      const { userId, jar } = await signUp(auth, f.email(), password);
+      await linkGoogle(userId);
 
-    expect(
-      await rejection(
-        api.stepUpRedirectStart({
-          body: { provider, returnTo: "/ok" },
-          headers: jar.headers(),
-        })
-      )
-    ).toEqual({ code: "STEP_UP_NOT_AVAILABLE", status: 400 });
-  });
+      expect(
+        await rejection(
+          api.stepUpRedirectStart({
+            body: { provider, returnTo: "/ok" },
+            headers: jar.headers(),
+          })
+        )
+      ).toEqual({ code: "STEP_UP_NOT_AVAILABLE", status: 400 });
+    }
+  );
 });
 
 describe("GET /step-up/complete", () => {

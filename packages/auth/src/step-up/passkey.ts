@@ -63,7 +63,8 @@ export async function verifyPasskeyForUser(
   if (!token) {
     return false;
   }
-  const stored = await ctx.context.internalAdapter.consumeVerificationValue(token);
+  const stored =
+    await ctx.context.internalAdapter.consumeVerificationValue(token);
   const challenge = stored ? parseChallenge(stored.value) : null;
   if (
     challenge?.type !== "authentication" ||

@@ -9,8 +9,8 @@ import { ssoProvider } from "@wraps/db/schema/sso-provider";
 import { and, eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { requireRecentAuth } from "../step-up/session";
-import { CookieJar, currentCode, signUp, twoFactorApi } from "./step-up-flows";
 import { fixtures, rejection, stepUpApi } from "./step-up-fixtures";
+import { CookieJar, currentCode, signUp, twoFactorApi } from "./step-up-flows";
 
 vi.mock("@wraps/email", () => ({ getWrapsClient: vi.fn() }));
 vi.mock("posthog-node", () => ({ PostHog: vi.fn() }));
@@ -144,8 +144,12 @@ describe("POST /step-up/password", () => {
     const email = f.email();
     const { jar } = await signUp(auth, email, password);
     const second = new CookieJar().absorb(
-      (await auth.api.signInEmail({ body: { email, password }, returnHeaders: true }))
-        .headers
+      (
+        await auth.api.signInEmail({
+          body: { email, password },
+          returnHeaders: true,
+        })
+      ).headers
     );
     const [mine, other] = [await sessionIdOf(jar), await sessionIdOf(second)];
     await makeStale(mine);
@@ -175,7 +179,10 @@ describe("POST /step-up/password", () => {
     for (let i = 0; i < 5; i++) {
       expect(
         await rejection(
-          api.stepUpPassword({ body: { password: wrong }, headers: jar.headers() })
+          api.stepUpPassword({
+            body: { password: wrong },
+            headers: jar.headers(),
+          })
         )
       ).toEqual({ code: "STEP_UP_FAILED", status: 400 });
     }
@@ -196,7 +203,10 @@ describe("POST /step-up/password", () => {
     const results = await Promise.all(
       Array.from({ length: 20 }, () =>
         rejection(
-          api.stepUpPassword({ body: { password: wrong }, headers: jar.headers() })
+          api.stepUpPassword({
+            body: { password: wrong },
+            headers: jar.headers(),
+          })
         )
       )
     );
@@ -211,7 +221,9 @@ describe("POST /step-up/password", () => {
     const { userId, jar } = await signUp(auth, f.email(), password);
     await db
       .delete(account)
-      .where(and(eq(account.userId, userId), eq(account.providerId, "credential")));
+      .where(
+        and(eq(account.userId, userId), eq(account.providerId, "credential"))
+      );
 
     expect(
       await rejection(
@@ -227,8 +239,12 @@ describe("POST /step-up/password", () => {
     await f.addMember(orgId, userId);
     // A session created after joining gets the org as its active org.
     const jar = new CookieJar().absorb(
-      (await auth.api.signInEmail({ body: { email, password }, returnHeaders: true }))
-        .headers
+      (
+        await auth.api.signInEmail({
+          body: { email, password },
+          returnHeaders: true,
+        })
+      ).headers
     );
     const sessionId = await sessionIdOf(jar);
 
@@ -245,7 +261,10 @@ describe("POST /step-up/password", () => {
       })
       .from(auditLog)
       .where(
-        and(eq(auditLog.resourceId, sessionId), eq(auditLog.resource, "session"))
+        and(
+          eq(auditLog.resourceId, sessionId),
+          eq(auditLog.resource, "session")
+        )
       );
     const stepUpRows = rows.filter((r) => r.action.startsWith("auth.step_up."));
     expect(stepUpRows).toEqual(

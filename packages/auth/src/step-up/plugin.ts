@@ -53,9 +53,9 @@ import {
 import { markSessionVerified } from "./session";
 
 export const STEP_UP_ERROR_CODES = defineErrorCodes({
-  STEP_UP_FAILED: "We couldn't confirm it's you. Check what you entered and try again.",
-  STEP_UP_LOCKED:
-    "Too many attempts. Sign out and sign back in to continue.",
+  STEP_UP_FAILED:
+    "We couldn't confirm it's you. Check what you entered and try again.",
+  STEP_UP_LOCKED: "Too many attempts. Sign out and sign back in to continue.",
   STEP_UP_NOT_AVAILABLE: "That method isn't available for your account.",
   STEP_UP_INVALID_RETURN: "That return address isn't allowed.",
   STEP_UP_SECOND_FACTOR_REQUIRED:
@@ -131,7 +131,10 @@ async function runAttempt(
   const { locked } = await beginStepUpAttempt(signedIn.user.id);
   if (locked) {
     await audit(ctx, signedIn, "auth.step_up.locked", method);
-    throw APIError.from("TOO_MANY_REQUESTS", STEP_UP_ERROR_CODES.STEP_UP_LOCKED);
+    throw APIError.from(
+      "TOO_MANY_REQUESTS",
+      STEP_UP_ERROR_CODES.STEP_UP_LOCKED
+    );
   }
   if (!(await check())) {
     await audit(ctx, signedIn, "auth.step_up.failed", method);
@@ -255,7 +258,10 @@ export const stepUp = (options: StepUpOptions) =>
           const { code, backupCode } = ctx.body;
           const twoFactorOn = signedIn.user.twoFactorEnabled === true;
           // Asking for the wrong shape isn't a guess, so it isn't counted.
-          if (twoFactorOn && (code === undefined) === (backupCode === undefined)) {
+          if (
+            twoFactorOn &&
+            (code === undefined) === (backupCode === undefined)
+          ) {
             throw APIError.from(
               "BAD_REQUEST",
               STEP_UP_ERROR_CODES.STEP_UP_SECOND_FACTOR_REQUIRED
@@ -380,7 +386,10 @@ export const stepUp = (options: StepUpOptions) =>
         { method: "GET" },
         async (ctx) => {
           const cookie = ctx.context.createAuthCookie(STEP_UP_COOKIE);
-          const token = await ctx.getSignedCookie(cookie.name, ctx.context.secret);
+          const token = await ctx.getSignedCookie(
+            cookie.name,
+            ctx.context.secret
+          );
           const row = token
             ? await ctx.context.internalAdapter.consumeVerificationValue(
                 `${REDIRECT_PREFIX}${token}`
@@ -403,7 +412,9 @@ export const stepUp = (options: StepUpOptions) =>
           }
 
           if (current.user.id !== stored.userId) {
-            await ctx.context.internalAdapter.deleteSession(current.session.token);
+            await ctx.context.internalAdapter.deleteSession(
+              current.session.token
+            );
             await deleteSessionById(ctx.context, stored.sessionId);
             deleteSessionCookie(ctx);
             const startedBy = await ctx.context.internalAdapter.findUserById(
@@ -419,7 +430,9 @@ export const stepUp = (options: StepUpOptions) =>
               sessionId: stored.sessionId,
               ...requestMeta(ctx),
             });
-            throw ctx.redirect(`${SIGN_IN_URL}&error=step_up_different_account`);
+            throw ctx.redirect(
+              `${SIGN_IN_URL}&error=step_up_different_account`
+            );
           }
 
           // session.create.before reset the new session to the oldest
