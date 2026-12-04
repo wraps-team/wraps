@@ -129,12 +129,16 @@ describe("compile-on-write stores the variable schema", () => {
     expect(rejected.template.variableSchema).toBeNull();
   });
 
-  it("an engine that sends no schema stores null, never a stale one", async () => {
+  it("an older renderer that sends no schema stores null, never a stale one", async () => {
     const t = await create(uses("a"));
-    const r = await saveTemplateSource(ctxFor(ids, "dashboard"), {
-      id: t.id,
-      source: uses("b"),
-    });
+    const older: TemplateCompiler = async (moduleSet) => {
+      const { variableSchema: _omitted, ...result } = await compile(moduleSet);
+      return result;
+    };
+    const r = await saveTemplateSource(
+      ctxFor(ids, "dashboard", { compile: older }),
+      { id: t.id, source: uses("b") }
+    );
     if (r.kind !== "ok") throw new Error(r.kind);
     expect(r.template.visualEditable).toBe(true);
     expect(r.template.variableSchema).toBeNull();
