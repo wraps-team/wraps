@@ -14,3 +14,7 @@ export {
   renderTemplate,
   renderTemplateStrict,
 } from "./render";
+export {
+  isSenderSupplied,
+  SENDER_SUPPLIED_VARIABLES,
+} from "./sender-variables";

@@ -1,12 +1,14 @@
 import {
   normalizePlainTextMustaches,
+  toSesVariableName,
   transformVariablesForSes,
 } from "@wraps/template-render";
 import { issueMessage } from "./interpreter";
-import { parseEntry } from "./parse";
+import { type ParsedEntry, parseEntry } from "./parse";
 import { evaluate, renderEvaluated } from "./render";
 import type { Issue, ModuleSet } from "./types";
 import { BudgetExceeded, LIMITS, toJson, Unsupported } from "./values";
+import type { VariableSchemaEntry } from "./variable-schema";
 import { verifyHtml } from "./verify";
 
 export type TemplateVariable = { name: string; fallback?: string };
@@ -54,16 +56,32 @@ export type CompileResult = {
    * `issues` is empty.
    */
   codeOnly: boolean;
+  /**
+   * One entry per variable, in the order of `variables` (plan 099a). Not set
+   * yet: the API must accept the key before the renderer emits it.
+   */
+  variableSchema?: VariableSchemaEntry[];
 };
 
 const VARIABLE = /\{\{([a-zA-Z0-9_.]+)(?:\|([^}]{0,256}))?\}\}/g;
 
-/** The CLI's `extractVariables` + `mergeVariables` (packages/cli push.ts). */
-function mergeVariables(html: string, accessed: string[]): TemplateVariable[] {
+/**
+ * The CLI's `extractVariables` + `mergeVariables` (packages/cli push.ts),
+ * plus the SES name of every variable with a `|fallback` at any occurrence
+ * (the variable schema's `required` rule).
+ */
+function mergeVariables(
+  html: string,
+  accessed: string[]
+): { vars: TemplateVariable[]; fallbackSesNames: Set<string> } {
   const vars: TemplateVariable[] = [];
   const seen = new Set<string>();
+  const fallbackSesNames = new Set<string>();
   for (const m of html.matchAll(VARIABLE)) {
     const name = m[1] as string;
+    if (m[2] !== undefined) {
+      fallbackSesNames.add(toSesVariableName(name));
+    }
     if (!seen.has(name)) {
       seen.add(name);
       const fallback = m[2]?.trim();
@@ -76,7 +94,7 @@ function mergeVariables(html: string, accessed: string[]): TemplateVariable[] {
       vars.push({ name });
     }
   }
-  return vars;
+  return { vars, fallbackSesNames };
 }
 
 function slugOf(entry: string): string {
@@ -104,26 +122,51 @@ function failed(slug: string, issue: Issue): CompileResult {
  * template code. Never throws: anything unexpected becomes an issue.
  */
 export async function compile(moduleSet: ModuleSet): Promise<CompileResult> {
+  return (await compileParts(moduleSet)).result;
+}
+
+/**
+ * `compile`'s result with what deriving the variable schema needs beside it:
+ * the parsed entry (null when the compile failed before or outside the
+ * parse) and the `|fallback` names. Internal: not exported from the index.
+ */
+export type CompileParts = {
+  result: CompileResult;
+  parsed: ParsedEntry | null;
+  fallbackSesNames: Set<string>;
+};
+
+export async function compileParts(
+  moduleSet: ModuleSet
+): Promise<CompileParts> {
   try {
     return await compileOrThrow(moduleSet);
   } catch (err) {
-    return failed(slugOf(moduleSet.entry), {
-      at: "module",
-      message: `compile failed: ${err instanceof Error ? err.message : String(err)}`,
-    });
+    return {
+      result: failed(slugOf(moduleSet.entry), {
+        at: "module",
+        message: `compile failed: ${err instanceof Error ? err.message : String(err)}`,
+      }),
+      parsed: null,
+      fallbackSesNames: new Set(),
+    };
   }
 }
 
-async function compileOrThrow(moduleSet: ModuleSet): Promise<CompileResult> {
+async function compileOrThrow(moduleSet: ModuleSet): Promise<CompileParts> {
   const slug = slugOf(moduleSet.entry);
-  let parsed: ReturnType<typeof parseEntry>;
+  let parsed: ParsedEntry;
   try {
     parsed = parseEntry(moduleSet);
   } catch (err) {
-    return failed(slug, {
-      at: "module",
-      message: err instanceof Error ? err.message : String(err),
-    });
+    return {
+      result: failed(slug, {
+        at: "module",
+        message: err instanceof Error ? err.message : String(err),
+      }),
+      parsed: null,
+      fallbackSesNames: new Set(),
+    };
   }
   const ev = evaluate(moduleSet, {}, parsed);
   const rendered = await renderEvaluated(ev);
@@ -183,7 +226,8 @@ async function compileOrThrow(moduleSet: ModuleSet): Promise<CompileResult> {
     rendered.text,
     cliCanonicalVars(html, ev.accessed)
   );
-  let variables = mergeVariables(html, rendered.variables);
+  const merged = mergeVariables(html, rendered.variables);
+  let variables = merged.vars;
   const longName = variables.find((v) => v.name.length > LIMITS.variableName);
   if (variables.length > LIMITS.variables || longName) {
     issues.push({
@@ -208,14 +252,18 @@ async function compileOrThrow(moduleSet: ModuleSet): Promise<CompileResult> {
     compiledText = "";
   }
   return {
-    compiledHtml,
-    compiledText,
-    variables,
-    subject: transformVariablesForSes(subject),
-    previewText,
-    emailType,
-    testData,
-    issues,
-    codeOnly: parsed.closure.codeOnlyReasons.length > 0,
+    result: {
+      compiledHtml,
+      compiledText,
+      variables,
+      subject: transformVariablesForSes(subject),
+      previewText,
+      emailType,
+      testData,
+      issues,
+      codeOnly: parsed.closure.codeOnlyReasons.length > 0,
+    },
+    parsed,
+    fallbackSesNames: merged.fallbackSesNames,
   };
 }

@@ -164,3 +164,66 @@ function structure(
   }
   return null;
 }
+
+// Capture groups: 1 the name of a bare `{{{NAME}}}`, 2 the name after
+// `#if `, 3 `else`, 4 `/if`, 5 the name of a bare `{{NAME}}`.
+const GUARD_TAG = new RegExp(
+  `\\{\\{(?:\\{(${FLAT_NAME})\\}|#if (${FLAT_NAME})|(else)|(/if)|(${FLAT_NAME}))\\}\\}`,
+  "y"
+);
+
+/** An open `{{#if NAME}}` during `bareUnguardedNames`' scan. */
+type GuardFrame = { name: string; inElse: boolean };
+
+/**
+ * The names `text` renders bare (`{{NAME}}` or `{{{NAME}}}`) at least once
+ * outside the then-branch of an `{{#if NAME}}` on the same name. A use in
+ * the `{{else}}` branch of its own `#if` is not guarded.
+ *
+ * For compiled HTML (after `verifyHtml`, so only the five forms remain) and
+ * the transformed subject, which isn't verified: a `{{` that begins none of
+ * the five forms is skipped, and stray `{{else}}`/`{{/if}}` are ignored, so
+ * it never throws. Linear: every search starts where the last one ended,
+ * each tag is one bounded sticky match, and the guard check walks at most
+ * `MAX_OPEN_BLOCKS` frames. A `#if` past that cap isn't pushed (its body is
+ * scanned as unguarded); its `else` and `/if` are matched to it by count.
+ */
+export function bareUnguardedNames(text: string): Set<string> {
+  const names = new Set<string>();
+  const open: GuardFrame[] = [];
+  let unpushed = 0;
+  let at = text.indexOf("{{");
+  while (at !== -1) {
+    GUARD_TAG.lastIndex = at;
+    const m = GUARD_TAG.exec(text);
+    if (m === null) {
+      at = text.indexOf("{{", at + 1);
+      continue;
+    }
+    const bare = m[1] ?? m[5];
+    if (bare !== undefined) {
+      if (!open.some((f) => f.name === bare && !f.inElse)) {
+        names.add(bare);
+      }
+    } else if (m[2] !== undefined) {
+      if (unpushed > 0 || open.length >= MAX_OPEN_BLOCKS) {
+        unpushed += 1;
+      } else {
+        open.push({ name: m[2], inElse: false });
+      }
+    } else if (unpushed > 0) {
+      if (m[4] !== undefined) {
+        unpushed -= 1;
+      }
+    } else if (m[3] !== undefined) {
+      const top = open.at(-1);
+      if (top !== undefined) {
+        top.inElse = true;
+      }
+    } else {
+      open.pop();
+    }
+    at = text.indexOf("{{", at + m[0].length);
+  }
+  return names;
+}
