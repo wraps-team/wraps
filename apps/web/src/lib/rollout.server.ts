@@ -1,0 +1,19 @@
+import { orgInRollout, type Rollout } from "@wraps/auth/rollout";
+import { notFound } from "next/navigation";
+
+/**
+ * Gate a page, layout, server action or route handler on a rollout
+ * (`@wraps/auth/rollout`): renders the 404 page, or serves a 404 from a
+ * route handler, when the org is not in it, so a gated route looks like one
+ * that does not exist.
+ *
+ * `organizationId` must come from the session's org, resolved server-side
+ * (`getOrganizationWithDashboardData` for a slug, or `verifyOrgAccess`), never
+ * from the request body, search params or a client prop. Server-only: the
+ * allowlist variable has no `NEXT_PUBLIC_` twin, so the client cannot read it.
+ */
+export function requireRollout(organizationId: string, rollout: Rollout): void {
+  if (!orgInRollout(organizationId, rollout)) {
+    notFound();
+  }
+}

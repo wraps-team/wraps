@@ -1,3 +1,4 @@
+import { orgInRollout } from "@wraps/auth/rollout";
 import { redirect } from "next/navigation";
 import type { ReactNode } from "react";
 import { GoLiveBanner } from "@/components/go-live-banner";
@@ -146,6 +147,7 @@ export default async function OrganizationLayout({
       workflows: plan.features.workflows,
       events: plan.features.events,
     },
+    hasTemplateEditor: orgInRollout(orgData.id, "template-editor"),
     memberCount: orgData.memberCount,
     userRole: orgData.userRole,
   };

@@ -28,6 +28,11 @@ export type ProductsStatus = {
   sandboxRegion: string | null;
   planId: PlanId;
   planFeatures: PlanFeatures;
+  /**
+   * The org is in the `template-editor` rollout (`@wraps/auth/rollout`).
+   * For showing or hiding UI only: the editor's routes gate themselves.
+   */
+  hasTemplateEditor: boolean;
   memberCount: number;
   userRole: string;
 };
