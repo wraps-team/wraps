@@ -44,7 +44,7 @@ type TemplatesPushOptions = {
   org?: string;
 };
 
-type CompiledTemplate = {
+export type CompiledTemplate = {
   slug: string;
   source: string;
   sourceHash: string;
@@ -698,7 +698,103 @@ async function fetchRemoteTemplateSlugs(
 
 // ── API Push ──
 
-async function pushToAPI(
+/** Templates per `POST /v1/templates/push/batch` request (API Gateway stops at 30 s). */
+export const BATCH_CHUNK_SIZE = 50;
+
+/**
+ * Send one chunk to the batch endpoint. Never throws: an unexpected failure
+ * marks every template in the chunk failed and sets `errored`.
+ */
+async function pushBatchChunk(
+  chunk: CompiledTemplate[],
+  target: { apiBase: string; token: string },
+  progress: DeploymentProgress,
+  force?: boolean,
+  orgId?: string
+): Promise<{ results: TemplateApiResult[]; errored: boolean }> {
+  const results: TemplateApiResult[] = [];
+  try {
+    const resp = await fetch(`${target.apiBase}/v1/templates/push/batch`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${target.token}`,
+        ...(orgId ? { "X-Organization-Id": orgId } : {}),
+      },
+      body: JSON.stringify({
+        templates: chunk.map((t) => ({
+          slug: t.slug,
+          source: t.source,
+          compiledHtml: t.compiledHtml,
+          compiledText: t.compiledText,
+          subject: t.subject,
+          previewText: t.previewText,
+          emailType: t.emailType,
+          variables: t.variables,
+          sourceHash: t.sourceHash,
+          sesTemplateName: t.sesTemplateName,
+          cliProjectPath: t.cliProjectPath,
+          force: force ?? false,
+        })),
+      }),
+    });
+
+    if (Number(resp.status) === 409) {
+      const data = (await resp.json()) as {
+        conflicts: Array<{ slug: string; message: string }>;
+        results: Array<{ slug: string; id: string; status: string }>;
+      };
+      for (const c of data.conflicts ?? []) {
+        results.push({ slug: c.slug, success: false, conflict: true });
+      }
+      for (const r of data.results ?? []) {
+        results.push({ slug: r.slug, id: r.id, success: true });
+      }
+      for (const c of data.conflicts ?? []) {
+        progress.fail(
+          `${pc.cyan(c.slug)} was edited on the dashboard. Use ${pc.bold("--force")} to overwrite.`
+        );
+      }
+    } else if (resp.ok) {
+      const data = (await resp.json()) as {
+        results: Array<{ slug: string; id: string; status: string }>;
+      };
+      for (const r of data.results) {
+        results.push({ slug: r.slug, id: r.id, success: true });
+      }
+    } else {
+      const body = await resp.text();
+      throw new Error(`API returned ${resp.status}: ${body}`);
+    }
+  } catch (err) {
+    const cause =
+      err instanceof Error && err.cause instanceof Error
+        ? `: ${err.cause.message}`
+        : "";
+    const msg = err instanceof Error ? err.message : String(err);
+    progress.fail(`Dashboard sync failed: ${msg}${cause}`);
+    return {
+      results: chunk.map((t) => ({ slug: t.slug, success: false })),
+      errored: true,
+    };
+  }
+  return { results: orderLike(chunk, results), errored: false };
+}
+
+/** Keep results in the chunk's input order (the API returns conflicts first). */
+function orderLike(
+  chunk: CompiledTemplate[],
+  results: TemplateApiResult[]
+): TemplateApiResult[] {
+  const bySlug = new Map(results.map((r) => [r.slug, r]));
+  const ordered = chunk.flatMap((t) => {
+    const r = bySlug.get(t.slug);
+    return r ? [r] : [];
+  });
+  return ordered.length === results.length ? ordered : results;
+}
+
+export async function pushToAPI(
   templates: CompiledTemplate[],
   target: ApiTarget,
   progress: DeploymentProgress,
@@ -720,87 +816,55 @@ async function pushToAPI(
 
   const results: TemplateApiResult[] = [];
 
-  // Use batch endpoint if multiple templates
+  // Use batch endpoint if multiple templates, in chunks so one request stays
+  // under the API's 30 s limit.
   if (templates.length > 1) {
-    progress.start(`Syncing ${templates.length} templates to dashboard`);
-    try {
-      const resp = await fetch(`${apiBase}/v1/templates/push/batch`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`,
-          ...(orgId ? { "X-Organization-Id": orgId } : {}),
-        },
-        body: JSON.stringify({
-          templates: templates.map((t) => ({
-            slug: t.slug,
-            source: t.source,
-            compiledHtml: t.compiledHtml,
-            compiledText: t.compiledText,
-            subject: t.subject,
-            previewText: t.previewText,
-            emailType: t.emailType,
-            variables: t.variables,
-            sourceHash: t.sourceHash,
-            sesTemplateName: t.sesTemplateName,
-            cliProjectPath: t.cliProjectPath,
-            force: force ?? false,
-          })),
-        }),
-      });
-
-      if (Number(resp.status) === 409) {
-        const data = (await resp.json()) as {
-          conflicts: Array<{ slug: string; message: string }>;
-          results: Array<{ slug: string; id: string; status: string }>;
-        };
-        // Handle conflicts
-        for (const c of data.conflicts ?? []) {
-          results.push({ slug: c.slug, success: false, conflict: true });
-        }
-        // Handle successes
-        for (const r of data.results ?? []) {
-          results.push({ slug: r.slug, id: r.id, success: true });
-        }
-        // Show summary
-        const successCount = data.results?.length ?? 0;
-        const conflictCount = data.conflicts?.length ?? 0;
-        if (successCount > 0 && conflictCount > 0) {
-          progress.succeed(`Synced ${successCount} templates to dashboard`);
-          for (const c of data.conflicts ?? []) {
-            progress.fail(
-              `${pc.cyan(c.slug)} was edited on the dashboard. Use ${pc.bold("--force")} to overwrite.`
-            );
-          }
-        } else if (conflictCount > 0) {
-          for (const c of data.conflicts ?? []) {
-            progress.fail(
-              `${pc.cyan(c.slug)} was edited on the dashboard. Use ${pc.bold("--force")} to overwrite.`
-            );
-          }
-        }
-      } else if (resp.ok) {
-        const data = (await resp.json()) as {
-          results: Array<{ slug: string; id: string; status: string }>;
-        };
-        for (const r of data.results) {
-          results.push({ slug: r.slug, id: r.id, success: true });
-        }
-        progress.succeed(`Synced ${templates.length} templates to dashboard`);
-      } else {
-        const body = await resp.text();
-        throw new Error(`API returned ${resp.status}: ${body}`);
+    const chunked = templates.length > BATCH_CHUNK_SIZE;
+    let anySyncedBefore = false;
+    let failedAfterSync = false;
+    if (!chunked) {
+      progress.start(`Syncing ${templates.length} templates to dashboard`);
+    }
+    for (let i = 0; i < templates.length; i += BATCH_CHUNK_SIZE) {
+      const chunk = templates.slice(i, i + BATCH_CHUNK_SIZE);
+      if (chunked) {
+        progress.start(
+          `Syncing templates ${i + 1}–${i + chunk.length} of ${templates.length}`
+        );
       }
-    } catch (err) {
-      const cause =
-        err instanceof Error && err.cause instanceof Error
-          ? `: ${err.cause.message}`
-          : "";
-      const msg = err instanceof Error ? err.message : String(err);
-      progress.fail(`Dashboard sync failed: ${msg}${cause}`);
-      for (const t of templates) {
-        results.push({ slug: t.slug, success: false });
+      const chunkResult = await pushBatchChunk(
+        chunk,
+        check.target,
+        progress,
+        force,
+        orgId
+      );
+      results.push(...chunkResult.results);
+      if (chunkResult.errored && anySyncedBefore) {
+        failedAfterSync = true;
       }
+      if (chunkResult.results.some((r) => r.success)) {
+        anySyncedBefore = true;
+      }
+    }
+    const synced = results.filter((r) => r.success).length;
+    if (synced > 0) {
+      const conflicted = results.filter((r) => r.conflict).length;
+      const failed = results.length - synced - conflicted;
+      const extra = [
+        conflicted > 0 ? `${conflicted} conflicted` : "",
+        failed > 0 ? `${failed} failed` : "",
+      ].filter(Boolean);
+      progress.succeed(
+        extra.length > 0
+          ? `Synced ${synced} of ${templates.length} templates to dashboard (${extra.join(", ")})`
+          : `Synced ${synced} templates to dashboard`
+      );
+    }
+    if (failedAfterSync) {
+      progress.info(
+        "Some templates synced before the failure; re-run the push to sync the rest."
+      );
     }
   } else if (templates.length === 1) {
     const t = templates[0];
