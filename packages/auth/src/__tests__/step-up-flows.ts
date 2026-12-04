@@ -11,6 +11,27 @@ import { desc, eq } from "drizzle-orm";
 
 type Auth = typeof import("../index").auth;
 
+// `betterAuth<BetterAuthOptions>` erases plugin endpoint types from `auth.api`.
+type TwoFactorApi = {
+  enableTwoFactor(input: {
+    body: { password: string };
+    headers: Headers;
+  }): Promise<{ totpURI: string }>;
+  verifyTOTP(input: {
+    body: { code: string };
+    headers: Headers;
+    returnHeaders: true;
+  }): Promise<{ headers: Headers }>;
+  verifyTOTP(input: {
+    body: { code: string };
+    headers: Headers;
+  }): Promise<unknown>;
+};
+
+export function twoFactorApi(auth: Auth): TwoFactorApi {
+  return auth.api as unknown as TwoFactorApi;
+}
+
 /** Keeps cookies the way a browser would: an expired Set-Cookie deletes. */
 export class CookieJar {
   private readonly cookies = new Map<string, string>();
@@ -109,11 +130,11 @@ export async function enrolTotp(
   jar: CookieJar,
   password: string
 ): Promise<string> {
-  const { totpURI } = await auth.api.enableTwoFactor({
+  const { totpURI } = await twoFactorApi(auth).enableTwoFactor({
     body: { password },
     headers: jar.headers(),
   });
-  const { headers } = await auth.api.verifyTOTP({
+  const { headers } = await twoFactorApi(auth).verifyTOTP({
     body: { code: await currentCode(totpURI) },
     headers: jar.headers(),
     returnHeaders: true,
@@ -137,7 +158,7 @@ export async function signInWithTotp(
     returnHeaders: true,
   });
   const afterPassword = new CookieJar().absorb(signIn.headers);
-  const verify = await auth.api.verifyTOTP({
+  const verify = await twoFactorApi(auth).verifyTOTP({
     body: { code: await currentCode(totpURI) },
     headers: afterPassword.headers(),
     returnHeaders: true,

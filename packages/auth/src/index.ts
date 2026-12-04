@@ -611,7 +611,6 @@ export function logAuthEvent(
   });
 }
 
-/** A failed auth side effect (email, tracking, alert) — logged and reported. */
 /**
  * better-auth's base name for the signed cookie it sets between the password
  * step and the second factor (`plugins/two-factor/constant.mjs`; not
@@ -647,17 +646,17 @@ async function stampSignInSession(
   session: { id: string; createdAt: Date },
   context: GenericEndpointContext | null | undefined
 ): Promise<void> {
-  if (!isSignInPath(context?.path, signInCookiesOf(context))) {
-    return;
-  }
   try {
-    await markSessionVerified(session.id, session.createdAt);
+    if (isSignInPath(context?.path, signInCookiesOf(context))) {
+      await markSessionVerified(session.id, session.createdAt);
+    }
   } catch (error) {
     // The session is just stale; never fail the sign-in.
     reportAuthSideEffectFailure("step-up-stamp", error);
   }
 }
 
+/** A failed auth side effect (email, tracking, alert) — logged and reported. */
 export function reportAuthSideEffectFailure(
   operation: string,
   error: unknown

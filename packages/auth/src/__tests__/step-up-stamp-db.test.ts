@@ -16,6 +16,7 @@ import {
   type SessionRow,
   signInWithTotp,
   signUp,
+  twoFactorApi,
 } from "./step-up-flows";
 
 vi.mock("@wraps/email", () => ({ getWrapsClient: vi.fn() }));
@@ -132,7 +133,7 @@ describe("session.create.after stamps verified_at on sign-in only", () => {
   it("does not stamp verify-totp when a forged two-factor cookie rides along with a real session", async () => {
     const email = nextEmail();
     const { userId, jar } = await signUp(auth, email, password);
-    const { totpURI } = await auth.api.enableTwoFactor({
+    const { totpURI } = await twoFactorApi(auth).enableTwoFactor({
       body: { password },
       headers: jar.headers(),
     });
@@ -142,7 +143,7 @@ describe("session.create.after stamps verified_at on sign-in only", () => {
       `${forged.get("cookie")}; ${(await cookieNames(auth)).twoFactor}=forged`
     );
 
-    await auth.api.verifyTOTP({
+    await twoFactorApi(auth).verifyTOTP({
       body: { code: await currentCode(totpURI) },
       headers: forged,
     });
