@@ -19,13 +19,15 @@
  * delete is all-or-nothing. See services/template-delete.ts and the shared
  * rule in @wraps/db `template-delete-blockers`.
  *
- * The API does not compile TSX. `compiledHtml`/`compiledText` must be
- * supplied by the caller (the CLI renders locally; the dashboard compiles in
- * the editor) — publish refuses a template with no `compiledHtml`, exactly
- * as the dashboard does.
+ * Every write goes through @wraps/template-store, which compiles the source
+ * with the template engine when it can (and then stores the engine's
+ * compiledHtml/compiledText/variables), keeps sourceHash and bundleHash
+ * right, and enforces PATCH's ifMatch. A template that imports files the
+ * server doesn't have keeps the compiledHtml/compiledText the caller sent;
+ * publish refuses a template with no `compiledHtml`, exactly as the
+ * dashboard does.
  */
 
-import { createHash } from "node:crypto";
 import { toPlainText } from "@react-email/render";
 import {
   and,
@@ -39,7 +41,6 @@ import {
   or,
   type TemplateBlocker,
   template,
-  templateVersion,
 } from "@wraps/db";
 import {
   deleteSESTemplate,
@@ -48,11 +49,18 @@ import {
   upsertSESTemplate,
 } from "@wraps/email";
 import { normalizePlainTextForSes } from "@wraps/template-render";
+import {
+  createTemplate,
+  duplicateTemplate,
+  markPublished,
+  patchTemplate,
+} from "@wraps/template-store";
 import { ilike, lt } from "drizzle-orm";
 import { t } from "elysia";
 import { trackFirstResourceCreated } from "../lib/activation-tracking";
 import { parseCursorParam } from "../lib/cursor";
 import { requirePermission } from "../lib/require-permission";
+import { templateStoreContext } from "../lib/template-compiler";
 import { createAuthenticatedRoutes, getAuth } from "../middleware/auth";
 import { rateLimitMiddleware } from "../middleware/rate-limit";
 import { getCredentials } from "../services/credentials";
@@ -62,10 +70,6 @@ const errorResponse = t.Object({ error: t.String() });
 
 const DELETE_CONFIRM_REQUIRED =
   "Confirmation required: pass confirm=true to delete this template. Deleting it cannot be undone, and its published SES copy is removed too.";
-
-function sha256hex(source: string): string {
-  return createHash("sha256").update(source).digest("hex");
-}
 
 async function slugTakenInOrg(
   slug: string,
@@ -79,52 +83,6 @@ async function slugTakenInOrg(
     )
     .limit(1);
   return existing !== undefined;
-}
-
-type CreateBody = {
-  name: string;
-  slug?: string;
-  subject?: string;
-  previewText?: string;
-  description?: string;
-  emailType?: "marketing" | "transactional";
-  channel?: "email" | "sms";
-  source?: string;
-  compiledHtml?: string;
-  compiledText?: string;
-  variables?: Array<{ name: string; fallback?: string }>;
-};
-
-function buildCreateValues(
-  id: string,
-  body: CreateBody,
-  organizationId: string,
-  userId: string | null
-) {
-  const channel = body.channel ?? "email";
-  return {
-    id,
-    organizationId,
-    name: body.name,
-    slug: body.slug ?? null,
-    description: body.description ?? null,
-    subject: body.subject ?? null,
-    previewText: body.previewText ?? null,
-    emailType: body.emailType ?? ("marketing" as const),
-    channel,
-    content: channel === "sms" ? { type: "doc", content: [] } : {},
-    source: body.source ?? null,
-    sourceFormat: "react-email" as const,
-    sourceHash: body.source ? sha256hex(body.source) : null,
-    compiledHtml: body.compiledHtml ?? null,
-    compiledText: body.compiledText ?? null,
-    variables: (body.variables ?? []) as Record<string, unknown>[],
-    status: "DRAFT" as const,
-    pushedFromCli: false,
-    lastEditedFrom: "api" as const,
-    lastEditedBy: userId,
-    createdBy: userId,
-  };
 }
 
 // ── Response shapes ──────────────────────────────────────────────────────
@@ -200,82 +158,12 @@ const DETAIL_COLUMNS = {
   lastEditedFrom: template.lastEditedFrom,
   sesTemplateName: template.sesTemplateName,
   content: template.content,
+  // Read by publish with compiledHtml, for markPublished; not in responses.
+  bundleHash: template.bundleHash,
 } as const;
 
-type PatchBody = {
-  name?: string;
-  subject?: string;
-  previewText?: string;
-  description?: string;
-  emailType?: "marketing" | "transactional";
-  channel?: "email" | "sms";
-  source?: string;
-  compiledHtml?: string;
-  compiledText?: string;
-  variables?: Array<{ name: string; fallback?: string }>;
-  ifUnmodifiedSince?: string;
-};
-
-const PATCH_OPTIONAL_FIELDS = [
-  "name",
-  "description",
-  "subject",
-  "previewText",
-  "emailType",
-  "channel",
-  "compiledHtml",
-  "compiledText",
-  "variables",
-] as const;
-
-function buildPatchUpdates(
-  body: PatchBody,
-  userId: string | null
-): Record<string, unknown> {
-  const updates: Record<string, unknown> = {
-    lastEditedFrom: "api",
-    lastEditedBy: userId,
-    updatedAt: new Date(),
-  };
-  for (const field of PATCH_OPTIONAL_FIELDS) {
-    if (body[field] !== undefined) {
-      updates[field] = body[field];
-    }
-  }
-  if (body.source !== undefined) {
-    updates.source = body.source;
-    updates.sourceFormat = "react-email";
-    updates.sourceHash = sha256hex(body.source);
-  }
-  return updates;
-}
-
-/** Mirrors save-source's version-write: skip when the source is unchanged
- *  from the latest recorded version. */
-async function maybeWriteTemplateVersion(
-  templateId: string,
-  source: string,
-  updated: { content: unknown; compiledHtml: string | null },
-  userId: string | null
-): Promise<void> {
-  const latest = await db.query.templateVersion.findFirst({
-    where: eq(templateVersion.templateId, templateId),
-    orderBy: [desc(templateVersion.version)],
-    columns: { version: true, source: true },
-  });
-  if (latest && latest.source === source) {
-    return;
-  }
-  await db.insert(templateVersion).values({
-    templateId,
-    content: updated.content as Record<string, unknown>,
-    source,
-    compiledHtml: updated.compiledHtml,
-    version: latest ? latest.version + 1 : 1,
-    createdBy: userId,
-    changeNote: null,
-  });
-}
+const COMPILES_NOTE =
+  "The API compiles the source with the template engine when it can; pass compiledHtml/compiledText for templates that import files the server doesn't have.";
 
 type DetailRow = Awaited<ReturnType<typeof findOrgTemplate>>;
 
@@ -524,17 +412,25 @@ export const templatesRoutes = createAuthenticatedRoutes("/v1/templates")
         return { error: "conflict", message: "slug already exists" };
       }
 
-      const id = crypto.randomUUID();
-      await db
-        .insert(template)
-        .values(
-          buildCreateValues(
-            id,
-            body,
-            authContext.organizationId,
-            authContext.userId ?? null
-          )
-        );
+      const channel = body.channel ?? "email";
+      const created = await createTemplate(
+        templateStoreContext(authContext, "api"),
+        {
+          name: body.name,
+          slug: body.slug ?? null,
+          description: body.description ?? null,
+          subject: body.subject ?? null,
+          previewText: body.previewText ?? null,
+          emailType: body.emailType ?? "marketing",
+          channel,
+          content: channel === "sms" ? { type: "doc", content: [] } : {},
+          source: body.source ?? null,
+          compiledHtml: body.compiledHtml ?? null,
+          compiledText: body.compiledText ?? null,
+          variables: (body.variables ?? []) as Record<string, unknown>[],
+        }
+      );
+      const id = created.id;
 
       await trackFirstResourceCreated(
         authContext.organizationId,
@@ -579,8 +475,7 @@ export const templatesRoutes = createAuthenticatedRoutes("/v1/templates")
       detail: {
         tags: ["templates"],
         summary: "Create a template",
-        description:
-          "Creates a DRAFT template. The API does not compile TSX — pass compiledHtml/compiledText if you have them, or publish will refuse the template until it's compiled. Always created as react-email format.",
+        description: `Creates a DRAFT template, always in react-email format. ${COMPILES_NOTE} Publish refuses a template with no compiledHtml.`,
       },
     }
   )
@@ -616,27 +511,37 @@ export const templatesRoutes = createAuthenticatedRoutes("/v1/templates")
         }
       }
 
-      const sourceProvided = body.source !== undefined;
-      const updates = buildPatchUpdates(body, authContext.userId ?? null);
-
-      const [updated] = await db
-        .update(template)
-        .set(updates)
-        .where(
-          and(
-            eq(template.id, params.id),
-            eq(template.organizationId, authContext.organizationId)
-          )
-        )
-        .returning();
-
-      if (sourceProvided && updated) {
-        await maybeWriteTemplateVersion(
-          params.id,
-          body.source as string,
-          updated,
-          authContext.userId ?? null
-        );
+      const result = await patchTemplate(
+        templateStoreContext(authContext, "api"),
+        {
+          id: params.id,
+          fields: {
+            name: body.name,
+            description: body.description,
+            subject: body.subject,
+            previewText: body.previewText,
+            emailType: body.emailType,
+            channel: body.channel,
+            compiledHtml: body.compiledHtml,
+            compiledText: body.compiledText,
+            variables: body.variables as Record<string, unknown>[] | undefined,
+          },
+          source: body.source,
+          ifMatch: body.ifMatch,
+        }
+      );
+      if (result.kind === "not_found") {
+        set.status = 404;
+        throw new Error("Template not found");
+      }
+      if (result.kind === "conflict") {
+        set.status = 409;
+        return {
+          error: "conflict",
+          message: "Template source changed since ifMatch",
+          lastEditedFrom: result.current.lastEditedFrom,
+          updatedAt: result.current.updatedAt.toISOString(),
+        };
       }
 
       const row = await findOrgTemplate(params.id, authContext.organizationId);
@@ -671,6 +576,12 @@ export const templatesRoutes = createAuthenticatedRoutes("/v1/templates")
               "Optimistic-concurrency guard. When present and the stored updatedAt is later, the update is rejected with 409 instead of overwriting.",
           })
         ),
+        ifMatch: t.Optional(
+          t.Union([t.String(), t.Null()], {
+            description:
+              'The sourceHash you last read. When present and the stored source\'s hash differs, the update is rejected with 409 (message "Template source changed since ifMatch") instead of overwriting. Null or absent: last write wins.',
+          })
+        ),
       }),
       response: {
         200: DETAIL_ITEM,
@@ -680,8 +591,7 @@ export const templatesRoutes = createAuthenticatedRoutes("/v1/templates")
       detail: {
         tags: ["templates"],
         summary: "Update a template",
-        description:
-          "Partial update, org-scoped. Last-write-wins unless ifUnmodifiedSince is sent. When source changes, a new templateVersion row is written (skipped if the source is unchanged from the latest version).",
+        description: `Partial update, org-scoped. Last-write-wins unless ifMatch (the sourceHash you last read) or ifUnmodifiedSince is sent. When source changes, a new templateVersion row is written (skipped if the source is unchanged from the latest version). ${COMPILES_NOTE}`,
       },
     }
   )
@@ -791,22 +701,19 @@ export const templatesRoutes = createAuthenticatedRoutes("/v1/templates")
 
       // 8. Update the row. SES already succeeded — DB is the source of truth.
       const now = new Date();
-      await db
-        .update(template)
-        .set({
+      await markPublished(templateStoreContext(authContext, "api"), {
+        id: params.id,
+        // The bundle whose HTML went to SES, read with it in step 1.
+        bundleHash: tmpl.bundleHash,
+        fields: {
           status: "PUBLISHED",
           sesTemplateName,
           publishedAt: now,
           compiledHtml: sesHtml,
           compiledText: sesText,
           updatedAt: now,
-        })
-        .where(
-          and(
-            eq(template.id, params.id),
-            eq(template.organizationId, authContext.organizationId)
-          )
-        );
+        },
+      });
 
       return {
         success: true,
@@ -834,8 +741,7 @@ export const templatesRoutes = createAuthenticatedRoutes("/v1/templates")
       detail: {
         tags: ["templates"],
         summary: "Publish a template to SES",
-        description:
-          "Creates or updates the SES email template for this template's compiledHtml/compiledText, then marks it PUBLISHED. Requires compiledHtml — the API does not compile TSX, so provide it via PATCH first if it isn't already set.",
+        description: `Creates or updates the SES email template for this template's compiledHtml/compiledText, then marks it PUBLISHED. Requires compiledHtml. ${COMPILES_NOTE}`,
       },
     }
   )
@@ -849,60 +755,31 @@ export const templatesRoutes = createAuthenticatedRoutes("/v1/templates")
       const authContext = getAuth(ctx);
       const { params, set } = ctx;
 
-      const [original] = await db
-        .select({
-          name: template.name,
-          description: template.description,
-          subject: template.subject,
-          emailType: template.emailType,
-          channel: template.channel,
-          previewText: template.previewText,
-          content: template.content,
-          variables: template.variables,
-          testData: template.testData,
-          source: template.source,
-          sourceFormat: template.sourceFormat,
-          compiledHtml: template.compiledHtml,
-          compiledText: template.compiledText,
-          aiGenerated: template.aiGenerated,
-        })
-        .from(template)
-        .where(
-          and(
-            eq(template.id, params.id),
-            eq(template.organizationId, authContext.organizationId)
-          )
-        )
-        .limit(1);
-
-      if (!original) {
+      const duplicate = await duplicateTemplate(
+        templateStoreContext(authContext, "api"),
+        {
+          id: params.id,
+          copy: (original) => ({
+            name: `${original.name} (Copy)`,
+            description: original.description,
+            subject: original.subject,
+            emailType: original.emailType,
+            channel: original.channel,
+            previewText: original.previewText,
+            content: original.content,
+            variables: original.variables,
+            testData: original.testData,
+            source: original.source,
+            sourceFormat: original.sourceFormat,
+            aiGenerated: original.aiGenerated,
+          }),
+        }
+      );
+      if (!duplicate) {
         set.status = 404;
         throw new Error("Template not found");
       }
-
-      const id = crypto.randomUUID();
-      await db.insert(template).values({
-        id,
-        organizationId: authContext.organizationId,
-        name: `${original.name} (Copy)`,
-        description: original.description,
-        subject: original.subject,
-        emailType: original.emailType,
-        channel: original.channel,
-        previewText: original.previewText,
-        content: original.content,
-        variables: original.variables,
-        testData: original.testData,
-        source: original.source,
-        sourceFormat: original.sourceFormat,
-        compiledHtml: original.compiledHtml,
-        compiledText: original.compiledText,
-        aiGenerated: original.aiGenerated,
-        status: "DRAFT",
-        lastEditedFrom: "api",
-        lastEditedBy: authContext.userId ?? null,
-        createdBy: authContext.userId ?? null,
-      });
+      const id = duplicate.id;
 
       const row = await findOrgTemplate(id, authContext.organizationId);
       set.status = 201;
@@ -914,8 +791,7 @@ export const templatesRoutes = createAuthenticatedRoutes("/v1/templates")
       detail: {
         tags: ["templates"],
         summary: "Duplicate a template",
-        description:
-          'Copies name (with " (Copy)" appended), content, and channel/previewText (the dashboard\'s duplicate route omits these two — fixed here). slug, sesTemplateName, and publishedAt are never copied; the duplicate is always a DRAFT.',
+        description: `Copies name (with " (Copy)" appended), content, and channel/previewText (the dashboard's duplicate route omits these two — fixed here). slug, sesTemplateName, and publishedAt are never copied; the duplicate is always a DRAFT. ${COMPILES_NOTE}`,
       },
     }
   )

@@ -40,6 +40,7 @@ export default $config({
     const { marketplaceQueue, marketplaceDlq } = await import(
       "./infra/marketplace"
     );
+    const { templateRenderer } = await import("./infra/renderer");
     const { api } = await import("./infra/api");
     const { alertsTopic } = await import("./infra/alarms");
     const {
@@ -51,6 +52,7 @@ export default $config({
 
     return {
       apiUrl: api.url,
+      templateRendererName: templateRenderer.name,
       batchQueueUrl: batchQueue.url,
       batchDlqUrl: batchDlq.url,
       workflowQueueUrl: workflowQueue.url,

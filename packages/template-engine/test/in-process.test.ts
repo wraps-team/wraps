@@ -1,0 +1,594 @@
+// Guarantee (c): what runs in-process in the API and web (the 088 store's
+// writes, 097's adapter) is bounded on its own. A closure at the size caps,
+// built from the worst-case content the reviews found, must finish or fail
+// fast in parse, bundleHash, sourceHash and verifyHtml.
+import { describe, expect, it } from "vitest";
+import {
+  apply,
+  bundleHash,
+  LIMITS,
+  type ModuleSet,
+  parse,
+  sourceHash,
+  verifyHtml,
+} from "../src/index";
+import { VERIFY_CAPS } from "../src/verify";
+
+// Four files at the per-file cap would pass the closure cap; a quarter each.
+const PER_FILE = Math.min(LIMITS.sourceBytes, LIMITS.closureBytes / 4) - 4096;
+// Timing (087 review 4, finding 5): CI runs many suites at once on slower
+// cores, so the wall-clock bound is generous, and the cases that do real
+// work at a cap also assert how their time grows (`scales`), which catches
+// a quadratic step on any machine.
+const BOUND_MS = 20_000;
+
+function component(name: string, body: string): string {
+  return `import { Section, Text } from "@react-email/components";\nexport function ${name}() {\n  return (\n    <Section>\n${body}\n    </Section>\n  );\n}\n`;
+}
+
+const fill = (unit: string, budget: number) =>
+  unit.repeat(Math.floor(budget / unit.length));
+
+// The handlebars {{else}} run (HB_IF), a long space run (leading/trailing
+// run scans), many nodes, and deep nesting.
+const LIBS: Record<string, string> = {
+  "templates/_components/elses.tsx": component(
+    "Elses",
+    `<Text>{"{{/if}}{{#if a}}${fill("{{else}}", PER_FILE - 400)}"}</Text>`
+  ),
+  "templates/_components/spaces.tsx": component(
+    "Spaces",
+    `<Text>{"a${" ".repeat(PER_FILE - 400)}b"}</Text>`
+  ),
+  "templates/_components/nodes.tsx": component(
+    "Nodes",
+    fill("<Text>x</Text>\n", PER_FILE - 400)
+  ),
+  "templates/_components/deep.tsx": component(
+    "Deep",
+    `${fill("<Section>", (PER_FILE - 400) / 2)}x${fill("</Section>", (PER_FILE - 400) / 2 + 40)}`
+  ),
+};
+
+const ms: ModuleSet = {
+  entry: "templates/t.tsx",
+  files: {
+    ...LIBS,
+    "templates/t.tsx": `import { Html } from "@react-email/components";\nimport { Elses } from "./_components/elses";\nimport { Spaces } from "./_components/spaces";\nimport { Nodes } from "./_components/nodes";\nimport { Deep } from "./_components/deep";\nexport default function T() { return <Html><Elses /><Spaces /><Nodes /><Deep /></Html>; }\n`,
+  },
+};
+
+/**
+ * Times `run` on the input at full size and at a quarter, interleaved
+ * (quarter, full, quarter, full, quarter), and keeps the fastest of each:
+ * load only adds time, so the minimum is the best estimate on a busy CI
+ * runner, and interleaving keeps a burst of load from landing on one size
+ * only. Requires the full run under BOUND_MS and under `ratio` x the
+ * quarter, plus 100 ms of noise. Linear work grows about 4x and a quadratic
+ * step about 16x. Returns the last full run's result.
+ */
+function scales<I, R>(
+  prepare: (scale: number) => I,
+  run: (input: I) => R,
+  ratio = 8
+): R {
+  const small = prepare(0.25);
+  const big = prepare(1);
+  let quarter = Number.POSITIVE_INFINITY;
+  let full = Number.POSITIVE_INFINITY;
+  let result: R | undefined;
+  for (let k = 0; k < 5; k++) {
+    const isFull = k % 2 === 1;
+    const t = performance.now();
+    const r = run(isFull ? big : small);
+    const ms = performance.now() - t;
+    if (isFull) {
+      full = Math.min(full, ms);
+      result = r;
+    } else {
+      quarter = Math.min(quarter, ms);
+    }
+  }
+  // biome-ignore lint/suspicious/noMisplacedAssertion: only called inside tests
+  expect(full).toBeLessThan(BOUND_MS);
+  // biome-ignore lint/suspicious/noMisplacedAssertion: only called inside tests
+  expect(full).toBeLessThan(ratio * quarter + 100);
+  return result as R;
+}
+
+function timed(fn: () => unknown): number {
+  const t = performance.now();
+  try {
+    fn();
+  } catch {
+    // Failing fast is bounded too; only the time matters here.
+  }
+  return performance.now() - t;
+}
+
+describe("in-process calls are bounded at the size caps (guarantee (c))", () => {
+  it("the closure is at the caps", () => {
+    const sizes = Object.values(ms.files).map((s) => s.length);
+    expect(Math.max(...sizes)).toBeLessThanOrEqual(LIMITS.sourceBytes);
+    expect(sizes.reduce((a, b) => a + b, 0)).toBeLessThanOrEqual(
+      LIMITS.closureBytes
+    );
+    expect(sizes.reduce((a, b) => a + b, 0)).toBeGreaterThan(
+      LIMITS.closureBytes * 0.9
+    );
+  });
+
+  it.each([
+    ["parse", () => parse(ms)],
+    ["bundleHash", () => bundleHash(ms)],
+    ["sourceHash of every file", () => Object.values(ms.files).map(sourceHash)],
+  ])(
+    "%s finishes or fails fast",
+    (_name, fn) => {
+      expect(timed(fn)).toBeLessThan(BOUND_MS);
+    },
+    30_000
+  );
+
+  // parse walks only the entry's tree (library files are read for their
+  // imports), so each worst-case body is also parsed as an entry of its own.
+  it.each(Object.keys(LIBS))(
+    "parse of %s as the entry finishes or fails fast",
+    (path) => {
+      const source = (LIBS[path] as string).replace(
+        /export function \w+\(\)/,
+        "export default function T()"
+      );
+      const one: ModuleSet = {
+        entry: "templates/t.tsx",
+        files: { "templates/t.tsx": source },
+      };
+      expect(source.length).toBeLessThanOrEqual(LIMITS.sourceBytes);
+      let nodes = -1;
+      const t = performance.now();
+      try {
+        nodes = parse(one).nodes.size;
+      } catch (err) {
+        // The deep file fails Babel's stack, and the nodes file passes
+        // LIMITS.jsxNodes; both as a TemplateParseError.
+        expect(path).toMatch(/deep|nodes/);
+        expect(String(err)).toMatch(/TemplateParseError|call stack/);
+      }
+      expect(performance.now() - t).toBeLessThan(BOUND_MS);
+      if (path.includes("nodes")) {
+        // 33k nodes: past LIMITS.jsxNodes, refused before any id is built.
+        expect(nodes).toBe(-1);
+      }
+    },
+    30_000
+  );
+
+  // ids are as long as a node's depth (087 review 3, finding 3).
+  const tree = (depth: number, leaves: number) =>
+    `import { Html } from "@react-email/components";\nexport default function T() {\n  return <Html>${"<b>".repeat(depth)}${"<b/>".repeat(leaves)}${"</b>".repeat(depth)}</Html>;\n}\n`;
+
+  it("parses at the JSX caps (126 nested <b> over 19.8k leaves) fast, and linearly", () => {
+    // `scales` returns the full-size run's result.
+    const { count, chars } = scales(
+      (f): ModuleSet => ({
+        entry: "templates/t.tsx",
+        files: { "templates/t.tsx": tree(126, Math.round(19_800 * f)) },
+      }),
+      (one) => {
+        const doc = parse(one);
+        let ids = 0;
+        for (const n of doc.nodes.values()) {
+          ids += n.id.length;
+        }
+        return { count: doc.nodes.size, chars: ids };
+      }
+    );
+    expect(count).toBeGreaterThan(19_000);
+    // About 19.8k ids of about 2 x 127 characters.
+    expect(chars).toBeLessThan(LIMITS.jsxNodes * (2 * LIMITS.jsxDepth + 8));
+  }, 30_000);
+
+  it.each([
+    [
+      "deeper than LIMITS.jsxDepth",
+      tree(LIMITS.jsxDepth + 1, 1),
+      /JSX nests deeper than 128/,
+    ],
+    [
+      "more than LIMITS.jsxNodes",
+      tree(1, LIMITS.jsxNodes + 1),
+      /more than 20000 nodes/,
+    ],
+    [
+      "1000 nested <b> over 120k leaves (finding 3)",
+      tree(1000, 120_000),
+      /JSX nests deeper than 128/,
+    ],
+  ])(
+    "refuses a tree %s, fast",
+    (_name, source, message) => {
+      const one: ModuleSet = {
+        entry: "templates/t.tsx",
+        files: { "templates/t.tsx": source },
+      };
+      const t = performance.now();
+      expect(() => parse(one)).toThrow(message);
+      expect(performance.now() - t).toBeLessThan(BOUND_MS);
+    },
+    30_000
+  );
+
+  // The file count (087 review 3, finding 4).
+  const manyFiles = (count: number): ModuleSet => {
+    const files: Record<string, string> = {};
+    let entry = "";
+    for (let i = 1; i < count; i++) {
+      files[`templates/_/f${i}.tsx`] = "";
+      entry += `import "./_/f${i}";\n`;
+    }
+    files["templates/t.tsx"] =
+      `${entry}export default function T() { return null; }\n`;
+    return { entry: "templates/t.tsx", files };
+  };
+
+  it("parses a closure of LIMITS.closureFiles files fast", () => {
+    let imports = 0;
+    const ms = timed(() => {
+      imports = parse(manyFiles(LIMITS.closureFiles)).libraryImports.length;
+    });
+    expect(ms).toBeLessThan(BOUND_MS);
+    expect(imports).toBe(LIMITS.closureFiles - 1);
+  });
+
+  it("refuses one file past LIMITS.closureFiles before parsing it", () => {
+    expect(() => parse(manyFiles(LIMITS.closureFiles + 1))).toThrow(
+      /past 256 files/
+    );
+  });
+
+  it("refuses 20k empty files fast", () => {
+    const t = performance.now();
+    expect(() => parse(manyFiles(20_000))).toThrow(/past 256 files/);
+    expect(performance.now() - t).toBeLessThan(BOUND_MS);
+  }, 30_000);
+
+  it("refuses a closure one character past the cap before parsing", () => {
+    const over: ModuleSet = {
+      ...ms,
+      files: {
+        ...ms.files,
+        "templates/_components/nodes.tsx": `${ms.files["templates/_components/nodes.tsx"]}${" ".repeat(LIMITS.closureBytes)}`,
+      },
+    };
+    const t = performance.now();
+    expect(() => parse(over)).toThrow(/limit is|reaches past/);
+    expect(performance.now() - t).toBeLessThan(BOUND_MS);
+  });
+
+  // Every input passes verifyHtml's early exits (a doctype, allowed tags
+  // only) unless the case is about that exit, so parse5 really builds the
+  // tree; each asserts the refusal it expects, so a case can't pass by
+  // stopping early for another reason (087 review 3, findings 2 and 9).
+  const DOCTYPE =
+    '<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Transitional//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-transitional.dtd">';
+  const doc = (body: string, head = "") =>
+    `${DOCTYPE}<html dir="ltr" lang="en"><head>${head}</head><body>${body}</body></html>`;
+  const repeatTo = (unit: string, budget = 15_500_000) =>
+    unit.repeat(Math.floor(budget / unit.length));
+  const n = (count: number, scale: number) => Math.round(count * scale);
+  it.each([
+    // At the caps, accepted: the most work verifyHtml does on input it passes.
+    // Each is a builder of the input at a scale, and is timed at 1 and 0.25.
+    [
+      "at the size and node caps (24.9k <p> of 620 characters)",
+      (f: number) => doc(`<p>${"x".repeat(620)}</p>`.repeat(n(24_900, f))),
+      null,
+    ],
+    [
+      "at the depth and tag caps (99k stray end tags at depth 62)",
+      (f: number) =>
+        doc(`${"<span>".repeat(62)}${"</b>".repeat(n(99_000, f))}`),
+      null,
+    ],
+    [
+      "with 64 data-* attributes on each of 19k tags (the attribute cap)",
+      (f: number) =>
+        doc(
+          `<p${Array.from({ length: 64 }, (_, i) => ` data-a${i}=""`).join("")}>x</p>`.repeat(
+            n(19_000, f)
+          )
+        ),
+      null,
+    ],
+    [
+      "of 24k rows, then 24k foster-parented text runs (insertTextBefore's indexOf)",
+      (f: number) =>
+        doc(
+          `<table>${"<tr></tr>".repeat(n(24_000, f))}${"x</td>".repeat(n(24_000, f))}</table>`
+        ),
+      null,
+    ],
+    [
+      // parse5 moves the children one splice(0, 1) at a time, so this one is
+      // quadratic, bounded by the node cap: its ratio allows that.
+      "with a furthest block of 24k children (the adoption agency moves them)",
+      (f: number) => doc(`<b><div>${"<p></p>".repeat(n(24_000, f))}</b></div>`),
+      null,
+      32,
+    ],
+    [
+      "of 3M {{a}} in one text run (the allowlist scan)",
+      (f: number) => doc(`<p>${"{{a}}".repeat(n(3_000_000, f))}</p>`),
+      null,
+    ],
+    [
+      "of 3M {{a}} in one attribute value",
+      (f: number) => doc(`<p title="${"{{a}}".repeat(n(3_000_000, f))}">x</p>`),
+      null,
+    ],
+    [
+      "of 1.7M {{#if a}} (the open-block cap; review 4 finding 4)",
+      (f: number) => doc(`<p>${"{{#if a}}".repeat(n(1_700_000, f))}</p>`),
+      /more than 32 open handlebars blocks/,
+    ],
+    // Past a cap.
+    [
+      "with 2000 <body> tags of 64 new attributes (adoptAttributes)",
+      doc(
+        Array.from(
+          { length: 2000 },
+          (_, r) =>
+            `<body${Array.from({ length: 64 }, (_, i) => ` data-${r.toString(36)}-${i}`).join("")}>`
+        ).join("")
+      ),
+      /^HTML a second <html> or <body> start tag$/,
+    ],
+    [
+      "with 80k attributes on one tag (parse5's duplicate check)",
+      doc(
+        `<p${Array.from({ length: 80_000 }, (_, i) => ` data-${i.toString(36)}`).join("")}>x</p>`
+      ),
+      /^HTML tag with more than 64 attributes$/,
+    ],
+    ["past the node cap", doc(repeatTo("<p>x</p>")), /more than 50000 nodes/],
+    [
+      "past the tag cap (3.9M stray end tags at depth 62)",
+      doc(`${"<span>".repeat(62)}${repeatTo("</b>")}`),
+      /more than 100000 tags/,
+    ],
+    [
+      "nested past the depth cap",
+      doc(repeatTo("<div>")),
+      /nested deeper than 64/,
+    ],
+    // parse5's own algorithms, with misnested formatting tags.
+    [
+      "misnested formatting (the adoption agency)",
+      doc(repeatTo("<b><i>x</b>y</i>")),
+      /more than 50000 nodes/,
+    ],
+    [
+      "formatting reopened after </p> (active formatting reconstruction)",
+      doc(repeatTo("<p><b><i><u><em>x</p>y")),
+      /nested deeper than 64/,
+    ],
+    [
+      "60 distinct open formatting elements reopened per text run",
+      doc(
+        `${Array.from({ length: 60 }, (_, i) => `<b class="c${i}">`).join("")}${repeatTo("</p>x")}`
+      ),
+      /more than 50000 nodes/,
+    ],
+    [
+      "text in tables (foster parenting)",
+      doc(repeatTo("<table>x</table>")),
+      /more than 50000 nodes/,
+    ],
+    // End tags the tokenizer doesn't act on can't offset the count: the
+    // count is parse5's own stack (087 review 3, finding 2).
+    [
+      'with "</div>" in each div\'s title (finding 2)',
+      doc(repeatTo('<div title="</div>">')),
+      /nested deeper than 64/,
+    ],
+    [
+      "with </a in a head <style>, then 300k divs",
+      doc("<div>".repeat(300_000), `<style>${"</a".repeat(300_000)}</style>`),
+      /nested deeper than 64/,
+    ],
+    [
+      "with </a in a <textarea>, then 300k divs",
+      doc(
+        `<textarea>${"</a".repeat(300_000)}</textarea>${"<div>".repeat(300_000)}`
+      ),
+      /<textarea> is not allowed/,
+    ],
+    [
+      "with </a in an attribute, then 300k divs",
+      doc(`<p title="${"</a".repeat(300_000)}">${"<div>".repeat(300_000)}</p>`),
+      /nested deeper than 64/,
+    ],
+    [
+      "with 200k <style> elements",
+      doc("", repeatTo("<STYLE>a{}</style>", 3_600_000)),
+      /more than 50000 nodes/,
+    ],
+    ["of 15.5M comments", doc(repeatTo("<!-- -->")), /more than 50000 nodes/],
+    [
+      "of 15.5M handlebars sibling blocks",
+      doc(repeatTo("{{#if a}}<p>x</p>{{/if}}")),
+      /more than 50000 nodes/,
+    ],
+    [
+      "all '<'",
+      doc(repeatTo("<")),
+      /parse error invalid-first-character-of-tag-name/,
+    ],
+    ["over its size cap", "x".repeat(LIMITS.outputBytes * 4 + 1), /HTML over/],
+  ] as [
+    string,
+    string | ((scale: number) => string),
+    RegExp | null,
+    number?,
+  ][])(
+    "verifyHtml on HTML %s finishes fast",
+    (_name, html, refusal, ratio) => {
+      let issues: { message: string }[] = [];
+      if (typeof html === "string") {
+        const ms = timed(() => {
+          issues = verifyHtml(html);
+        });
+        expect(ms).toBeLessThan(BOUND_MS);
+      } else {
+        issues = scales(html, (h) => verifyHtml(h), ratio);
+      }
+      if (refusal === null) {
+        expect(issues).toEqual([]);
+      } else {
+        expect(issues[0]?.message).toMatch(refusal);
+      }
+    },
+    90_000
+  );
+
+  it("stops past VERIFY_CAPS.formattingEntries active formatting elements (review 4 finding 3)", () => {
+    const before = VERIFY_CAPS.formattingEntries;
+    VERIFY_CAPS.formattingEntries = 4;
+    try {
+      expect(
+        verifyHtml(doc("<b><i><u><em><strong>x</strong></em></u></i></b>"))[0]
+          ?.message
+      ).toBe("HTML more than 4 active formatting elements");
+      expect(verifyHtml(doc("<b><i><u><em>x</em></u></i></b>"))).toEqual([]);
+    } finally {
+      VERIFY_CAPS.formattingEntries = before;
+    }
+  });
+
+  it.each([
+    "export default A;\nexport default B;",
+    "export default A;\nexport { B as default };",
+    "export { A as default };\nexport { B as default };",
+  ])("refuses a second default export: %j", (exports) => {
+    const ms: ModuleSet = {
+      entry: "templates/t.tsx",
+      files: {
+        "templates/t.tsx": `import { Html } from "@react-email/components";\nfunction A() { return <Html>a</Html>; }\nfunction B() { return <Html>b</Html>; }\n${exports}\n`,
+      },
+    };
+    expect(() => parse(ms)).toThrow(/more than one default export/);
+  });
+
+  describe("apply", () => {
+    const base = `import { Html, Text } from "@react-email/components";\nexport default function T() { return <Html><Text>hello</Text></Html>; }\n`;
+    const lines = (f: (i: number) => string) =>
+      Array.from({ length: 100_000 }, (_, i) => `//${f(i)}`).join("\n");
+    const big: ModuleSet = {
+      entry: "templates/t.tsx",
+      files: { "templates/t.tsx": `${base}${lines((i) => String(i % 2))}\n` },
+    };
+
+    it("diffs a whole-file replaceSource fast (falls back to a whole-file patch)", () => {
+      const text = `${base}${lines((i) => String((i * 3) % 7))}\n`;
+      const t = performance.now();
+      const r = apply(big, [{ op: "replaceSource", path: big.entry, text }], {
+        bundleHash: bundleHash(big),
+      });
+      expect(performance.now() - t).toBeLessThan(BOUND_MS);
+      expect(r.moduleSet.files[big.entry]).toBe(text);
+      expect(r.diffs[0]?.patch).toContain("@@ -1,");
+    }, 30_000);
+
+    // At LIMITS.applyParseBytes on the densest tree at the jsxNodes cap
+    // (`{0}`, 3 characters a node): each batch runs until the budget refuses
+    // it, so it does all the parsing one call can.
+    const dense = `import { Html, Body, Text } from "@react-email/components";\nexport default function T() {\n  return <Html><Body><Text>hi</Text>${"{0}".repeat(19_890)}</Body></Html>;\n}\n`;
+    const denseSet: ModuleSet = {
+      entry: "templates/t.tsx",
+      files: { "templates/t.tsx": dense },
+    };
+    const denseNodes = [...parse(denseSet).nodes.values()];
+    const denseBody = denseNodes.find(
+      (n) => "children" in n && n.children.length > 1000
+    );
+    const kids =
+      denseBody !== undefined && "children" in denseBody
+        ? denseBody.children.map((c) => c.id)
+        : [];
+    const hi = denseNodes.find((n) => n.kind === "text" && n.value === "hi");
+    it.each<[string, (k: number) => unknown]>([
+      ["setText", (k) => ({ op: "setText", id: hi?.id, text: `t${k}` })],
+      [
+        "insert at 0",
+        () => ({
+          op: "insert",
+          parentId: denseBody?.id,
+          index: 0,
+          node: { palette: "Divider" },
+        }),
+      ],
+      [
+        "move (two parses each)",
+        (k) => ({
+          op: "move",
+          id: kids[k + 1],
+          parentId: denseBody?.id,
+          index: kids.length - 1,
+        }),
+      ],
+    ])(
+      "spends LIMITS.applyParseBytes on %s at the jsxNodes cap fast, and linearly",
+      (_, op) => {
+        const ops = Array.from({ length: LIMITS.opsPerApply }, (_, k) => op(k));
+        const hash = bundleHash(denseSet);
+        const budget = LIMITS.applyParseBytes;
+        try {
+          const error = scales(
+            (f) => f,
+            (f) => {
+              // The budget at this scale: a quarter does a quarter of the parses.
+              LIMITS.applyParseBytes = budget * f;
+              try {
+                apply(denseSet, ops, { bundleHash: hash });
+                return "applied";
+              } catch (err) {
+                return String(err);
+              }
+            }
+          );
+          expect(error).toMatch(/re-parses more than/);
+        } finally {
+          LIMITS.applyParseBytes = budget;
+        }
+      },
+      90_000
+    );
+
+    it("refuses an edit that grows the entry past LIMITS.sourceBytes before parsing it", () => {
+      const ops = [
+        { op: "setText", id: hi?.id, text: "x".repeat(LIMITS.sourceBytes) },
+      ];
+      const t = performance.now();
+      expect(() =>
+        apply(denseSet, ops, { bundleHash: bundleHash(denseSet) })
+      ).toThrow(/over 512000 characters/);
+      expect(performance.now() - t).toBeLessThan(BOUND_MS);
+    }, 30_000);
+
+    it("refuses a batch that would re-parse more than LIMITS.applyParseBytes", () => {
+      const text = [...parse(big).nodes.values()].find(
+        (n) => n.kind === "text"
+      );
+      const ops = Array.from({ length: 100 }, (_, k) => ({
+        op: "setText",
+        id: text?.id,
+        text: `x${k}`, // a no-op edit parses nothing, so it costs nothing
+      }));
+      const t = performance.now();
+      expect(() => apply(big, ops, { bundleHash: bundleHash(big) })).toThrow(
+        /re-parses more than/
+      );
+      expect(performance.now() - t).toBeLessThan(BOUND_MS * 2);
+    }, 30_000);
+  });
+});

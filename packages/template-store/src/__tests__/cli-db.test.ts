@@ -1,0 +1,284 @@
+/**
+ * upsertTemplateFromCli on a real database. The conflict-rule and channel
+ * cases moved here from the mocked apps/api/src/__tests__/templates-sync.test.ts
+ * (plan 088 step 5), which now covers only the route mapping.
+ */
+import { createHash } from "node:crypto";
+import { and, db, desc, eq, template, templateVersion } from "@wraps/db";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import {
+  type CliPushBody,
+  DEFAULT_COMPILE_CONCURRENCY,
+  prepareCliPushes,
+  type StoreContext,
+  upsertTemplateFromCli,
+} from "../index";
+import {
+  CODE_ONLY,
+  cleanup,
+  ctxFor,
+  fixtureIds,
+  inProcessCompiler,
+  recordingLogger,
+  resetOrg,
+  SIMPLE,
+  SIMPLE_V2,
+  seed,
+} from "./fixtures";
+
+const ids = fixtureIds("tstcli");
+const sha = (s: string) => createHash("sha256").update(s, "utf8").digest("hex");
+
+function body(overrides: Partial<CliPushBody> = {}): CliPushBody {
+  const source = overrides.source ?? SIMPLE;
+  return {
+    slug: "welcome",
+    source,
+    compiledHtml: "<p>cli html</p>",
+    compiledText: "cli text",
+    subject: "Welcome",
+    emailType: "transactional",
+    variables: [{ name: "firstName", fallback: "there" }],
+    sourceHash: sha(source),
+    sesTemplateName: "wraps-welcome",
+    cliProjectPath: "templates/welcome.tsx",
+    ...overrides,
+  };
+}
+
+const cli = () => ctxFor(ids, "cli");
+
+async function rowBySlug(slug: string, org = ids.org) {
+  const [row] = await db
+    .select()
+    .from(template)
+    .where(and(eq(template.organizationId, org), eq(template.slug, slug)));
+  return row;
+}
+
+async function setLastEditedFrom(
+  slug: string,
+  value: "dashboard" | "api" | "cli" | null
+) {
+  await db
+    .update(template)
+    .set({ lastEditedFrom: value })
+    .where(and(eq(template.organizationId, ids.org), eq(template.slug, slug)));
+}
+
+beforeAll(() => seed(ids));
+afterAll(() => cleanup(ids));
+beforeEach(() => resetOrg(ids));
+
+describe("upsertTemplateFromCli: conflict rule (old clients, no ifMatch)", () => {
+  for (const editedFrom of ["dashboard", "api"] as const) {
+    it(`refuses when lastEditedFrom=${editedFrom} and force is false or absent, reporting the real lastEditedFrom`, async () => {
+      await upsertTemplateFromCli(cli(), { body: body() });
+      await setLastEditedFrom("welcome", editedFrom);
+      for (const force of [false, undefined]) {
+        const r = await upsertTemplateFromCli(cli(), {
+          body: body({ source: SIMPLE_V2, force }),
+        });
+        expect(r.conflict).toBe(true);
+        expect(r.lastEditedFrom).toBe(editedFrom);
+      }
+      expect((await rowBySlug("welcome"))?.source).toBe(SIMPLE);
+    });
+  }
+
+  it("force=true overwrites a dashboard edit", async () => {
+    await upsertTemplateFromCli(cli(), { body: body() });
+    await setLastEditedFrom("welcome", "dashboard");
+    const r = await upsertTemplateFromCli(cli(), {
+      body: body({ source: SIMPLE_V2, force: true }),
+    });
+    expect(r.conflict).toBeUndefined();
+    expect((await rowBySlug("welcome"))?.source).toBe(SIMPLE_V2);
+  });
+
+  for (const editedFrom of ["cli", null] as const) {
+    it(`succeeds when lastEditedFrom=${editedFrom}`, async () => {
+      await upsertTemplateFromCli(cli(), { body: body() });
+      await setLastEditedFrom("welcome", editedFrom);
+      const r = await upsertTemplateFromCli(cli(), {
+        body: body({ source: SIMPLE_V2 }),
+      });
+      expect(r.conflict).toBeUndefined();
+      expect(r.created).toBe(false);
+    });
+  }
+
+  it("ifMatch (typescript input only in 088): conflicts on a moved hash, passes on the current one", async () => {
+    await upsertTemplateFromCli(cli(), { body: body() });
+    await setLastEditedFrom("welcome", "dashboard");
+    const stale = await upsertTemplateFromCli(cli(), {
+      body: body({ source: SIMPLE_V2 }),
+      ifMatch: "old",
+    });
+    expect(stale.conflict).toBe(true);
+    const ok = await upsertTemplateFromCli(cli(), {
+      body: body({ source: SIMPLE_V2 }),
+      ifMatch: sha(SIMPLE),
+    });
+    expect(ok.conflict).toBeUndefined();
+  });
+
+  it("another org's template with the same slug is not touched: the push creates its own", async () => {
+    await upsertTemplateFromCli(
+      ctxFor(ids, "cli", { organizationId: ids.otherOrg }),
+      { body: body() }
+    );
+    await setLastEditedFrom("welcome", "dashboard");
+    const r = await upsertTemplateFromCli(cli(), { body: body() });
+    expect(r.created).toBe(true);
+    expect((await rowBySlug("welcome", ids.otherOrg))?.organizationId).toBe(
+      ids.otherOrg
+    );
+  });
+});
+
+describe("upsertTemplateFromCli: what a push writes", () => {
+  it("insert: PUBLISHED, publishedAt, server hash, pushedFromCli, the CLI's own output, a version row", async () => {
+    const r = await upsertTemplateFromCli(cli(), { body: body() });
+    expect(r.created).toBe(true);
+    const row = await rowBySlug("welcome");
+    expect(row?.status).toBe("PUBLISHED");
+    expect(row?.publishedAt).toBeInstanceOf(Date);
+    expect(row?.pushedFromCli).toBe(true);
+    expect(row?.lastEditedFrom).toBe("cli");
+    expect(row?.compiledHtml).toBe("<p>cli html</p>");
+    expect(row?.compiledText).toBe("cli text");
+    expect(row?.subject).toBe("Welcome");
+    expect(row?.variables).toEqual([{ name: "firstName", fallback: "there" }]);
+    expect(row?.sourceHash).toBe(sha(SIMPLE));
+    expect(row?.channel).toBe("email");
+    const versions = await db
+      .select()
+      .from(templateVersion)
+      .where(eq(templateVersion.templateId, row?.id as string))
+      .orderBy(desc(templateVersion.version));
+    expect(versions).toHaveLength(1);
+    expect(versions[0]?.sourceHash).toBe(sha(SIMPLE));
+    expect(versions[0]?.lastEditedFrom).toBe("cli");
+    expect(versions[0]?.compiledHtml).toBe("<p>cli html</p>");
+  });
+
+  it("update: pushedFromCli, publishedAt, a second version row only when the source changed", async () => {
+    await upsertTemplateFromCli(cli(), { body: body() });
+    await upsertTemplateFromCli(cli(), { body: body() });
+    await upsertTemplateFromCli(cli(), { body: body({ source: SIMPLE_V2 }) });
+    const row = await rowBySlug("welcome");
+    expect(row?.pushedFromCli).toBe(true);
+    expect(row?.publishedAt).toBeInstanceOf(Date);
+    const versions = await db
+      .select({ version: templateVersion.version })
+      .from(templateVersion)
+      .where(eq(templateVersion.templateId, row?.id as string));
+    expect(versions).toHaveLength(2);
+  });
+
+  it("CLI HTML different from the engine's: stored as sent, not visual-editable, cli_html_mismatch", async () => {
+    await upsertTemplateFromCli(cli(), { body: body() });
+    const row = await rowBySlug("welcome");
+    expect(row?.compiledHtml).toBe("<p>cli html</p>");
+    expect(row?.visualEditable).toBe(false);
+    expect(row?.engineIssues).toEqual([
+      expect.objectContaining({ code: "cli_html_mismatch" }),
+    ]);
+    expect(row?.bundleHash).toMatch(/^[0-9a-f]{64}$/);
+    expect(row?.publishedBundleHash).toBe(row?.bundleHash);
+  });
+
+  it("CLI HTML equal to the engine's: visual-editable, no issues", async () => {
+    const [prepared] = await prepareCliPushes(cli(), [body()]);
+    const outcome = prepared?.outcome;
+    const html =
+      outcome?.ran && outcome.result ? outcome.result.compiledHtml : "";
+    await upsertTemplateFromCli(cli(), { body: body({ compiledHtml: html }) });
+    const row = await rowBySlug("welcome");
+    expect(row?.visualEditable).toBe(true);
+    expect(row?.engineIssues).toEqual([]);
+  });
+
+  it("code-only source: the engine's issues, null bundle hashes", async () => {
+    await upsertTemplateFromCli(cli(), { body: body({ source: CODE_ONLY }) });
+    const row = await rowBySlug("welcome");
+    expect(row?.visualEditable).toBe(false);
+    expect(row?.bundleHash).toBeNull();
+    expect(row?.publishedBundleHash).toBeNull();
+    expect(row?.engineIssues.length).toBeGreaterThan(0);
+  });
+
+  it("a CLI-sent sourceHash that differs is replaced by the server's and logged at warn", async () => {
+    const { log, warns } = recordingLogger();
+    await upsertTemplateFromCli(ctxFor(ids, "cli", { log }), {
+      body: body({ sourceHash: "bogus" }),
+    });
+    expect((await rowBySlug("welcome"))?.sourceHash).toBe(sha(SIMPLE));
+    expect(warns).toHaveLength(1);
+  });
+
+  it("channel: sms on insert and update; email by default on both", async () => {
+    await upsertTemplateFromCli(cli(), {
+      body: body({ slug: "s", channel: "sms" }),
+    });
+    expect((await rowBySlug("s"))?.channel).toBe("sms");
+    await upsertTemplateFromCli(cli(), { body: body({ slug: "s" }) });
+    expect((await rowBySlug("s"))?.channel).toBe("email");
+    await upsertTemplateFromCli(cli(), { body: body({ slug: "e" }) });
+    expect((await rowBySlug("e"))?.channel).toBe("email");
+    await upsertTemplateFromCli(cli(), {
+      body: body({ slug: "e", channel: "sms" }),
+    });
+    expect((await rowBySlug("e"))?.channel).toBe("sms");
+  });
+
+  it("prepared pushes compile once, outside the write", async () => {
+    const prepared = await prepareCliPushes(cli(), [
+      body({ slug: "a" }),
+      body({ slug: "b" }),
+    ]);
+    await db.transaction(async (tx) => {
+      for (const p of prepared) {
+        await upsertTemplateFromCli(ctxFor(ids, "cli", { db: tx }), {
+          body: p.body,
+          prepared: p,
+        });
+      }
+    });
+    expect((await rowBySlug("a"))?.bundleHash).toMatch(/^[0-9a-f]{64}$/);
+    expect((await rowBySlug("b"))?.status).toBe("PUBLISHED");
+  });
+
+  it("compiles a batch at most compileConcurrency at a time, keeping its order", async () => {
+    let inFlight = 0;
+    let peak = 0;
+    const compile: StoreContext["compile"] = async (moduleSet, opts) => {
+      inFlight += 1;
+      peak = Math.max(peak, inFlight);
+      // Later entries finish first, so order comes from the index, not timing.
+      await new Promise((r) => setTimeout(r, 30 - moduleSet.entry.length));
+      try {
+        return await inProcessCompiler(moduleSet, opts);
+      } finally {
+        inFlight -= 1;
+      }
+    };
+    const slugs = ["a", "bb", "ccc", "dddd", "eeeee", "ffffff", "ggggggg"];
+    for (const [width, expected] of [
+      [undefined, DEFAULT_COMPILE_CONCURRENCY],
+      [2, 2],
+    ] as const) {
+      peak = 0;
+      const prepared = await prepareCliPushes(
+        ctxFor(ids, "cli", { compile, compileConcurrency: width }),
+        slugs.map((slug) => body({ slug }))
+      );
+      expect(peak).toBe(expected);
+      expect(prepared.map((p) => p.body.slug)).toEqual(slugs);
+      expect(prepared.every((p) => p.outcome.ran && p.outcome.compiled)).toBe(
+        true
+      );
+    }
+  });
+});

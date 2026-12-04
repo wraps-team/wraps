@@ -47,7 +47,9 @@
     "@wraps/db": "workspace:*",
     "@wraps/email": "workspace:*",
     "@wraps/email-send": "workspace:*",
+    "@wraps/template-engine": "workspace:*",
     "@wraps/template-render": "workspace:*",
+    "@wraps/template-store": "workspace:*",
     "@wraps/unsubscribe-token": "workspace:*",
     "croner": "9.1.0",
     "drizzle-orm": "catalog:",
@@ -56,7 +58,8 @@
     "jose": "6.1.3",
     "pg": "^8.22.0",
     "pino": "10.1.0",
-    "undici": "^7.29.0"
+    "undici": "^7.29.0",
+    "zod": "catalog:"
   },
   "devDependencies": {
     "@aws-sdk/credential-providers": "catalog:",
@@ -64,6 +67,7 @@
     "@types/pg": "^8.20.0",
     "@vitest/coverage-v8": "catalog:",
     "dotenv": "catalog:",
+    "esbuild": "^0.28.0",
     "typescript": "catalog:",
     "vitest": "catalog:"
   }

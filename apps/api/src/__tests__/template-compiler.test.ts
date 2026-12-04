@@ -1,0 +1,492 @@
+/**
+ * Plan 097: the API's renderer adapter. The Lambda is mocked (the
+ * agent-execute pattern); the renderer's real output comes from the engine
+ * compiled in process, so the schema and `verifyHtml` see genuine HTML.
+ */
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { type CompileResult, compile, LIMITS } from "@wraps/template-engine";
+import {
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
+import {
+  compileResultSchema,
+  RENDERER_MAX_TEST_DATA_BYTES,
+} from "../lib/renderer-protocol";
+
+type SendInput = {
+  FunctionName?: string;
+  TenantId?: string;
+  InvocationType?: string;
+  Payload?: Uint8Array;
+};
+type SendResponse = { FunctionError?: string; Payload?: Uint8Array };
+
+const sends: SendInput[] = [];
+let respond: (
+  input: SendInput,
+  signal: AbortSignal | undefined
+) => Promise<SendResponse> = async () => ({});
+
+vi.mock("@aws-sdk/client-lambda", () => ({
+  LambdaClient: class {
+    send = vi.fn(
+      (cmd: { input: SendInput }, opts?: { abortSignal?: AbortSignal }) => {
+        sends.push(cmd.input);
+        return respond(cmd.input, opts?.abortSignal);
+      }
+    );
+  },
+  InvokeCommand: class {
+    input: unknown;
+    constructor(input: unknown) {
+      this.input = input;
+    }
+  },
+}));
+
+const logged = vi.hoisted(() => ({
+  warn: [] as string[],
+  error: [] as string[],
+}));
+vi.mock("../lib/logger", () => ({
+  log: {
+    warn: (m: string) => logged.warn.push(m),
+    error: (m: string) => logged.error.push(m),
+    info: () => undefined,
+  },
+}));
+
+const {
+  compileWithRenderer,
+  RendererError,
+  templateStoreContext,
+  trimModuleSet,
+} = await import("../lib/template-compiler");
+
+const ORG = "org_adapter_test";
+const CORPUS = path.resolve(
+  import.meta.dirname,
+  "../../../../packages/template-engine/test/fixtures/corpus"
+);
+const read = (p: string) => readFileSync(path.join(CORPUS, p), "utf8");
+
+const encode = (v: unknown) => new TextEncoder().encode(JSON.stringify(v));
+const payloadOf = (i: SendInput) =>
+  JSON.parse(new TextDecoder().decode(i.Payload)) as {
+    organizationId: string;
+    moduleSet: { entry: string; files: Record<string, string> };
+    timeoutMs: number;
+  };
+
+/** An entry importing 2 of an org's 60 library files. */
+function libraryOrg() {
+  const files: Record<string, string> = {};
+  for (let i = 0; i < 60; i++) {
+    files[`templates/_lib/c${i}.tsx`] =
+      `import { Text } from "@react-email/components";\nexport function C${i}() { return <Text>c${i}</Text>; }\n`;
+  }
+  files["templates/t.tsx"] = `import { Html } from "@react-email/components";
+import { C3 } from "./_lib/c3";
+import { C7 } from "./_lib/c7";
+export default function T() { return (<Html><C3 /><C7 /></Html>); }
+`;
+  return { entry: "templates/t.tsx", files };
+}
+
+let good: CompileResult;
+const SET = {
+  entry: "templates/password-reset.tsx",
+  files: {
+    "templates/password-reset.tsx": read("templates/password-reset.tsx"),
+  },
+};
+
+beforeAll(async () => {
+  good = await compile(SET);
+  expect(good.issues).toEqual([]);
+});
+
+beforeEach(() => {
+  sends.length = 0;
+  logged.warn.length = 0;
+  logged.error.length = 0;
+  vi.stubEnv("TEMPLATE_RENDERER_FUNCTION", "wraps-renderer");
+  vi.stubEnv("TEMPLATE_RENDERER_ISOLATION", "");
+  respond = async () => ({ Payload: encode(good) });
+});
+
+afterEach(() => {
+  vi.unstubAllEnvs();
+});
+
+async function failure(promise: Promise<unknown>) {
+  const err = await promise.then(
+    () => null,
+    (e: unknown) => e
+  );
+  expect(err).toBeInstanceOf(RendererError);
+  return err as InstanceType<typeof RendererError>;
+}
+
+describe("compileWithRenderer", () => {
+  it("invokes the renderer with the org as tenant and returns its verified output", async () => {
+    const result = await compileWithRenderer(ORG, SET, { timeoutMs: 5000 });
+    expect(result).toEqual(good);
+    expect(sends).toHaveLength(1);
+    expect(sends[0]).toMatchObject({
+      FunctionName: "wraps-renderer",
+      InvocationType: "RequestResponse",
+      TenantId: ORG,
+    });
+    expect(payloadOf(sends[0] as SendInput)).toEqual({
+      organizationId: ORG,
+      moduleSet: SET,
+      timeoutMs: 5000,
+    });
+  });
+
+  it("sends no tenant id to a single-tenant (self-host) renderer", async () => {
+    vi.stubEnv("TEMPLATE_RENDERER_ISOLATION", "none");
+    await compileWithRenderer(ORG, SET, { timeoutMs: 5000 });
+    expect(sends[0]?.TenantId).toBeUndefined();
+  });
+
+  it("caps the renderer's budget at 9 s", async () => {
+    await compileWithRenderer(ORG, SET, { timeoutMs: 30_000 });
+    expect(payloadOf(sends[0] as SendInput).timeoutMs).toBe(9000);
+  });
+
+  it("sends only the entry and the 2 library files it imports, of 60", async () => {
+    await compileWithRenderer(ORG, libraryOrg(), { timeoutMs: 5000 });
+    expect(
+      Object.keys(payloadOf(sends[0] as SendInput).moduleSet.files).sort()
+    ).toEqual([
+      "templates/_lib/c3.tsx",
+      "templates/_lib/c7.tsx",
+      "templates/t.tsx",
+    ]);
+  });
+
+  it("sends the entry alone when the trusted parse fails", () => {
+    const broken = libraryOrg();
+    broken.files["templates/t.tsx"] = "export default function T( {";
+    expect(trimModuleSet(broken)).toEqual({
+      moduleSet: {
+        entry: "templates/t.tsx",
+        files: { "templates/t.tsx": "export default function T( {" },
+      },
+      parsed: false,
+    });
+  });
+
+  it("rejects 'compiled' from the renderer for a set the trusted parse rejects (088 open item 4)", async () => {
+    const broken = libraryOrg();
+    broken.files["templates/t.tsx"] = "export default function T( {";
+    const err = await failure(
+      compileWithRenderer(ORG, broken, { timeoutMs: 5000 })
+    );
+    expect(err.kind).toBe("parse_disagrees");
+  });
+
+  it("passes the renderer's issues through when the trusted parse fails", async () => {
+    const issues = {
+      ...good,
+      compiledHtml: "",
+      issues: [{ at: "module", message: "syntax" }],
+    };
+    respond = async () => ({ Payload: encode(issues) });
+    const broken = libraryOrg();
+    broken.files["templates/t.tsx"] = "export default function T( {";
+    await expect(
+      compileWithRenderer(ORG, broken, { timeoutMs: 5000 })
+    ).resolves.toEqual(issues);
+  });
+
+  it("rejects a set over the renderer's cap without invoking it", async () => {
+    const files: Record<string, string> = {};
+    const imports: string[] = [];
+    for (let i = 0; i < 50; i++) {
+      files[`templates/_lib/v${i}.ts`] = `export const v${i} = "x";\n`;
+      imports.push(`import { v${i} } from "./_lib/v${i}";`);
+    }
+    files["templates/t.tsx"] =
+      `${imports.join("\n")}\nimport { Html } from "@react-email/components";\nexport default function T() { return <Html />; }\n`;
+    const err = await failure(
+      compileWithRenderer(
+        ORG,
+        { entry: "templates/t.tsx", files },
+        { timeoutMs: 5000 }
+      )
+    );
+    expect(err.kind).toBe("over_cap");
+    expect(err.message).toMatch(
+      /^module set over renderer cap \(51 files, \d+ bytes\)$/
+    );
+    expect(sends).toHaveLength(0);
+  });
+
+  it.each([
+    [
+      "TooManyRequestsException",
+      "Rate exceeded",
+      "throttled",
+      "template renderer throttled",
+      "warn",
+    ],
+    [
+      "ResourceNotFoundException",
+      "Function not found",
+      "function_missing",
+      "template renderer function not found",
+      "error",
+    ],
+    [
+      "AccessDeniedException",
+      "User is not authorized to perform: lambda:InvokeFunction",
+      "grant_missing",
+      "template renderer invoke denied (missing lambda:InvokeFunction grant)",
+      "error",
+    ],
+    [
+      "ServiceException",
+      "internal",
+      "invoke_failed",
+      "template renderer invoke failed (ServiceException)",
+      "error",
+    ],
+  ] as const)(
+    "maps %s to its own message",
+    async (name, message, kind, logLine, level) => {
+      respond = async () => {
+        const e = new Error(message);
+        e.name = name;
+        throw e;
+      };
+      const err = await failure(
+        compileWithRenderer(ORG, SET, { timeoutMs: 5000 })
+      );
+      expect(err.kind).toBe(kind);
+      expect(err.message).toBe(logLine);
+      expect(logged[level]).toContain(logLine);
+    }
+  );
+
+  it("rejects as a timeout when the invoke outlives the budget", async () => {
+    respond = (_input, signal) =>
+      new Promise((_resolve, reject) => {
+        signal?.addEventListener("abort", () => {
+          const e = new Error("Request aborted");
+          e.name = "AbortError";
+          reject(e);
+        });
+      });
+    const err = await failure(compileWithRenderer(ORG, SET, { timeoutMs: 50 }));
+    expect(err.kind).toBe("timeout");
+    expect(err.message).toBe("template renderer timed out after 50 ms");
+  });
+
+  it("rejects a renderer crash with the runtime's error type", async () => {
+    respond = async () => ({
+      FunctionError: "Unhandled",
+      Payload: encode({ errorType: "Runtime.OutOfMemory", errorMessage: "x" }),
+    });
+    const err = await failure(
+      compileWithRenderer(ORG, SET, { timeoutMs: 5000 })
+    );
+    expect(err.kind).toBe("crashed");
+    expect(err.message).toBe("template renderer crashed (Runtime.OutOfMemory)");
+    expect(sends).toHaveLength(1);
+  });
+
+  it("retries once after the renderer exits (recycle or drift), then succeeds", async () => {
+    respond = async () =>
+      sends.length === 1
+        ? {
+            FunctionError: "Unhandled",
+            Payload: encode({ errorType: "Runtime.ExitError" }),
+          }
+        : { Payload: encode(good) };
+    await expect(
+      compileWithRenderer(ORG, SET, { timeoutMs: 5000 })
+    ).resolves.toEqual(good);
+    expect(sends).toHaveLength(2);
+  });
+
+  it("gives up after a second exit: two attempts in total", async () => {
+    respond = async () => ({
+      FunctionError: "Unhandled",
+      Payload: encode({ errorType: "Runtime.ExitError" }),
+    });
+    const err = await failure(
+      compileWithRenderer(ORG, SET, { timeoutMs: 5000 })
+    );
+    expect(err.message).toBe("template renderer crashed (Runtime.ExitError)");
+    expect(sends).toHaveLength(2);
+  });
+
+  it.each([
+    ["a payload that isn't JSON", new TextEncoder().encode("not json")],
+    ["an unknown field", encode({ ...good, extra: 1 })],
+    ["a wrong type", encode({ ...good, codeOnly: "no" })],
+    [
+      "HTML over 2 MB",
+      encode({ ...good, compiledHtml: "a".repeat(2_000_001) }),
+    ],
+    [
+      "over 500 issues",
+      encode({
+        ...good,
+        issues: Array.from({ length: 501 }, () => ({ at: "m", message: "x" })),
+      }),
+    ],
+    [
+      "over 1,000 variables",
+      encode({
+        ...good,
+        variables: Array.from({ length: 1001 }, (_, i) => ({ name: `v${i}` })),
+      }),
+    ],
+    [
+      "testData over the engine's worst case",
+      encode({
+        ...good,
+        testData: { blob: "a".repeat(RENDERER_MAX_TEST_DATA_BYTES) },
+      }),
+    ],
+  ])("rejects %s as malformed output", async (_label, payload) => {
+    respond = async () => ({ Payload: payload });
+    const err = await failure(
+      compileWithRenderer(ORG, SET, { timeoutMs: 5000 })
+    );
+    expect(err.kind).toBe("malformed");
+    expect(err.message).toBe("template renderer returned malformed output");
+  });
+
+  it("caps testData at the engine's worst case, so a change to the engine's limit fails here", () => {
+    expect(RENDERER_MAX_TEST_DATA_BYTES).toBeGreaterThanOrEqual(
+      6 * LIMITS.testDataBytes
+    );
+  });
+
+  it("accepts testData the engine can emit", () => {
+    for (const blob of ["a".repeat(250_000), "\u0001".repeat(40_000)]) {
+      expect(
+        compileResultSchema.safeParse({ ...good, testData: { blob } }).success
+      ).toBe(true);
+    }
+  });
+
+  it("accepts a 100 KB testData that the engine itself compiled", async () => {
+    const source = read("templates/password-reset.tsx").replace(
+      /export const testData = \{/,
+      `export const testData = {\n  blob: "${"a".repeat(100_000)}",`
+    );
+    const result = await compile({
+      entry: SET.entry,
+      files: { [SET.entry]: source },
+    });
+    expect(result.issues).toEqual([]);
+    expect(
+      new TextEncoder().encode(JSON.stringify(result.testData)).length
+    ).toBeGreaterThan(100_000);
+    expect(compileResultSchema.safeParse(result).success).toBe(true);
+  });
+
+  it("rejects the renderer's refusal with its reason", async () => {
+    respond = async () => ({
+      Payload: encode({ error: "invalid input: moduleSet custom" }),
+    });
+    const err = await failure(
+      compileWithRenderer(ORG, SET, { timeoutMs: 5000 })
+    );
+    expect(err.kind).toBe("refused");
+    expect(err.message).toBe(
+      "template renderer refused the input: invalid input: moduleSet custom"
+    );
+  });
+
+  it("re-runs verifyHtml on the trusted side and rejects output that fails it", async () => {
+    respond = async () => ({
+      Payload: encode({
+        ...good,
+        compiledHtml: good.compiledHtml.replace(
+          "</body>",
+          "<script>alert(1)</script></body>"
+        ),
+      }),
+    });
+    const err = await failure(
+      compileWithRenderer(ORG, SET, { timeoutMs: 5000 })
+    );
+    expect(err.kind).toBe("verification");
+    expect(err.message).toBe("renderer output failed verification");
+  });
+});
+
+describe("when TEMPLATE_RENDERER_FUNCTION is unset", () => {
+  beforeEach(() => {
+    vi.stubEnv("TEMPLATE_RENDERER_FUNCTION", "");
+  });
+
+  it("rejects in production, logging once per container", async () => {
+    vi.stubEnv("NODE_ENV", "production");
+    const first = await failure(
+      compileWithRenderer(ORG, SET, { timeoutMs: 5000 })
+    );
+    await failure(compileWithRenderer(ORG, SET, { timeoutMs: 5000 }));
+    expect(first.kind).toBe("not_configured");
+    expect(first.message).toBe("template renderer not configured");
+    expect(logged.error).toEqual(["template renderer not configured"]);
+    expect(sends).toHaveLength(0);
+  });
+
+  it("rejects on Lambda even outside production", async () => {
+    vi.stubEnv("NODE_ENV", "development");
+    vi.stubEnv("AWS_LAMBDA_FUNCTION_NAME", "wraps-api");
+    const err = await failure(
+      compileWithRenderer(ORG, SET, { timeoutMs: 5000 })
+    );
+    expect(err.kind).toBe("not_configured");
+  });
+
+  it("compiles in process for local development and tests", async () => {
+    vi.stubEnv("NODE_ENV", "test");
+    vi.stubEnv("AWS_LAMBDA_FUNCTION_NAME", "");
+    await expect(
+      compileWithRenderer(ORG, SET, { timeoutMs: 5000 })
+    ).resolves.toEqual(good);
+    expect(sends).toHaveLength(0);
+  });
+});
+
+describe("templateStoreContext", () => {
+  it("gives the store a compiler bound to the caller's org", async () => {
+    const ctx = templateStoreContext(
+      { organizationId: ORG, userId: "u", apiKeyId: null },
+      "api"
+    );
+    await ctx.compile(SET, { timeoutMs: 5000 });
+    expect(sends[0]?.TenantId).toBe(ORG);
+  });
+
+  it("takes the CLI batch width from TEMPLATE_RENDER_CONCURRENCY", () => {
+    const width = () =>
+      templateStoreContext(
+        { organizationId: ORG, userId: "u", apiKeyId: null },
+        "cli"
+      ).compileConcurrency;
+    vi.stubEnv("TEMPLATE_RENDER_CONCURRENCY", "2");
+    expect(width()).toBe(2);
+    for (const bad of ["", "0", "-1", "1.5", "four"]) {
+      vi.stubEnv("TEMPLATE_RENDER_CONCURRENCY", bad);
+      expect(width()).toBeUndefined();
+    }
+  });
+});

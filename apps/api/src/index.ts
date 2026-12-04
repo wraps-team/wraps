@@ -49,6 +49,7 @@ import { preferenceEventsRoutes } from "./routes/preference-events";
 import { segmentsRoutes } from "./routes/segments";
 import { suppressionsRoutes } from "./routes/suppressions";
 import { templatesRoutes } from "./routes/templates";
+import { templatesCompileRoutes } from "./routes/templates-compile";
 import { templatesSyncRoutes } from "./routes/templates-sync";
 import { toolsRoutes } from "./routes/tools";
 import { topicsRoutes } from "./routes/topics";
@@ -327,6 +328,7 @@ export const app = new Elysia()
   .use(unsubscribeRoutes)
   .use(preferenceEventsRoutes)
   .use(templatesSyncRoutes)
+  .use(templatesCompileRoutes)
   .use(templatesRoutes)
   .use(workflowsSyncRoutes)
   .use(workflowsReadRoutes)

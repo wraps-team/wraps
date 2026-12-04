@@ -71,6 +71,97 @@ describe("HANDLEBARS_KEYWORDS", () => {
 });
 
 describe("extractHandlebarsVariables", () => {
+  it("stays linear on 100k unclosed `{{a|` (bounded fallback)", () => {
+    const time = (n: number) => {
+      const input = "{{a|".repeat(n);
+      const start = performance.now();
+      expect(extractHandlebarsVariables(input)).toEqual([]);
+      return performance.now() - start;
+    };
+    time(1000); // warm up the regex
+    const small = time(25_000);
+    const large = time(100_000);
+    // Unbounded, 20k took ~5 s and 100k minutes. The ratio catches a
+    // quadratic step on any machine; the absolute bound is generous for CI.
+    expect(large).toBeLessThan(2000);
+    expect(large).toBeLessThan(Math.max(small, 5) * 8);
+  });
+
+  it("stays linear on one `{{a|` before a long run of whitespace", () => {
+    const time = (n: number) => {
+      const input = `{{a|${" ".repeat(n)}`;
+      const start = performance.now();
+      expect(extractHandlebarsVariables(input)).toEqual([]);
+      return performance.now() - start;
+    };
+    time(1000);
+    const small = time(25_000);
+    const large = time(100_000);
+    // With `\s*` on both sides of the pipe, 4,000 spaces took 2.5 s.
+    expect(large).toBeLessThan(2000);
+    expect(large).toBeLessThan(Math.max(small, 5) * 8);
+  });
+
+  it("keeps whitespace tolerance around the name and pipe", () => {
+    expect(
+      extractHandlebarsVariables(
+        "{{ first }} {{second|there}} {{third | friend }} {{a.b|x y}}"
+      )
+    ).toEqual([
+      { name: "first" },
+      { name: "second", fallback: "there" },
+      { name: "third", fallback: "friend" },
+      { name: "a.b", fallback: "x y" },
+    ]);
+  });
+
+  it("has no whitespace bound of its own: what publish substitutes, it sees (review 3 #11)", () => {
+    // Both missed under the 16-space bound; transformVariablesForSes
+    // rewrites both.
+    expect(extractHandlebarsVariables(`{{${" ".repeat(17)}name}}`)).toEqual([
+      { name: "name" },
+    ]);
+    const fallback = "x".repeat(256);
+    expect(extractHandlebarsVariables(`{{name | ${fallback}}}`)).toEqual([
+      { name: "name", fallback },
+    ]);
+    expect(extractHandlebarsVariables(`{{name | ${"x".repeat(257)}}}`)).toEqual(
+      []
+    );
+  });
+
+  it.each([
+    ["{{a | x and spaces before }", (n: number) => `{{a | x${" ".repeat(n)}}`],
+    [
+      "{{a|{{a|… then spaces and }}",
+      (n: number) => `${"{{a|".repeat(n / 8)}${" ".repeat(n / 2)}}}`,
+    ],
+    [
+      "repeated {{a| and 300 spaces",
+      (n: number) => `{{a|${" ".repeat(300)}`.repeat(Math.ceil(n / 304)),
+    ],
+    ["{{ and spaces before a name", (n: number) => `{{${" ".repeat(n)}a`],
+  ] as const)("stays linear on %s", (_name, make) => {
+    const time = (n: number) => {
+      const input = make(n);
+      const start = performance.now();
+      extractHandlebarsVariables(input);
+      return performance.now() - start;
+    };
+    time(1000);
+    const small = time(100_000);
+    const large = time(400_000);
+    expect(large).toBeLessThan(2000);
+    expect(large).toBeLessThan(Math.max(small, 5) * 8);
+  });
+
+  it("still reads a fallback up to 256 characters", () => {
+    const fallback = "x".repeat(256);
+    expect(extractHandlebarsVariables(`{{name|${fallback}}}`)).toEqual([
+      { name: "name", fallback },
+    ]);
+  });
+
   it("never extracts block helper tags as variables", () => {
     // The literal regression: the broadcast pre-flight check parsed the
     // subject line with a loose regex and reported "#if firstName" and
@@ -213,5 +304,133 @@ describe("renderForPreview memoization", () => {
     const html = `cache-${Date.now()}-${Math.random()} Hello {{name}}`;
     expect(renderForPreview(html, { name: "Alice" })).toContain("Hello Alice");
     expect(renderForPreview(html, { name: "Bob" })).toContain("Hello Bob");
+  });
+});
+
+/**
+ * The scan must find exactly the tags transformVariablesForSes rewrites. This
+ * is a frozen copy of that function's regex as of 087's ca6e0e7a (before
+ * both became hand-scans), with this function's dedupe and keyword filter.
+ * Never edit it; it is the reference.
+ */
+function frozenExtract(
+  source: string
+): Array<{ name: string; fallback?: string }> {
+  const vars: Array<{ name: string; fallback?: string }> = [];
+  const seen = new Set<string>();
+  for (const m of source.matchAll(
+    /\{\{\s*([a-zA-Z0-9_.]+)(?:\s*\|\s*([^}]{0,256}))?\s*\}\}/g
+  )) {
+    const name = m[1] as string;
+    if (!(seen.has(name) || HANDLEBARS_KEYWORDS.has(name))) {
+      seen.add(name);
+      const fallback = m[2]?.trim();
+      vars.push(fallback ? { name, fallback } : { name });
+    }
+  }
+  return vars;
+}
+
+describe("extractHandlebarsVariables matches the frozen transformVariablesForSes regex", () => {
+  // 087's cases (packages/template-render/src/__tests__/mustache-case-bounds.test.ts).
+  const CASES = [
+    "{{a}}",
+    "{{ a }}",
+    "{{\ta\n}}",
+    "{{a.b.c}}",
+    "{{a|}}",
+    "{{a| }}",
+    "{{a|there}}",
+    "{{ a | there friend }}",
+    "{{a |   x\u3000 }}",
+    `{{a|${"x".repeat(256)}}}`,
+    `{{a|${"x".repeat(257)}}}`,
+    `{{a|  ${"x".repeat(256)}  }}`,
+    `{{a|${" ".repeat(1000)}}}`,
+    `{{a|${" ".repeat(500)}x${" ".repeat(500)}}}`,
+    "{{a|b}c}}",
+    "{{a|b}}}",
+    "{{{a}}}",
+    "{{{a|b}}}",
+    "{{{{a}}}}",
+    "{{a|{{b}}}}",
+    "{{a|{{b|c}}",
+    "{{a|x{{b|y}}",
+    "{{a b}}",
+    "{{a||b}}",
+    "{{|a}}",
+    "{{}}",
+    "{{ }}",
+    "{{a",
+    "{{a|",
+    "x{{a}}y{{b|c}}z{{ d }}",
+    "{{#if a}}{{a}}{{else}}x{{/if}}",
+    "{{#if a b}}",
+    "{{#if  a  }}",
+    "{{#each items}}{{/each}}",
+    "{{#if}}",
+    "{{#if }}",
+    "{{#if  }}",
+    "{{# if a}}",
+    "{{#if\ta\n}}",
+    `{{#if ${"a ".repeat(130)}}}`,
+    `{{#if ${"a".repeat(256)}}}`,
+    `{{#if ${"a".repeat(257)}}}`,
+    `{{#if  ${"a".repeat(256)}  }}`,
+    "{{#if a}b}}",
+    "{{/if}}",
+    "{{/if a}}",
+    "{{#IF FIRSTNAME}}",
+    "{{#if a.b c_d}}",
+    "{{#if a-b}}",
+  ];
+  it.each(CASES)("%j", (input) => {
+    expect(extractHandlebarsVariables(input)).toEqual(frozenExtract(input));
+  });
+
+  it("on 20,000 random strings over the characters that matter", () => {
+    // 087's seeded LCG and parts, so a failure reproduces.
+    let seed = 87;
+    const next = () => {
+      seed = (seed * 1_103_515_245 + 12_345) % 2_147_483_648;
+      return seed / 2_147_483_648;
+    };
+    const PARTS = [
+      "{{",
+      "}}",
+      "{",
+      "}",
+      "|",
+      " ",
+      "  ",
+      "\t",
+      "\n",
+      "\u3000",
+      "a",
+      "B",
+      "x.y",
+      ".",
+      "_",
+      "1",
+      "#if ",
+      "/if",
+      "#",
+      "/",
+      "else",
+      "-",
+    ];
+    for (let k = 0; k < 20_000; k++) {
+      let s = "";
+      const len = 1 + Math.floor(next() * 24);
+      for (let i = 0; i < len; i++) {
+        s += PARTS[Math.floor(next() * PARTS.length)];
+      }
+      if (next() < 0.05) {
+        s = s.replace(" ", " ".repeat(Math.floor(next() * 400)));
+      }
+      expect(extractHandlebarsVariables(s), JSON.stringify(s)).toEqual(
+        frozenExtract(s)
+      );
+    }
   });
 });

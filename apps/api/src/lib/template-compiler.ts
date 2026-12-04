@@ -1,0 +1,382 @@
+/**
+ * The template store's compiler and context for apps/api (plan 097).
+ *
+ * Compile runs in the `TemplateRenderer` Lambda: no secrets, no DB, no
+ * network, and on SaaS one execution environment per organization (Lambda
+ * tenant isolation, `TenantId = organizationId`). This adapter is the trusted
+ * side of that hop:
+ * - it trims the module set to the entry's import closure and caps it;
+ * - it validates whatever comes back as untrusted output;
+ * - it re-runs `verifyHtml` here, because a verifier that runs only inside
+ *   the renderer can be skipped by an escape.
+ *
+ * Every failure rejects, which the store treats as "not compiled".
+ *
+ * The engine's `compile` is imported only by the in-process branch, for
+ * local development and tests, and only when neither Lambda nor production
+ * is detected. `POST /v1/templates/compile` (the web app's path to the
+ * renderer) calls `compileWithRenderer` directly.
+ */
+import {
+  InvokeCommand,
+  type InvokeCommandOutput,
+  LambdaClient,
+} from "@aws-sdk/client-lambda";
+import { db } from "@wraps/db";
+import {
+  type CompileResult,
+  type ModuleSet,
+  parse,
+  verifyHtml,
+} from "@wraps/template-engine";
+import type {
+  StoreContext,
+  TemplateCompiler,
+  TemplateOrigin,
+} from "@wraps/template-store";
+import type { AuthContext } from "../middleware/auth";
+import { awsDefaults } from "./aws-defaults";
+import { log } from "./logger";
+import {
+  moduleSetSize,
+  RENDERER_MAX_BYTES,
+  RENDERER_MAX_FILES,
+  RENDERER_MAX_TIMEOUT_MS,
+  type RendererInput,
+  rendererOutputSchema,
+} from "./renderer-protocol";
+
+export type RendererFailure =
+  | "not_configured"
+  | "over_cap"
+  | "throttled"
+  | "function_missing"
+  | "grant_missing"
+  | "invoke_failed"
+  | "timeout"
+  | "crashed"
+  | "malformed"
+  | "refused"
+  | "verification"
+  | "parse_disagrees";
+
+/** A compile that did not produce trusted output. The message is the log line. */
+export class RendererError extends Error {
+  readonly kind: RendererFailure;
+  constructor(kind: RendererFailure, message: string) {
+    super(message);
+    this.name = "RendererError";
+    this.kind = kind;
+  }
+}
+
+const RE_THROTTLED = /TooManyRequestsException|Throttl/i;
+const RE_NOT_FOUND = /ResourceNotFoundException/;
+const RE_ACCESS_DENIED = /AccessDenied|not authorized/i;
+
+/**
+ * The entry plus the library files it imports at runtime: an org's whole
+ * library goes in every store module set, and the renderer takes at most
+ * RENDERER_MAX_FILES. `parsed` is false when the trusted parse threw; the
+ * entry then goes alone, so the renderer reports the syntax issue.
+ */
+export function trimModuleSet(moduleSet: ModuleSet): {
+  moduleSet: ModuleSet;
+  parsed: boolean;
+} {
+  const entrySource = moduleSet.files[moduleSet.entry] ?? "";
+  try {
+    const imports = parse(moduleSet).libraryImports;
+    const files: Record<string, string> = {
+      [moduleSet.entry]: entrySource,
+    };
+    for (const path of imports) {
+      const source = moduleSet.files[path];
+      if (source !== undefined) {
+        files[path] = source;
+      }
+    }
+    return { moduleSet: { entry: moduleSet.entry, files }, parsed: true };
+  } catch {
+    return {
+      moduleSet: {
+        entry: moduleSet.entry,
+        files: { [moduleSet.entry]: entrySource },
+      },
+      parsed: false,
+    };
+  }
+}
+
+/** Local development and tests only: never on Lambda, never in production. */
+function inProcessAllowed(): boolean {
+  return (
+    !process.env.AWS_LAMBDA_FUNCTION_NAME &&
+    process.env.NODE_ENV !== "production"
+  );
+}
+
+async function compileInProcess(moduleSet: ModuleSet): Promise<CompileResult> {
+  const { compile } = await import("@wraps/template-engine");
+  return compile(moduleSet);
+}
+
+let client: LambdaClient | undefined;
+let reportedNotConfigured = false;
+
+function lambda(): LambdaClient {
+  client ??= new LambdaClient({ ...awsDefaults, maxAttempts: 2 });
+  return client;
+}
+
+/** On SaaS the renderer is tenant-isolated; self-host runs one tenant and sets "none". */
+function tenantIsolated(): boolean {
+  return process.env.TEMPLATE_RENDERER_ISOLATION !== "none";
+}
+
+function errorText(err: unknown): string {
+  if (err instanceof Error) {
+    return `${err.name}: ${err.message}`;
+  }
+  return String(err);
+}
+
+function invokeFailure(
+  err: unknown,
+  signal: AbortSignal,
+  timeoutMs: number
+): RendererError {
+  if (signal.aborted) {
+    return new RendererError(
+      "timeout",
+      `template renderer timed out after ${timeoutMs} ms`
+    );
+  }
+  const text = errorText(err);
+  if (RE_THROTTLED.test(text)) {
+    return new RendererError("throttled", "template renderer throttled");
+  }
+  if (RE_NOT_FOUND.test(text)) {
+    return new RendererError(
+      "function_missing",
+      "template renderer function not found"
+    );
+  }
+  if (RE_ACCESS_DENIED.test(text)) {
+    return new RendererError(
+      "grant_missing",
+      "template renderer invoke denied (missing lambda:InvokeFunction grant)"
+    );
+  }
+  return new RendererError(
+    "invoke_failed",
+    `template renderer invoke failed (${err instanceof Error ? err.name : "unknown error"})`
+  );
+}
+
+/** Warn for load and timing; error for what needs an operator. */
+function logFailure(
+  err: RendererError,
+  data: Record<string, unknown>,
+  cause?: unknown
+): void {
+  if (
+    err.kind === "throttled" ||
+    err.kind === "timeout" ||
+    err.kind === "refused" ||
+    err.kind === "over_cap"
+  ) {
+    log.warn(err.message, { kind: err.kind, ...data });
+  } else {
+    log.error(err.message, cause ?? err, { kind: err.kind, ...data });
+  }
+}
+
+function fail(
+  kind: RendererFailure,
+  message: string,
+  data: Record<string, unknown>,
+  cause?: unknown
+): never {
+  const failure = new RendererError(kind, message);
+  logFailure(failure, data, cause);
+  throw failure;
+}
+
+/** The runtime's error type from a FunctionError payload, or FunctionError itself. */
+function functionErrorType(out: InvokeCommandOutput): string {
+  try {
+    const body = JSON.parse(new TextDecoder().decode(out.Payload)) as {
+      errorType?: unknown;
+    };
+    if (typeof body.errorType === "string") {
+      return body.errorType.slice(0, 100);
+    }
+  } catch {
+    // Not JSON: keep FunctionError ("Unhandled").
+  }
+  return out.FunctionError ?? "Unhandled";
+}
+
+/**
+ * The renderer exits on purpose in two cases: an RSS recycle (checked before
+ * it does any work) and intrinsics drift. Either way the environment is gone,
+ * so one retry lands in a fresh one. Two attempts in total.
+ */
+const MAX_ATTEMPTS = 2;
+
+async function invokeRenderer(
+  functionName: string,
+  input: RendererInput,
+  timeoutMs: number
+): Promise<unknown> {
+  const signal = AbortSignal.timeout(timeoutMs);
+  const data = { functionName, entry: input.moduleSet.entry };
+  const payload = Buffer.from(JSON.stringify(input));
+  for (let attempt = 1; ; attempt++) {
+    let out: InvokeCommandOutput;
+    try {
+      out = await lambda().send(
+        new InvokeCommand({
+          FunctionName: functionName,
+          InvocationType: "RequestResponse",
+          // Not spread in, so typecheck proves the SDK has the field.
+          TenantId: tenantIsolated() ? input.organizationId : undefined,
+          Payload: payload,
+        }),
+        { abortSignal: signal }
+      );
+    } catch (err) {
+      const failure = invokeFailure(err, signal, timeoutMs);
+      logFailure(failure, data, err);
+      throw failure;
+    }
+    if (!out.FunctionError) {
+      try {
+        return JSON.parse(new TextDecoder().decode(out.Payload));
+      } catch {
+        fail("malformed", "template renderer returned malformed output", data);
+      }
+    }
+    // The payload is the runtime's error object; its type (Runtime.ExitError,
+    // Runtime.OutOfMemory, Sandbox.Timedout) says why.
+    const errorType = functionErrorType(out);
+    if (
+      errorType === "Runtime.ExitError" &&
+      attempt < MAX_ATTEMPTS &&
+      !signal.aborted
+    ) {
+      log.warn("template renderer exited; retrying once", {
+        ...data,
+        errorType,
+      });
+      continue;
+    }
+    fail("crashed", `template renderer crashed (${errorType})`, data);
+  }
+}
+
+/**
+ * Compile `moduleSet` for `organizationId` in the renderer. Resolves only
+ * with output that passed the strict schema and `verifyHtml`.
+ */
+export async function compileWithRenderer(
+  organizationId: string,
+  moduleSet: ModuleSet,
+  opts: { timeoutMs: number }
+): Promise<CompileResult> {
+  const functionName = process.env.TEMPLATE_RENDERER_FUNCTION;
+  if (!functionName) {
+    if (inProcessAllowed()) {
+      return compileInProcess(moduleSet);
+    }
+    const failure = new RendererError(
+      "not_configured",
+      "template renderer not configured"
+    );
+    if (!reportedNotConfigured) {
+      reportedNotConfigured = true;
+      logFailure(failure, {});
+    }
+    throw failure;
+  }
+
+  const trimmed = trimModuleSet(moduleSet);
+  const size = moduleSetSize(trimmed.moduleSet.files);
+  const data = { functionName, entry: moduleSet.entry };
+  if (size.files > RENDERER_MAX_FILES || size.bytes > RENDERER_MAX_BYTES) {
+    fail(
+      "over_cap",
+      `module set over renderer cap (${size.files} files, ${size.bytes} bytes)`,
+      data
+    );
+  }
+
+  const timeoutMs = Math.min(opts.timeoutMs, RENDERER_MAX_TIMEOUT_MS);
+  const raw = await invokeRenderer(
+    functionName,
+    { organizationId, moduleSet: trimmed.moduleSet, timeoutMs },
+    timeoutMs
+  );
+
+  const parsed = rendererOutputSchema.safeParse(raw);
+  if (!parsed.success) {
+    fail("malformed", "template renderer returned malformed output", data);
+  }
+  if ("error" in parsed.data) {
+    fail(
+      "refused",
+      `template renderer refused the input: ${parsed.data.error.slice(0, 200)}`,
+      data
+    );
+  }
+  const result: CompileResult = {
+    ...parsed.data,
+    previewText: parsed.data.previewText,
+  };
+
+  if (verifyHtml(result.compiledHtml).length > 0) {
+    fail("verification", "renderer output failed verification", data);
+  }
+
+  // 088 open item 4: an honest renderer can't report "compiled" for a set the
+  // trusted parse rejects (it gets the entry alone, so its library imports
+  // don't resolve). If it does, its output is not trusted.
+  if (!(trimmed.parsed || result.codeOnly || result.issues.length > 0)) {
+    fail(
+      "parse_disagrees",
+      "renderer reported compiled for a template the trusted parse rejects",
+      data
+    );
+  }
+  return result;
+}
+
+/** The store's compiler for one org. */
+export function compilerFor(organizationId: string): TemplateCompiler {
+  return (moduleSet, opts) =>
+    compileWithRenderer(organizationId, moduleSet, opts);
+}
+
+export function templateStoreContext(
+  auth: Pick<AuthContext, "organizationId" | "userId" | "apiKeyId">,
+  origin: TemplateOrigin,
+  database: StoreContext["db"] = db
+): StoreContext {
+  return {
+    db: database,
+    organizationId: auth.organizationId,
+    userId: auth.userId ?? null,
+    apiKeyId: auth.apiKeyId ?? null,
+    origin,
+    compile: compilerFor(auth.organizationId),
+    compileConcurrency: compileConcurrency(),
+    log,
+  };
+}
+
+/** TEMPLATE_RENDER_CONCURRENCY (infra sets 4, self-host 2), else the store's default. */
+function compileConcurrency(): number | undefined {
+  const value = Number(process.env.TEMPLATE_RENDER_CONCURRENCY);
+  return Number.isInteger(value) && value > 0 ? value : undefined;
+}

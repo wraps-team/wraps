@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import {
   awsAccount,
   db,
@@ -17,6 +18,7 @@ import {
   it,
   vi,
 } from "vitest";
+import { stubCompileApi } from "@/__tests__/helpers/compile-api-stub";
 
 // Test data
 const testUser = {
@@ -119,6 +121,9 @@ const testAwsAccount = {
 };
 
 // Set up test database
+// The store forwards compile to the API; answer it in process (plan 097).
+stubCompileApi();
+
 beforeAll(async () => {
   // Insert test user
   await db
@@ -1065,8 +1070,12 @@ describe("Templates API - POST /api/[orgSlug]/emails/templates/[id]/duplicate", 
     expect(data.source).toBe(
       'import { Html } from "@react-email/components"; export default function Welcome() { return <Html><h1>Hello</h1></Html>; }'
     );
-    expect(data.compiledHtml).toBe("<html><h1>Hello</h1></html>");
-    expect(data.compiledText).toBe("Hello");
+    // Plan 088: the store recompiles the copy's source, so the engine's
+    // HTML replaces the original's hand-written compiledHtml.
+    expect(data.compiledHtml).toContain("<h1>Hello</h1>");
+    expect(data.compiledHtml).toContain("<!DOCTYPE html");
+    // The engine's plain text (toPlainText upper-cases headings).
+    expect(data.compiledText).toBe("HELLO");
     expect(data.subject).toBe("Welcome {{firstName}}!");
   });
 });
@@ -1432,7 +1441,11 @@ describe("Templates API - POST with starter template fields", () => {
     expect(data.source).toBe(
       'import { Html } from "@react-email/components"; export default function Welcome() { return <Html><h1>Hello</h1></Html>; }'
     );
-    expect(data.compiledHtml).toBe("<html><h1>Hello</h1></html>");
+    // Plan 088: the server compiles the source; the engine's HTML wins.
+    expect(data.compiledHtml).toContain("<h1>Hello</h1>");
+    expect(data.compiledHtml).toContain("<!DOCTYPE html");
+    expect(data.sourceHash).toHaveLength(64);
+    expect(data.lastEditedFrom).toBe("dashboard");
     expect(data.subject).toBe("Welcome to Acme!");
     expect(data.previewText).toBe("We're glad to have you");
     expect(data.emailType).toBe("transactional");
@@ -1505,5 +1518,195 @@ describe("Templates API - Authorization", () => {
 
     expect(response.status).toBe(403);
     expect(data.error).toBe("Forbidden");
+  });
+});
+
+describe("Templates API - plan 088: snapshot, restore and duplicate through the store", () => {
+  const SRC = (n: string) =>
+    `import { Html, Text } from "@react-email/components";\nexport default () => <Html><Text>${n}</Text></Html>;`;
+  const sha = (s: string) =>
+    createHash("sha256").update(s, "utf8").digest("hex");
+
+  async function seedTemplate(id: string, source: string) {
+    await db.insert(template).values({
+      id,
+      organizationId: testOrganization.id,
+      name: "Store",
+      content: {},
+      source,
+      sourceHash: sha(source),
+      sourceFormat: "react-email",
+      createdBy: testUser.id,
+      status: "DRAFT",
+      lastEditedFrom: "cli",
+    });
+  }
+
+  it("snapshot: returns the version row, now with sourceHash and lastEditedFrom", async () => {
+    await seedTemplate("test-template-088-snap", SRC("a"));
+    const { POST } = await import(
+      "../[orgSlug]/emails/templates/[id]/versions/route"
+    );
+    const res = await POST(
+      new Request("http://localhost/x", {
+        method: "POST",
+        body: JSON.stringify({ changeNote: " first " }),
+      }),
+      {
+        params: Promise.resolve({
+          orgSlug: testOrganization.slug,
+          id: "test-template-088-snap",
+        }),
+      }
+    );
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    for (const key of [
+      "id",
+      "templateId",
+      "content",
+      "source",
+      "compiledHtml",
+      "version",
+      "createdBy",
+      "changeNote",
+      "createdAt",
+    ]) {
+      expect(body).toHaveProperty(key);
+    }
+    expect(body.version).toBe(1);
+    expect(body.changeNote).toBe("first");
+    expect(body.sourceHash).toBe(sha(SRC("a")));
+    expect(body.lastEditedFrom).toBe("dashboard");
+  });
+
+  it("restore: same response keys; refreshes sourceHash and compiledText; backup + restore rows", async () => {
+    await seedTemplate("test-template-088-restore", SRC("current"));
+    const [old] = await db
+      .insert(templateVersion)
+      .values({
+        templateId: "test-template-088-restore",
+        content: {},
+        source: SRC("old"),
+        compiledHtml: "<p>old</p>",
+        version: 1,
+        createdBy: testUser.id,
+      })
+      .returning();
+    const { POST } = await import(
+      "../[orgSlug]/emails/templates/[id]/versions/[versionId]/route"
+    );
+    const res = await POST(
+      new Request("http://localhost/x", { method: "POST" }),
+      {
+        params: Promise.resolve({
+          orgSlug: testOrganization.slug,
+          id: "test-template-088-restore",
+          versionId: old.id,
+        }),
+      }
+    );
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(Object.keys(body).sort()).toEqual([
+      "restoredFromVersion",
+      "success",
+      "template",
+    ]);
+    expect(body.restoredFromVersion).toBe(1);
+    expect(body.template.source).toBe(SRC("old"));
+    expect(body.template.sourceHash).toBe(sha(SRC("old")));
+    // The restored source compiles, so the engine's HTML is stored.
+    expect(body.template.compiledHtml).toContain(">old</p>");
+    expect(body.template.compiledText).toBe("old");
+    const versions = await db
+      .select()
+      .from(templateVersion)
+      .where(eq(templateVersion.templateId, "test-template-088-restore"));
+    expect(versions.map((v) => v.changeNote).sort()).toEqual([
+      "Backup before restoring to v1",
+      "Restored from v1",
+      null,
+    ]);
+  });
+
+  it("restore: another org's template id is 404 Template not found and writes nothing there", async () => {
+    const otherOrg = "test-template-088-other-org";
+    await db
+      .insert(organization)
+      .values({
+        id: otherOrg,
+        name: otherOrg,
+        slug: otherOrg,
+        createdAt: new Date(),
+      })
+      .onConflictDoNothing();
+    try {
+      await db.insert(template).values({
+        id: "test-template-088-foreign",
+        organizationId: otherOrg,
+        name: "Foreign",
+        content: {},
+        source: SRC("foreign"),
+        status: "DRAFT",
+      });
+      const [v] = await db
+        .insert(templateVersion)
+        .values({
+          templateId: "test-template-088-foreign",
+          content: {},
+          source: SRC("v1"),
+          version: 1,
+        })
+        .returning();
+      const { POST } = await import(
+        "../[orgSlug]/emails/templates/[id]/versions/[versionId]/route"
+      );
+      const res = await POST(
+        new Request("http://localhost/x", { method: "POST" }),
+        {
+          params: Promise.resolve({
+            orgSlug: testOrganization.slug,
+            id: "test-template-088-foreign",
+            versionId: v.id,
+          }),
+        }
+      );
+      expect(res.status).toBe(404);
+      expect(await res.json()).toEqual({ error: "Template not found" });
+      const versions = await db
+        .select()
+        .from(templateVersion)
+        .where(eq(templateVersion.templateId, "test-template-088-foreign"));
+      expect(versions).toHaveLength(1);
+    } finally {
+      await db.delete(template).where(eq(template.organizationId, otherOrg));
+      await db.delete(organization).where(eq(organization.id, otherOrg));
+    }
+  });
+
+  it("duplicate: the copy gets a sourceHash, lastEditedFrom and lastEditedBy", async () => {
+    await seedTemplate("test-template-088-dup", SRC("dup"));
+    const { POST } = await import(
+      "../[orgSlug]/emails/templates/[id]/duplicate/route"
+    );
+    const res = await POST(
+      new Request("http://localhost/x", { method: "POST" }),
+      {
+        params: Promise.resolve({
+          orgSlug: testOrganization.slug,
+          id: "test-template-088-dup",
+        }),
+      }
+    );
+    expect(res.status).toBe(201);
+    const body = await res.json();
+    expect(body.name).toBe("Store (Copy)");
+    expect(body.status).toBe("DRAFT");
+    expect(body.sourceHash).toBe(sha(SRC("dup")));
+    expect(body.lastEditedFrom).toBe("dashboard");
+    expect(body.lastEditedBy).toBe(testUser.id);
+    expect(body.createdBy).toBe(testUser.id);
+    expect(body.slug).toBeNull();
   });
 });

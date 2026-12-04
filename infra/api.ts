@@ -16,6 +16,7 @@
 
 import { execSync } from "node:child_process";
 import { batchQueue, workflowQueue } from "./queues";
+import { templateRenderer } from "./renderer";
 import { schedulerGroup, schedulerRole } from "./scheduler";
 import { axiomToken, sentryEnv } from "./secrets";
 import { rateLimitTable } from "./tables";
@@ -99,6 +100,11 @@ export const apiHandler = new sst.aws.Function("ApiHandler", {
     // which `??` would forward verbatim and resolveAppUrl rejects as unset.
     NEXT_PUBLIC_APP_URL:
       process.env.NEXT_PUBLIC_APP_URL || "https://app.wraps.dev",
+    // Template compile runs in the isolated renderer (infra/renderer.ts),
+    // invoked per org as its tenant. CLI pushes compile 4 templates at a time.
+    TEMPLATE_RENDERER_FUNCTION: templateRenderer.name,
+    TEMPLATE_RENDERER_ISOLATION: "per-tenant",
+    TEMPLATE_RENDER_CONCURRENCY: "4",
     // No AI provider config here on purpose: all inference lives in the three
     // apps/web routes, so the keys belong on the web function. This lambda
     // carried ANTHROPIC_API_KEY for a workflow generator that never existed.
@@ -159,6 +165,11 @@ export const apiHandler = new sst.aws.Function("ApiHandler", {
     {
       actions: ["iam:PassRole"],
       resources: [schedulerRole.arn],
+    },
+    // Compile templates in the isolated renderer
+    {
+      actions: ["lambda:InvokeFunction"],
+      resources: [templateRenderer.arn],
     },
     // Allow assuming customer AWS roles for sending emails (double opt-in, etc.)
     {

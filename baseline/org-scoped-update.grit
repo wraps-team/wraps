@@ -17,6 +17,7 @@ language js
     `template`,
     `reusableBlock`,
     `templateVariable`,
+    `templateLibraryFile`,
     `brandKit`,
     `aiConversation`,
     `workflow`,

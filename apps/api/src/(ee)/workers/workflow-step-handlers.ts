@@ -44,6 +44,7 @@ import {
   extractCanonicalVars,
   normalizePlainTextForSes,
 } from "@wraps/template-render";
+import { markPublished } from "@wraps/template-store/publish";
 import { resolveApiBaseUrl } from "@wraps/unsubscribe-token";
 import { and, isNull, sql } from "drizzle-orm";
 import { trackFirstEmailSent } from "../../lib/activation-tracking";
@@ -354,6 +355,7 @@ export async function handleSendEmail(
       name: template.name,
       subject: template.subject,
       compiledHtml: template.compiledHtml,
+      bundleHash: template.bundleHash,
       emailType: template.emailType,
       sesTemplateName: template.sesTemplateName,
     })
@@ -537,9 +539,11 @@ export async function handleSendEmail(
         name: string;
         subject: string | null;
         compiledHtml: string;
+        bundleHash: string | null;
       },
       credentials,
-      account.region
+      account.region,
+      organizationId
     );
   }
 
@@ -803,13 +807,16 @@ async function autoPublishTemplate(
     name: string;
     subject: string | null;
     compiledHtml: string;
+    /** Read with compiledHtml; recorded as publishedBundleHash. */
+    bundleHash: string | null;
   },
   credentials: {
     accessKeyId: string;
     secretAccessKey: string;
     sessionToken?: string;
   },
-  region: string
+  region: string,
+  organizationId: string
 ): Promise<string | null> {
   try {
     // 1. Transform variables for SES compatibility
@@ -832,15 +839,18 @@ async function autoPublishTemplate(
       textPart: sesText,
     });
 
-    // 3. Update template in DB with SES template name
-    // biome-ignore lint/plugin: tmpl.id is org-verified by the caller's own eq(template.organizationId, organizationId) select (workflow-step-handlers.ts:~362) immediately before this is invoked; autoPublishTemplate has no other caller and takes no organizationId param to thread.
-    await db
-      .update(template)
-      .set({
-        sesTemplateName,
-        publishedAt: new Date(),
-      })
-      .where(eq(template.id, tmpl.id));
+    // 3. Record the publish (sesTemplateName, publishedAt and
+    // publishedBundleHash), scoped by the caller's organizationId.
+    // The publish subpath keeps the template engine out of this Lambda.
+    await markPublished(
+      { db, organizationId },
+      {
+        id: tmpl.id,
+        // Read with the compiledHtml that went to SES.
+        bundleHash: tmpl.bundleHash,
+        fields: { sesTemplateName, publishedAt: new Date() },
+      }
+    );
 
     log.info("Workflow: auto-published SES template", {
       templateId: tmpl.id,

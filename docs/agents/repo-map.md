@@ -10,6 +10,7 @@ and except `packages/observability` has its own CLAUDE.md.
 | `apps/web` | Dashboard (Next.js App Router) — `app.wraps.dev` |
 | `apps/website` | Marketing site + docs — `wraps.dev` |
 | `apps/api` | Elysia API on AWS Lambda — `api.wraps.dev` |
+| `apps/api/src/renderer.ts` | TemplateRenderer: the only place template TSX compiles in production. Its own Lambda with no secrets, grants or network, tenant-isolated per org (`infra/renderer.ts`; self-host copy in `infra/selfhost.config.ts`). The API invokes it through `lib/template-compiler.ts`, and `apps/web` reaches it through `POST /v1/templates/compile` |
 | `apps/e2e` | Agentic end-to-end tests for `apps/web` (TesterArmy `e2e`); starts its own `next dev` |
 
 **Packages**
@@ -30,6 +31,8 @@ and except `packages/observability` has its own CLAUDE.md.
 | `packages/email-send` | Send path shared by API and Lambda |
 | `packages/mail-audit` | Mailbox auditing |
 | `packages/pulumi` | Pulumi provider for email infra (mirrors `cdk`) |
+| `packages/template-engine` | Parse, edit (ops to source patches), render and compile React Email TSX without executing it; the template editor's engine |
+| `packages/template-store` | The one write path for template rows: compiles with the engine, keeps hashes and versions right, checks `ifMatch` |
 | `packages/template-render` | React Email → HTML rendering |
 | `packages/ui` | Shared React component library |
 | `packages/unsubscribe-token` | Signed unsubscribe token mint/verify |
