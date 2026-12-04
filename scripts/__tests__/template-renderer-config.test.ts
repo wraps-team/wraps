@@ -88,6 +88,10 @@ const RENDERER_ALLOWS = [
   "ec2:DescribeSubnets",
 ];
 
+/** Resources that could open a way out of the renderer's VPC or security group. */
+const NETWORK_WAY_OUT =
+  /aws\.(ec2|ec2transitgateway|vpc)\.\w*(Gateway|Route|Endpoint|Peering|Attachment|Rule)\w*\(/;
+
 /** Checks shared by the SaaS and self-host renderer definitions. */
 function expectIsolatedRenderer(
   source: string,
@@ -104,10 +108,13 @@ function expectIsolatedRenderer(
   expect(fn).toContain("url: false");
   expect(fn).toContain('memory: "1024 MB"');
   expect(fn).toContain('timeout: "10 seconds"');
-  // The environment is replaced wholesale outside `sst dev`, dropping SST's
+  // `sst dev` deploys the real bundle (its bridge stub needs internet), and
+  // the environment is replaced wholesale in every stage, dropping SST's
   // SST_RESOURCE_App, SST_KEY and SST_KEY_FILE.
+  expect(fn).toContain("dev: false");
+  expect(fn).not.toContain("$dev");
   expect(fn).toMatch(
-    /if \(!\$dev\) \{\s*args\.environment = \{ variables: rendererEnvironment \};/
+    /\n\s*args\.environment = \{ variables: rendererEnvironment \};/
   );
 
   const env = objectAt(
@@ -129,16 +136,51 @@ function expectIsolatedRenderer(
       "ec2:DetachNetworkInterface",
     ].sort()
   );
-  expect(policy.text).toMatch(/ArnLike: \{\s*"lambda:SourceFunctionArn":/);
+  // The exact ARN, partition, region and account included.
+  expect(policy.text).toMatch(/ArnEquals: \{\s*"lambda:SourceFunctionArn":/);
+  expect(source).toContain(
+    "arn:${aws.getPartitionOutput().partition}:lambda:${aws.getRegionOutput().region}:${aws.getCallerIdentityOutput().accountId}:function:"
+  );
 
   // No route out of the VPC, and a security group with no rules.
-  expect(source).not.toMatch(
-    /aws\.ec2\.(InternetGateway|NatGateway|VpcEndpoint|Route|RouteTable|EgressOnlyInternetGateway|VpcPeeringConnection)\(/
-  );
+  // No gateway, route, route table (default or associated), endpoint,
+  // peering, attachment or standalone security group rule anywhere in the
+  // file, and no SST-managed VPC (which brings its own routes).
+  expect(source).not.toMatch(NETWORK_WAY_OUT);
+  expect(source).not.toContain("sst.aws.Vpc(");
   expect(source).toMatch(/ingress: \[\],\s*egress: \[\],/);
   expect(source).toContain('cidrBlock: "10.42.0.0/24"');
   expect(source).toContain("enableDnsSupport: false");
 }
+
+describe("the way-out pattern", () => {
+  it("catches the resources that would route or open the renderer's network", () => {
+    for (const line of [
+      "new aws.ec2.InternetGateway(",
+      "new aws.ec2.NatGateway(",
+      "new aws.ec2.Route(",
+      "new aws.ec2.RouteTable(",
+      "new aws.ec2.DefaultRouteTable(",
+      "new aws.ec2.RouteTableAssociation(",
+      "new aws.ec2.MainRouteTableAssociation(",
+      "new aws.ec2.VpcEndpoint(",
+      "new aws.ec2.VpcPeeringConnection(",
+      "new aws.ec2.VpnGateway(",
+      "new aws.ec2.SecurityGroupRule(",
+      "new aws.vpc.SecurityGroupEgressRule(",
+      "new aws.ec2transitgateway.VpcAttachment(",
+    ]) {
+      expect(line).toMatch(NETWORK_WAY_OUT);
+    }
+    for (const line of [
+      "new aws.ec2.Vpc(",
+      "new aws.ec2.Subnet(",
+      "new aws.ec2.SecurityGroup(",
+    ]) {
+      expect(line).not.toMatch(NETWORK_WAY_OUT);
+    }
+  });
+});
 
 describe("SaaS (sst.config.ts + infra/)", () => {
   const api = read("infra/api.ts");
@@ -186,6 +228,10 @@ describe("SaaS (sst.config.ts + infra/)", () => {
     expect(fn).toContain(
       'args.tenancyConfig = { tenantIsolationMode: "PER_TENANT" }'
     );
+    // "none" here would silently switch off the handler's tenant check.
+    expect(
+      objectAt(renderer, renderer.indexOf("const rendererEnvironment =")).text
+    ).toContain('TEMPLATE_RENDERER_ISOLATION: "per-tenant"');
     expect(fn).toContain("concurrency: { reserved: 50 }");
     expect(fn).toContain('plugins: "infra/renderer-esbuild-plugins.mjs"');
     expect(
@@ -193,6 +239,28 @@ describe("SaaS (sst.config.ts + infra/)", () => {
         new URL("../../infra/renderer-esbuild-plugins.mjs", import.meta.url)
       )
     ).toBe(true);
+  });
+
+  it("alarms on the API's throttled line, which matches the adapter's message", () => {
+    const alarms = read("infra/alarms.ts");
+    const filter = objectAt(
+      alarms,
+      alarms.indexOf('"TemplateRendererThrottledFilter"')
+    ).text;
+    expect(filter).toContain("logGroupName: apiHandler.nodes.logGroup");
+    expect(filter).toContain(
+      '{ $.kind = "throttled" && $.msg = "template renderer throttled" }'
+    );
+    const adapter = read("apps/api/src/lib/template-compiler.ts");
+    expect(adapter).toMatch(
+      /new RendererError\("throttled", "template renderer throttled"\)/
+    );
+    expect(adapter).toMatch(/log\.warn\(err\.message, \{ kind: err\.kind/);
+    const alarm = objectAt(
+      alarms,
+      alarms.indexOf('"TemplateRendererThrottledAlarm"')
+    ).text;
+    expect(alarm).toContain('metricName: "TemplateRendererThrottled"');
   });
 
   it("alarms on renderer throttles", () => {

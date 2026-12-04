@@ -428,7 +428,8 @@ export default $config({
           },
         })
     );
-    // Explicit empty lists: an omitted egress keeps AWS's allow-all rule.
+    // Explicit empty lists: the provider drops AWS's default egress rule at
+    // create, and `[]` also removes any rule added later outside this code.
     const rendererSg = new aws.ec2.SecurityGroup("SelfhostRendererSg", {
       vpcId: rendererVpc.id,
       description: "TemplateRenderer: no inbound, no outbound",
@@ -499,9 +500,9 @@ export default $config({
             ],
             Resource: ["*"],
             Condition: {
-              ArnLike: {
+              ArnEquals: {
                 "lambda:SourceFunctionArn": [
-                  "arn:aws:lambda:*:*:function:wraps-selfhost-renderer",
+                  $interpolate`arn:${aws.getPartitionOutput().partition}:lambda:${aws.getRegionOutput().region}:${aws.getCallerIdentityOutput().accountId}:function:wraps-selfhost-renderer`,
                 ],
               },
             },
@@ -531,16 +532,16 @@ export default $config({
         securityGroups: [rendererSg.id],
       },
       url: false,
+      // The real bundle under `sst dev` too: the bridge stub needs internet.
+      dev: false,
       nodejs: {
         // Resolves @react-email/code-block to a stub, leaving Prism out.
         plugins: "renderer-esbuild-plugins.mjs",
       },
       transform: {
         function: (args) => {
-          // Drop SST_RESOURCE_App, SST_KEY and SST_KEY_FILE.
-          if (!$dev) {
-            args.environment = { variables: rendererEnvironment };
-          }
+          // Drop SST_RESOURCE_App, SST_KEY and SST_KEY_FILE, in every stage.
+          args.environment = { variables: rendererEnvironment };
           args.tags = rendererTags;
         },
       },

@@ -227,6 +227,44 @@ new aws.cloudwatch.MetricAlarm("TemplateRendererThrottlesAlarm", {
   },
 });
 
+// Alarm: the API saw the renderer throttle. The renderer's own Throttles
+// metric (above) may not count the throttle this design is likeliest to hit:
+// the tenant-environment cap (2,500 per 1,000 concurrency, idle ones
+// included), which Lambda reports to the caller as TooManyRequestsException.
+// So the signal also comes from the API's own warn line
+// (apps/api/src/lib/template-compiler.ts, kind "throttled").
+new aws.cloudwatch.LogMetricFilter("TemplateRendererThrottledFilter", {
+  name: $interpolate`wraps-template-renderer-throttled-${$app.stage}`,
+  logGroupName: apiHandler.nodes.logGroup.apply((logGroup) => logGroup!.name),
+  pattern: '{ $.kind = "throttled" && $.msg = "template renderer throttled" }',
+  metricTransformation: {
+    name: "TemplateRendererThrottled",
+    namespace: "Wraps/Api",
+    value: "1",
+    unit: "Count",
+  },
+});
+
+new aws.cloudwatch.MetricAlarm("TemplateRendererThrottledAlarm", {
+  name: $interpolate`wraps-template-renderer-throttled-${$app.stage}`,
+  alarmDescription:
+    "The API's template renderer invokes were throttled (possibly the tenant-environment cap): template compiles failed. Raise the renderer's reserved concurrency (infra/renderer.ts)",
+  namespace: "Wraps/Api",
+  metricName: "TemplateRendererThrottled",
+  statistic: "Sum",
+  period: 300,
+  evaluationPeriods: 1,
+  threshold: 0,
+  comparisonOperator: "GreaterThanThreshold",
+  treatMissingData: "notBreaching",
+  alarmActions: [alertsTopic.arn],
+  okActions: [alertsTopic.arn],
+  tags: {
+    ManagedBy: "sst",
+    Service: "wraps-api",
+  },
+});
+
 // Alarm: POST /v1/events/ requests taking >= 3 s.
 //
 // The single-event ingest route is the slowest route on the API — p50 near 1 s

@@ -29,6 +29,8 @@ const tags = { ManagedBy: "sst", Service: "wraps-api" };
 const functionName = $interpolate`wraps-template-renderer-${$app.stage}`;
 
 const zones = aws.getAvailabilityZonesOutput({ state: "available" });
+/** The renderer's exact ARN, for the deny below (the function can't be referenced there: it waits on the policy). */
+const functionArn = $interpolate`arn:${aws.getPartitionOutput().partition}:lambda:${aws.getRegionOutput().region}:${aws.getCallerIdentityOutput().accountId}:function:${functionName}`;
 
 export const rendererVpc = new aws.ec2.Vpc("RendererVpc", {
   cidrBlock: "10.42.0.0/24",
@@ -53,8 +55,9 @@ const rendererSubnets = [0, 1].map(
     })
 );
 
-// Explicit empty lists: an omitted `egress` would leave AWS's default
-// allow-all egress rule in place.
+// Explicit empty lists. The provider already drops AWS's default allow-all
+// egress rule when it creates a VPC security group; the explicit `[]` is what
+// also removes any rule added later outside this code.
 export const rendererSg = new aws.ec2.SecurityGroup("RendererSg", {
   vpcId: rendererVpc.id,
   description: "TemplateRenderer: no inbound, no outbound",
@@ -129,11 +132,7 @@ const rendererPolicy = new aws.iam.RolePolicy("TemplateRendererPolicy", {
         ],
         Resource: ["*"],
         Condition: {
-          ArnLike: {
-            "lambda:SourceFunctionArn": [
-              $interpolate`arn:aws:lambda:*:*:function:${functionName}`,
-            ],
-          },
+          ArnEquals: { "lambda:SourceFunctionArn": [functionArn] },
         },
       },
     ],
@@ -165,6 +164,10 @@ export const templateRenderer = new sst.aws.Function("TemplateRenderer", {
     securityGroups: [rendererSg.id],
   },
   url: false,
+  // `sst dev` deploys the real bundle, not SST's bridge stub: the stub needs
+  // internet access to reach the local process, and this VPC has none.
+  // Dev-session compiles reach this deployed renderer like any other stage's.
+  dev: false,
   concurrency: { reserved: 50 },
   nodejs: {
     // Resolves @react-email/code-block to a stub, leaving Prism out.
@@ -174,10 +177,8 @@ export const templateRenderer = new sst.aws.Function("TemplateRenderer", {
     function: (args) => {
       args.tenancyConfig = { tenantIsolationMode: "PER_TENANT" };
       // Drop SST_RESOURCE_App, SST_KEY and SST_KEY_FILE: the handler links
-      // nothing and starts without them. `sst dev`'s stub needs them.
-      if (!$dev) {
-        args.environment = { variables: rendererEnvironment };
-      }
+      // nothing and starts without them, in every stage (`dev: false`).
+      args.environment = { variables: rendererEnvironment };
       args.tags = tags;
     },
   },
