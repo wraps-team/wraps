@@ -61,8 +61,7 @@ export default defineConfig(async () => {
       // `check:changed`) overrides the single worker it implies, and files
       // sharing fixed ids then delete each other's rows mid-run. Every DB suite
       // therefore namespaces its fixtures: `setup.ts` and
-      // `setupPermissionFixtures` append a random suffix, `real-db.ts` prefixes
-      // every id.
+      // `setupPermissionFixtures` append a random suffix.
       ...shared,
       fileParallelism: true,
       coverage: {

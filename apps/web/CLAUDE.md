@@ -123,8 +123,8 @@ opaque connection/query errors, not a helpful message.
 
 - The suite runs as **one parallel vitest project**. Isolation comes only from
   per-file, per-run fixture ids: `setup.ts`'s random prefix
-  (`src/app/api/__tests__/setup.ts`), `setupPermissionFixtures(filePrefix)`
-  (`src/lib/permissions/__tests__/setup.ts`) and `fixtures/real-db.ts`. Do not
+  (`src/app/api/__tests__/setup.ts`) and `setupPermissionFixtures(filePrefix)`
+  (`src/lib/permissions/__tests__/setup.ts`). Do not
   reach for `fileParallelism: false` or a serial project: `VITEST_MAX_WORKERS`
   (set by `pnpm test` and `check:changed`) overrides the single worker it implies,
   so the files run in parallel anyway. **Any new DB-touching test must namespace
