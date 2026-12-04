@@ -51,6 +51,19 @@ export function trimModuleSet(moduleSet: ModuleSet): ModuleSet {
   return { entry: moduleSet.entry, files };
 }
 
+/**
+ * Of the store's budget, what the web side keeps for its own hops (API
+ * Gateway, a possibly cold API handler), so the API answers, success or
+ * timeout, before this side gives up.
+ */
+export const WEB_HOP_RESERVE_MS = 750;
+const MIN_RENDERER_BUDGET_MS = 1000;
+
+/** The renderer budget the API gets for a store budget of `timeoutMs`. */
+export function apiBudgetFor(timeoutMs: number): number {
+  return Math.max(MIN_RENDERER_BUDGET_MS, timeoutMs - WEB_HOP_RESERVE_MS);
+}
+
 /** The store's compiler for one org: each call forwards the current request's session. */
 export function compilerFor(organizationId: string): TemplateCompiler {
   return async (moduleSet, { timeoutMs }) => {
@@ -69,7 +82,10 @@ export function compilerFor(organizationId: string): TemplateCompiler {
         Authorization: `Bearer ${session.session.token}`,
         "X-Organization-Id": organizationId,
       },
-      body: JSON.stringify({ moduleSet: trimModuleSet(moduleSet), timeoutMs }),
+      body: JSON.stringify({
+        moduleSet: trimModuleSet(moduleSet),
+        timeoutMs: apiBudgetFor(timeoutMs),
+      }),
       signal: AbortSignal.timeout(timeoutMs),
     });
     if (!response.ok) {

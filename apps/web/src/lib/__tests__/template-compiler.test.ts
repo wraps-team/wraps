@@ -23,7 +23,9 @@ vi.mock("@wraps/auth", () => ({
   },
 }));
 
-const { compilerFor, trimModuleSet } = await import("../template-compiler");
+const { apiBudgetFor, compilerFor, trimModuleSet } = await import(
+  "../template-compiler"
+);
 
 const ORG = "org_web_adapter";
 const SET = {
@@ -74,7 +76,8 @@ describe("compilerFor (apps/web)", () => {
     });
     expect(init.signal).toBeInstanceOf(AbortSignal);
     const body = JSON.parse(String(init.body));
-    expect(body.timeoutMs).toBe(5000);
+    // 750 ms of the store's 5 s stays with the web side's own hops.
+    expect(body.timeoutMs).toBe(4250);
     expect(Object.keys(body.moduleSet.files).sort()).toEqual([
       "templates/_lib/c1.tsx",
       "templates/t.tsx",
@@ -126,5 +129,11 @@ describe("compilerFor (apps/web)", () => {
       entry: "templates/t.tsx",
       files: { "templates/t.tsx": "export default (" },
     });
+  });
+
+  it("leaves the web side 750 ms, never giving the API under 1 s", () => {
+    expect(apiBudgetFor(5000)).toBe(4250);
+    expect(apiBudgetFor(1500)).toBe(1000);
+    expect(apiBudgetFor(800)).toBe(1000);
   });
 });
