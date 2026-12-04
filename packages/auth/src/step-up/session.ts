@@ -44,6 +44,12 @@ export const SIGN_IN_PATHS: readonly string[] = [
  * session when it finishes 2FA enrolment. They count only in sign-in mode,
  * which is better-auth's signed two-factor cookie with no session cookie
  * (better-auth `plugins/two-factor/verify-two-factor.mjs:14-17`).
+ *
+ * better-auth decides sign-in mode by "no valid session", and we only see
+ * whether the session cookie is present. A 2FA sign-in that still carries a
+ * dead session cookie therefore stays unstamped. That fails safe (stale, so the
+ * user re-verifies) and is rare: the password step expires the session cookie
+ * (better-auth `plugins/two-factor/index.mjs:337`).
  */
 const TWO_FACTOR_SIGN_IN_PATHS: ReadonlySet<string> = new Set([
   "/two-factor/verify-totp",

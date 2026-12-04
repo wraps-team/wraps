@@ -11,7 +11,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import {
   cookieNames,
   enrolTotp,
-  newestSession,
+  sessionByToken,
   signInWithTotp,
   signUp,
 } from "./step-up-flows";
@@ -43,10 +43,10 @@ describe("step-up stamping with __Secure- cookies", () => {
       twoFactor: "__Secure-better-auth.two_factor",
       sessionToken: "__Secure-better-auth.session_token",
     });
-    const { userId, jar } = await signUp(auth, email, password);
+    const { jar } = await signUp(auth, email, password);
     const totpURI = await enrolTotp(auth, jar, password);
 
-    const { afterPassword } = await signInWithTotp(
+    const { afterPassword, token } = await signInWithTotp(
       auth,
       email,
       password,
@@ -54,7 +54,7 @@ describe("step-up stamping with __Secure- cookies", () => {
     );
 
     expect(afterPassword.names()).toContain(names.twoFactor);
-    const row = await newestSession(userId);
+    const row = await sessionByToken(token);
     expect(row.verifiedAt).not.toBeNull();
   });
 });

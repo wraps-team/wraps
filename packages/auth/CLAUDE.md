@@ -128,8 +128,12 @@ so `apps/api` can use it.
   and no session cookie. Rotations (`/change-password`, 2FA enable) stay stale.
 - A failed stamp is reported and leaves the session stale; it never fails
   sign-in.
-- Ship order: the PR adding the column merges alone, and its migration runs in
-  production before any gate that calls `requireRecentAuth` merges.
+- Ship order: the Drizzle adapter selects and returns every declared column, so
+  every `createSession` and uncached session read fails with `column
+  "verified_at" does not exist` until migration 0103 is applied. Apply 0103 in
+  production before the PR adding the column merges or deploys, not only before
+  any gate that calls `requireRecentAuth` merges. The column is additive and
+  nullable, so applying it first is harmless to current code.
 
 ### Key Exports
 ```typescript

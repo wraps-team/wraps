@@ -21,7 +21,7 @@ type TwoFactorApi = {
     body: { code: string };
     headers: Headers;
     returnHeaders: true;
-  }): Promise<{ headers: Headers }>;
+  }): Promise<{ headers: Headers; response: { token: string } }>;
   verifyTOTP(input: {
     body: { code: string };
     headers: Headers;
@@ -101,16 +101,40 @@ export async function newestSession(userId: string): Promise<SessionRow> {
   return row;
 }
 
+/** The session row with this token, e.g. the one a verify call returned. */
+export async function sessionByToken(token: string): Promise<SessionRow> {
+  const [row] = await db
+    .select({
+      id: session.id,
+      createdAt: session.createdAt,
+      verifiedAt: session.verifiedAt,
+    })
+    .from(session)
+    .where(eq(session.token, token))
+    .limit(1);
+  if (!row) {
+    throw new Error("no session with that token");
+  }
+  return row;
+}
+
 export async function signUp(
   auth: Auth,
   email: string,
   password: string
-): Promise<{ userId: string; jar: CookieJar }> {
+): Promise<{ userId: string; jar: CookieJar; token: string }> {
   const { headers, response } = await auth.api.signUpEmail({
     body: { email, password, name: "Step-up Stamp Test" },
     returnHeaders: true,
   });
-  return { userId: response.user.id, jar: new CookieJar().absorb(headers) };
+  if (!response.token) {
+    throw new Error("sign-up returned no session token");
+  }
+  return {
+    userId: response.user.id,
+    jar: new CookieJar().absorb(headers),
+    token: response.token,
+  };
 }
 
 /** The current TOTP code for the secret in an `otpauth://` URI. */
@@ -145,14 +169,20 @@ export async function enrolTotp(
 
 /**
  * Password sign-in for a 2FA user, then `/two-factor/verify-totp` with the
- * two-factor cookie it set (sign-in mode). Returns the jar after each step.
+ * two-factor cookie it set (sign-in mode). Returns the jar after each step and
+ * the token of the session the verify call issued.
  */
 export async function signInWithTotp(
   auth: Auth,
   email: string,
   password: string,
   totpURI: string
-): Promise<{ afterPassword: CookieJar; afterTotp: CookieJar }> {
+): Promise<{
+  afterPassword: CookieJar;
+  afterTotp: CookieJar;
+  /** The session token the verify call returned: the row it created. */
+  token: string;
+}> {
   const signIn = await auth.api.signInEmail({
     body: { email, password },
     returnHeaders: true,
@@ -166,5 +196,5 @@ export async function signInWithTotp(
   const afterTotp = new CookieJar()
     .absorb(signIn.headers)
     .absorb(verify.headers);
-  return { afterPassword, afterTotp };
+  return { afterPassword, afterTotp, token: verify.response.token };
 }

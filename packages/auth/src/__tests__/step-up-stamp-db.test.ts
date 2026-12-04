@@ -14,6 +14,7 @@ import {
   enrolTotp,
   newestSession,
   type SessionRow,
+  sessionByToken,
   signInWithTotp,
   signUp,
   twoFactorApi,
@@ -112,10 +113,10 @@ describe("session.create.after stamps verified_at on sign-in only", () => {
 
   it("stamps the session a 2FA sign-in creates (verify-totp, sign-in mode)", async () => {
     const email = nextEmail();
-    const { userId, jar } = await signUp(auth, email, password);
+    const { jar } = await signUp(auth, email, password);
     const totpURI = await enrolTotp(auth, jar, password);
 
-    const { afterPassword, afterTotp } = await signInWithTotp(
+    const { afterPassword, afterTotp, token } = await signInWithTotp(
       auth,
       email,
       password,
@@ -127,7 +128,7 @@ describe("session.create.after stamps verified_at on sign-in only", () => {
     expect(afterPassword.names()).toContain(names.twoFactor);
     expect(afterPassword.names()).not.toContain(names.sessionToken);
     expect(afterTotp.names()).toContain(names.sessionToken);
-    expectStamped(await newestSession(userId));
+    expectStamped(await sessionByToken(token));
   });
 
   it("does not stamp verify-totp when a forged two-factor cookie rides along with a real session", async () => {
@@ -149,6 +150,33 @@ describe("session.create.after stamps verified_at on sign-in only", () => {
     });
 
     expect((await newestSession(userId)).verifiedAt).toBeNull();
+  });
+
+  it("does not stamp verify-totp when the session arrives as a bearer token and a forged two-factor cookie rides along", async () => {
+    const email = nextEmail();
+    const { userId, jar, token } = await signUp(auth, email, password);
+    const { totpURI } = await twoFactorApi(auth).enableTwoFactor({
+      body: { password },
+      headers: jar.headers(),
+    });
+    const before = await newestSession(userId);
+    // No session cookie: better-auth only learns of the session from the
+    // Authorization header, which the bearer plugin turns into a cookie.
+    const headers = new Headers({
+      authorization: `Bearer ${token}`,
+      cookie: `${(await cookieNames(auth)).twoFactor}=forged`,
+    });
+
+    await twoFactorApi(auth).verifyTOTP({
+      body: { code: await currentCode(totpURI) },
+      headers,
+    });
+
+    // The call took the enable path: it finished enrolment and rotated the
+    // session. Without this the null below would also hold for a rejected call.
+    const after = await newestSession(userId);
+    expect(after.id).not.toBe(before.id);
+    expect(after.verifiedAt).toBeNull();
   });
 
   it("CookieJar drops cookies the server expires", () => {
