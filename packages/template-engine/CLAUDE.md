@@ -16,7 +16,7 @@ Templates are untrusted code from any org. The guarantees are split three ways:
 - **(b) Compile's CPU and memory** are bounded in production by where it runs. `compile` (and any `render` on the API) runs only inside plan 097's renderer Lambda (`apps/api/src/renderer.ts`), on its main thread.
   - CPU: `LIMITS.timeMs`, the API's abort (9 s or less), then the function's 10 s timeout.
   - Memory: the function's 1024 MB, and an RSS recycle at 768 MiB: a call that finds RSS over the limit exits the environment before doing any work, and the API retries it once in a new environment.
-  - On SaaS each execution environment serves one org (Lambda tenant isolation, PER_TENANT). Module-level state, the engine's caches included, persists across that org's calls and is never shared with another org. Self-host is single-tenant, so its environments serve all of the operator's orgs.
+  - **SaaS currently runs without tenant isolation** (`TEMPLATE_RENDERER_ISOLATION: "none"`, `infra/renderer.ts`): AWS rejected `tenancyConfig` for this account (2026-12-04), so a warm environment can serve several orgs in turn, and module-level state, the engine's caches included, persists across their calls. Until PER_TENANT is restored, cross-org separation rests on (a) alone. The design intent is one org per environment (Lambda tenant isolation). Self-host is single-tenant, so its environments serve all of the operator's orgs.
   - Never assume a fresh realm per call. A changed built-in prototype exits the process (`intrinsicsDrift`). `LIMITS.timeMs` is restored after each call, but nothing else resets.
   - The engine's budgets (`LIMITS`) still stop the cases they can see.
   - Work inside React, Tailwind and Button happens after interpretation, and (b) is what bounds it.

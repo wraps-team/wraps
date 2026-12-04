@@ -192,9 +192,8 @@ describe("SaaS (sst.config.ts + infra/)", () => {
     expect(apiHandler.text).toContain(
       "TEMPLATE_RENDERER_FUNCTION: templateRenderer.name"
     );
-    expect(apiHandler.text).toContain(
-      'TEMPLATE_RENDERER_ISOLATION: "per-tenant"'
-    );
+    // "none" until AWS enables tenant isolation for the account (infra/renderer.ts).
+    expect(apiHandler.text).toContain('TEMPLATE_RENDERER_ISOLATION: "none"');
     expect(apiHandler.text).toMatch(
       /actions: \["lambda:InvokeFunction"\],\s*resources: \[templateRenderer\.arn\]/
     );
@@ -225,13 +224,12 @@ describe("SaaS (sst.config.ts + infra/)", () => {
       "TemplateRendererPolicy"
     );
     const fn = functionBlock(renderer, "TemplateRenderer").text;
-    expect(fn).toContain(
-      'args.tenancyConfig = { tenantIsolationMode: "PER_TENANT" }'
-    );
-    // "none" here would silently switch off the handler's tenant check.
+    // Stopgap: AWS rejects tenancyConfig for this account (deploy run
+    // 47267049615). Restore PER_TENANT and "per-tenant" together.
+    expect(fn).not.toContain("tenancyConfig");
     expect(
       objectAt(renderer, renderer.indexOf("const rendererEnvironment =")).text
-    ).toContain('TEMPLATE_RENDERER_ISOLATION: "per-tenant"');
+    ).toContain('TEMPLATE_RENDERER_ISOLATION: "none"');
     expect(fn).toContain("concurrency: { reserved: 50 }");
     expect(fn).toContain('plugins: "infra/renderer-esbuild-plugins.mjs"');
     expect(
