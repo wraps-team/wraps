@@ -256,6 +256,51 @@ describe("a CLI push stores the schema only when the engine's HTML is the CLI's"
     const [v] = await versionsOf(r.id);
     expect(v?.variableSchema).toBeNull();
   });
+
+  it("re-pushes of an existing template (the UPDATE path): same HTML, then different, then same", async () => {
+    const engineHtml = async (src: string) =>
+      (
+        await compile({
+          entry: "templates/order.tsx",
+          files: { "templates/order.tsx": src },
+        })
+      ).compiledHtml;
+    // Each push changes the source, so each writes a version row.
+    const v1 = source;
+    const v2 = `${source}// v2\n`;
+    const v3 = `${source}// v3\n`;
+    const push = (src: string, compiledHtml: string) =>
+      upsertTemplateFromCli(ctx("cli"), {
+        body: { ...body(compiledHtml), source: src, sourceHash: sha(src) },
+      });
+
+    const first = await push(v1, await engineHtml(v1));
+    expect(first.created).toBe(true);
+    expect((await rowOf(first.id))?.variableSchema).toEqual(
+      schemaOf(["orderId"])
+    );
+
+    const second = await push(v2, CLIENT_HTML);
+    expect(second.created).toBe(false);
+    const mismatched = await rowOf(first.id);
+    expect(mismatched?.variableSchema).toBeNull();
+    // The bundle hash survives a mismatch, so the null schema is what keeps
+    // 099b from checking sends against HTML SES doesn't hold.
+    expect(mismatched?.bundleHash).not.toBeNull();
+
+    const third = await push(v3, await engineHtml(v3));
+    expect(third.created).toBe(false);
+    expect((await rowOf(first.id))?.variableSchema).toEqual(
+      schemaOf(["orderId"])
+    );
+
+    const versions = await versionsOf(first.id);
+    expect(versions.map((v) => [v.version, v.variableSchema])).toEqual([
+      [3, schemaOf(["orderId"])],
+      [2, null],
+      [1, schemaOf(["orderId"])],
+    ]);
+  });
 });
 
 describe("a source-less patch", () => {
