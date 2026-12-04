@@ -241,7 +241,7 @@ export const app = new Elysia()
   // the machine-readable `code` the OpenAPI contract promises is filled in
   // there rather than in each of them.
   .use(errorContract)
-  .onError(({ error, request, code, set, requestId, ...ctx }) =>
+  .onError(({ error, request, code, set, requestId, route, ...ctx }) =>
     handleApiError(
       {
         error,
@@ -249,6 +249,7 @@ export const app = new Elysia()
         code,
         setStatus: set.status,
         requestId,
+        route,
         auth: getAuthOptional(ctx) ?? null,
       },
       apiErrorSinks

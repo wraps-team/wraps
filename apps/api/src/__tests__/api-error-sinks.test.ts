@@ -24,17 +24,21 @@ vi.mock("../lib/logger", () => ({
   log: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
 }));
 
+import { Elysia } from "elysia";
 import { captureApiError } from "../lib/api-error-sinks";
+import { handleApiError } from "../lib/error-handler";
 
 const QUERY_MARKER = "QMARKER-victim@example.com";
 const MESSAGE_MARKER = "MMARKER-bound-param";
+const PATH_MARKER = "alice-marker@example.com";
 
 function context(organizationId?: string) {
   return {
     requestId: "req-1",
-    url: `https://api.wraps.dev/v1/contacts?search=${QUERY_MARKER}`,
-    method: "GET",
-    path: "/v1/contacts",
+    url: `https://api.wraps.dev/v1/suppressions/${PATH_MARKER}?search=${QUERY_MARKER}`,
+    method: "DELETE",
+    path: `/v1/suppressions/${PATH_MARKER}`,
+    route: "/v1/suppressions/:email",
     status: 500,
     organizationId,
   };
@@ -54,8 +58,8 @@ describe("captureApiError", () => {
       distinctId: "org-1",
       event: "api_error",
       properties: {
-        path: "/v1/contacts",
-        method: "GET",
+        route: "/v1/suppressions/:email",
+        method: "DELETE",
         status: 500,
         error_type: "TypeError",
         organization_id: "org-1",
@@ -67,6 +71,9 @@ describe("captureApiError", () => {
     expect(sent).not.toContain(QUERY_MARKER);
     expect(sent).not.toContain(MESSAGE_MARKER);
     expect(sent).not.toContain("search=");
+    expect(sent).not.toContain("alice-marker");
+    expect(mockCapture.mock.calls[0][0].properties).not.toHaveProperty("path");
+    expect(mockCapture.mock.calls[0][0].properties).not.toHaveProperty("url");
   });
 
   it("uses distinctId api and no group when there is no org", () => {
@@ -85,5 +92,53 @@ describe("captureApiError", () => {
         url: expect.stringContaining("search="),
       }),
     });
+  });
+});
+
+describe("handleApiError route context", () => {
+  function captureFor(route: string | undefined) {
+    const captureException = vi.fn();
+    handleApiError(
+      {
+        error: new Error("boom"),
+        request: new Request("https://api.wraps.dev/v1/suppressions/x"),
+        code: "UNKNOWN",
+        setStatus: 500,
+        requestId: "req-1",
+        auth: null,
+        route,
+      },
+      { log: { error: vi.fn(), warn: vi.fn() }, captureException }
+    );
+    return captureException.mock.calls[0][1];
+  }
+
+  it("passes the registered route to the sink", () => {
+    expect(captureFor("/v1/suppressions/:email").route).toBe(
+      "/v1/suppressions/:email"
+    );
+  });
+
+  it("falls back to unmatched when Elysia gives no route", () => {
+    expect(captureFor(undefined).route).toBe("unmatched");
+    expect(captureFor("").route).toBe("unmatched");
+  });
+
+  it("Elysia's error context carries the pattern, not the raw path", async () => {
+    let seen: string | undefined;
+    const app = new Elysia()
+      .onError(({ route }) => {
+        seen = route;
+        return "err";
+      })
+      .delete("/v1/suppressions/:email", () => {
+        throw new Error("boom");
+      });
+    await app.handle(
+      new Request(`http://localhost/v1/suppressions/${PATH_MARKER}`, {
+        method: "DELETE",
+      })
+    );
+    expect(seen).toBe("/v1/suppressions/:email");
   });
 });
