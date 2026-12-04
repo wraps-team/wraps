@@ -1,5 +1,18 @@
 import type { DbOrTx } from "@wraps/db";
-import type { CompileResult, ModuleSet } from "@wraps/template-engine";
+import type {
+  CompileResult,
+  ModuleSet,
+  VariableSchemaEntry,
+} from "@wraps/template-engine";
+
+/**
+ * What a compiler resolves with: the engine's result, with `variableSchema`
+ * widened. Undefined is an engine that doesn't derive it yet; null is one
+ * the trusted side refused to store (the renderer adapter's name check).
+ */
+export type CompilerResult = Omit<CompileResult, "variableSchema"> & {
+  variableSchema?: VariableSchemaEntry[] | null;
+};
 
 /**
  * Compiles a module set. Injected so the render can run outside the request
@@ -10,7 +23,7 @@ import type { CompileResult, ModuleSet } from "@wraps/template-engine";
 export type TemplateCompiler = (
   moduleSet: ModuleSet,
   opts: { timeoutMs: number }
-) => Promise<CompileResult>;
+) => Promise<CompilerResult>;
 
 /** Default budget for one compile. */
 export const DEFAULT_COMPILE_TIMEOUT_MS = 5000;

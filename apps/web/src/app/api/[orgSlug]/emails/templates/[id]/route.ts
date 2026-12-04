@@ -206,6 +206,8 @@ export async function PUT(request: Request, context: RouteContext) {
     }
     if (variables !== undefined) {
       updateData.variables = variables;
+      // The engine's schema no longer describes these variables (plan 099a).
+      updateData.variableSchema = null;
     }
     if (testData !== undefined) {
       updateData.testData = testData;

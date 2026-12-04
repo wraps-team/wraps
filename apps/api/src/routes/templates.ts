@@ -40,7 +40,9 @@ import {
   escapeIlike,
   or,
   type TemplateBlocker,
+  type TemplateVariableSchemaEntry,
   template,
+  templateVariable,
 } from "@wraps/db";
 import {
   deleteSESTemplate,
@@ -55,7 +57,7 @@ import {
   markPublished,
   patchTemplate,
 } from "@wraps/template-store";
-import { ilike, lt } from "drizzle-orm";
+import { ilike, inArray, lt } from "drizzle-orm";
 import { t } from "elysia";
 import { trackFirstResourceCreated } from "../lib/activation-tracking";
 import { parseCursorParam } from "../lib/cursor";
@@ -102,6 +104,48 @@ const LIST_ITEM = t.Object({
   updatedAt: t.String(),
 });
 
+const VARIABLE_SCHEMA_ENTRY = t.Object({
+  name: t.String({
+    description:
+      "The variable as the template names it, e.g. contact.firstName",
+  }),
+  sesName: t.String({
+    description:
+      "The flattened key SES renders it from (contact.firstName → contactFirstName); nested or dotted data keys are flattened to it",
+  }),
+  type: t.Union(
+    [
+      t.Literal("string"),
+      t.Literal("number"),
+      t.Literal("boolean"),
+      t.Literal("unknown"),
+    ],
+    {
+      description:
+        "From the template's Props type; unknown when the type doesn't say",
+    }
+  ),
+  required: t.Boolean({
+    description:
+      "True when Props declares it non-optional, the HTML renders it at least once outside the then-branch of an {{#if}} on its own name (a use in that {{else}} branch counts), no occurrence has a |fallback, and Wraps doesn't fill it on batch sends (unsubscribeUrl, preferencesUrl, organizationName, email, contactEmail, contactFirstName, contactLastName, contactCompany, contactJobTitle, contactProperties*). The subject is not considered",
+  }),
+  example: t.Optional(
+    t.Union([t.String(), t.Number(), t.Boolean()], {
+      description: "The template's testData value for it",
+    })
+  ),
+  fallback: t.Optional(
+    t.String({
+      description: "Its {{name|fallback}} default, HTML-escaped as in the HTML",
+    })
+  ),
+  label: t.Optional(
+    t.String({
+      description: "From the organization's template variable of the same name",
+    })
+  ),
+});
+
 const DETAIL_ITEM = t.Object({
   id: t.String(),
   name: t.String(),
@@ -121,6 +165,10 @@ const DETAIL_ITEM = t.Object({
   source: t.Optional(t.Union([t.String(), t.Null()])),
   compiledHtml: t.Optional(t.Union([t.String(), t.Null()])),
   compiledText: t.Optional(t.Union([t.String(), t.Null()])),
+  variableSchema: t.Union([t.Array(VARIABLE_SCHEMA_ENTRY), t.Null()], {
+    description:
+      "One entry per variable in the stored HTML; null when the schema is unknown for this template",
+  }),
 });
 
 const CONFLICT_RESPONSE = t.Object({
@@ -160,6 +208,7 @@ const DETAIL_COLUMNS = {
   content: template.content,
   // Read by publish with compiledHtml, for markPublished; not in responses.
   bundleHash: template.bundleHash,
+  variableSchema: template.variableSchema,
 } as const;
 
 const COMPILES_NOTE =
@@ -178,7 +227,42 @@ async function findOrgTemplate(id: string, organizationId: string) {
   return row ?? null;
 }
 
-function toDetailResponse(row: NonNullable<DetailRow>, includeSource: boolean) {
+type LabelledEntry = TemplateVariableSchemaEntry & { label?: string };
+
+/**
+ * The stored schema with each entry's `label` from the org's
+ * `template_variable` row of the same name. No query for a null or empty
+ * schema.
+ */
+async function withVariableLabels(
+  schema: TemplateVariableSchemaEntry[] | null,
+  organizationId: string
+): Promise<LabelledEntry[] | null> {
+  if (schema === null || schema.length === 0) {
+    return schema;
+  }
+  const names = [...new Set(schema.map((e) => e.name))];
+  const rows = await db
+    .select({ name: templateVariable.name, label: templateVariable.label })
+    .from(templateVariable)
+    .where(
+      and(
+        eq(templateVariable.organizationId, organizationId),
+        inArray(templateVariable.name, names)
+      )
+    );
+  const labels = new Map(rows.map((r) => [r.name, r.label]));
+  return schema.map((e) => {
+    const label = labels.get(e.name);
+    return label === undefined ? e : { ...e, label };
+  });
+}
+
+function toDetailResponse(
+  row: NonNullable<DetailRow>,
+  includeSource: boolean,
+  variableSchema: LabelledEntry[] | null
+) {
   return {
     id: row.id,
     name: row.name,
@@ -195,6 +279,7 @@ function toDetailResponse(row: NonNullable<DetailRow>, includeSource: boolean) {
     sourceHash: row.sourceHash,
     variables: row.variables ?? [],
     lastEditedFrom: row.lastEditedFrom,
+    variableSchema,
     ...(includeSource
       ? {
           source: row.source,
@@ -378,7 +463,11 @@ export const templatesRoutes = createAuthenticatedRoutes("/v1/templates")
       }
 
       const includeSource = query.source ?? true;
-      return toDetailResponse(row, includeSource);
+      return toDetailResponse(
+        row,
+        includeSource,
+        await withVariableLabels(row.variableSchema, authContext.organizationId)
+      );
     },
     {
       params: t.Object({ id: t.String({ maxLength: 36 }) }),
@@ -440,9 +529,16 @@ export const templatesRoutes = createAuthenticatedRoutes("/v1/templates")
         body.name
       );
 
-      const row = await findOrgTemplate(id, authContext.organizationId);
+      const row = (await findOrgTemplate(
+        id,
+        authContext.organizationId
+      )) as NonNullable<DetailRow>;
       set.status = 201;
-      return toDetailResponse(row as NonNullable<DetailRow>, true);
+      return toDetailResponse(
+        row,
+        true,
+        await withVariableLabels(row.variableSchema, authContext.organizationId)
+      );
     },
     {
       body: t.Object({
@@ -544,8 +640,15 @@ export const templatesRoutes = createAuthenticatedRoutes("/v1/templates")
         };
       }
 
-      const row = await findOrgTemplate(params.id, authContext.organizationId);
-      return toDetailResponse(row as NonNullable<DetailRow>, true);
+      const row = (await findOrgTemplate(
+        params.id,
+        authContext.organizationId
+      )) as NonNullable<DetailRow>;
+      return toDetailResponse(
+        row,
+        true,
+        await withVariableLabels(row.variableSchema, authContext.organizationId)
+      );
     },
     {
       params: t.Object({ id: t.String({ maxLength: 36 }) }),
@@ -781,9 +884,16 @@ export const templatesRoutes = createAuthenticatedRoutes("/v1/templates")
       }
       const id = duplicate.id;
 
-      const row = await findOrgTemplate(id, authContext.organizationId);
+      const row = (await findOrgTemplate(
+        id,
+        authContext.organizationId
+      )) as NonNullable<DetailRow>;
       set.status = 201;
-      return toDetailResponse(row as NonNullable<DetailRow>, true);
+      return toDetailResponse(
+        row,
+        true,
+        await withVariableLabels(row.variableSchema, authContext.organizationId)
+      );
     },
     {
       params: t.Object({ id: t.String({ maxLength: 36 }) }),

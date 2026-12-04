@@ -14,12 +14,9 @@
  */
 import { auth } from "@wraps/auth";
 import { db } from "@wraps/db";
-import {
-  type CompileResult,
-  type ModuleSet,
-  parse,
-} from "@wraps/template-engine";
+import { type ModuleSet, parse } from "@wraps/template-engine";
 import type {
+  CompilerResult,
   StoreContext,
   StoreLogger,
   TemplateCompiler,
@@ -107,7 +104,7 @@ export function compilerFor(organizationId: string): TemplateCompiler {
       );
     }
     // The API validated the renderer's output and re-ran verifyHtml on it.
-    return (await response.json()) as CompileResult;
+    return (await response.json()) as CompilerResult;
   };
 }
 

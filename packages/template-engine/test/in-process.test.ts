@@ -3,6 +3,7 @@
 // built from the worst-case content the reviews found, must finish or fail
 // fast in parse, bundleHash, sourceHash and verifyHtml.
 import { describe, expect, it } from "vitest";
+import { bareUnguardedNames } from "../src/handlebars-rule";
 import {
   apply,
   bundleHash,
@@ -591,4 +592,21 @@ describe("in-process calls are bounded at the size caps (guarantee (c))", () => 
       expect(performance.now() - t).toBeLessThan(BOUND_MS * 2);
     }, 30_000);
   });
+});
+
+// The variable schema's guard scan (plan 099a) also reads the transformed
+// subject, which isn't verified, so it must stay linear on any text.
+describe("bareUnguardedNames is linear", () => {
+  const near = `{{${"a".repeat(63)}`; // a name at the cap, never closed
+  const worst = (f: number) => {
+    const n = Math.round(20_000 * f);
+    // Every guard check walks MAX_OPEN_BLOCKS frames, none of which match.
+    return `${"{{#if g}}".repeat(32)}${"{{b}}{{{c}}}".repeat(n / 4)}${near.repeat(n / 4)}${"{{/if}}{{else}}".repeat(n / 4)}`;
+  };
+
+  it("scans 20,000 {{ at the open-block cap fast, and linearly", () => {
+    expect(worst(1).split("{{").length - 1).toBeGreaterThanOrEqual(20_000);
+    const names = scales(worst, bareUnguardedNames);
+    expect([...names].sort()).toEqual(["b", "c"]);
+  }, 30_000);
 });

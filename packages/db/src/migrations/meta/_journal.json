@@ -708,6 +708,13 @@
       "when": 1796287060875,
       "tag": "0100_daily_brother_voodoo",
       "breakpoints": true
+    },
+    {
+      "idx": 101,
+      "version": "7",
+      "when": 1796364404061,
+      "tag": "0101_ordinary_hobgoblin",
+      "breakpoints": true
     }
   ]
 }

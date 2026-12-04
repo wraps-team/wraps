@@ -1,4 +1,8 @@
 export {
+  isSenderSupplied,
+  SENDER_SUPPLIED_VARIABLES,
+} from "@wraps/template-render";
+export {
   type ApplyOptions,
   type ApplyResult,
   apply,
@@ -33,4 +37,8 @@ export type {
   TextNode,
 } from "./types";
 export { LIMITS } from "./values";
+export {
+  deriveVariableSchema,
+  type VariableSchemaEntry,
+} from "./variable-schema";
 export { verifyHtml } from "./verify";

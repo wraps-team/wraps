@@ -452,6 +452,56 @@ describe("Templates API - PUT /api/[orgSlug]/emails/templates/[id]", () => {
     expect(versions[0].version).toBe(1);
   });
 
+  it("clears the variable schema when it writes variables, and keeps it otherwise (plan 099a)", async () => {
+    const variableSchema = [
+      {
+        name: "orderId",
+        sesName: "orderId",
+        type: "string" as const,
+        required: true,
+      },
+    ];
+    await db.insert(template).values({
+      id: "test-template-variable-schema",
+      organizationId: testOrganization.id,
+      name: "Schema",
+      content: { type: "doc", content: [] },
+      createdBy: testUser.id,
+      status: "DRAFT",
+      variables: [{ name: "orderId" }],
+      variableSchema,
+    });
+
+    const { PUT } = await import("../[orgSlug]/emails/templates/[id]/route");
+    const put = (body: Record<string, unknown>) =>
+      PUT(
+        new Request(
+          `http://localhost/api/${testOrganization.slug}/emails/templates/test-template-variable-schema`,
+          { method: "PUT", body: JSON.stringify(body) }
+        ),
+        {
+          params: Promise.resolve({
+            orgSlug: testOrganization.slug,
+            id: "test-template-variable-schema",
+          }),
+        }
+      );
+    const stored = async () =>
+      (
+        await db.query.template.findFirst({
+          where: eq(template.id, "test-template-variable-schema"),
+        })
+      )?.variableSchema;
+
+    expect((await put({ name: "Renamed" })).status).toBe(200);
+    expect(await stored()).toEqual(variableSchema);
+
+    expect(
+      (await put({ variables: [{ name: "orderId" }, { name: "x" }] })).status
+    ).toBe(200);
+    expect(await stored()).toBeNull();
+  });
+
   it("should update template name and description", async () => {
     // Create a template
     await db.insert(template).values({

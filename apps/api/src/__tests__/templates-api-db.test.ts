@@ -10,7 +10,14 @@
  */
 
 import { createHash } from "node:crypto";
-import { db, eq, template, templateVersion } from "@wraps/db";
+import {
+  db,
+  eq,
+  type TemplateVariableSchemaEntry,
+  template,
+  templateVariable,
+  templateVersion,
+} from "@wraps/db";
 import { inArray } from "drizzle-orm";
 import { Elysia } from "elysia";
 import {
@@ -101,6 +108,9 @@ async function clearTemplates() {
   await db
     .delete(template)
     .where(inArray(template.organizationId, [ids.org, ids.otherOrg]));
+  await db
+    .delete(templateVariable)
+    .where(inArray(templateVariable.organizationId, [ids.org, ids.otherOrg]));
 }
 
 function collectKeys(v: unknown, out: Set<string> = new Set()): Set<string> {
@@ -749,6 +759,7 @@ const DETAIL_KEYS = [
   "status",
   "subject",
   "updatedAt",
+  "variableSchema",
   "variables",
 ];
 
@@ -925,5 +936,151 @@ export default function T() { return <Html><Footer /></Html>; }
       lastEditedFrom: "api",
       message: "Template was edited through the API since last push",
     });
+  });
+});
+
+describe("variableSchema on the detail routes (plan 099a)", () => {
+  const SCHEMA: TemplateVariableSchemaEntry[] = [
+    {
+      name: "orderId",
+      sesName: "orderId",
+      type: "string",
+      required: true,
+      example: "A-1",
+    },
+    {
+      name: "firstName",
+      sesName: "firstName",
+      type: "string",
+      required: false,
+      fallback: "there",
+    },
+  ];
+
+  async function variableRow(
+    organizationId: string,
+    name: string,
+    label: string
+  ) {
+    await db.insert(templateVariable).values({
+      organizationId,
+      name,
+      label,
+      type: "TEXT",
+    });
+  }
+
+  it("GET returns the stored schema", async () => {
+    await db
+      .insert(template)
+      .values(templateRow(`${PREFIX}-vs`, ids.org, { variableSchema: SCHEMA }));
+    const res = await send("GET", `/${PREFIX}-vs`);
+    expect(res.status).toBe(200);
+    expect((await res.json()).variableSchema).toEqual(SCHEMA);
+    // Also without source.
+    const lean = await send("GET", `/${PREFIX}-vs?source=false`);
+    expect((await lean.json()).variableSchema).toEqual(SCHEMA);
+  });
+
+  it("is null for a template that was never compiled, and from create, PATCH and duplicate while the engine sends none", async () => {
+    await db.insert(template).values(templateRow(`${PREFIX}-vn`, ids.org));
+    const res = await send("GET", `/${PREFIX}-vn`);
+    expect((await res.json()).variableSchema).toBeNull();
+
+    const created = await send("POST", "/", {
+      name: "Compiled",
+      source: COMPILABLE,
+    });
+    const body = await created.json();
+    expect(body.variableSchema).toBeNull();
+    const patched = await send("PATCH", `/${body.id}`, {
+      source: COMPILABLE.replace("Hello", "Hey"),
+    });
+    expect((await patched.json()).variableSchema).toBeNull();
+    const dup = await send("POST", `/${body.id}/duplicate`);
+    expect((await dup.json()).variableSchema).toBeNull();
+  });
+
+  it("labels entries from this org's template variables only, on GET, PATCH and duplicate", async () => {
+    await db
+      .insert(template)
+      .values(templateRow(`${PREFIX}-vl`, ids.org, { variableSchema: SCHEMA }));
+    await variableRow(ids.org, "orderId", "Order number");
+    // Another org's variable of the same name must never label this one.
+    await variableRow(ids.otherOrg, "firstName", "Other org's label");
+    await variableRow(ids.otherOrg, "orderId", "Other org's order");
+
+    const expected = [{ ...SCHEMA[0], label: "Order number" }, SCHEMA[1]];
+    const got = await (await send("GET", `/${PREFIX}-vl`)).json();
+    expect(got.variableSchema).toEqual(expected);
+    expect("label" in got.variableSchema[1]).toBe(false);
+
+    const patched = await (
+      await send("PATCH", `/${PREFIX}-vl`, { name: "Renamed" })
+    ).json();
+    expect(patched.variableSchema).toEqual(expected);
+
+    // A not-compiled duplicate (no source) copies the original's schema.
+    const dup = await send("POST", `/${PREFIX}-vl/duplicate`);
+    expect(dup.status).toBe(201);
+    expect((await dup.json()).variableSchema).toEqual(expected);
+  });
+
+  it("no request body can set it: create stores null, PATCH keeps the stored schema", async () => {
+    const forged = [
+      { name: "x", sesName: "x", type: "string", required: true },
+    ];
+    const created = await send("POST", "/", {
+      name: "Forged",
+      variableSchema: forged,
+    });
+    // Elysia drops body keys the route doesn't declare.
+    expect(created.status).toBe(201);
+    const body = await created.json();
+    expect(body.variableSchema).toBeNull();
+    const [stored] = await db
+      .select({ variableSchema: template.variableSchema })
+      .from(template)
+      .where(eq(template.id, body.id));
+    expect(stored?.variableSchema).toBeNull();
+
+    await db
+      .insert(template)
+      .values(templateRow(`${PREFIX}-vf`, ids.org, { variableSchema: SCHEMA }));
+    const patched = await send("PATCH", `/${PREFIX}-vf`, {
+      name: "Renamed",
+      variableSchema: forged,
+    });
+    expect(patched.status).toBe(200);
+    const [row] = await db
+      .select({ variableSchema: template.variableSchema })
+      .from(template)
+      .where(eq(template.id, `${PREFIX}-vf`));
+    expect(row?.variableSchema).toEqual(SCHEMA);
+  });
+
+  it("runs no label query when the schema is null or empty", async () => {
+    await db
+      .insert(template)
+      .values([
+        templateRow(`${PREFIX}-q0`, ids.org),
+        templateRow(`${PREFIX}-q1`, ids.org, { variableSchema: [] }),
+        templateRow(`${PREFIX}-q2`, ids.org, { variableSchema: SCHEMA }),
+      ]);
+    const select = vi.spyOn(db, "select");
+    try {
+      const selectsFor = async (id: string) => {
+        select.mockClear();
+        const res = await send("GET", `/${id}`);
+        expect(res.status).toBe(200);
+        return select.mock.calls.length;
+      };
+      expect(await selectsFor(`${PREFIX}-q0`)).toBe(1);
+      expect(await selectsFor(`${PREFIX}-q1`)).toBe(1);
+      // The control: a schema to label costs exactly one more query.
+      expect(await selectsFor(`${PREFIX}-q2`)).toBe(2);
+    } finally {
+      select.mockRestore();
+    }
   });
 });

@@ -134,6 +134,11 @@ export const template = pgTable(
       .$type<TemplateEngineIssue[]>()
       .default(sql`'[]'::jsonb`)
       .notNull(),
+    // One entry per variable, derived by the engine when it compiled this
+    // row's compiled_html (plan 099a); null = not derived (never compiled
+    // since, not compiled, or a CLI push whose HTML differs from the engine's).
+    variableSchema:
+      jsonb("variable_schema").$type<TemplateVariableSchemaEntry[]>(),
   },
   (table) => [
     index("template_org_idx").on(table.organizationId),
@@ -172,6 +177,10 @@ export const templateVersion = pgTable(
     lastEditedFrom: text("last_edited_from").$type<
       "cli" | "dashboard" | "api"
     >(),
+    // The variable schema written beside this version (plan 099a); null =
+    // not derived. Not read for sending: 099b reads the template row's.
+    variableSchema:
+      jsonb("variable_schema").$type<TemplateVariableSchemaEntry[]>(),
   },
   (table) => [
     uniqueIndex("template_version_template_version_idx").on(
@@ -534,6 +543,18 @@ export type TemplateEngineIssue = {
   code?: string;
   at?: string;
   message?: string;
+};
+/**
+ * One entry of template.variable_schema: `VariableSchemaEntry` from
+ * @wraps/template-engine, without the API's read-time `label`.
+ */
+export type TemplateVariableSchemaEntry = {
+  name: string;
+  sesName: string;
+  type: "string" | "number" | "boolean" | "unknown";
+  required: boolean;
+  example?: string | number | boolean;
+  fallback?: string;
 };
 export type TemplateChannel = "email" | "sms";
 export type EmailType = "marketing" | "transactional";

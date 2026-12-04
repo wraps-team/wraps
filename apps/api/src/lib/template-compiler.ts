@@ -29,7 +29,9 @@ import {
   parse,
   verifyHtml,
 } from "@wraps/template-engine";
+import { toSesVariableName } from "@wraps/template-render/mustache-case";
 import type {
+  CompilerResult,
   StoreContext,
   TemplateCompiler,
   TemplateOrigin,
@@ -284,7 +286,7 @@ export async function compileWithRenderer(
   organizationId: string,
   moduleSet: ModuleSet,
   opts: { timeoutMs: number }
-): Promise<CompileResult> {
+): Promise<CompilerResult> {
   const functionName = process.env.TEMPLATE_RENDERER_FUNCTION;
   if (!functionName) {
     if (inProcessAllowed()) {
@@ -330,9 +332,14 @@ export async function compileWithRenderer(
       data
     );
   }
-  const result: CompileResult = {
-    ...parsed.data,
-    previewText: parsed.data.previewText,
+  const { variableSchema, ...rest } = parsed.data;
+  const result: CompilerResult = {
+    ...rest,
+    previewText: rest.previewText,
+    variableSchema: checkedSchema(variableSchema, rest.variables, {
+      ...data,
+      organizationId,
+    }),
   };
 
   if (verifyHtml(result.compiledHtml).length > 0) {
@@ -350,6 +357,55 @@ export async function compileWithRenderer(
     );
   }
   return result;
+}
+
+type SchemaEntry = NonNullable<CompilerResult["variableSchema"]>[number];
+
+/**
+ * Untrusted output: keep the schema only when it describes exactly these
+ * variables, in order, with the SES name and fallback they imply; otherwise
+ * store null ("not derived") and warn, naming the reason but no values. The
+ * compile itself still succeeds.
+ */
+function checkedSchema(
+  entries: SchemaEntry[] | undefined,
+  variables: readonly { name: string; fallback?: string }[],
+  data: Record<string, unknown>
+): SchemaEntry[] | null {
+  if (entries === undefined) {
+    return null;
+  }
+  const reason = schemaMismatch(entries, variables);
+  if (reason === null) {
+    return entries;
+  }
+  log.warn("template renderer variableSchema rejected; storing null", {
+    ...data,
+    reason,
+  });
+  return null;
+}
+
+function schemaMismatch(
+  entries: readonly SchemaEntry[],
+  variables: readonly { name: string; fallback?: string }[]
+): string | null {
+  if (entries.length !== variables.length) {
+    return "length";
+  }
+  for (const [i, e] of entries.entries()) {
+    const v = variables[i];
+    if (e.name !== v?.name) {
+      return `name at ${i}`;
+    }
+    if (e.sesName !== toSesVariableName(e.name)) {
+      return `sesName at ${i}`;
+    }
+    if (e.fallback !== v.fallback) {
+      return `fallback at ${i}`;
+    }
+  }
+  return null;
 }
 
 /** The store's compiler for one org. */
