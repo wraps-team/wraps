@@ -4,6 +4,10 @@ import crypto from "node:crypto";
 import { auth } from "@wraps/auth";
 import { notifyOrg } from "@wraps/auth/notify";
 import {
+  REAUTH_REQUIRED,
+  requireRecentAuth,
+} from "@wraps/auth/step-up/session";
+import {
   type apiKey,
   auditLog,
   db,
@@ -161,6 +165,11 @@ export async function createApiKey(
       "write",
     ]);
     if (apiKeyWriteError) return apiKeyWriteError;
+
+    const stepUp = await requireRecentAuth(session.session.id);
+    if (!stepUp.ok) {
+      return { success: false, error: REAUTH_REQUIRED };
+    }
 
     // Validate name
     if (!options.name || options.name.trim().length < 1) {

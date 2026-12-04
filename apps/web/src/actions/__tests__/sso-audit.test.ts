@@ -79,6 +79,12 @@ const testProvider = {
 
 // --- Mocks ---
 
+// Step-up passes here; the gate itself is covered by the step-up tests.
+vi.mock("@wraps/auth/step-up/session", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@wraps/auth/step-up/session")>()),
+  requireRecentAuth: async () => ({ ok: true }),
+}));
+
 vi.mock("@/lib/plan-limits", () => ({
   checkFeatureAccess: vi
     .fn()

@@ -259,6 +259,7 @@ export const inviteMember = orgAction(
     name: "inviteMember",
     resource: "members",
     permission: ["invite"],
+    stepUp: true,
     orgId: (_email: string, _role: string, organizationId: string) =>
       organizationId,
     onError: "Failed to send invitation",

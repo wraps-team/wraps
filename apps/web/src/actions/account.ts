@@ -5,6 +5,10 @@ import {
   type ServerValidateError,
 } from "@tanstack/react-form-nextjs";
 import { auth } from "@wraps/auth";
+import {
+  REAUTH_REQUIRED,
+  requireRecentAuth,
+} from "@wraps/auth/step-up/session";
 import { db } from "@wraps/db";
 import { user } from "@wraps/db/schema/auth";
 import { APIError } from "better-auth/api";
@@ -80,6 +84,17 @@ export async function updateAccountAction(
       };
     }
 
+    // An email change needs a sign-in from the last 10 minutes. Checked before
+    // any write, so a refused request changes nothing, the name included.
+    const newEmail = validatedData.email.toLowerCase();
+    const emailChanged = newEmail !== session.user.email.toLowerCase();
+    if (emailChanged) {
+      const stepUp = await requireRecentAuth(session.session.id);
+      if (!stepUp.ok) {
+        return { success: false, error: REAUTH_REQUIRED };
+      }
+    }
+
     // Update the name through better-auth rather than writing to the user table
     // directly: it refreshes the cached session cookie (5min TTL, see
     // packages/auth session.cookieCache) so the change is visible immediately,
@@ -92,8 +107,6 @@ export async function updateAccountAction(
     // Email changes go through better-auth's verification flow — a direct DB
     // write would move the address without proving the user owns it and would
     // leave emailVerified stale.
-    const newEmail = validatedData.email.toLowerCase();
-    const emailChanged = newEmail !== session.user.email.toLowerCase();
     if (emailChanged) {
       await auth.api.changeEmail({
         body: { newEmail, callbackURL: "/settings/account" },
