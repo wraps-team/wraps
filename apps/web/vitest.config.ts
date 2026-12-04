@@ -3,33 +3,6 @@ import { loadEnv, type UserConfig } from "vite";
 import { defineConfig } from "vitest/config";
 import { resolveTestDatabaseUrl } from "../../scripts/test-db/resolve-branch.mjs";
 
-// Any file that imports `src/app/api/__tests__/setup.ts`, by any path
-// (`./setup`, `@/app/api/__tests__/setup`), must be listed here: that file's
-// fixtures use fixed ids (`test-onboarding-org-1`, slug `onboarding-test-org`,
-// user `test-onboarding-user-1`) and its `afterAll` deletes those rows, so a
-// parallel importer would lose them mid-test. The other listed files are here
-// for historical reasons; the list is not every fixed-id file. Every other
-// DB-touching suite namespaces its fixtures per file (`setupPermissionFixtures`
-// appends a random suffix, `__tests__/fixtures/real-db.ts` prefixes every id).
-// The listed files get their own serial project; the rest runs in parallel.
-// Migrating `setup.ts` to a per-file prefix would let the group fold into the
-// parallel project.
-const SHARED_FIXTURE_FILES = [
-  "src/app/api/__tests__/activation-status.test.ts",
-  "src/app/api/__tests__/ai-generate-code-vision.test.ts",
-  "src/app/api/__tests__/aws-connect-rbac-db.test.ts",
-  "src/app/api/__tests__/aws-setup-method-db.test.ts",
-  "src/app/api/__tests__/aws-validate.test.ts",
-  "src/app/api/__tests__/brand-kits.test.ts",
-  "src/app/api/__tests__/onboarding.test.ts",
-  "src/app/api/__tests__/publish-route.test.ts",
-  "src/app/api/__tests__/save-source.test.ts",
-  "src/app/api/__tests__/send-test-unsubscribe.test.ts",
-  "src/app/api/__tests__/templates.test.ts",
-  "src/lib/usage/__tests__/ai-usage-cached-tokens.test.ts",
-  "src/lib/usage/__tests__/ai-usage.test.ts",
-];
-
 // Observed on local Node 24.21 and 26: Node's experimental webstorage global
 // shadows jsdom's `localStorage` (it is `undefined` without
 // `--localstorage-file`), so component tests die with "Cannot read properties
@@ -46,8 +19,6 @@ export default defineConfig(async () => {
   const env = loadEnv("test", process.cwd(), "");
   env.DATABASE_URL = await resolveTestDatabaseUrl(env.DATABASE_URL, env);
 
-  // Settings both projects share. Spread rather than hoisted into the root
-  // `test` block: with `projects`, root-level test options are not inherited.
   const shared = {
     globals: true,
     environment: "node",
@@ -84,32 +55,16 @@ export default defineConfig(async () => {
   // runtime — the cast sidesteps both problems without touching the config.
   return {
     test: {
-      // Two projects, not one serial suite. The whole app used to run with
-      // `fileParallelism: false` on the theory that a shared database demands
-      // it; in practice isolation comes from per-file fixture prefixes, and
-      // the serialization only bought wall-clock — 588s for 238 files, of
-      // which barely half was actual test execution. Split this way the same
-      // 2856 tests pass in ~114s.
-      projects: [
-        {
-          extends: true,
-          test: {
-            ...shared,
-            name: "parallel",
-            exclude: ["**/node_modules/**", ...SHARED_FIXTURE_FILES],
-            fileParallelism: true,
-          },
-        },
-        {
-          extends: true,
-          test: {
-            ...shared,
-            name: "shared-fixtures",
-            include: SHARED_FIXTURE_FILES,
-            fileParallelism: false,
-          },
-        },
-      ],
+      // One parallel suite. Isolation comes from per-file fixture ids, never
+      // from serializing files: a serial project (`fileParallelism: false`) is
+      // not reliable, because `VITEST_MAX_WORKERS` (set by `pnpm test` and
+      // `check:changed`) overrides the single worker it implies, and files
+      // sharing fixed ids then delete each other's rows mid-run. Every DB suite
+      // therefore namespaces its fixtures: `setup.ts` and
+      // `setupPermissionFixtures` append a random suffix, `real-db.ts` prefixes
+      // every id.
+      ...shared,
+      fileParallelism: true,
       coverage: {
         provider: "v8",
         reporter: ["text", "json", "html"],

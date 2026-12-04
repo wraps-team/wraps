@@ -90,14 +90,19 @@ function roleArnFor(accountId: string) {
   return `arn:aws:iam::${accountId}:role/wraps-console-access-role`;
 }
 
-const EXTERNAL_ID = "wraps_deadbeefdeadbeefdeadbeefdeadbeef";
+// `aws_account.external_id` is unique table-wide, so it cannot be a constant
+// shared with another test file running in parallel.
+const EXTERNAL_ID = `wraps_${crypto.randomUUID().replaceAll("-", "")}`;
 
 function buildRequest(body: unknown) {
-  return new Request("http://localhost/api/onboarding-test-org/aws/validate", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body),
-  });
+  return new Request(
+    `http://localhost/api/${testOrganization.slug}/aws/validate`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }
+  );
 }
 
 const context = {

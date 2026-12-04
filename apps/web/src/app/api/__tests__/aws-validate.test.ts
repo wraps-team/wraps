@@ -99,7 +99,7 @@ describe("AWS Validation API - POST /api/[orgSlug]/aws/validate", () => {
     };
 
     const request = new Request(
-      "http://localhost/api/onboarding-test-org/aws/validate",
+      `http://localhost/api/${testOrganization.slug}/aws/validate`,
       {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -140,7 +140,7 @@ describe("AWS Validation API - POST /api/[orgSlug]/aws/validate", () => {
     };
 
     const request = new Request(
-      "http://localhost/api/onboarding-test-org/aws/validate",
+      `http://localhost/api/${testOrganization.slug}/aws/validate`,
       {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -173,7 +173,7 @@ describe("AWS Validation API - POST /api/[orgSlug]/aws/validate", () => {
     };
 
     const request = new Request(
-      "http://localhost/api/onboarding-test-org/aws/validate",
+      `http://localhost/api/${testOrganization.slug}/aws/validate`,
       {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -227,7 +227,7 @@ describe("AWS Validation API - POST /api/[orgSlug]/aws/validate", () => {
     };
 
     const request = new Request(
-      "http://localhost/api/onboarding-test-org/aws/validate",
+      `http://localhost/api/${testOrganization.slug}/aws/validate`,
       {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -271,7 +271,7 @@ describe("AWS Validation API - POST /api/[orgSlug]/aws/validate", () => {
     };
 
     const request = new Request(
-      "http://localhost/api/onboarding-test-org/aws/validate",
+      `http://localhost/api/${testOrganization.slug}/aws/validate`,
       {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -302,7 +302,7 @@ describe("AWS Validation API - POST /api/[orgSlug]/aws/validate", () => {
     };
 
     const request = new Request(
-      "http://localhost/api/onboarding-test-org/aws/validate",
+      `http://localhost/api/${testOrganization.slug}/aws/validate`,
       {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -335,7 +335,7 @@ describe("AWS Validation API - POST /api/[orgSlug]/aws/validate", () => {
     };
 
     const request = new Request(
-      "http://localhost/api/onboarding-test-org/aws/validate",
+      `http://localhost/api/${testOrganization.slug}/aws/validate`,
       {
         method: "POST",
         headers: { "Content-Type": "application/json" },

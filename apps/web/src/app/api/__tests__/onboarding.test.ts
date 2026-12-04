@@ -71,7 +71,7 @@ describe("Onboarding API - GET /api/[orgSlug]/onboarding/status", () => {
     const { GET } = await import("../[orgSlug]/onboarding/status/route");
 
     const request = new Request(
-      "http://localhost/api/onboarding-test-org/onboarding/status"
+      `http://localhost/api/${testOrganization.slug}/onboarding/status`
     );
     const context = {
       params: Promise.resolve({ orgSlug: testOrganization.slug }),
@@ -108,7 +108,7 @@ describe("Onboarding API - GET /api/[orgSlug]/onboarding/status", () => {
     const { GET } = await import("../[orgSlug]/onboarding/status/route");
 
     const request = new Request(
-      "http://localhost/api/onboarding-test-org/onboarding/status"
+      `http://localhost/api/${testOrganization.slug}/onboarding/status`
     );
     const context = {
       params: Promise.resolve({ orgSlug: testOrganization.slug }),
@@ -129,7 +129,7 @@ describe("Onboarding API - GET /api/[orgSlug]/onboarding/status", () => {
     const { GET } = await import("../[orgSlug]/onboarding/status/route");
 
     const request = new Request(
-      "http://localhost/api/onboarding-test-org/onboarding/status"
+      `http://localhost/api/${testOrganization.slug}/onboarding/status`
     );
     const context = {
       params: Promise.resolve({ orgSlug: testOrganization.slug }),
@@ -151,7 +151,7 @@ describe("Onboarding API - GET /api/[orgSlug]/onboarding/status", () => {
     const { GET } = await import("../[orgSlug]/onboarding/status/route");
 
     const request = new Request(
-      "http://localhost/api/onboarding-test-org/onboarding/status"
+      `http://localhost/api/${testOrganization.slug}/onboarding/status`
     );
     const context = {
       params: Promise.resolve({ orgSlug: testOrganization.slug }),
@@ -182,7 +182,7 @@ describe("Onboarding API - POST /api/[orgSlug]/onboarding/complete", () => {
     const { POST } = await import("../[orgSlug]/onboarding/complete/route");
 
     const request = new Request(
-      "http://localhost/api/onboarding-test-org/onboarding/complete",
+      `http://localhost/api/${testOrganization.slug}/onboarding/complete`,
       {
         method: "POST",
       }
@@ -216,7 +216,7 @@ describe("Onboarding API - POST /api/[orgSlug]/onboarding/complete", () => {
     const { POST } = await import("../[orgSlug]/onboarding/complete/route");
 
     const request = new Request(
-      "http://localhost/api/onboarding-test-org/onboarding/complete",
+      `http://localhost/api/${testOrganization.slug}/onboarding/complete`,
       {
         method: "POST",
       }
@@ -247,7 +247,7 @@ describe("Onboarding API - POST /api/[orgSlug]/onboarding/complete", () => {
     const { POST } = await import("../[orgSlug]/onboarding/complete/route");
 
     const request = new Request(
-      "http://localhost/api/onboarding-test-org/onboarding/complete",
+      `http://localhost/api/${testOrganization.slug}/onboarding/complete`,
       {
         method: "POST",
       }
@@ -272,7 +272,7 @@ describe("Onboarding API - POST /api/[orgSlug]/onboarding/complete", () => {
     const { POST } = await import("../[orgSlug]/onboarding/complete/route");
 
     const request = new Request(
-      "http://localhost/api/onboarding-test-org/onboarding/complete",
+      `http://localhost/api/${testOrganization.slug}/onboarding/complete`,
       {
         method: "POST",
       }
@@ -292,7 +292,7 @@ describe("Onboarding API - POST /api/[orgSlug]/onboarding/complete", () => {
     const { POST } = await import("../[orgSlug]/onboarding/complete/route");
 
     const request = new Request(
-      "http://localhost/api/onboarding-test-org/onboarding/complete",
+      `http://localhost/api/${testOrganization.slug}/onboarding/complete`,
       {
         method: "POST",
         headers: { "Content-Type": "application/json" },
