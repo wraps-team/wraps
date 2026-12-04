@@ -136,7 +136,9 @@ export function renderSesCalculatorMarkdown(): string {
 
 > ${SES_PRICING_COPY.rateShort}
 
-This page answers what Amazon SES itself costs: the four plans, what sending a given volume costs, whether there is a free tier, and how to estimate it for your own volume. The interactive calculator is at ${SITE}/tools/ses-calculator.
+Amazon SES costs $0.10 per 1,000 emails on à la carte pricing, with no monthly fee. New AWS accounts start on the Essentials plan at $0.16 per 1,000 instead, and can switch back. Pro is $105 a month plus $0.22 per 1,000; Enterprise is $500 plus $0.23. Attachments add $0.12 per GB. SES has no free sending tier.
+
+Updated December 2026. The interactive calculator is at ${SITE}/tools/ses-calculator.
 
 ${plansSection()}
 

@@ -24,7 +24,7 @@ function looksLikeCommand(value: string): boolean {
 }
 
 export function glossaryMetadata(term: GlossaryTerm): Metadata {
-  const title = `${term.term}: Definition and How It Works`;
+  const title = term.title ?? `${term.term}: Definition and How It Works`;
   return pageMetadata({
     title,
     description: term.shortDefinition,
@@ -116,6 +116,11 @@ export function GlossaryArticle({ term }: { term: GlossaryTerm }) {
             <p className="text-lg text-muted-foreground">
               {term.shortDefinition}
             </p>
+            {term.updated ? (
+              <p className="mt-4 text-muted-foreground text-sm">
+                Updated {term.updated}
+              </p>
+            ) : null}
           </div>
         </header>
 
