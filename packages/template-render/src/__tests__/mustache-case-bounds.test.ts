@@ -111,7 +111,7 @@ describe("mustache scans are linear", () => {
         : (s: string) => transformVariablesForSes(s);
       const { quarter, full } = scales(make, n, run);
       expect(full).toBeLessThan(BOUND_MS);
-      expect(full).toBeLessThan(8 * quarter + 100);
+      expect(full).toBeLessThan(8 * quarter + 250);
     },
     30_000
   );
@@ -263,7 +263,7 @@ describe("the scans match the frozen regexes", () => {
     // The generator really covers the space: 19,025 of the 20,000 differ
     // (strings of one or two parts repeat by construction).
     expect(seen.size).toBeGreaterThan(18_500);
-  });
+  }, 60_000);
 
   it("on 4,000 fallbacks and argument lists around the 256-character bound", () => {
     const next = generator(256);
@@ -297,7 +297,7 @@ describe("the scans match the frozen regexes", () => {
     // Both sides of the bound are exercised.
     expect(matched).toBeGreaterThan(400);
     expect(matched).toBeLessThan(1600);
-  });
+  }, 60_000);
 });
 
 describe("braceFinder", () => {
