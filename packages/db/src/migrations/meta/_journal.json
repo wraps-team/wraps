@@ -715,6 +715,13 @@
       "when": 1796364404061,
       "tag": "0101_ordinary_hobgoblin",
       "breakpoints": true
+    },
+    {
+      "idx": 102,
+      "version": "7",
+      "when": 1796402891176,
+      "tag": "0102_useful_ikaris",
+      "breakpoints": true
     }
   ]
 }

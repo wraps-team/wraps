@@ -54,6 +54,7 @@ export const messageSendStatusEnum = pgEnum("message_send_status", [
   "suppressed", // SES suppression list
   "failed",
   "opted_out", // SMS specific
+  "skipped", // recipient excluded before send: a required template variable was missing
 ]);
 
 // Statuses meaning SES has NOT accepted the message; every other status is a
