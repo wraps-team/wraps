@@ -59,14 +59,18 @@ const ms: ModuleSet = {
   },
 };
 
+const SAMPLES = 9;
+
 /**
  * Times `run` on the input at full size and at a quarter, interleaved
- * (quarter, full, quarter, full, quarter), and keeps the fastest of each:
- * load only adds time, so the minimum is the best estimate on a busy CI
- * runner, and interleaving keeps a burst of load from landing on one size
- * only. Requires the full run under BOUND_MS and under `ratio` x the
- * quarter, plus 100 ms of noise. Linear work grows about 4x and a quadratic
- * step about 16x. Returns the last full run's result.
+ * (quarter, full, quarter, ...), with a collection before each sample, and
+ * keeps the fastest of each: load only adds time, so the minimum is the best
+ * estimate on a busy CI runner, and interleaving keeps a burst of load from
+ * landing on one size only. Requires the full run's wall-clock time under
+ * BOUND_MS, and its CPU time (user + system: it counts GC and helper threads
+ * but not the time a busy machine spends on other processes) under `ratio` x
+ * the quarter's, plus 100 ms of noise. Linear work grows about 4x and a
+ * quadratic step about 16x. Returns the last full run's result.
  */
 function scales<I, R>(
   prepare: (scale: number) => I,
@@ -77,21 +81,29 @@ function scales<I, R>(
   const big = prepare(1);
   let quarter = Number.POSITIVE_INFINITY;
   let full = Number.POSITIVE_INFINITY;
+  let wallFull = Number.POSITIVE_INFINITY;
   let result: R | undefined;
-  for (let k = 0; k < 5; k++) {
+  for (let k = 0; k < SAMPLES; k++) {
     const isFull = k % 2 === 1;
-    const t = performance.now();
+    // A collection between samples keeps the previous sample's garbage (the
+    // full-size runs leave tens of MB) from being collected inside the next.
+    globalThis.gc?.();
+    const wall = performance.now();
+    const cpu = process.cpuUsage();
     const r = run(isFull ? big : small);
-    const ms = performance.now() - t;
+    const used = process.cpuUsage(cpu);
+    const cpuMs = (used.user + used.system) / 1000;
+    const wallMs = performance.now() - wall;
     if (isFull) {
-      full = Math.min(full, ms);
+      full = Math.min(full, cpuMs);
+      wallFull = Math.min(wallFull, wallMs);
       result = r;
     } else {
-      quarter = Math.min(quarter, ms);
+      quarter = Math.min(quarter, cpuMs);
     }
   }
   // biome-ignore lint/suspicious/noMisplacedAssertion: only called inside tests
-  expect(full).toBeLessThan(BOUND_MS);
+  expect(wallFull).toBeLessThan(BOUND_MS);
   // biome-ignore lint/suspicious/noMisplacedAssertion: only called inside tests
   expect(full).toBeLessThan(ratio * quarter + 100);
   return result as R;
@@ -106,6 +118,37 @@ function timed(fn: () => unknown): number {
   }
   return performance.now() - t;
 }
+
+// `scales` is the guarantee's detector, so it is tested: a quadratic step must
+// fail it and linear work must pass, whatever the machine is doing.
+describe("scales tells quadratic work from linear", () => {
+  const linear = (len: number) => {
+    let acc = 0;
+    for (let i = 0; i < len; i++) {
+      acc += i % 2;
+    }
+    return acc;
+  };
+  const quadratic = (len: number) => {
+    let acc = 0;
+    for (let i = 0; i < len; i++) {
+      for (let j = 0; j < len; j++) {
+        acc += j % 2;
+      }
+    }
+    return acc;
+  };
+
+  it("fails a nested loop over the input length", () => {
+    expect(() => scales((f) => Math.round(25_000 * f), quadratic)).toThrow(
+      /expected [\d.]+ to be less than/
+    );
+  }, 90_000);
+
+  it("passes a single loop over the input length", () => {
+    expect(scales((f) => Math.round(8_000_000 * f), linear)).toBe(4_000_000);
+  }, 90_000);
+});
 
 describe("in-process calls are bounded at the size caps (guarantee (c))", () => {
   it("the closure is at the caps", () => {
