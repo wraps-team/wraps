@@ -210,7 +210,18 @@ const templateDetailExample = `// GET /v1/templates/:id response
   "lastEditedFrom": "api",
   "source": "export default function Welcome() { ... }",
   "compiledHtml": "<html>...</html>",
-  "compiledText": "Welcome to Acme!..."
+  "compiledText": "Welcome to Acme!...",
+  "variableSchema": [
+    {
+      "name": "firstName",
+      "sesName": "firstName",
+      "type": "string",
+      "required": false,
+      "example": "Ada",
+      "fallback": "there",
+      "label": "First name"
+    }
+  ]
 }`;
 
 const templatePatchConflictExample = `// PATCH /v1/templates/:id response (409)
@@ -541,6 +552,8 @@ The API does **not** compile TSX -- \`compiledHtml\`/\`compiledText\` must be su
 ### Get a Template
 
 \`GET /v1/templates/:id\` -- Full detail, org-scoped, 404 if not found. \`?source=false\` omits \`source\`, \`compiledHtml\`, and \`compiledText\` -- \`sourceHash\` still comes back so a caller can tell whether the source changed without fetching it.
+
+Template detail responses (\`GET /v1/templates/:id\`, create, \`PATCH\` and duplicate) include \`variableSchema\`: one entry per variable, with \`name\`, \`sesName\` (its name in the compiled HTML, dots camel-cased), \`type\` (\`string\`, \`number\` or \`boolean\` from the template's \`Props\` type, else \`unknown\`), \`required\`, and \`example\` (from \`testData\`), \`fallback\` and \`label\` (from the organization's template variable of the same name) when known. It is derived when the server's template engine compiles the source, and is \`null\` when no such compile produced the stored HTML: a template with no source, one not compiled since this field shipped or that couldn't compile, a CLI push whose HTML differs from the engine's, or compiled output later set by hand (a source-less \`PATCH\` that changes \`compiledHtml\`, \`compiledText\` or \`variables\`, or a dashboard edit of \`variables\`). \`required\` is true only when all four hold: \`Props\` declares the variable non-optional, the HTML renders it at least once outside the then-branch of an \`{{#if}}\` on its own name (a use in that \`{{else}}\` branch counts), no occurrence has a \`|fallback\`, and Wraps doesn't fill it on batch sends (\`unsubscribeUrl\`, \`preferencesUrl\`, \`organizationName\`, \`email\`, \`contactEmail\`, \`contactFirstName\`, \`contactLastName\`, \`contactCompany\`, \`contactJobTitle\`, and any name starting \`contactProperties\`). The subject is not considered. A template with no readable \`Props\` type requires nothing.
 
 ### Create a Template
 
@@ -2115,6 +2128,61 @@ export default function PageContent() {
           ) never returns source, content, compiledHtml, compiledText,
           createdBy, or lastEditedBy — those five stay on this detail route
           only.
+        </p>
+        <p className="mb-4 text-muted-foreground">
+          Template detail responses (this route, create, PATCH and duplicate)
+          include{" "}
+          <code className="rounded bg-muted px-1 py-0.5 text-xs">
+            variableSchema
+          </code>
+          : one entry per variable, with its{" "}
+          <code className="rounded bg-muted px-1 py-0.5 text-xs">name</code>,{" "}
+          <code className="rounded bg-muted px-1 py-0.5 text-xs">sesName</code>{" "}
+          (its name in the compiled HTML, dots camel-cased),{" "}
+          <code className="rounded bg-muted px-1 py-0.5 text-xs">type</code>{" "}
+          from the template&apos;s{" "}
+          <code className="rounded bg-muted px-1 py-0.5 text-xs">Props</code>{" "}
+          type,{" "}
+          <code className="rounded bg-muted px-1 py-0.5 text-xs">required</code>
+          , and an{" "}
+          <code className="rounded bg-muted px-1 py-0.5 text-xs">example</code>{" "}
+          from{" "}
+          <code className="rounded bg-muted px-1 py-0.5 text-xs">testData</code>
+          , a{" "}
+          <code className="rounded bg-muted px-1 py-0.5 text-xs">fallback</code>{" "}
+          and a{" "}
+          <code className="rounded bg-muted px-1 py-0.5 text-xs">label</code>{" "}
+          (from the organization&apos;s template variable of the same name) when
+          known. It is derived when the server&apos;s template engine compiles
+          the source, and is{" "}
+          <code className="rounded bg-muted px-1 py-0.5 text-xs">null</code>{" "}
+          when no such compile produced the stored HTML: a template with no
+          source, one not compiled since this field shipped or that
+          couldn&apos;t compile, a CLI push whose HTML differs from the
+          engine&apos;s, or compiled output later set by hand (a source-less
+          PATCH that changes compiledHtml, compiledText or variables, or a
+          dashboard edit of variables). A variable is required only when{" "}
+          <code className="rounded bg-muted px-1 py-0.5 text-xs">Props</code>{" "}
+          declares it non-optional, the HTML renders it at least once outside
+          the then-branch of an{" "}
+          <code className="rounded bg-muted px-1 py-0.5 text-xs">
+            {"{{#if}}"}
+          </code>{" "}
+          on its own name (a use in that{" "}
+          <code className="rounded bg-muted px-1 py-0.5 text-xs">
+            {"{{else}}"}
+          </code>{" "}
+          branch counts), no occurrence has a{" "}
+          <code className="rounded bg-muted px-1 py-0.5 text-xs">
+            |fallback
+          </code>
+          , and Wraps doesn&apos;t fill it on batch sends (unsubscribeUrl,
+          preferencesUrl, organizationName, email, contactEmail,
+          contactFirstName, contactLastName, contactCompany, contactJobTitle,
+          and any name starting contactProperties). The subject is not
+          considered. A template with no readable{" "}
+          <code className="rounded bg-muted px-1 py-0.5 text-xs">Props</code>{" "}
+          type requires nothing.
         </p>
         <CodeBlock
           className="mb-8 h-auto"
