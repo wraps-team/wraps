@@ -37,6 +37,7 @@
     "@byo-oss/mailer": "catalog:",
     "@byo-oss/notifications": "catalog:",
     "@sentry/nextjs": "10.75.3",
+    "@simplewebauthn/server": "13.3.2",
     "@vercel/oidc-aws-credentials-provider": "3.0.4",
     "@wraps.dev/better-auth": "^0.4.0",
     "@wraps.dev/client": "0.12.1",
