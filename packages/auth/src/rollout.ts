@@ -15,6 +15,10 @@
  *
  * Keep this module free of imports so the dashboard and the API can both load
  * it without pulling in the rest of `@wraps/auth`.
+ *
+ * Adding or shipping a rollout: see `docs/agents/local-dev.md` (Rollouts).
+ * Self-host does not get the variable yet: add it to `SelfhostApi` and
+ * `SelfhostWeb` in `infra/selfhost.config.ts` when the feature ships.
  */
 
 export type Rollout = "template-editor";

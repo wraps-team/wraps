@@ -38,12 +38,17 @@ reads one env var per rollout, holding a comma-separated list of organization ID
 
 - Entries are trimmed and empty ones skipped. `*` as the only entry lets every org in.
   Unset or empty means off for everyone.
-- Gate with `requireRollout`: `apps/web/src/lib/rollout.server.ts` (calls `notFound()`)
-  and `apps/api/src/lib/require-rollout.ts` (returns a 404 with the unknown-route body;
-  call it before `requirePermission`). Take the org ID from the auth context, never the
-  request. Client components get a boolean such as `hasTemplateEditor` from
-  `useProductsStore`, which `[orgSlug]/layout.tsx` fills in. Nothing reads the variable
-  client-side, so it has no `NEXT_PUBLIC_` twin.
+- Gate with `requireRollout`:
+  - `apps/web/src/lib/rollout.server.ts` calls `notFound()`, which a `try/catch` swallows,
+    so call it outside one. Inside an `orgAction` handler, check `orgInRollout` and return
+    a failure instead.
+  - `apps/api/src/lib/require-rollout.ts` returns a 404 byte-identical to an unknown
+    route's. Call it before `requirePermission`. Validation (422) and auth (401) still run
+    first, so the route stays hidden only from authenticated callers with valid input.
+- Take the org ID from the auth context, never the request. Client components get a
+  boolean such as `hasTemplateEditor` from `useProductsStore`, which
+  `[orgSlug]/layout.tsx` fills in. Nothing reads the variable client-side, so it has no
+  `NEXT_PUBLIC_` twin.
 - Rollouts are not plan features. What a plan includes is `apps/api/src/lib/plan-features.ts`
   / `org-features.ts` and `apps/web/src/lib/plans.ts`; a rollout gates by org ID alone.
 - **Locally**: add the line to `apps/web/.env.local`, e.g.
@@ -58,7 +63,8 @@ reads one env var per rollout, holding a comma-separated list of organization ID
     `.github/workflows/deploy-api.yml` passes to `infra/api.ts`'s ApiHandler, then run the
     API deploy.
 - Self-host does not pass it yet: `infra/selfhost.config.ts` lists each function's
-  environment explicitly, so a gated feature stays off there until its variable is added.
+  environment explicitly, so a gated feature stays off there until its variable is added
+  to `SelfhostApi` and `SelfhostWeb`.
 
 ## Stopping a server you started
 
