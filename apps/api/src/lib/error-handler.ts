@@ -194,6 +194,14 @@ function errorBody(
 }
 
 /**
+ * The body an unmatched route answers with. Exported so a gate that must look
+ * like a missing route (`requireRollout`) builds the identical body.
+ */
+export function notFoundBody(requestId: string | undefined): ApiErrorBody {
+  return errorBody("Not found", STATUS_ERROR_CODES[404], requestId);
+}
+
+/**
  * The global onError handler, extracted so tests can mount the real thing.
  *
  * Three responsibilities, deliberately in one place because they share the
@@ -294,7 +302,7 @@ export function handleApiError(
   }
 
   if (code === "NOT_FOUND") {
-    return errorBody("Not found", STATUS_ERROR_CODES[404], requestId);
+    return notFoundBody(requestId);
   }
 
   if (code === "VALIDATION") {
