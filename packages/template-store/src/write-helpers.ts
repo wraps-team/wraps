@@ -6,6 +6,7 @@ import {
   sqlExpr,
   type Template,
   type TemplateEngineIssue,
+  type TemplateVariableSchemaEntry,
   template,
   templateVersion,
 } from "@wraps/db";
@@ -36,6 +37,8 @@ export type EngineColumns = CompiledFields & {
   engineIssues: TemplateEngineIssue[];
   libraryImports: string[] | null;
   bundleHash: string | null;
+  /** The engine's variable schema, only beside the engine's own compiled output. */
+  variableSchema: TemplateVariableSchemaEntry[] | null;
 };
 
 /** Run `fn` atomically: in the caller's transaction when given one, else in a new one. */
@@ -116,6 +119,7 @@ export function engineColumns(
       engineIssues: [],
       libraryImports: null,
       bundleHash: null,
+      variableSchema: null,
     };
   }
   if (outcome.compiled && outcome.result) {
@@ -127,6 +131,7 @@ export function engineColumns(
       engineIssues: [],
       libraryImports: outcome.libraryImports,
       bundleHash: outcome.bundleHash,
+      variableSchema: outcome.result.variableSchema ?? null,
     };
   }
   return {
@@ -135,6 +140,7 @@ export function engineColumns(
     engineIssues: outcome.issues,
     libraryImports: outcome.libraryImports,
     bundleHash: null,
+    variableSchema: null,
   };
 }
 
@@ -182,6 +188,8 @@ export async function writeVersionIfSourceChanged(
     userId: string | null;
     origin: TemplateOrigin;
     libraryHashes: Record<string, string> | null;
+    /** The schema of the row just written, beside its compiledHtml. */
+    variableSchema: TemplateVariableSchemaEntry[] | null;
   }
 ): Promise<void> {
   const latest = await latestVersion(db, v.organizationId, v.templateId);
@@ -199,6 +207,7 @@ export async function writeVersionIfSourceChanged(
     sourceHash: sourceHash(v.source),
     libraryHashes: v.libraryHashes,
     lastEditedFrom: v.origin,
+    variableSchema: v.variableSchema,
   });
 }
 

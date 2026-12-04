@@ -131,7 +131,10 @@ export async function prepareCliPushes(
 
 /**
  * What a push stores beside the CLI's own output (which is always stored
- * unchanged): visual-edit safety, issues, closure and bundle hash.
+ * unchanged): visual-edit safety, issues, closure, bundle hash, and the
+ * engine's variable schema only when the engine's HTML is the CLI's, so the
+ * schema always describes the stored HTML. The CLI's `variables` stay as
+ * pushed.
  */
 function cliEngineColumns(outcome: EngineOutcome, cliHtml: string) {
   if (!outcome.ran) {
@@ -140,6 +143,7 @@ function cliEngineColumns(outcome: EngineOutcome, cliHtml: string) {
       engineIssues: [] as TemplateEngineIssue[],
       libraryImports: null,
       bundleHash: null,
+      variableSchema: null,
     };
   }
   if (!(outcome.compiled && outcome.result)) {
@@ -148,6 +152,7 @@ function cliEngineColumns(outcome: EngineOutcome, cliHtml: string) {
       engineIssues: outcome.issues,
       libraryImports: outcome.libraryImports,
       bundleHash: null,
+      variableSchema: null,
     };
   }
   const same = outcome.result.compiledHtml === cliHtml;
@@ -164,6 +169,7 @@ function cliEngineColumns(outcome: EngineOutcome, cliHtml: string) {
         ],
     libraryImports: outcome.libraryImports,
     bundleHash: outcome.bundleHash,
+    variableSchema: same ? (outcome.result.variableSchema ?? null) : null,
   };
 }
 
@@ -288,6 +294,7 @@ export async function upsertTemplateFromCli(
         userId: ctx.userId,
         origin: ctx.origin,
         libraryHashes: outcome.ran ? outcome.libraryHashes : null,
+        variableSchema: cols.variableSchema,
       });
       return {
         id: existing.id,
@@ -316,6 +323,7 @@ export async function upsertTemplateFromCli(
       userId: ctx.userId,
       origin: ctx.origin,
       libraryHashes: outcome.ran ? outcome.libraryHashes : null,
+      variableSchema: cols.variableSchema,
     });
     return { id, slug: body.slug, updatedAt: now.toISOString(), created: true };
   });
