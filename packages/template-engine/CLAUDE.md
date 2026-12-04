@@ -157,7 +157,7 @@ This is guarantee (c) in practice.
   - parsed files: a `Map` by path, at most 512 entries and about 1 MB of source plus their ASTs; files over 200 kB and intermediate `apply` states are not cached;
   - node hashes: inputs over 256 characters are not memoised;
   - Tailwind's compiler: its class set is process-wide and grows with every distinct class it sees. The per-render caps bound one render; the renderer's RSS recycle (768 MiB) bounds the rest, and on SaaS that growth stays inside one org's execution environments.
-- **What `compile` returns is capped:** `testData` (`LIMITS.testDataBytes`, walked without `JSON.stringify` or `toJSON`) and `variables` (`LIMITS.variables` names of up to `LIMITS.variableName` characters).
+- **What `compile` returns is capped:** `testData` (`LIMITS.testDataBytes`, walked without `JSON.stringify` or `toJSON`), `variables` (`LIMITS.variables` names of up to `LIMITS.variableName` characters), and `variableSchema` (one entry per variable, so bounded by `variables`; `example` at most 1024 characters, `EXAMPLE_MAX` in `src/variable-schema.ts`).
 
 ### 7. `bundleHash` is a persisted contract
 
@@ -170,7 +170,7 @@ This is guarantee (c) in practice.
 - `compiledHtml` and `compiledText` must equal the CLI push pipeline's.
 - Ops round-trip through their inverse on a sample of nodes per template; `test:corpus-full` runs every node, in 2-3 minutes.
 
-When `wraps/templates` changes, re-copy it and keep the gate green.
+When `wraps/templates` changes, re-copy it and keep the gate green. That includes `EXPECTED_REQUIRED` (the 23 required pairs) and the `toHaveLength(46)` in `test/variable-schema.test.ts`, and the corpus schema snapshot `test/__snapshots__/corpus-variable-schema.json` (`vitest -u`): update all of them in the same change.
 
 ## Commands
 
