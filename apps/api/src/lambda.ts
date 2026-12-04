@@ -24,6 +24,25 @@ import { app } from "./index";
 import { flushLogger } from "./lib/logger";
 import { getPostHogClient } from "./lib/posthog";
 
+/** PostHog may retry for ~49 s when down; telemetry gets at most this long per response. */
+const POSTHOG_FLUSH_BUDGET_MS = 500;
+
+async function flushPostHogWithin(ms: number): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    await Promise.race([
+      getPostHogClient().flush(),
+      new Promise<void>((resolve) => {
+        timer = setTimeout(resolve, ms);
+      }),
+    ]);
+  } catch {
+    // Telemetry must never fail the response.
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export const handler = wrapHandler(async function handler(
   httpEvent: APIGatewayProxyEventV2
 ): Promise<APIGatewayProxyResultV2> {
@@ -95,10 +114,6 @@ export const handler = wrapHandler(async function handler(
     };
   } finally {
     await flushLogger();
-    try {
-      await getPostHogClient().flush();
-    } catch {
-      // Telemetry must never fail the response.
-    }
+    await flushPostHogWithin(POSTHOG_FLUSH_BUDGET_MS);
   }
 });

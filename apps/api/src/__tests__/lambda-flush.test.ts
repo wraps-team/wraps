@@ -57,4 +57,21 @@ describe("Lambda handler PostHog flush", () => {
     expect(res.statusCode).toBe(200);
     expect(mockFlush).toHaveBeenCalledTimes(1);
   });
+
+  it("returns the response when the flush never settles", async () => {
+    vi.useFakeTimers();
+    try {
+      mockFlush.mockReturnValue(new Promise(() => {}));
+      const { handler } = await import("../lambda");
+      const pending = handler(event, {} as Context, () => {}) as Promise<{
+        statusCode: number;
+      }>;
+      await vi.advanceTimersByTimeAsync(500);
+      const res = await pending;
+      expect(res.statusCode).toBe(200);
+      expect(mockFlush).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

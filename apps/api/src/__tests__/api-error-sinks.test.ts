@@ -141,4 +141,39 @@ describe("handleApiError route context", () => {
     );
     expect(seen).toBe("/v1/suppressions/:email");
   });
+
+  it("reaches the error report as the prefixed pattern, never the email", async () => {
+    const child = new Elysia({ prefix: "/v1/x" }).delete("/:email", () => {
+      throw new Error("boom");
+    });
+    const app = new Elysia()
+      .derive(() => ({ requestId: "req-1" }))
+      .onError(({ error, request, code, set, requestId, route, ...ctx }) =>
+        handleApiError(
+          {
+            error,
+            request,
+            code,
+            setStatus: set.status,
+            requestId,
+            route,
+            auth: null,
+          },
+          {
+            log: { error: vi.fn(), warn: vi.fn() },
+            captureException: captureApiError,
+          }
+        )
+      )
+      .use(child);
+    const res = await app.handle(
+      new Request(`http://localhost/v1/x/${PATH_MARKER}`, { method: "DELETE" })
+    );
+    expect(res.status).toBe(500);
+    expect(mockCapture).toHaveBeenCalledTimes(1);
+    expect(mockCapture.mock.calls[0][0].properties.route).toBe("/v1/x/:email");
+    expect(JSON.stringify(mockCapture.mock.calls)).not.toContain(
+      "alice-marker"
+    );
+  });
 });
