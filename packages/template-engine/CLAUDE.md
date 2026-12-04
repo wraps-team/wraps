@@ -2,7 +2,7 @@
 
 Parses, edits, renders and compiles React Email TSX templates without executing them. The TSX is the document: edits are byte-range patches to the source, and the visual editor, the API and the MCP server all go through `apply`. Design: template-editor design §1.1, §2.1-2.4, §2.7, §5.3.
 
-Public API (`src/index.ts`): `parse`, `apply`, `render`, `compile`, `verifyHtml`, `bundleHash`, `bundleHashOf` (the same hash over a closure the caller already has), `sourceHash`, `opSchema`, `internalOpSchema`, `LIMITS`, `deriveVariableSchema` and its `VariableSchemaEntry` type (plan 099a: one entry per variable, `required` read from the compiled HTML only, never the subject; `compile` doesn't emit it until 099a step 7), and `isSenderSupplied` / `SENDER_SUPPLIED_VARIABLES` (re-exported from `@wraps/template-render`, where the batch sender can import them without the engine).
+Public API (`src/index.ts`): `parse`, `apply`, `render`, `compile`, `verifyHtml`, `bundleHash`, `bundleHashOf` (the same hash over a closure the caller already has), `sourceHash`, `opSchema`, `internalOpSchema`, `LIMITS`, `deriveVariableSchema` and its `VariableSchemaEntry` type (plan 099a: one entry per variable, `required` read from the compiled HTML only, never the subject; `compile` returns it as `variableSchema`, `[]` when the compile failed; `test/__snapshots__/corpus-variable-schema.json` pins the corpus's, regenerate with `vitest -u` only for a deliberate change), and `isSenderSupplied` / `SENDER_SUPPLIED_VARIABLES` (re-exported from `@wraps/template-render`, where the batch sender can import them without the engine).
 
 ## Threat model (design §5.13)
 

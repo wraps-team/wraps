@@ -8,7 +8,10 @@ import { type ParsedEntry, parseEntry } from "./parse";
 import { evaluate, renderEvaluated } from "./render";
 import type { Issue, ModuleSet } from "./types";
 import { BudgetExceeded, LIMITS, toJson, Unsupported } from "./values";
-import type { VariableSchemaEntry } from "./variable-schema";
+import {
+  deriveVariableSchema,
+  type VariableSchemaEntry,
+} from "./variable-schema";
 import { verifyHtml } from "./verify";
 
 export type TemplateVariable = { name: string; fallback?: string };
@@ -57,10 +60,10 @@ export type CompileResult = {
    */
   codeOnly: boolean;
   /**
-   * One entry per variable, in the order of `variables` (plan 099a). Not set
-   * yet: the API must accept the key before the renderer emits it.
+   * One entry per variable, in the order of `variables` (plan 099a). Always
+   * set by `compile`: `[]` for a failed compile.
    */
-  variableSchema?: VariableSchemaEntry[];
+  variableSchema: VariableSchemaEntry[];
 };
 
 const VARIABLE = /\{\{([a-zA-Z0-9_.]+)(?:\|([^}]{0,256}))?\}\}/g;
@@ -113,6 +116,7 @@ function failed(slug: string, issue: Issue): CompileResult {
     testData: {},
     issues: [issue],
     codeOnly: false,
+    variableSchema: [],
   };
 }
 
@@ -262,6 +266,13 @@ async function compileOrThrow(moduleSet: ModuleSet): Promise<CompileParts> {
       testData,
       issues,
       codeOnly: parsed.closure.codeOnlyReasons.length > 0,
+      variableSchema: deriveVariableSchema(
+        parsed,
+        variables,
+        compiledHtml,
+        testData,
+        merged.fallbackSesNames
+      ),
     },
     parsed,
     fallbackSesNames: merged.fallbackSesNames,

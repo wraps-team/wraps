@@ -1,8 +1,9 @@
 /**
  * Plan 099a step 4: every write that stores compiled output stores the
  * compiler's variableSchema beside it (or null), on the template row and on
- * the version rows. The engine doesn't emit a schema yet (that is step 7),
- * so these tests compile through a wrapper that adds one.
+ * the version rows. The engine emits its own schema (step 7); these tests
+ * compile through a wrapper that swaps in a fixed, name-only one, so each
+ * assertion is about where the store writes it, not what the engine derives.
  */
 import { createHash } from "node:crypto";
 import {
@@ -52,7 +53,7 @@ const schemaOf = (names: string[]): TemplateVariableSchemaEntry[] =>
     required: true,
   }));
 
-/** The in-process engine, plus the schema step 7 will have it emit. */
+/** The in-process engine, with its schema replaced by a fixed one. */
 const withSchema: TemplateCompiler = async (moduleSet) => {
   const result = await compile(moduleSet);
   return {

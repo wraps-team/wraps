@@ -129,8 +129,8 @@ export const compileResultSchema = z
     testData: testDataSchema,
     issues: z.array(issueSchema).max(500),
     codeOnly: z.boolean(),
-    // Optional: an engine that doesn't derive it yet omits it (plan 099a's
-    // two deploys). `label` is the API's, added at read time, never the
+    // Optional: an older renderer, from before the engine emitted it, omits
+    // it (plan 099a's two deploys). `label` is the API's, added at read time, never the
     // renderer's.
     variableSchema: z.array(variableSchemaEntrySchema).max(1000).optional(),
   })
