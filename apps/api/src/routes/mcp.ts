@@ -21,6 +21,7 @@ import {
 } from "@wraps.dev/mcp/api-tools";
 
 import { errorCodeFor } from "../lib/error-handler";
+import { captureMcpRequest } from "../lib/mcp-telemetry";
 import { createAuthenticatedRoutes, getAuth } from "../middleware/auth";
 import { rateLimitMiddleware } from "../middleware/rate-limit";
 
@@ -133,9 +134,15 @@ export function createMcpRoutes(getHandle: () => AppHandle) {
         }
 
         // Elysia has already read the body, so hand the transport the parsed JSON.
-        return handleHostedMcpRequest(ctx.request, target, {
-          fetch: inProcessFetch(ctx.request, getHandle),
-          parsedBody: ctx.body,
+        return captureMcpRequest({
+          body: ctx.body,
+          organizationId: auth.organizationId,
+          apiKeyId: auth.apiKeyId,
+          run: () =>
+            handleHostedMcpRequest(ctx.request, target, {
+              fetch: inProcessFetch(ctx.request, getHandle),
+              parsedBody: ctx.body,
+            }),
         });
       },
       { detail: { hide: true } }

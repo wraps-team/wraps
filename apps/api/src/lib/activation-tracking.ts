@@ -310,6 +310,19 @@ export async function trackProductionAccess(
 }
 
 /**
+ * Activation source for a request: `"mcp"` when it comes from the Wraps MCP
+ * (stdio or hosted; its API client sends `user-agent: wraps-mcp/<version>`),
+ * else `fallback`.
+ */
+export function activationSourceFromRequest(
+  request: Request,
+  fallback: "api" | "cli"
+): "api" | "cli" | "mcp" {
+  const userAgent = request.headers.get("user-agent") ?? "";
+  return userAgent.startsWith("wraps-mcp/") ? "mcp" : fallback;
+}
+
+/**
  * Track first resource creation for an organization.
  * Catches CLI pushes that bypass web-side activation tracking.
  * Sets contact properties so activation workflows don't send
@@ -319,7 +332,7 @@ export async function trackProductionAccess(
 export async function trackFirstResourceCreated(
   organizationId: string,
   resource: "template" | "workflow",
-  source: "cli" | "dashboard" | "api",
+  source: "cli" | "dashboard" | "api" | "mcp",
   userId?: string | null,
   resourceName?: string | null
 ) {

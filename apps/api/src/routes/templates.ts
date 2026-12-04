@@ -59,7 +59,10 @@ import {
 } from "@wraps/template-store";
 import { ilike, inArray, lt } from "drizzle-orm";
 import { t } from "elysia";
-import { trackFirstResourceCreated } from "../lib/activation-tracking";
+import {
+  activationSourceFromRequest,
+  trackFirstResourceCreated,
+} from "../lib/activation-tracking";
 import { parseCursorParam } from "../lib/cursor";
 import { requirePermission } from "../lib/require-permission";
 import { templateStoreContext } from "../lib/template-compiler";
@@ -525,7 +528,7 @@ export const templatesRoutes = createAuthenticatedRoutes("/v1/templates")
       await trackFirstResourceCreated(
         authContext.organizationId,
         "template",
-        "api",
+        activationSourceFromRequest(ctx.request, "api"),
         authContext.userId,
         body.name
       );
