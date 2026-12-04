@@ -15,7 +15,12 @@ import { wraps as wrapsContactSync } from "@wraps.dev/better-auth";
 import { createPlatformClient } from "@wraps.dev/client";
 import { type BetterAuthOptions, betterAuth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
-import { APIError, isAPIError } from "better-auth/api";
+import {
+  APIError,
+  createAuthMiddleware,
+  getSessionFromCtx,
+  isAPIError,
+} from "better-auth/api";
 import { parseCookies } from "better-auth/cookies";
 import { nextCookies } from "better-auth/next-js";
 import {
@@ -43,6 +48,8 @@ import { stepUp } from "./step-up/plugin";
 import {
   isSignInPath,
   markSessionVerified,
+  REAUTH_REQUIRED,
+  requireRecentAuth,
   type SignInCookies,
 } from "./step-up/session";
 import { onStripeEvent } from "./stripe-webhooks";
@@ -657,6 +664,65 @@ async function stampSignInSession(
   }
 }
 
+/**
+ * Step-up: endpoint paths (the route template, `ctx.path`) that need a sign-in
+ * from the last 10 minutes. They grant lasting access or take over the
+ * account. `/scim/generate-token` does not exist in @better-auth/scim 1.7.16;
+ * the dashboard's `generateScimToken` action is that gate.
+ */
+const STEP_UP_GATED_PATHS: ReadonlySet<string> = new Set([
+  "/device/approve",
+  "/passkey/generate-register-options",
+  "/passkey/verify-registration",
+  "/two-factor/enable",
+  "/two-factor/disable",
+  "/two-factor/get-totp-uri",
+  "/two-factor/generate-backup-codes",
+  "/change-email",
+  "/link-social",
+  "/unlink-account",
+  "/delete-user",
+  "/sso/register",
+]);
+
+/**
+ * Nothing in the app calls these over HTTP. `disabledPaths` 404s them in the
+ * router; the hook repeats that for HTTP requests. Server-side `auth.api`
+ * calls stay allowed.
+ */
+const DISABLED_PATHS = ["/organization/invite-member", "/sso/update-provider"];
+
+/**
+ * One `hooks.before` middleware runs for every endpoint. It runs before
+ * `bearer()` turns an `Authorization` header into a session cookie, so it
+ * cannot see a bearer session: gated paths refuse the header outright.
+ */
+const stepUpGate = createAuthMiddleware(async (ctx) => {
+  if (ctx.request && DISABLED_PATHS.includes(ctx.path)) {
+    throw new APIError("NOT_FOUND");
+  }
+  if (!STEP_UP_GATED_PATHS.has(ctx.path)) {
+    return;
+  }
+  if (ctx.headers?.has("authorization")) {
+    throw APIError.from("FORBIDDEN", {
+      code: "BEARER_NOT_ACCEPTED",
+      message: "This action needs a signed-in browser session.",
+    });
+  }
+  const session = await getSessionFromCtx(ctx);
+  if (!session) {
+    return;
+  }
+  const stepUp = await requireRecentAuth(session.session.id);
+  if (!stepUp.ok) {
+    throw APIError.from("FORBIDDEN", {
+      code: REAUTH_REQUIRED,
+      message: "This action needs a sign-in from the last 10 minutes.",
+    });
+  }
+});
+
 /** A failed auth side effect (email, tracking, alert) — logged and reported. */
 export function reportAuthSideEffectFailure(
   operation: string,
@@ -757,7 +823,15 @@ export const auth = betterAuth<BetterAuthOptions>({
       enabled: true,
       maxAge: 5 * 60, // 5 minutes — avoids DB query on every getSession call
     },
+    // Off: better-auth's check measures session age from createdAt, so it
+    // would refuse passkey register after a step-up on any session over a day
+    // old. `stepUpGate` guards what it covered (passkey register,
+    // /unlink-account, /delete-user without a password); /list-sessions loses
+    // it, which is read-only.
+    freshAge: 0,
   },
+  disabledPaths: DISABLED_PATHS,
+  hooks: { before: stepUpGate },
   trustedOrigins: [
     process.env.CORS_ORIGIN,
     ...IDP_TRUSTED_ORIGINS,
