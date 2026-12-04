@@ -16,9 +16,11 @@ export type VariableSchemaEntry = {
   /** From the `Props` type; `"unknown"` when the type doesn't say. */
   type: "string" | "number" | "boolean" | "unknown";
   /**
-   * A non-optional `Props` member, rendered bare at least once outside an
-   * `{{#if}}` on its own name, with no `|fallback`, and not filled by the
-   * batch sender.
+   * A non-optional `Props` member, rendered bare in the HTML at least once
+   * outside the then-branch of an `{{#if}}` on its own name, with no
+   * `|fallback`, and not filled by the batch sender. The subject is not
+   * read: the subject SES sends is the row's, which changes independently
+   * (099b checks it at send time).
    */
   required: boolean;
   /** From `testData`, when it's a short string, a finite number or a boolean. */
@@ -35,23 +37,19 @@ const EXAMPLE_MAX = 1024;
 
 /**
  * Derive the schema for `variables` (already truncated to
- * `LIMITS.variables`). `compiledHtml` is the verified, transformed HTML and
- * `subject` the transformed subject; `fallbackSesNames` holds the SES name
- * of every variable that has a `|fallback` at any occurrence.
+ * `LIMITS.variables`). `compiledHtml` is the verified, transformed HTML;
+ * `fallbackSesNames` holds the SES name of every variable that has a
+ * `|fallback` at any occurrence.
  */
 export function deriveVariableSchema(
   parsed: Pick<ParsedEntry, "file" | "params">,
   variables: readonly TemplateVariable[],
   compiledHtml: string,
-  subject: string,
   testData: Record<string, unknown>,
   fallbackSesNames: ReadonlySet<string>
 ): VariableSchemaEntry[] {
   const members = propsMembers(parsed);
   const bare = bareUnguardedNames(compiledHtml);
-  for (const name of bareUnguardedNames(subject)) {
-    bare.add(name);
-  }
   return variables.map((v) => {
     const sesName = toSesVariableName(v.name);
     const member = v.name.includes(".") ? undefined : members?.get(v.name);

@@ -36,7 +36,6 @@ async function schemaOf(ms: ModuleSet): Promise<VariableSchemaEntry[]> {
     parsed,
     result.variables,
     result.compiledHtml,
-    result.subject,
     result.testData,
     fallbackSesNames
   );
@@ -179,21 +178,17 @@ describe("deriveVariableSchema: required", () => {
     }
   });
 
-  it("a bare use in the subject alone makes a non-optional member required", async () => {
-    const body = `{"{{#if orderId}}Order {{orderId}}{{/if}}"}`;
-    const params = "{ orderId }: { orderId: string }";
-    const withSubject = await schemaOf(
-      tpl(params, body, `export const subject = "Order {{orderId}}";\n`)
-    );
-    expect(withSubject[0]?.required).toBe(true);
-    const guardedSubject = await schemaOf(
+  it("reads the HTML only: a bare use in the subject alone doesn't make a member required", async () => {
+    const s = await schemaOf(
       tpl(
-        params,
-        body,
-        `export const subject = "Order {{#if orderId}}{{orderId}}{{/if}}";\n`
+        "{ orderId }: { orderId: string }",
+        `{"{{#if orderId}}Order {{orderId}}{{/if}}"}`,
+        `export const subject = "Order {{orderId}}";\n`
       )
     );
-    expect(guardedSubject[0]?.required).toBe(false);
+    expect(s).toEqual([
+      { name: "orderId", sesName: "orderId", type: "string", required: false },
+    ]);
   });
 });
 
@@ -293,7 +288,6 @@ describe("deriveVariableSchema: the props type", () => {
         parsed as NonNullable<typeof parsed>,
         result.variables,
         result.compiledHtml,
-        result.subject,
         result.testData,
         fallbackSesNames
       )

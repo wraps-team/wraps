@@ -181,9 +181,9 @@ type GuardFrame = { name: string; inElse: boolean };
  * the `{{else}}` branch of its own `#if` is not guarded.
  *
  * For compiled HTML (after `verifyHtml`, so only the five forms remain) and
- * the transformed subject, which isn't verified: a `{{` that begins none of
- * the five forms is skipped, and stray `{{else}}`/`{{/if}}` are ignored, so
- * it never throws. Linear: every search starts where the last one ended,
+ * for a transformed subject, which isn't verified (099b scans the row's
+ * subject at send time): a `{{` that begins none of the five forms is
+ * skipped, and stray `{{else}}`/`{{/if}}` are ignored, so it never throws. Linear: every search starts where the last one ended,
  * each tag is one bounded sticky match, and the guard check walks at most
  * `MAX_OPEN_BLOCKS` frames. A `#if` past that cap isn't pushed (its body is
  * scanned as unguarded); its `else` and `/if` are matched to it by count.
