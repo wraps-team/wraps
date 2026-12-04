@@ -14,7 +14,8 @@ reads or writes another org's rows (invariant 4).
 
 `orgAction` (`src/actions/shared/org-action.ts`) is the canonical wrapper. It
 runs, in order: `verifyOrgAccess` (session + membership) → `checkPermission`
-(RBAC) → optional `checkFeatureAccess` (plan gate) → your handler, with error
+(RBAC) → optional `checkFeatureAccess` (plan gate) → optional step-up check
+(`stepUp: true`) → your handler, with error
 handling + Pino logging built in. Writing an action without it silently skips
 the permission check and the in-transaction audit-log write.
 
@@ -30,6 +31,7 @@ export const createContact = orgAction(
     orgId: (organizationId: string) => organizationId,
     onError: "Failed to create contact",
     // feature: "someFeature",     // optional plan-gate
+    // stepUp: true,               // needs a sign-in from the last 10 minutes
   },
   async (ctx, organizationId: string, data: Input) => {
     // ctx.access.{orgSlug,userId,userEmail,role}; ctx.log; ctx.audited
@@ -48,6 +50,13 @@ same transaction. The wrapper returns
 `TResult | { success: false; error: string }`; the exact string returned for
 an unauthorized org is exported as `UNAUTHORIZED` from `org-action.ts` — compare
 against it instead of duplicating the literal.
+
+`stepUp: true` is for actions that grant lasting access or take over the
+account (`inviteMember`, `saveSsoProvider`, `generateScimToken`). It calls
+`requireRecentAuth` from `@wraps/auth/step-up/session` and returns
+`{ success: false, error: REAUTH_REQUIRED }` (exported from `org-action.ts`)
+before the handler runs. Actions outside `orgAction` call the helper
+themselves: `createApiKey`, and `updateAccountAction` when the email changes.
 
 Call raw `verifyOrgAccess` (`src/actions/shared/verify-org-access.ts`: checks
 session + org membership, returns `null` if unauthorized) only for reads inside
