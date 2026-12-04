@@ -27,10 +27,24 @@ function sources(dir: string): string[] {
   return out;
 }
 
-const STATIC =
-  /import\s*\{[^}]*\bcompile\b[^}]*\}\s*from\s*["']@wraps\/template-engine["']/;
-const DYNAMIC =
-  /\{[^}]*\bcompile\b[^}]*\}\s*=\s*await\s+import\(\s*["']@wraps\/template-engine["']\s*\)/;
+const ENGINE = String.raw`["']@wraps\/template-engine["']`;
+/** Every way a file could reach the engine's `compile`. */
+const FORMS = {
+  /** `import { compile } from` */
+  named: new RegExp(
+    String.raw`import\s*\{[^}]*\bcompile\b[^}]*\}\s*from\s*${ENGINE}`
+  ),
+  /** `import * as engine from`, then `engine.compile` */
+  namespace: new RegExp(String.raw`import\s*\*\s*as\s+\w+\s*from\s*${ENGINE}`),
+  /** `export { compile } from` or `export * from` */
+  reexport: new RegExp(
+    String.raw`export\s*(\*|\{[^}]*\bcompile\b[^}]*\})\s*from\s*${ENGINE}`
+  ),
+  /** any `import("@wraps/template-engine")`, destructured or not */
+  dynamic: new RegExp(String.raw`import\(\s*${ENGINE}\s*\)`),
+  /** `require("@wraps/template-engine")` */
+  require: new RegExp(String.raw`require\(\s*${ENGINE}\s*\)`),
+};
 
 function importers(dir: string) {
   return sources(path.join(ROOT, dir))
@@ -38,37 +52,51 @@ function importers(dir: string) {
       const text = readFileSync(file, "utf8");
       return {
         file: path.relative(ROOT, file),
-        static: STATIC.test(text),
-        dynamic: DYNAMIC.test(text),
+        forms: Object.entries(FORMS)
+          .filter(([, re]) => re.test(text))
+          .map(([name]) => name),
       };
     })
-    .filter((f) => f.static || f.dynamic);
+    .filter((f) => f.forms.length > 0);
 }
 
 describe("who may import the engine's compile", () => {
-  it("nothing under apps/web/src", () => {
+  it("nothing under apps/web/src, in any form", () => {
     expect(importers("apps/web/src")).toEqual([]);
   });
 
   it("in apps/api/src, only the renderer and the adapter's lazy dev branch", () => {
     expect(importers("apps/api/src")).toEqual([
-      {
-        file: "apps/api/src/lib/template-compiler.ts",
-        static: false,
-        dynamic: true,
-      },
-      { file: "apps/api/src/renderer.ts", static: true, dynamic: false },
+      { file: "apps/api/src/lib/template-compiler.ts", forms: ["dynamic"] },
+      { file: "apps/api/src/renderer.ts", forms: ["named"] },
     ]);
   });
 
-  it("the patterns catch both import forms", () => {
+  it("the patterns catch every import form", () => {
+    const cases: Array<[keyof typeof FORMS, string]> = [
+      ["named", 'import { parse, compile } from "@wraps/template-engine";'],
+      ["namespace", 'import * as engine from "@wraps/template-engine";'],
+      ["reexport", 'export { compile } from "@wraps/template-engine";'],
+      ["reexport", 'export * from "@wraps/template-engine";'],
+      [
+        "dynamic",
+        'const { compile } = await import("@wraps/template-engine");',
+      ],
+      ["dynamic", 'const e = await import("@wraps/template-engine");'],
+      [
+        "dynamic",
+        'import("@wraps/template-engine").then((m) => m.compile(s));',
+      ],
+      ["require", 'const e = require("@wraps/template-engine");'],
+    ];
+    for (const [form, line] of cases) {
+      expect(FORMS[form].test(line), line).toBe(true);
+    }
+    // parse alone is fine.
     expect(
-      STATIC.test('import { parse, compile } from "@wraps/template-engine";')
-    ).toBe(true);
-    expect(
-      DYNAMIC.test(
-        'const { compile } = await import("@wraps/template-engine");'
+      Object.values(FORMS).some((re) =>
+        re.test('import { parse } from "@wraps/template-engine";')
       )
-    ).toBe(true);
+    ).toBe(false);
   });
 });

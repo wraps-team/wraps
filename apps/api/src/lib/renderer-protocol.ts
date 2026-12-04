@@ -69,6 +69,18 @@ export type RendererInput = z.infer<typeof rendererInputSchema>;
 
 const MAX_OUTPUT_CHARS = 2_000_000;
 
+/** `testData` reaches the dashboard through POST /v1/templates/compile. */
+export const RENDERER_MAX_TEST_DATA_BYTES = 64 * 1024;
+const testDataSchema = z
+  .record(z.string(), z.unknown())
+  .refine((data) => Object.keys(data).length <= 1000, "too many entries")
+  .refine(
+    (data) =>
+      new TextEncoder().encode(JSON.stringify(data)).length <=
+      RENDERER_MAX_TEST_DATA_BYTES,
+    "too large"
+  );
+
 const issueSchema = z
   .object({ at: z.string().max(1024), message: z.string().max(4096) })
   .strict();
@@ -95,7 +107,7 @@ export const compileResultSchema = z
     subject: z.string().max(10_000),
     previewText: z.string().max(10_000).optional(),
     emailType: z.enum(["marketing", "transactional"]),
-    testData: z.record(z.string(), z.unknown()),
+    testData: testDataSchema,
     issues: z.array(issueSchema).max(500),
     codeOnly: z.boolean(),
   })

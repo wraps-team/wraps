@@ -349,6 +349,19 @@ describe("compileWithRenderer", () => {
         variables: Array.from({ length: 1001 }, (_, i) => ({ name: `v${i}` })),
       }),
     ],
+    [
+      "testData over 64 KB",
+      encode({ ...good, testData: { blob: "a".repeat(64 * 1024) } }),
+    ],
+    [
+      "testData over 1,000 entries",
+      encode({
+        ...good,
+        testData: Object.fromEntries(
+          Array.from({ length: 1001 }, (_, i) => [`k${i}`, i])
+        ),
+      }),
+    ],
   ])("rejects %s as malformed output", async (_label, payload) => {
     respond = async () => ({ Payload: payload });
     const err = await failure(

@@ -4,6 +4,7 @@
  * process; the adapter's Lambda path has its own tests
  * (template-compiler.test.ts).
  */
+import { swagger } from "@elysiajs/swagger";
 import { Elysia } from "elysia";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -215,5 +216,27 @@ describe("POST /v1/templates/compile", () => {
     expect(await res.json()).toEqual({
       error: "template renderer not configured",
     });
+  });
+});
+
+describe("OpenAPI", () => {
+  it("leaves the route out of the published spec (no SDK counterpart)", async () => {
+    const app = new Elysia()
+      .use(
+        swagger({
+          path: "/swagger",
+          documentation: {},
+          exclude: ["/swagger", "/swagger/json"],
+        })
+      )
+      .use(templatesCompileRoutes)
+      // Control: a visible route on the same app does appear.
+      .get("/v1/templates/visible-control", () => ({ ok: true }));
+    const res = await app.handle(new Request("http://localhost/swagger/json"));
+    expect(res.status).toBe(200);
+    const spec = (await res.json()) as { paths: Record<string, unknown> };
+    expect(spec.paths["/v1/templates/visible-control"]).toBeDefined();
+    expect(spec.paths["/v1/templates/compile"]).toBeUndefined();
+    expect(JSON.stringify(spec)).not.toContain("/v1/templates/compile");
   });
 });

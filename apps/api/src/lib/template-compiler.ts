@@ -240,7 +240,8 @@ async function invokeRenderer(
         new InvokeCommand({
           FunctionName: functionName,
           InvocationType: "RequestResponse",
-          ...(tenantIsolated() ? { TenantId: input.organizationId } : {}),
+          // Not spread in, so typecheck proves the SDK has the field.
+          TenantId: tenantIsolated() ? input.organizationId : undefined,
           Payload: payload,
         }),
         { abortSignal: signal }
