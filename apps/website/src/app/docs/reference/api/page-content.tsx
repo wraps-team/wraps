@@ -76,6 +76,7 @@ const batchStatusExample = `// GET /v1/batch/:id response
   "sent": 4985,
   "delivered": 4970,
   "failed": 15,
+  "skipped": 0,
   "opened": 3102,
   "clicked": 540,
   "bounced": 12,
@@ -105,6 +106,7 @@ const batchListExample = `// GET /v1/batch?pageSize=1 response
       "complained": 1,
       "suppressed": 2,
       "failed": 15,
+      "skipped": 0,
       "scheduledFor": null,
       "startedAt": "2026-04-06T10:00:00.000Z",
       "completedAt": "2026-04-06T10:05:32.000Z",
@@ -469,6 +471,7 @@ Every \`/v1/batch\` route requires the Pro plan or above.
 | \`sent\` | number | Successfully sent count |
 | \`delivered\` | number | Delivered count |
 | \`failed\` | number | Failed send count |
+| \`skipped\` | number | Recipients skipped because the template's required variables were missing for them. Derived from per-recipient rows; 0 for broadcasts that predate them |
 | \`opened\` | number | Opened count |
 | \`clicked\` | number | Clicked count |
 | \`bounced\` | number | Bounced count |
@@ -482,7 +485,7 @@ Counts are maintained incrementally during the send and reflect SES events recei
 
 ### List Recipients
 
-\`GET /v1/batch/:id/recipients\` -- Returns per-recipient outcomes for a batch send. \`limit\` defaults to 50 and is capped at **1000** -- this route returns JSON through Lambda, which has a response-size ceiling a larger page could exceed. \`status\` filters by any \`message_send\` status (\`pending\`, \`queued\`, \`sent\`, \`delivered\`, \`opened\`, \`clicked\`, \`bounced\`, \`complained\`, \`suppressed\`, \`failed\`, \`opted_out\`). Returns 404 -- not an empty list -- for a batch id that doesn't belong to your organization.
+\`GET /v1/batch/:id/recipients\` -- Returns per-recipient outcomes for a batch send. \`limit\` defaults to 50 and is capped at **1000** -- this route returns JSON through Lambda, which has a response-size ceiling a larger page could exceed. \`status\` filters by any \`message_send\` status (\`pending\`, \`queued\`, \`sent\`, \`delivered\`, \`opened\`, \`clicked\`, \`bounced\`, \`complained\`, \`suppressed\`, \`failed\`, \`opted_out\`, \`skipped\`). Returns 404 -- not an empty list -- for a batch id that doesn't belong to your organization.
 
 **Response (200):** \`{ data: Recipient[], limit, offset, total }\` -- each recipient is \`{ id, recipient, status, error, bounceType, bounceSubType, sentAt, createdAt }\`.
 
@@ -1403,6 +1406,11 @@ export default function PageContent() {
                       field: "failed",
                       type: "number",
                       desc: "Failed send count",
+                    },
+                    {
+                      field: "skipped",
+                      type: "number",
+                      desc: "Recipients skipped because the template's required variables were missing for them. Derived from per-recipient rows; 0 for broadcasts that predate them",
                     },
                     {
                       field: "opened",
