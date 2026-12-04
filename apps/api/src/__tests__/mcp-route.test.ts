@@ -427,6 +427,21 @@ describe("POST /mcp telemetry", () => {
     });
   });
 
+  it("a read-only key calling a write tool records outcome tool_error", async () => {
+    const result = await callTool(keys.readonly, "create_topic", {
+      name: `${PREFIX} denied telemetry topic`,
+    });
+    expect(result.isError).toBe(true);
+    const events = mockCapture.mock.calls
+      .map(([arg]) => arg)
+      .filter((e) => e.event === "mcp_tool_called");
+    expect(events).toHaveLength(1);
+    expect(events[0].properties).toMatchObject({
+      tool: "create_topic",
+      outcome: "tool_error",
+    });
+  });
+
   it("create_template through the hosted MCP records activation source mcp", async () => {
     const result = await callTool(keys.write, "create_template", {
       name: `${PREFIX} template`,

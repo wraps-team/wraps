@@ -99,9 +99,14 @@ export async function captureMcpRequest({
 }): Promise<Response> {
   const method = mcpMethod(body);
   const params = paramsOf(body);
+  const id = isObject(body) ? body.id : undefined;
+
+  // A tools/call without a string or number id is a notification: the
+  // transport answers 202 and never runs the tool.
+  const hasId = typeof id === "string" || typeof id === "number";
 
   const send = (outcome: McpOutcome, startedAt: number) => {
-    if (method === "tools/call") {
+    if (method === "tools/call" && hasId) {
       capture("mcp_tool_called", organizationId, {
         api_key_id: apiKeyId,
         tool: cut(params.name) ?? "unknown",
@@ -124,7 +129,10 @@ export async function captureMcpRequest({
   if (method === "tools/call") {
     const outcome = await readOutcome(response);
     send(outcome, startedAt);
-  } else if (method === "initialize") {
+  } else if (
+    method === "initialize" &&
+    (await readOutcome(response)) === "ok"
+  ) {
     const clientInfo = isObject(params.clientInfo) ? params.clientInfo : {};
     capture("mcp_initialized", organizationId, {
       api_key_id: apiKeyId,

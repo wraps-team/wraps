@@ -133,7 +133,38 @@ describe("mcp_tool_called", () => {
   });
 });
 
+describe("tools/call without an id (a notification)", () => {
+  it("captures nothing, on a 202 and on a throw", async () => {
+    const { id: _id, ...noId } = toolCall("list_contacts");
+    await run(noId, new Response(null, { status: 202 }));
+    await expect(
+      run(noId, async () => {
+        throw new Error("boom");
+      })
+    ).rejects.toThrow("boom");
+    expect(mockCapture).not.toHaveBeenCalled();
+  });
+});
+
 describe("mcp_initialized", () => {
+  it("captures nothing when the initialize is rejected", async () => {
+    const init = { jsonrpc: "2.0", id: 1, method: "initialize", params: {} };
+    await run(init, json({ jsonrpc: "2.0", id: 1, error: { code: -32602 } }));
+    await run(init, json({ result: {} }, 406));
+    expect(mockCapture).not.toHaveBeenCalled();
+  });
+
+  it("uses null client_name and client_version when clientInfo is absent", async () => {
+    await run(
+      { jsonrpc: "2.0", id: 1, method: "initialize", params: {} },
+      json({ result: {} })
+    );
+    expect(captured()[0].properties).toMatchObject({
+      client_name: null,
+      client_version: null,
+    });
+  });
+
   it("captures client info and protocol version", async () => {
     await run(
       {

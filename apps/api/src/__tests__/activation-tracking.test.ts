@@ -271,19 +271,6 @@ describe("activation tracking", () => {
     );
   });
 
-  it("emits first template activation with mcp source", async () => {
-    queueSelectResults([{ count: 1 }]);
-
-    await trackFirstResourceCreated("org-mcp", "template", "mcp", null, "t");
-
-    expect(mockCapture).toHaveBeenCalledWith(
-      expect.objectContaining({
-        event: "activation_first_template",
-        properties: expect.objectContaining({ source: "mcp" }),
-      })
-    );
-  });
-
   it("emits first template activation with CLI source", async () => {
     queueSelectResults([{ count: 1 }]);
 

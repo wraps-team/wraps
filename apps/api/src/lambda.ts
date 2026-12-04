@@ -22,6 +22,7 @@ import type {
 } from "aws-lambda";
 import { app } from "./index";
 import { flushLogger } from "./lib/logger";
+import { getPostHogClient } from "./lib/posthog";
 
 export const handler = wrapHandler(async function handler(
   httpEvent: APIGatewayProxyEventV2
@@ -94,5 +95,10 @@ export const handler = wrapHandler(async function handler(
     };
   } finally {
     await flushLogger();
+    try {
+      await getPostHogClient().flush();
+    } catch {
+      // Telemetry must never fail the response.
+    }
   }
 });
