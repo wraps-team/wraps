@@ -106,6 +106,12 @@ export const apiHandler = new sst.aws.Function("ApiHandler", {
     TEMPLATE_RENDERER_FUNCTION: templateRenderer.name,
     TEMPLATE_RENDERER_ISOLATION: "none",
     TEMPLATE_RENDER_CONCURRENCY: "4",
+    // Rollout allowlist for the visual template editor (@wraps/auth/rollout):
+    // comma-separated org IDs, `*` for everyone, empty for off. Set from the
+    // GitHub Actions variable in deploy-api.yml; the web app reads its own
+    // copy from the Vercel project env.
+    WRAPS_ROLLOUT_TEMPLATE_EDITOR_ORGS:
+      process.env.WRAPS_ROLLOUT_TEMPLATE_EDITOR_ORGS ?? "",
     // No AI provider config here on purpose: all inference lives in the three
     // apps/web routes, so the keys belong on the web function. This lambda
     // carried ANTHROPIC_API_KEY for a workflow generator that never existed.
