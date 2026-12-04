@@ -55,9 +55,13 @@ const logged = vi.hoisted(() => ({
   warn: [] as string[],
   error: [] as string[],
 }));
+const warnData = vi.hoisted(() => [] as unknown[]);
 vi.mock("../lib/logger", () => ({
   log: {
-    warn: (m: string) => logged.warn.push(m),
+    warn: (m: string, d?: unknown) => {
+      logged.warn.push(m);
+      warnData.push(d);
+    },
     error: (m: string) => logged.error.push(m),
     info: () => undefined,
   },
@@ -117,6 +121,7 @@ beforeEach(() => {
   sends.length = 0;
   logged.warn.length = 0;
   logged.error.length = 0;
+  warnData.length = 0;
   vi.stubEnv("TEMPLATE_RENDERER_FUNCTION", "wraps-renderer");
   vi.stubEnv("TEMPLATE_RENDERER_ISOLATION", "");
   respond = async () => ({ Payload: encode(good) });
@@ -176,22 +181,72 @@ describe("compileWithRenderer", () => {
       const result = await compileWithRenderer(ORG, SET, { timeoutMs: 5000 });
       expect("variableSchema" in good).toBe(false);
       expect(result.variableSchema).toBeNull();
+      // Absent is the PR 1 engine, not a rejection: no warning.
+      expect(logged.warn).toEqual([]);
     });
 
+    type Schema = ReturnType<typeof schemaFor>;
+    const first = (s: Schema, patch: Record<string, unknown>) =>
+      s.map((e, i) => (i === 0 ? { ...e, ...patch } : e));
+
     it.each([
-      ["reordered", (s: ReturnType<typeof schemaFor>) => [...s].reverse()],
-      ["one short", (s: ReturnType<typeof schemaFor>) => s.slice(1)],
+      ["names reordered", (s: Schema) => [...s].reverse(), "name at 0"],
+      ["one entry short", (s: Schema) => s.slice(1), "length"],
       [
-        "renamed",
-        (s: ReturnType<typeof schemaFor>) =>
-          s.map((e, i) => (i === 0 ? { ...e, name: "other" } : e)),
+        "a name changed",
+        (s: Schema) => first(s, { name: "other" }),
+        "name at 0",
       ],
-    ])("stores null when the names are %s", async (_label, change) => {
-      const variableSchema = change(schemaFor(good.variables));
-      respond = async () => ({ Payload: encode({ ...good, variableSchema }) });
+      [
+        "an sesName that isn't the name's SES name",
+        (s: Schema) => first(s, { sesName: "forged" }),
+        "sesName at 0",
+      ],
+      [
+        "a fallback the variable doesn't have",
+        (s: Schema) => first(s, { fallback: "forged" }),
+        "fallback at 0",
+      ],
+    ])(
+      "stores null, and warns with the reason, for %s",
+      async (_label, change, reason) => {
+        const variableSchema = change(schemaFor(good.variables));
+        respond = async () => ({
+          Payload: encode({ ...good, variableSchema }),
+        });
+        const result = await compileWithRenderer(ORG, SET, { timeoutMs: 5000 });
+        expect(result.issues).toEqual([]);
+        expect(result.compiledHtml).toBe(good.compiledHtml);
+        expect(result.variableSchema).toBeNull();
+        expect(logged.warn).toEqual([
+          "template renderer variableSchema rejected; storing null",
+        ]);
+        expect(warnData.at(-1)).toEqual({
+          functionName: "wraps-renderer",
+          entry: SET.entry,
+          organizationId: ORG,
+          reason,
+        });
+      }
+    );
+
+    it("accepts a dotted name whose sesName is camel-cased, with the variable's fallback", async () => {
+      const variables = [{ name: "contact.firstName", fallback: "there" }];
+      const variableSchema = [
+        {
+          name: "contact.firstName",
+          sesName: "contactFirstName",
+          type: "unknown" as const,
+          required: false,
+          fallback: "there",
+        },
+      ];
+      respond = async () => ({
+        Payload: encode({ ...good, variables, variableSchema }),
+      });
       const result = await compileWithRenderer(ORG, SET, { timeoutMs: 5000 });
-      expect(result.issues).toEqual([]);
-      expect(result.variableSchema).toBeNull();
+      expect(result.variableSchema).toEqual(variableSchema);
+      expect(logged.warn).toEqual([]);
     });
 
     it.each([

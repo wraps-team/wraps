@@ -29,6 +29,7 @@ import {
   parse,
   verifyHtml,
 } from "@wraps/template-engine";
+import { toSesVariableName } from "@wraps/template-render/mustache-case";
 import type {
   CompilerResult,
   StoreContext,
@@ -335,12 +336,10 @@ export async function compileWithRenderer(
   const result: CompilerResult = {
     ...rest,
     previewText: rest.previewText,
-    // Untrusted output: keep the schema only when it describes exactly these
-    // variables, in order; otherwise store "not derived".
-    variableSchema:
-      variableSchema !== undefined && sameNames(variableSchema, rest.variables)
-        ? variableSchema
-        : null,
+    variableSchema: checkedSchema(variableSchema, rest.variables, {
+      ...data,
+      organizationId,
+    }),
   };
 
   if (verifyHtml(result.compiledHtml).length > 0) {
@@ -360,14 +359,53 @@ export async function compileWithRenderer(
   return result;
 }
 
-function sameNames(
-  entries: readonly { name: string }[],
-  variables: readonly { name: string }[]
-): boolean {
-  return (
-    entries.length === variables.length &&
-    entries.every((e, i) => e.name === variables[i]?.name)
-  );
+type SchemaEntry = NonNullable<CompilerResult["variableSchema"]>[number];
+
+/**
+ * Untrusted output: keep the schema only when it describes exactly these
+ * variables, in order, with the SES name and fallback they imply; otherwise
+ * store null ("not derived") and warn, naming the reason but no values. The
+ * compile itself still succeeds.
+ */
+function checkedSchema(
+  entries: SchemaEntry[] | undefined,
+  variables: readonly { name: string; fallback?: string }[],
+  data: Record<string, unknown>
+): SchemaEntry[] | null {
+  if (entries === undefined) {
+    return null;
+  }
+  const reason = schemaMismatch(entries, variables);
+  if (reason === null) {
+    return entries;
+  }
+  log.warn("template renderer variableSchema rejected; storing null", {
+    ...data,
+    reason,
+  });
+  return null;
+}
+
+function schemaMismatch(
+  entries: readonly SchemaEntry[],
+  variables: readonly { name: string; fallback?: string }[]
+): string | null {
+  if (entries.length !== variables.length) {
+    return "length";
+  }
+  for (const [i, e] of entries.entries()) {
+    const v = variables[i];
+    if (e.name !== v?.name) {
+      return `name at ${i}`;
+    }
+    if (e.sesName !== toSesVariableName(e.name)) {
+      return `sesName at ${i}`;
+    }
+    if (e.fallback !== v.fallback) {
+      return `fallback at ${i}`;
+    }
+  }
+  return null;
 }
 
 /** The store's compiler for one org. */

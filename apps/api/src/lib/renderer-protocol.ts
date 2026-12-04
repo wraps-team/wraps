@@ -90,11 +90,6 @@ const issueSchema = z
   .object({ at: z.string().max(1024), message: z.string().max(4096) })
   .strict();
 
-/**
- * The engine's `CompileResult`, strictly. The renderer is untrusted output
- * (an escaped template could write anything), so every field is typed and
- * capped; anything else is "renderer returned malformed output".
- */
 /** One `VariableSchemaEntry` from `@wraps/template-engine`, without `label`. */
 const variableSchemaEntrySchema = z
   .object({
@@ -109,6 +104,11 @@ const variableSchemaEntrySchema = z
   })
   .strict();
 
+/**
+ * The engine's `CompileResult`, strictly. The renderer is untrusted output
+ * (an escaped template could write anything), so every field is typed and
+ * capped; anything else is "renderer returned malformed output".
+ */
 export const compileResultSchema = z
   .object({
     compiledHtml: z.string().max(MAX_OUTPUT_CHARS),
