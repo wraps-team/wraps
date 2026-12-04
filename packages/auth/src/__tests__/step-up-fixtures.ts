@@ -84,3 +84,65 @@ export function fixtures(prefix: string) {
     },
   };
 }
+
+type Auth = typeof import("../index").auth;
+
+export type StepUpMethods = {
+  password: boolean;
+  passkey: boolean;
+  social: string[];
+  ssoProviderId: string | null;
+  twoFactor: boolean;
+  verifiedAt: string | null;
+};
+
+type WithHeaders = { headers: Headers };
+
+// `betterAuth<BetterAuthOptions>` erases plugin endpoint types from `auth.api`.
+export type StepUpApi = {
+  stepUpMethods(input: WithHeaders): Promise<StepUpMethods>;
+  stepUpPassword(
+    input: WithHeaders & {
+      body: { password: string; code?: string; backupCode?: string };
+    }
+  ): Promise<{ verified: true }>;
+  stepUpPasskey(
+    input: WithHeaders & { body: { response: Record<string, unknown> } }
+  ): Promise<{ verified: true }>;
+  stepUpRedirectStart(
+    input: WithHeaders & {
+      body: { provider: string; returnTo: string };
+      returnHeaders: true;
+    }
+  ): Promise<{ headers: Headers; response: { callbackURL: string } }>;
+  stepUpRedirectStart(
+    input: WithHeaders & { body: { provider: string; returnTo: string } }
+  ): Promise<{ callbackURL: string }>;
+  stepUpComplete(
+    input: WithHeaders & { returnHeaders: true }
+  ): Promise<{ headers: Headers }>;
+  generatePasskeyAuthenticationOptions(
+    input: WithHeaders & { returnHeaders: true }
+  ): Promise<{ headers: Headers; response: { challenge: string } }>;
+  enableTwoFactor(input: {
+    body: { password: string };
+    headers: Headers;
+  }): Promise<{ totpURI: string; backupCodes: string[] }>;
+};
+
+export function stepUpApi(auth: Auth): StepUpApi {
+  return auth.api as unknown as StepUpApi;
+}
+
+/** The error code and HTTP status a rejected `auth.api` call carried. */
+export async function rejection(
+  call: Promise<unknown>
+): Promise<{ code: string | undefined; status: number | undefined }> {
+  try {
+    await call;
+  } catch (error) {
+    const e = error as { body?: { code?: string }; statusCode?: number };
+    return { code: e.body?.code, status: e.statusCode };
+  }
+  throw new Error("expected the call to be rejected");
+}

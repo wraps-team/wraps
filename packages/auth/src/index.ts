@@ -44,6 +44,7 @@ import {
   markSessionVerified,
   type SignInCookies,
 } from "./step-up/session";
+import { stepUp } from "./step-up/plugin";
 import { onStripeEvent } from "./stripe-webhooks";
 
 // --- Attribution tracking ---
@@ -667,6 +668,13 @@ export function reportAuthSideEffectFailure(
   });
 }
 
+/** Shared by `passkey()` and `stepUp()` so both verify assertions the same way. */
+const passkeyConfig = {
+  rpID: process.env.PASSKEY_RP_ID || "localhost",
+  rpName: process.env.PASSKEY_RP_NAME || "Wraps",
+  origin: process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000",
+};
+
 export const auth = betterAuth<BetterAuthOptions>({
   baseURL: process.env.BETTER_AUTH_URL,
   logger: { log: logAuthEvent },
@@ -846,11 +854,9 @@ export const auth = betterAuth<BetterAuthOptions>({
     lastLoginMethod({
       storeInDatabase: true,
     }),
-    passkey({
-      rpID: process.env.PASSKEY_RP_ID || "localhost",
-      rpName: process.env.PASSKEY_RP_NAME || "Wraps",
-      origin: process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000",
-    }),
+    passkey(passkeyConfig),
+    // Re-verify for step-up auth; checks passkeys with the same rpID/origin.
+    stepUp({ passkey: passkeyConfig }),
     twoFactor({
       issuer: "Wraps",
     }),
