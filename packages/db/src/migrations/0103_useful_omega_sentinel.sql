@@ -1,0 +1,1 @@
+ALTER TABLE "session" ADD COLUMN "verified_at" timestamp;
