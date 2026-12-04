@@ -15,9 +15,9 @@ Templates are untrusted code from any org. The guarantees are split three ways:
   **Outside (a): HTML after Handlebars substitution.** SES, the dashboard preview and the test sends fill `{{name}}` and `{{{name}}}` without escaping. The values come from the sending org (its API call or its contacts), which can already send arbitrary HTML, so `{{{name}}}` is allowed. Rule 2 covers what this means for the surfaces that show substituted output.
 - **(b) Compile's CPU and memory** are bounded in production by where it runs. `compile` (and any `render` on the API) runs only inside plan 097's renderer Lambda (`apps/api/src/renderer.ts`), on its main thread.
   - CPU: `LIMITS.timeMs`, the API's abort (9 s or less), then the function's 10 s timeout.
-  - Memory: the function's 1024 MB, and an RSS recycle at 768 MiB that exits the environment before the next call.
+  - Memory: the function's 1024 MB, and an RSS recycle at 768 MiB: a call that finds RSS over the limit exits the environment before doing any work, and the API retries it once in a new environment.
   - On SaaS each execution environment serves one org (Lambda tenant isolation, PER_TENANT). Module-level state, the engine's caches included, persists across that org's calls and is never shared with another org. Self-host is single-tenant, so its environments serve all of the operator's orgs.
-  - Never assume a fresh realm per call. A changed built-in prototype exits the process (`intrinsicsDrift`), but nothing else resets between calls.
+  - Never assume a fresh realm per call. A changed built-in prototype exits the process (`intrinsicsDrift`). `LIMITS.timeMs` is restored after each call, but nothing else resets.
   - The engine's budgets (`LIMITS`) still stop the cases they can see.
   - Work inside React, Tailwind and Button happens after interpretation, and (b) is what bounds it.
 - **(c) What runs in-process** in the API and web must be bounded on its own: `parse`, `importClosure`, `bundleHash`, `sourceHash`, `apply`, and `verifyHtml` when a host re-runs it.
@@ -110,7 +110,7 @@ esbuild is a dev dependency used only by `test/corpus.test.ts` to build the byte
   - **What this buys:** substitution can only remove whole elements, never markup inside a tag. It holds because every tag the rule allows ends at the same `}}` and has the same role in handlebars.js, and because the compiled-stage HTML is unchanged by `transformVariablesForSes`, so the string checked is the string evaluated.
   - `render` runs it on `html` (source stage), and `compile` runs it on `compiledHtml` (compiled stage), after `transformVariablesForSes`. On any finding they return no HTML and an issue. It never rewrites.
   - The allowlists are the 46 corpus renders, widened to what the interpreter's own allowlists can emit.
-- **Re-running it:** `verifyHtml` is exported so a host (097's API adapter) can re-run it on the trusted side of the worker.
+- **Re-running it:** `verifyHtml` is exported so a host (097's API adapter) can re-run it on the trusted side of the renderer boundary.
 - **Still untrusted:** the HTML can be slow or large to show, and it carries arbitrary CSS. Anything showing it in a browser must isolate it in a sandboxed iframe. Never inject it with `dangerouslySetInnerHTML`.
 - **Substituted HTML is outside (a).** No `allow-scripts` surface may show `compiledHtml` with values filled by Handlebars. Plan 091's canvas previews test data through `render({ props: testData })`, which escapes values and checks URLs. If a surface must show substituted HTML, it shows it where scripts can't run, or it re-runs `verifyHtml` on the substituted result and refuses on a finding.
 - **For 091's island script:** an element `id` can shadow a global name (DOM clobbering), so the island must not read globals.
@@ -156,7 +156,7 @@ This is guarantee (c) in practice.
 - **The module-level caches are bounded:**
   - parsed files: a `Map` by path, at most 512 entries and about 1 MB of source plus their ASTs; files over 200 kB and intermediate `apply` states are not cached;
   - node hashes: inputs over 256 characters are not memoised;
-  - Tailwind's compiler: its class set is process-wide and grows with every distinct class it sees. The per-render caps bound one render; 097's per-call worker bounds the rest.
+  - Tailwind's compiler: its class set is process-wide and grows with every distinct class it sees. The per-render caps bound one render; the renderer's RSS recycle (768 MiB) bounds the rest, and on SaaS that growth stays inside one org's execution environments.
 - **What `compile` returns is capped:** `testData` (`LIMITS.testDataBytes`, walked without `JSON.stringify` or `toJSON`) and `variables` (`LIMITS.variables` names of up to `LIMITS.variableName` characters).
 
 ### 7. `bundleHash` is a persisted contract
