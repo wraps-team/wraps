@@ -102,6 +102,7 @@ days: typecheck, tests and CI were green, and better-auth swallowed the error.
 - `lastLoginMethod()` - Track last auth method
 - `passkey()` - WebAuthn/passkey support
 - `twoFactor()` - TOTP 2FA
+- `stepUp()` - Step-up re-verify (`src/step-up/plugin.ts`, below)
 - `organization()` - Multi-org support
 - `bearer()` - Bearer token auth (API clients)
 - `deviceAuthorization()` - Device flow for CLI (restricted to `wraps-cli` client)
@@ -134,6 +135,35 @@ so `apps/api` can use it.
   production before the PR adding the column merges or deploys, not only before
   any gate that calls `requireRecentAuth` merges. The column is additive and
   nullable, so applying it first is harmless to current code.
+
+### Step-up re-verify (`stepUp()` plugin, `src/step-up/plugin.ts`)
+
+Moves `verified_at` forward for the calling session only. better-auth's
+`/verify-password` writes nothing and `/passkey/verify-authentication` creates a
+session, so neither works for this.
+
+| Endpoint (`/api/auth`) | Does |
+|---|---|
+| `GET /step-up/methods` | `{ password, passkey, social, ssoProviderId, twoFactor, verifiedAt }` for this user |
+| `POST /step-up/password` | `{ password, code?, backupCode? }`. With 2FA on, exactly one of `code`/`backupCode` (else 400 `STEP_UP_SECOND_FACTOR_REQUIRED`, not counted) |
+| `POST /step-up/passkey` | `{ response }` answering a challenge from `generate-authenticate-options` with this session. The passkey and the challenge must belong to the user; user verification is required; no session is created |
+| `POST /step-up/redirect/start` | `{ provider: "google" \| "github" \| "sso", returnTo }`. Stores the round trip in a `step-up-redirect:<token>` verification row and a signed `step_up` cookie; returns `callbackURL` for `signIn.social`/`signIn.sso` |
+| `GET /step-up/complete` | After the round trip: a different account deletes both sessions and redirects to `/auth?mode=signin&error=step_up_different_account`; the same account gets its active org back (membership checked) and the old session is deleted. No new session means nothing changes |
+
+- Every failure is `STEP_UP_FAILED`, whatever the cause. A backup code is spent
+  only when the password also passed, with better-auth's compare-and-swap.
+- **Attempt lock** (`attempts.ts`): password and passkey attempts insert a
+  `step-up-attempt:<userId>` verification row *before* checking, then count the
+  live ones. More than 5 in 15 minutes returns 429 `STEP_UP_LOCKED`; a success
+  clears them. Keep the insert-then-count order and keep it out of a
+  transaction: that is what holds the limit under concurrency. The plugin
+  `rateLimit` rule is best-effort only (in-memory, production only).
+- **Audit** (`audit.ts`): `auth.step_up.verified|failed|locked` rows go to the
+  session's active org only while the user is still a member; never throws.
+- TOTP and backup-code checks are copied from better-auth
+  (`second-factor.ts`, which cites the source lines); re-check them on a
+  better-auth bump. `passkeyConfig` in `index.ts` feeds both `passkey()` and
+  `stepUp()`, so both verify against the same rpID and origin.
 
 ### Key Exports
 ```typescript
