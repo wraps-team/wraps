@@ -6,7 +6,7 @@
  * stubbed — see the plan-gate/rate-limit mocks below.
  */
 
-import { batchSend, db } from "@wraps/db";
+import { batchSend, db, messageSend } from "@wraps/db";
 import { inArray } from "drizzle-orm";
 import { Elysia } from "elysia";
 import {
@@ -84,6 +84,9 @@ function batchRow(
 
 async function clearBatches() {
   await db
+    .delete(messageSend)
+    .where(inArray(messageSend.organizationId, [ids.org, ids.otherOrg]));
+  await db
     .delete(batchSend)
     .where(inArray(batchSend.organizationId, [ids.org, ids.otherOrg]));
 }
@@ -125,6 +128,39 @@ describe("GET /v1/batch", () => {
     const returnedIds = body.data.map((b: { id: string }) => b.id);
     expect(returnedIds).toContain(`${PREFIX}-own-1`);
     expect(returnedIds).not.toContain(`${PREFIX}-foreign-1`);
+  });
+
+  it("returns skipped per broadcast, 0 when it has no per-recipient rows", async () => {
+    await db
+      .insert(batchSend)
+      .values([
+        batchRow(`${PREFIX}-skips`, ids.org),
+        batchRow(`${PREFIX}-no-rows`, ids.org),
+      ]);
+    await db.insert(messageSend).values(
+      [1, 2].map((n) => ({
+        id: `${PREFIX}-skip-${n}`,
+        organizationId: ids.org,
+        awsAccountId: ids.awsAccount,
+        channel: "email" as const,
+        sourceType: "batch" as const,
+        batchSendId: `${PREFIX}-skips`,
+        recipient: `skip-${n}@example.com`,
+        status: "skipped" as const,
+        error: "Missing required template variables: firstName",
+      }))
+    );
+
+    const app = appFor(ids.org, ids.user);
+    const res = await app.handle(new Request("http://localhost/v1/batch"));
+    expect(res.status).toBe(200);
+
+    const body = await res.json();
+    const skippedById = new Map(
+      body.data.map((b: { id: string; skipped: number }) => [b.id, b.skipped])
+    );
+    expect(skippedById.get(`${PREFIX}-skips`)).toBe(2);
+    expect(skippedById.get(`${PREFIX}-no-rows`)).toBe(0);
   });
 
   it("total reflects the filtered count, not the page length", async () => {

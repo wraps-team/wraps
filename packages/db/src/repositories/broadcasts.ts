@@ -17,6 +17,7 @@ import {
   batchSend,
   type Channel,
   MESSAGE_SEND_UNACCEPTED_STATUSES,
+  type MessageSendStatus,
   messageSend,
 } from "../schema/batch";
 import {
@@ -152,6 +153,8 @@ export type BroadcastSendOutcomes = {
   total: number;
   accepted: number;
   failed: number;
+  /** Recipients excluded before send because a required template variable was missing. */
+  skipped: number;
 };
 
 /**
@@ -160,7 +163,7 @@ export type BroadcastSendOutcomes = {
  * mid-send and never reconciled — a bookkeeping error can leave them
  * permanently wrong, while row statuses self-heal as SES events arrive.
  * `accepted` counts every status that means SES took the message
- * ('failed' and the pre-send statuses are the only exclusions).
+ * ('failed', 'skipped' and the pre-send statuses are the only exclusions).
  * `total` is 0 for broadcasts that predate per-message rows — callers
  * should fall back to the counters in that case.
  */
@@ -177,6 +180,7 @@ export async function getBroadcastSendOutcomes(
       total: sql<number>`count(*)::int`,
       accepted: sql<number>`count(*) filter (where ${messageSend.status} not in (${unaccepted}))::int`,
       failed: sql<number>`count(*) filter (where ${messageSend.status} = 'failed')::int`,
+      skipped: sql<number>`count(*) filter (where ${messageSend.status} = 'skipped')::int`,
     })
     .from(messageSend)
     .where(
@@ -185,7 +189,7 @@ export async function getBroadcastSendOutcomes(
         eq(messageSend.organizationId, organizationId)
       )
     );
-  return result ?? { total: 0, accepted: 0, failed: 0 };
+  return result ?? { total: 0, accepted: 0, failed: 0, skipped: 0 };
 }
 
 /**
@@ -212,6 +216,7 @@ export async function getBroadcastSendOutcomesForBatches(
       total: sql<number>`count(*)::int`,
       accepted: sql<number>`count(*) filter (where ${messageSend.status} not in (${unaccepted}))::int`,
       failed: sql<number>`count(*) filter (where ${messageSend.status} = 'failed')::int`,
+      skipped: sql<number>`count(*) filter (where ${messageSend.status} = 'skipped')::int`,
     })
     .from(messageSend)
     .where(
@@ -229,6 +234,7 @@ export async function getBroadcastSendOutcomesForBatches(
         total: row.total,
         accepted: row.accepted,
         failed: row.failed,
+        skipped: row.skipped,
       });
     }
   }
@@ -256,7 +262,11 @@ export type BroadcastRecipientRow = {
 export async function listBroadcastRecipients(
   batchId: string,
   organizationId: string,
-  options: { status?: string; limit?: number; offset?: number } = {},
+  options: {
+    status?: MessageSendStatus;
+    limit?: number;
+    offset?: number;
+  } = {},
   dbClient: DbClient = db
 ): Promise<{ rows: BroadcastRecipientRow[]; total: number }> {
   const limit = Math.min(options.limit ?? 50, MAX_RECIPIENT_EXPORT_ROWS);
@@ -267,7 +277,7 @@ export async function listBroadcastRecipients(
     eq(messageSend.organizationId, organizationId),
   ];
   if (options.status) {
-    conditions.push(eq(messageSend.status, options.status as never));
+    conditions.push(eq(messageSend.status, options.status));
   }
 
   // biome-ignore lint/plugin: the org predicate built above is always the second entry in `conditions` — the plugin can't trace `organizationId` through the `...conditions` spread.

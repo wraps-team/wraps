@@ -148,6 +148,22 @@ describe("BatchStats", () => {
     expect(container.querySelector("svg")).toBeTruthy();
   });
 
+  it("shows Skipped N only when recipients were skipped", () => {
+    const { rerender } = render(
+      <BatchStats batch={completedBatch} organizationId="org-1" />
+    );
+    expect(screen.queryByText("Skipped")).toBeNull();
+
+    rerender(
+      <BatchStats
+        batch={{ ...completedBatch, skipped: 37 }}
+        organizationId="org-1"
+      />
+    );
+    expect(screen.getByText("Skipped")).toBeTruthy();
+    expect(screen.getByText("37")).toBeTruthy();
+  });
+
   it("still renders the plain Completed badge and Sankey labels for a healthy batch", () => {
     render(<BatchStats batch={completedBatch} organizationId="org-1" />);
     expect(screen.getByText("Completed")).toBeTruthy();

@@ -6,6 +6,8 @@ import {
   checkSegmentUsable,
   countBroadcastRecipients,
   getBroadcastClickBreakdown,
+  getBroadcastSendOutcomes,
+  getBroadcastSendOutcomesForBatches,
   getSampleRecipientsWithProperties,
   listBroadcastRecipients,
   listBroadcasts,
@@ -1044,5 +1046,171 @@ describe("Repository: cancelBroadcast org scope", () => {
     expect((await readBatch(batchA))?.status).toBe("cancelled");
     expect((await readBatch(batchA2))?.status).toBe("scheduled");
     expect((await readBatch(batchB))?.status).toBe("scheduled");
+  });
+});
+
+describe("Repository: broadcast send outcomes count skipped rows", () => {
+  const suffix = crypto.randomUUID().slice(0, 8);
+  const outOrgId = `repo-outcomes-org-${suffix}`;
+  const otherOrgId = `repo-outcomes-other-${suffix}`;
+  const outAwsId = `repo-outcomes-aws-${suffix}`;
+  const otherAwsId = `repo-outcomes-other-aws-${suffix}`;
+  const batchWithSkips = `repo-outcomes-batch-a-${suffix}`;
+  const batchClean = `repo-outcomes-batch-b-${suffix}`;
+
+  const row = (
+    batchId: string,
+    recipient: string,
+    status: "sent" | "delivered" | "failed" | "queued" | "skipped",
+    extra: { error?: string; sentAt?: Date | null } = {}
+  ) => ({
+    organizationId: outOrgId,
+    awsAccountId: outAwsId,
+    channel: "email" as const,
+    sourceType: "batch" as const,
+    batchSendId: batchId,
+    recipient,
+    status,
+    ...extra,
+  });
+
+  beforeAll(async () => {
+    await db
+      .insert(organization)
+      .values([
+        {
+          id: outOrgId,
+          name: "Outcomes Test Org",
+          slug: `outcomes-test-${suffix}`,
+          createdAt: new Date(),
+        },
+        {
+          id: otherOrgId,
+          name: "Outcomes Other Org",
+          slug: `outcomes-other-${suffix}`,
+          createdAt: new Date(),
+        },
+      ])
+      .onConflictDoNothing();
+    await db
+      .insert(awsAccount)
+      .values([
+        {
+          id: outAwsId,
+          organizationId: outOrgId,
+          name: "Outcomes AWS",
+          accountId: "333333333333",
+          region: "us-east-1",
+          roleArn: "arn:aws:iam::333333333333:role/outcomes-test",
+          externalId: `outcomes-ext-${suffix}`,
+        },
+        {
+          id: otherAwsId,
+          organizationId: otherOrgId,
+          name: "Outcomes Other AWS",
+          accountId: "444444444444",
+          region: "us-east-1",
+          roleArn: "arn:aws:iam::444444444444:role/outcomes-other",
+          externalId: `outcomes-other-ext-${suffix}`,
+        },
+      ])
+      .onConflictDoNothing();
+    await db
+      .insert(batchSend)
+      .values([
+        {
+          id: batchWithSkips,
+          organizationId: outOrgId,
+          channel: "email",
+          status: "completed",
+        },
+        {
+          id: batchClean,
+          organizationId: outOrgId,
+          channel: "email",
+          status: "completed",
+        },
+      ])
+      .onConflictDoNothing();
+
+    const sentAt = new Date("2026-02-01T00:00:00Z");
+    const missing = "Missing required template variables: firstName";
+    await db.insert(messageSend).values([
+      row(batchWithSkips, "sent@example.com", "sent", { sentAt }),
+      row(batchWithSkips, "delivered@example.com", "delivered", { sentAt }),
+      row(batchWithSkips, "failed@example.com", "failed", { error: "boom" }),
+      row(batchWithSkips, "queued@example.com", "queued"),
+      row(batchWithSkips, "skipped1@example.com", "skipped", {
+        error: missing,
+      }),
+      row(batchWithSkips, "skipped2@example.com", "skipped", {
+        error: missing,
+      }),
+      row(batchClean, "clean@example.com", "sent", { sentAt }),
+      // Another org's skipped row on the same batch id must not be counted.
+      {
+        ...row(batchWithSkips, "other-org@example.com", "skipped"),
+        organizationId: otherOrgId,
+        awsAccountId: otherAwsId,
+      },
+    ]);
+  });
+
+  afterAll(async () => {
+    await db
+      .delete(messageSend)
+      .where(eq(messageSend.batchSendId, batchWithSkips));
+    await db.delete(messageSend).where(eq(messageSend.batchSendId, batchClean));
+    await db.delete(batchSend).where(eq(batchSend.organizationId, outOrgId));
+    await db.delete(awsAccount).where(eq(awsAccount.organizationId, outOrgId));
+    await db
+      .delete(awsAccount)
+      .where(eq(awsAccount.organizationId, otherOrgId));
+    await db.delete(organization).where(eq(organization.id, outOrgId));
+    await db.delete(organization).where(eq(organization.id, otherOrgId));
+  });
+
+  it("getBroadcastSendOutcomes counts skipped as neither accepted nor failed", async () => {
+    const outcomes = await getBroadcastSendOutcomes(batchWithSkips, outOrgId);
+
+    expect(outcomes).toEqual({ total: 6, accepted: 2, failed: 1, skipped: 2 });
+  });
+
+  it("getBroadcastSendOutcomesForBatches counts skipped per batch, org-scoped", async () => {
+    const byBatch = await getBroadcastSendOutcomesForBatches(
+      [batchWithSkips, batchClean],
+      outOrgId
+    );
+
+    expect(byBatch.get(batchWithSkips)).toEqual({
+      total: 6,
+      accepted: 2,
+      failed: 1,
+      skipped: 2,
+    });
+    expect(byBatch.get(batchClean)).toEqual({
+      total: 1,
+      accepted: 1,
+      failed: 0,
+      skipped: 0,
+    });
+  });
+
+  it("listBroadcastRecipients filters to skipped rows and returns their error", async () => {
+    const { rows, total } = await listBroadcastRecipients(
+      batchWithSkips,
+      outOrgId,
+      { status: "skipped" }
+    );
+
+    expect(total).toBe(2);
+    expect(rows.map((r) => r.recipient).sort()).toEqual([
+      "skipped1@example.com",
+      "skipped2@example.com",
+    ]);
+    for (const r of rows) {
+      expect(r.error).toBe("Missing required template variables: firstName");
+      expect(r.sentAt).toBeNull();
+    }
   });
 });

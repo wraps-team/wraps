@@ -21,6 +21,7 @@ import {
   Ban,
   CheckCircle2,
   CircleDashed,
+  CircleMinus,
   Clock,
   type LucideIcon,
   Mail,
@@ -145,6 +146,18 @@ const STATUS_CONFIG: Record<EmailStatus, EmailStatusConfig> = {
       text: "text-destructive",
     },
     variant: "destructive",
+  },
+  skipped: {
+    // Never reached SES: a template variable the HTML requires was missing for
+    // this recipient. Not a failure and not a send, so it gets the warning tone
+    // (like suppressed) and a "minus" icon rather than the failure X.
+    icon: CircleMinus,
+    label: "Skipped",
+    tone: {
+      surface: "bg-warning/10 border-warning/20",
+      text: "text-warning",
+    },
+    variant: "warning",
   },
   delivery_delay: {
     icon: Clock,

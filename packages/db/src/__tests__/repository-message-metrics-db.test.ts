@@ -713,7 +713,7 @@ describe("billable volume for cost attribution", () => {
     organizationId: string,
     awsAccountId: string,
     sentAt: string,
-    status: "sent" | "failed" = "sent",
+    status: "sent" | "failed" | "skipped" = "sent",
     batchSendId: string | null = null
   ) => {
     const id = rowId();
@@ -805,6 +805,9 @@ describe("billable volume for cost attribution", () => {
         COST_BATCH
       ),
       costRow(COST_ORG, COST_ACCOUNT, "2026-04-15T12:00:00Z", "failed"),
+      // A skipped row never gets sentAt in production; give it one here so the
+      // status exclusion (defence in depth) is what keeps it out of billing.
+      costRow(COST_ORG, COST_ACCOUNT, "2026-04-15T12:00:00Z", "skipped"),
       costRow(COST_ORG, COST_ACCOUNT, "2026-04-20T12:00:00Z"),
       // Another org, same month.
       ...Array.from({ length: 5 }, () =>
@@ -819,7 +822,7 @@ describe("billable volume for cost attribution", () => {
     endTime: new Date("2026-04-15T23:59:59Z"),
   };
 
-  it("excludes failed rows from cells", async () => {
+  it("excludes failed and skipped rows from cells", async () => {
     const cells = await queryBillableCells({
       organizationId: COST_ORG,
       ...APRIL_15,

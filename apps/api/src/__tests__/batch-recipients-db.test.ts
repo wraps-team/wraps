@@ -165,6 +165,45 @@ describe("GET /v1/batch/:id/recipients", () => {
     expect(body.data[0].bounceSubType).toBe("General");
   });
 
+  it("accepts status=skipped and returns the skip reason, with no sentAt", async () => {
+    await db.insert(messageSend).values([
+      recipientRow(`${PREFIX}-rcpt-ok`, { status: "sent" }),
+      recipientRow(`${PREFIX}-rcpt-skipped`, {
+        status: "skipped",
+        messageId: null,
+        sentAt: null,
+        error: "Missing required template variables: firstName",
+      }),
+    ]);
+
+    const app = appFor(ids.org, ids.user);
+    const res = await app.handle(
+      new Request(
+        `http://localhost/v1/batch/${BATCH_ID}/recipients?status=skipped`
+      )
+    );
+    expect(res.status).toBe(200);
+
+    const body = await res.json();
+    expect(body.data).toHaveLength(1);
+    expect(body.data[0].id).toBe(`${PREFIX}-rcpt-skipped`);
+    expect(body.data[0].status).toBe("skipped");
+    expect(body.data[0].error).toBe(
+      "Missing required template variables: firstName"
+    );
+    expect(body.data[0].sentAt).toBeNull();
+  });
+
+  it("returns 422 for a status outside the enum", async () => {
+    const app = appFor(ids.org, ids.user);
+    const res = await app.handle(
+      new Request(
+        `http://localhost/v1/batch/${BATCH_ID}/recipients?status=nonsense`
+      )
+    );
+    expect(res.status).toBe(422);
+  });
+
   it("returns 422 with VALIDATION_FAILED when limit exceeds the max", async () => {
     const app = appFor(ids.org, ids.user);
     const res = await app.handle(
@@ -174,6 +213,33 @@ describe("GET /v1/batch/:id/recipients", () => {
 
     const body = await res.json();
     expect(body.code).toBe("VALIDATION_FAILED");
+  });
+});
+
+describe("GET /v1/batch/:id", () => {
+  it("returns the skipped count derived from per-recipient rows", async () => {
+    await db.insert(messageSend).values([
+      recipientRow(`${PREFIX}-det-sent`, { status: "sent" }),
+      recipientRow(`${PREFIX}-det-skip1`, {
+        status: "skipped",
+        messageId: null,
+        sentAt: null,
+      }),
+      recipientRow(`${PREFIX}-det-skip2`, {
+        status: "skipped",
+        messageId: null,
+        sentAt: null,
+      }),
+    ]);
+
+    const app = appFor(ids.org, ids.user);
+    const res = await app.handle(
+      new Request(`http://localhost/v1/batch/${BATCH_ID}`)
+    );
+    expect(res.status).toBe(200);
+
+    const body = await res.json();
+    expect(body.skipped).toBe(2);
   });
 });
 

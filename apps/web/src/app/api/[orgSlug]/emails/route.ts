@@ -358,7 +358,7 @@ export async function GET(request: Request, context: RouteContext) {
         .from(awsAccount)
         .where(eq(awsAccount.organizationId, organizationId)),
       // Deliberately wider than the chart's `sent`, which counts only
-      // `status != 'failed'`. This drives the zero-state - the difference
+      // `status not in ('failed', 'skipped')`. This drives the zero-state - the difference
       // between "you have never sent anything" and "nothing matched these
       // filters" - and an org whose only send failed has still sent. Showing
       // it the never-sent onboarding copy would be wrong and would hide the

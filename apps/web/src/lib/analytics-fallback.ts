@@ -195,8 +195,8 @@ export type TopPerformer = {
  * deliveries while claiming to be per send.
  *
  * `sent` here means what it means everywhere else in this file: rows whose
- * status is not 'failed'. Groups where nothing actually left SES are dropped
- * rather than listed as a performer with a zero denominator.
+ * status is not 'failed' or 'skipped'. Groups where nothing actually left SES
+ * are dropped rather than listed as a performer with a zero denominator.
  */
 export async function getTopPerformersFromPostgres(
   organizationId: string,
@@ -204,7 +204,9 @@ export async function getTopPerformersFromPostgres(
   endTime: Date,
   limit: number
 ): Promise<TopPerformer[]> {
-  const sentCount = sql<number>`count(*) filter (where ${messageSend.status} != 'failed')::int`;
+  // Skipped rows have no sentAt, so this query's sentAt window already excludes
+  // them; the status exclusion is defence in depth.
+  const sentCount = sql<number>`count(*) filter (where ${messageSend.status} not in ('failed', 'skipped'))::int`;
   const rows = await db
     .select({
       subject: messageSend.subject,

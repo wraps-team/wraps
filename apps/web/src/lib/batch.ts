@@ -235,6 +235,11 @@ export type BatchSendWithMeta = {
   sent: number;
   delivered: number;
   failed: number;
+  /** Recipients excluded before send because a required template variable was
+   *  missing. Derived from per-recipient rows; 0 for broadcasts that predate
+   *  them. Absent where the row is built without per-recipient outcomes (the
+   *  CSV export). */
+  skipped?: number;
   opened: number;
   clicked: number;
   bounced: number;

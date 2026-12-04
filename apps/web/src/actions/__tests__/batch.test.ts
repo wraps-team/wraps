@@ -1141,6 +1141,53 @@ describe("listBroadcastRecipientOutcomes / exportBroadcastRecipients", () => {
     expect(result.recipients).toEqual([]);
   });
 
+  it("listBroadcastRecipientOutcomes filters to skipped rows", async () => {
+    const batch = await seedBatchWithRecipients();
+    await db.insert(messageSend).values({
+      organizationId: testOrganization.id,
+      awsAccountId: testAwsAccount.id,
+      channel: "email",
+      sourceType: "batch",
+      batchSendId: batch.id,
+      recipient: "recip-outcome-skipped@example.com",
+      status: "skipped",
+      error: "Missing required template variables: firstName",
+    });
+
+    const result = await listBroadcastRecipientOutcomes(
+      batch.id,
+      testOrganization.id,
+      { status: "skipped" }
+    );
+
+    expect(result.success).toBe(true);
+    if (!result.success) return;
+    expect(result.total).toBe(1);
+    expect(result.recipients[0]?.recipient).toBe(
+      "recip-outcome-skipped@example.com"
+    );
+  });
+
+  it("rejects a status filter outside the message_send enum before querying", async () => {
+    const batch = await seedBatchWithRecipients();
+    mockListBroadcastRecipients.mockClear();
+
+    const listed = await listBroadcastRecipientOutcomes(
+      batch.id,
+      testOrganization.id,
+      { status: "nonsense" }
+    );
+    const exported = await exportBroadcastRecipients(
+      batch.id,
+      testOrganization.id,
+      { status: "nonsense" }
+    );
+
+    expect(listed.success).toBe(false);
+    expect(exported.success).toBe(false);
+    expect(mockListBroadcastRecipients).not.toHaveBeenCalled();
+  });
+
   it("exportBroadcastRecipients returns nothing when called with a different org's id (IDOR guard)", async () => {
     const batch = await seedBatchWithRecipients();
 

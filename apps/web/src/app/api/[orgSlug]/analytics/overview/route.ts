@@ -109,8 +109,8 @@ function buildAnalyticsOverview(orgId: string, days: number) {
         totalRenderingFailures += m.renderingFailures;
       }
 
-      // `message_send` counts `sent` as status != 'failed' and `renderingFailures`
-      // as status = 'failed' — disjoint sets. Unlike CloudWatch's `Send`, the
+      // `message_send` counts `sent` as status not in ('failed', 'skipped') and
+      // `renderingFailures` as status = 'failed' — disjoint sets. Unlike CloudWatch's `Send`, the
       // total already excludes failures, so subtracting them again (as this did
       // when CloudWatch was the source) would deflate the denominator and
       // overstate every rate below.

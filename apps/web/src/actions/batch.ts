@@ -29,6 +29,8 @@ import {
   listSegmentsForBroadcast,
   listTopicsWithSubscriberCounts,
   MAX_RECIPIENT_EXPORT_ROWS,
+  type MessageSendStatus,
+  messageSendStatusEnum,
   sumInFlightBroadcastRecipients,
   updateDraftBroadcast,
 } from "@wraps/db";
@@ -157,6 +159,7 @@ export const listBatchSends = orgAction(
           sent: hasPerMessageRows && outcomes ? outcomes.accepted : b.sent,
           delivered: b.delivered,
           failed: hasPerMessageRows && outcomes ? outcomes.failed : b.failed,
+          skipped: hasPerMessageRows && outcomes ? outcomes.skipped : 0,
           opened: b.opened,
           clicked: b.clicked,
           bounced: b.bounced,
@@ -1362,6 +1365,7 @@ async function loadBatchWithMeta(
       sent: hasPerMessageRows ? outcomes.accepted : b.sent,
       delivered: b.delivered,
       failed: hasPerMessageRows ? outcomes.failed : b.failed,
+      skipped: hasPerMessageRows ? outcomes.skipped : 0,
       opened: b.opened,
       clicked: b.clicked,
       bounced: b.bounced,
@@ -2189,6 +2193,17 @@ export const getRecipientCount = orgAction(
   }
 );
 
+/** Narrows a client-supplied status string to the message_send enum. */
+function parseMessageSendStatus(
+  status: string | undefined
+): { ok: true; status: MessageSendStatus | undefined } | { ok: false } {
+  if (status === undefined) {
+    return { ok: true, status: undefined };
+  }
+  const match = messageSendStatusEnum.enumValues.find((v) => v === status);
+  return match ? { ok: true, status: match } : { ok: false };
+}
+
 export const listBroadcastRecipientOutcomes = orgAction(
   {
     name: "listBroadcastRecipientOutcomes",
@@ -2207,10 +2222,14 @@ export const listBroadcastRecipientOutcomes = orgAction(
     organizationId: string,
     options: { status?: string; limit?: number; offset?: number } = {}
   ) => {
+    const parsed = parseMessageSendStatus(options.status);
+    if (!parsed.ok) {
+      return { success: false as const, error: "Invalid status filter" };
+    }
     const { rows, total } = await listBroadcastRecipients(
       batchId,
       organizationId,
-      options
+      { ...options, status: parsed.status }
     );
     return { success: true as const, recipients: rows, total };
   }
@@ -2234,10 +2253,14 @@ export const exportBroadcastRecipients = orgAction(
     organizationId: string,
     options: { status?: string } = {}
   ) => {
+    const parsed = parseMessageSendStatus(options.status);
+    if (!parsed.ok) {
+      return { success: false as const, error: "Invalid status filter" };
+    }
     const { rows, total } = await listBroadcastRecipients(
       batchId,
       organizationId,
-      { status: options.status, limit: MAX_RECIPIENT_EXPORT_ROWS, offset: 0 }
+      { status: parsed.status, limit: MAX_RECIPIENT_EXPORT_ROWS, offset: 0 }
     );
     return {
       success: true as const,

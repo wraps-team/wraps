@@ -222,6 +222,7 @@ export default async function BatchDetailPage({
           bounced: batch.bounced,
           complained: batch.complained,
           failed: batch.failed,
+          skipped: batch.skipped,
           hardBounced,
           softBounced,
           pausedReason: batch.pausedReason,

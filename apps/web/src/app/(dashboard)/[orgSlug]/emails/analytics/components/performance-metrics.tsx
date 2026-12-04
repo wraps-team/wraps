@@ -87,8 +87,8 @@ export function PerformanceMetrics({ orgSlug }: { orgSlug: string }) {
     );
   }
 
-  // `message_send` counts sends as status != 'failed' and rendering failures as
-  // status = 'failed' - disjoint sets, so the total already excludes failures.
+  // `message_send` counts sends as status not in ('failed', 'skipped') and rendering
+  // failures as status = 'failed' - disjoint sets, so the total already excludes failures.
   // Subtracting them again (needed when CloudWatch's `Send` was the source)
   // would shrink the denominator and overstate every rate below.
   const effectiveSent = data.totalSent;

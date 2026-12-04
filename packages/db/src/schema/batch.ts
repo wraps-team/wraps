@@ -58,7 +58,9 @@ export const messageSendStatusEnum = pgEnum("message_send_status", [
 ]);
 
 // Statuses meaning SES has NOT accepted the message; every other status is a
-// post-acceptance refinement of 'sent'. Shared by the broadcast report
+// post-acceptance refinement of 'sent'. 'skipped' (a required template variable
+// was missing for the recipient) never reached SES, so it is unaccepted too:
+// it counts as neither sent nor failed. Shared by the broadcast report
 // aggregation and the worker's completion-time counter reconciliation so the
 // two can never disagree when a new status is added.
 export const MESSAGE_SEND_UNACCEPTED_STATUSES = [
@@ -66,6 +68,7 @@ export const MESSAGE_SEND_UNACCEPTED_STATUSES = [
   "queued",
   "failed",
   "opted_out",
+  "skipped",
 ] as const;
 
 /**
