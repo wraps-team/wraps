@@ -149,13 +149,13 @@ describe("scales tells quadratic work from linear", () => {
   };
 
   it("fails a nested loop over the input length", () => {
-    expect(() => scales((f) => Math.round(50_000 * f), quadratic)).toThrow(
+    expect(() => scales((f) => Math.round(60_000 * f), quadratic)).toThrow(
       CPU_RATIO_FAILURE
     );
   }, 90_000);
 
   it("passes a single loop over the input length", () => {
-    expect(scales((f) => Math.round(160_000_000 * f), linear)).toBe(80_000_000);
+    expect(scales((f) => Math.round(600_000_000 * f), linear)).toBe(300_000_000);
   }, 90_000);
 });
 
