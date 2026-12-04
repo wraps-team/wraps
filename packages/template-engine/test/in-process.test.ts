@@ -155,7 +155,9 @@ describe("scales tells quadratic work from linear", () => {
   }, 90_000);
 
   it("passes a single loop over the input length", () => {
-    expect(scales((f) => Math.round(600_000_000 * f), linear)).toBe(300_000_000);
+    expect(scales((f) => Math.round(600_000_000 * f), linear)).toBe(
+      300_000_000
+    );
   }, 90_000);
 });
 
