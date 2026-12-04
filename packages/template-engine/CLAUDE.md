@@ -13,7 +13,11 @@ Templates are untrusted code from any org. The guarantees are split three ways:
   - no script, event handler or unsafe URL in the output: in `render`'s `html`, and in `compile`'s `compiledHtml` as a Handlebars template, before any values are substituted.
 
   **Outside (a): HTML after Handlebars substitution.** SES, the dashboard preview and the test sends fill `{{name}}` and `{{{name}}}` without escaping. The values come from the sending org (its API call or its contacts), which can already send arbitrary HTML, so `{{{name}}}` is allowed. Rule 2 covers what this means for the surfaces that show substituted output.
-- **(b) Compile's CPU and memory** are bounded in production by where it runs. `compile` (and any `render` on the API) runs only inside plan 097's renderer: a fresh `worker_thread` per call, with `resourceLimits`, a timeout and `terminate()`.
+- **(b) Compile's CPU and memory** are bounded in production by where it runs. `compile` (and any `render` on the API) runs only inside plan 097's renderer Lambda (`apps/api/src/renderer.ts`), on its main thread.
+  - CPU: `LIMITS.timeMs`, the API's abort (9 s or less), then the function's 10 s timeout.
+  - Memory: the function's 1024 MB, and an RSS recycle at 768 MiB that exits the environment before the next call.
+  - On SaaS each execution environment serves one org (Lambda tenant isolation, PER_TENANT). Module-level state, the engine's caches included, persists across that org's calls and is never shared with another org. Self-host is single-tenant, so its environments serve all of the operator's orgs.
+  - Never assume a fresh realm per call. A changed built-in prototype exits the process (`intrinsicsDrift`), but nothing else resets between calls.
   - The engine's budgets (`LIMITS`) still stop the cases they can see.
   - Work inside React, Tailwind and Button happens after interpretation, and (b) is what bounds it.
 - **(c) What runs in-process** in the API and web must be bounded on its own: `parse`, `importClosure`, `bundleHash`, `sourceHash`, `apply`, and `verifyHtml` when a host re-runs it.

@@ -10,7 +10,7 @@ Public API (`src/index.ts`): `createTemplate`, `saveTemplateSource`, `patchTempl
 
 ### 1. Every function takes a `StoreContext` and scopes by its org
 
-`{ db | tx, organizationId, userId, apiKeyId, origin, compile, compileTimeoutMs?, log? }`. Every query carries `organizationId` (invariant 4), lookups by id included. A version is read only through a join on its org-scoped template, after the template is resolved under the org. Pass a transaction as `db` to put the store's writes in the caller's transaction (an audit row, say); never call the store concurrently on one transaction.
+`{ db | tx, organizationId, userId, apiKeyId, origin, compile, compileTimeoutMs?, compileConcurrency?, log? }`. `compileConcurrency` is the CLI batch width; it defaults to 4. Every query carries `organizationId` (invariant 4), lookups by id included. A version is read only through a join on its org-scoped template, after the template is resolved under the org. Pass a transaction as `db` to put the store's writes in the caller's transaction (an audit row, say); never call the store concurrently on one transaction.
 
 ### 2. Compile is injected; never import the engine's `compile` here
 
