@@ -227,6 +227,48 @@ describe("api-keys commands", () => {
       );
     });
 
+    const REAUTH_BODY = {
+      error: "REAUTH_REQUIRED",
+      message:
+        "This action needs a sign-in from the last 10 minutes. Run wraps auth login, then retry.",
+    };
+
+    it("a REAUTH_REQUIRED 403 on create maps to REAUTH_REQUIRED with the server message (--json)", async () => {
+      fetchMock.mockResolvedValueOnce(res(403, REAUTH_BODY));
+
+      await apiKeysCreate({ name: "ci", json: true });
+
+      const env = envelope(consoleLogSpy);
+      expect(env.success).toBe(false);
+      expect(env.error?.code).toBe("REAUTH_REQUIRED");
+      expect(env.error?.message).toBe(REAUTH_BODY.message);
+      expect(env.error?.suggestion).toBe(
+        "Run: wraps auth login, then retry within 10 minutes."
+      );
+      expect(process.exitCode).toBe(1);
+    });
+
+    it("a REAUTH_REQUIRED 403 prints the message and suggestion in human mode", async () => {
+      setJsonMode(false);
+      fetchMock.mockResolvedValueOnce(res(403, REAUTH_BODY));
+
+      await apiKeysCreate({ name: "ci" });
+
+      expect(log.error).toHaveBeenCalledWith(REAUTH_BODY.message);
+      expect(log.info).toHaveBeenCalledWith(
+        "Run: wraps auth login, then retry within 10 minutes."
+      );
+      expect(process.exitCode).toBe(1);
+    });
+
+    it("REAUTH_REQUIRED on a non-403 status is not mapped to REAUTH_REQUIRED", async () => {
+      fetchMock.mockResolvedValueOnce(res(500, REAUTH_BODY));
+
+      await apiKeysCreate({ name: "ci", json: true });
+
+      expect(envelope(consoleLogSpy).error?.code).toBe("API_ERROR");
+    });
+
     it("a permission 403 maps to FORBIDDEN with an owner-or-admin suggestion", async () => {
       fetchMock.mockResolvedValueOnce(
         res(403, { error: "You don't have permission to perform this action" })

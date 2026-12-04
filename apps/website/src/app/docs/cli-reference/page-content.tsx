@@ -586,7 +586,7 @@ const DATA_COMMAND_GROUPS: DataCommandGroup[] = [
           "--name (required), --type (live, test or restricted), --permissions (full, readonly or a comma-separated list), --expires-in-days (1-3650)",
         data: "apiKey, secretKey",
         notes:
-          "The secret is shown once, in secretKey. It cannot be shown again, so store it when the command returns. --org <id> picks the organization.",
+          "The secret is shown once, in secretKey. It cannot be shown again, so store it when the command returns. --org <id> picks the organization. Creating a key needs a sign-in from the last 10 minutes. With an older session it fails with REAUTH_REQUIRED: run wraps auth login, then retry within 10 minutes.",
       },
       {
         command: "api-keys revoke <id>",
