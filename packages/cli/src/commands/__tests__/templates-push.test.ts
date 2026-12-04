@@ -16,6 +16,7 @@
 import { render } from "@react-email/render";
 import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { ApiTarget } from "../../utils/shared/api-target.js";
 import {
   BATCH_CHUNK_SIZE,
   type CompiledTemplate,
@@ -224,12 +225,13 @@ describe("template variable extraction", () => {
 
 // ── pushToAPI chunking ──
 
-const apiTarget = {
+const apiTarget: ApiTarget = {
   token: "tok",
   apiBase: "https://api.test",
   appUrl: "https://app.test",
   loginCommand: "wraps auth login",
-} as never;
+  selfhosted: false,
+};
 
 function makeTemplates(n: number): CompiledTemplate[] {
   return Array.from({ length: n }, (_, i) => ({
@@ -313,8 +315,8 @@ describe("pushToAPI chunking", () => {
       makeProgress() as never
     );
 
-    expect(BATCH_CHUNK_SIZE).toBe(50);
     expect(requests.map((r) => r.slugs.length)).toEqual([50, 50, 20]);
+    expect(BATCH_CHUNK_SIZE).toBe(50);
     expect(
       requests.every((r) => r.url.endsWith("/v1/templates/push/batch"))
     ).toBe(true);
@@ -349,6 +351,39 @@ describe("pushToAPI chunking", () => {
     expect(partial).toHaveLength(1);
   });
 
+  it("does not print the partial-sync line when only the first chunk fails", async () => {
+    handler = (i, body) =>
+      i === 0 ? new Response("boom", { status: 500 }) : okBatch(body);
+    const templates = makeTemplates(120);
+    const progress = makeProgress();
+    const results = await pushToAPI(templates, apiTarget, progress as never);
+
+    expect(requests).toHaveLength(3);
+    expect(results.slice(0, 50).every((r) => !r.success)).toBe(true);
+    expect(results.slice(50).every((r) => r.success)).toBe(true);
+    const partial = [
+      ...progress.info.mock.calls,
+      ...progress.fail.mock.calls,
+    ].filter(([m]) => String(m).includes("Some templates synced"));
+    expect(partial).toHaveLength(0);
+  });
+
+  it("marks a template the server did not report on as failed", async () => {
+    handler = (_i, body) =>
+      okBatch({ templates: body.templates.filter((t) => t.slug !== "t-2") });
+    const templates = makeTemplates(5);
+    const results = await pushToAPI(
+      templates,
+      apiTarget,
+      makeProgress() as never
+    );
+
+    expect(results.map((r) => r.slug)).toEqual(templates.map((t) => t.slug));
+    expect(results.filter((r) => !r.success).map((r) => r.slug)).toEqual([
+      "t-2",
+    ]);
+  });
+
   it("reports conflicts for one chunk only and counts its other results as synced", async () => {
     handler = (i, body) =>
       i === 0
@@ -370,9 +405,7 @@ describe("pushToAPI chunking", () => {
     const progress = makeProgress();
     const results = await pushToAPI(templates, apiTarget, progress as never);
 
-    expect(results.map((r) => r.slug).sort()).toEqual(
-      templates.map((t) => t.slug).sort()
-    );
+    expect(results.map((r) => r.slug)).toEqual(templates.map((t) => t.slug));
     expect(results.filter((r) => r.conflict).map((r) => r.slug)).toEqual([
       "t-3",
     ]);

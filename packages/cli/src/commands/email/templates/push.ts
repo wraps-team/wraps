@@ -781,17 +781,18 @@ async function pushBatchChunk(
   return { results: orderLike(chunk, results), errored: false };
 }
 
-/** Keep results in the chunk's input order (the API returns conflicts first). */
+/**
+ * Keep results in the chunk's input order (the API returns conflicts first).
+ * A template the server did not report on counts as failed.
+ */
 function orderLike(
   chunk: CompiledTemplate[],
   results: TemplateApiResult[]
 ): TemplateApiResult[] {
   const bySlug = new Map(results.map((r) => [r.slug, r]));
-  const ordered = chunk.flatMap((t) => {
-    const r = bySlug.get(t.slug);
-    return r ? [r] : [];
-  });
-  return ordered.length === results.length ? ordered : results;
+  return chunk.map(
+    (t) => bySlug.get(t.slug) ?? { slug: t.slug, success: false }
+  );
 }
 
 export async function pushToAPI(
