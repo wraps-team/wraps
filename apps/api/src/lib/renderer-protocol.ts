@@ -69,11 +69,16 @@ export type RendererInput = z.infer<typeof rendererInputSchema>;
 
 const MAX_OUTPUT_CHARS = 2_000_000;
 
-/** `testData` reaches the dashboard through POST /v1/templates/compile. */
-export const RENDERER_MAX_TEST_DATA_BYTES = 64 * 1024;
+/**
+ * `testData` reaches the dashboard through POST /v1/templates/compile. The
+ * engine charges at most LIMITS.testDataBytes (256,000) characters, and JSON
+ * escapes can serialise one as 6 bytes, so this is the engine's worst case:
+ * it rejects only what the engine can't emit. The entry count needs no cap of
+ * its own: each entry is charged at least 9, so the same budget bounds it.
+ */
+export const RENDERER_MAX_TEST_DATA_BYTES = 6 * 256_000;
 const testDataSchema = z
   .record(z.string(), z.unknown())
-  .refine((data) => Object.keys(data).length <= 1000, "too many entries")
   .refine(
     (data) =>
       new TextEncoder().encode(JSON.stringify(data)).length <=

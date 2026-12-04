@@ -5,7 +5,7 @@
  */
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import { type CompileResult, compile } from "@wraps/template-engine";
+import { type CompileResult, compile, LIMITS } from "@wraps/template-engine";
 import {
   afterEach,
   beforeAll,
@@ -15,6 +15,10 @@ import {
   it,
   vi,
 } from "vitest";
+import {
+  compileResultSchema,
+  RENDERER_MAX_TEST_DATA_BYTES,
+} from "../lib/renderer-protocol";
 
 type SendInput = {
   FunctionName?: string;
@@ -350,16 +354,10 @@ describe("compileWithRenderer", () => {
       }),
     ],
     [
-      "testData over 64 KB",
-      encode({ ...good, testData: { blob: "a".repeat(64 * 1024) } }),
-    ],
-    [
-      "testData over 1,000 entries",
+      "testData over the engine's worst case",
       encode({
         ...good,
-        testData: Object.fromEntries(
-          Array.from({ length: 1001 }, (_, i) => [`k${i}`, i])
-        ),
+        testData: { blob: "a".repeat(RENDERER_MAX_TEST_DATA_BYTES) },
       }),
     ],
   ])("rejects %s as malformed output", async (_label, payload) => {
@@ -369,6 +367,36 @@ describe("compileWithRenderer", () => {
     );
     expect(err.kind).toBe("malformed");
     expect(err.message).toBe("template renderer returned malformed output");
+  });
+
+  it("caps testData at the engine's worst case, so a change to the engine's limit fails here", () => {
+    expect(RENDERER_MAX_TEST_DATA_BYTES).toBeGreaterThanOrEqual(
+      6 * LIMITS.testDataBytes
+    );
+  });
+
+  it("accepts testData the engine can emit", () => {
+    for (const blob of ["a".repeat(250_000), "\u0001".repeat(40_000)]) {
+      expect(
+        compileResultSchema.safeParse({ ...good, testData: { blob } }).success
+      ).toBe(true);
+    }
+  });
+
+  it("accepts a 100 KB testData that the engine itself compiled", async () => {
+    const source = read("templates/password-reset.tsx").replace(
+      /export const testData = \{/,
+      `export const testData = {\n  blob: "${"a".repeat(100_000)}",`
+    );
+    const result = await compile({
+      entry: SET.entry,
+      files: { [SET.entry]: source },
+    });
+    expect(result.issues).toEqual([]);
+    expect(
+      new TextEncoder().encode(JSON.stringify(result.testData)).length
+    ).toBeGreaterThan(100_000);
+    expect(compileResultSchema.safeParse(result).success).toBe(true);
   });
 
   it("rejects the renderer's refusal with its reason", async () => {
