@@ -14,6 +14,10 @@
  */
 
 import { notifyOrg } from "@wraps/auth/notify";
+import {
+  REAUTH_REQUIRED,
+  requireRecentAuth,
+} from "@wraps/auth/step-up/session";
 import { t } from "elysia";
 import { log } from "../lib/logger";
 import { rejectApiKeyCaller } from "../lib/reject-api-key-caller";
@@ -33,6 +37,15 @@ const API_KEYS_SESSION_ONLY =
   "API keys cannot manage API keys. Sign in with `wraps auth login` and retry.";
 
 const errorResponse = t.Object({ error: t.String() });
+
+const REAUTH_MESSAGE =
+  "This action needs a sign-in from the last 10 minutes. Run wraps auth login, then retry.";
+
+/** POST's 403: `message` carries the step-up instruction with REAUTH_REQUIRED. */
+const forbiddenResponse = t.Object({
+  error: t.String(),
+  message: t.Optional(t.String()),
+});
 
 const permissionSchema = t.Union(
   API_KEY_PERMISSIONS.map((permission) => t.Literal(permission))
@@ -128,6 +141,12 @@ export const apiKeysRoutes = createAuthenticatedRoutes("/v1/api-keys")
         return gate.body;
       }
 
+      const stepUp = await requireRecentAuth(getAuth(ctx).sessionId);
+      if (!stepUp.ok) {
+        set.status = 403;
+        return { error: REAUTH_REQUIRED, message: REAUTH_MESSAGE };
+      }
+
       const name = body.name.trim();
       if (name.length < 1) {
         set.status = 400;
@@ -193,13 +212,13 @@ export const apiKeysRoutes = createAuthenticatedRoutes("/v1/api-keys")
           }),
         }),
         400: errorResponse,
-        403: errorResponse,
+        403: forbiddenResponse,
       },
       detail: {
         tags: ["api-keys"],
         summary: "Create an API key",
         description:
-          "Creates an API key for the organization and returns the full secret once, in secretKey. Only the hash is stored. Requires a dashboard or device-login session; API keys cannot call this route.",
+          "Creates an API key for the organization and returns the full secret once, in secretKey. Only the hash is stored. Requires a dashboard or device-login session; API keys cannot call this route. The session must have signed in within the last 10 minutes; otherwise the route returns 403 with error REAUTH_REQUIRED.",
       },
     }
   )
