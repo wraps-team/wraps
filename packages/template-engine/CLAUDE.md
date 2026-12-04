@@ -41,7 +41,7 @@ Templates are untrusted code from any org. The guarantees are split three ways:
   - `parse` caps the entry's JSX at `LIMITS.jsxDepth` (128) and `LIMITS.jsxNodes` (20,000) before it builds any id, because an id is as long as its node's depth.
   - A file with more than one default export (`export default`, or `{ x as default }`) is refused: JavaScript forbids it, Babel accepts it, and finding the component was quadratic in the duplicates.
   - The closure is capped at `LIMITS.closureFiles` (256), and each file is charged at least 256 characters against `LIMITS.closureBytes`.
-  - `test/in-process.test.ts` times each of these at the caps, on the worst-case content the reviews found. The bound is 20 s, for CI; the cases that do real work at a cap also assert that 4x the input takes under 8x the time, which catches a quadratic step on any machine.
+  - `test/in-process.test.ts` times each of these at the caps, on the worst-case content the reviews found. The bound is 20 s, for CI; the cases that do real work at a cap also assert that 4x the input takes under 8x the CPU time (a collection runs between samples), which catches a quadratic step on any machine.
 
 ## Critical Rules
 

@@ -103,9 +103,9 @@ function scales<I, R>(
     }
   }
   // biome-ignore lint/suspicious/noMisplacedAssertion: only called inside tests
-  expect(wallFull).toBeLessThan(BOUND_MS);
+  expect(wallFull, "scales: wall bound").toBeLessThan(BOUND_MS);
   // biome-ignore lint/suspicious/noMisplacedAssertion: only called inside tests
-  expect(full).toBeLessThan(ratio * quarter + 100);
+  expect(full, "scales: cpu ratio").toBeLessThan(ratio * quarter + 100);
   return result as R;
 }
 
@@ -118,6 +118,15 @@ function timed(fn: () => unknown): number {
   }
   return performance.now() - t;
 }
+
+// Without --expose-gc (vitest.config.ts) `scales` skips its collections and
+// the fix quietly loses half its effect, so a lost flag fails here.
+it("runs with --expose-gc, which scales() needs", () => {
+  expect(typeof globalThis.gc).toBe("function");
+});
+
+// The ratio failure only: the wall-bound failure has a different message.
+const CPU_RATIO_FAILURE = /scales: cpu ratio/;
 
 // `scales` is the guarantee's detector, so it is tested: a quadratic step must
 // fail it and linear work must pass, whatever the machine is doing.
@@ -140,13 +149,13 @@ describe("scales tells quadratic work from linear", () => {
   };
 
   it("fails a nested loop over the input length", () => {
-    expect(() => scales((f) => Math.round(25_000 * f), quadratic)).toThrow(
-      /expected [\d.]+ to be less than/
+    expect(() => scales((f) => Math.round(50_000 * f), quadratic)).toThrow(
+      CPU_RATIO_FAILURE
     );
   }, 90_000);
 
   it("passes a single loop over the input length", () => {
-    expect(scales((f) => Math.round(8_000_000 * f), linear)).toBe(4_000_000);
+    expect(scales((f) => Math.round(160_000_000 * f), linear)).toBe(80_000_000);
   }, 90_000);
 });
 
