@@ -72,6 +72,10 @@ export type GlossaryTerm = {
   seeAlso: readonly GlossarySeeAlso[];
   /** At least 3. */
   faqs: readonly GlossaryFaq[];
+  /** Overrides the default "<term>: Definition and How It Works" page title. Bare, no "| Wraps". */
+  title?: string;
+  /** Shown under the definition as "Updated <value>", e.g. "December 2026". */
+  updated?: string;
 };
 
 export const GLOSSARY: readonly GlossaryTerm[] = [
@@ -1193,25 +1197,27 @@ export const GLOSSARY: readonly GlossaryTerm[] = [
   {
     slug: "list-unsubscribe",
     term: "List-Unsubscribe",
+    title: "List-Unsubscribe Header: What It Is and How to Add It",
+    updated: "December 2026",
     aliases: ["List-Unsubscribe header", "one-click unsubscribe", "RFC 8058"],
     category: "deliverability",
     shortDefinition:
-      "List-Unsubscribe is an email header that lets a mailbox client render a working unsubscribe action directly in its interface, and it's mandatory for bulk senders on Gmail and Yahoo as of February 2024.",
+      "List-Unsubscribe is an email header that tells Gmail, Yahoo and other mail clients where to send an unsubscribe request, so they can show an Unsubscribe button next to the sender. With List-Unsubscribe-Post added, unsubscribing takes one click, which Gmail requires from bulk senders.",
     body: [
       {
-        heading: "Two mechanisms, one older and one required",
+        heading: "The two headers to add",
         content:
-          "RFC 2369 defined the original `List-Unsubscribe` header, carrying a `mailto:` address, an `https:` URL, or both. RFC 8058 added `List-Unsubscribe-Post`, which turns the header into a genuine one-click action: the mail client sends a POST request on the recipient's behalf with no page load and no confirmation click required, rather than opening a browser tab to a page the recipient still has to interact with.",
+          "Add both to every marketing message: List-Unsubscribe: <https://example.com/unsubscribe?token=abc>, <mailto:unsubscribe@example.com> and List-Unsubscribe-Post: List-Unsubscribe=One-Click. RFC 2369 defined the first header, which can carry an https: URL, a mailto: address, or both. RFC 8058 added the second, which makes the action one click: the mail client sends a POST to the https: URL on the recipient's behalf, with no page load and no confirmation step. Gmail's one-click requirement needs that HTTPS URL; a mailto: address alone doesn't meet it.",
       },
       {
         heading: "Gmail and Yahoo made this non-optional",
         content:
-          "Starting February 2024, both Gmail and Yahoo require bulk senders — roughly defined as anyone sending more than about 5,000 messages a day to their users — to include a working one-click List-Unsubscribe header, alongside a complaint rate that stays under roughly 0.3% as measured in Google Postmaster Tools. Missing the header on qualifying bulk mail risks outright rejection or heavy throttling, not just a lower engagement number.",
+          "Gmail counts anyone who sends close to 5,000 messages in a day to personal Gmail accounts as a bulk sender, permanently, and has required one-click unsubscribe on their marketing mail since June 1, 2024. Yahoo has required a working List-Unsubscribe header from bulk senders since February 2024; it recommends the RFC 8058 POST method and still accepts mailto:. Both expect a spam rate under 0.3% and unsubscribes honored within two days. Missing the header on qualifying bulk mail risks rejection or throttling, not just a lower engagement number.",
       },
       {
         heading: "It has to actually work, not just be present",
         content:
-          "A header pointing at a broken link, a page that requires login before showing an unsubscribe option, or a POST endpoint that doesn't actually process the request satisfies the letter of having the header while failing the requirement it exists to meet. Providers increasingly verify that the mechanism functions, not merely that the header is syntactically present.",
+          "A header pointing at a broken link, a page that requires login before showing an unsubscribe option, or a POST endpoint that doesn't actually process the request satisfies the letter of having the header while failing the requirement it exists to meet. Gmail lists unsubscribe requests not honored within 48 hours as a reason it won't offer delivery support or mitigation.",
       },
       {
         heading: "This is a separate signal from account-level suppression",
@@ -1221,8 +1227,14 @@ export const GLOSSARY: readonly GlossaryTerm[] = [
     ],
     whyItMatters:
       "A working one-click unsubscribe is now a deliverability requirement, not a courtesy — for bulk senders on the two largest mailbox providers, its absence is treated the same as a policy violation, and it's also the mechanism that gives a frustrated recipient somewhere to go other than the report-spam button, which directly protects complaint rate.",
-    relatedSlugs: ["complaint-rate", "can-spam"],
+    relatedSlugs: ["complaint-rate", "feedback-loop", "can-spam"],
     seeAlso: [
+      {
+        label: "One-click unsubscribe in Wraps broadcasts and templates",
+        href: "/docs/quickstart/email/templates",
+      },
+      { label: "SES Complaint Rate", href: "/ses/complaint-rate" },
+      { label: "Domain Reputation guide", href: "/docs/guides/reputation" },
       {
         label: "Suppression Lists guide",
         href: "/docs/guides/suppression-lists",
@@ -1232,7 +1244,7 @@ export const GLOSSARY: readonly GlossaryTerm[] = [
       {
         question: "Is List-Unsubscribe required, or just good practice?",
         answer:
-          "For bulk senders — roughly 5,000+ messages a day to Gmail or Yahoo users — it's required as of February 2024, alongside a complaint rate under about 0.3%. Below that volume it's not mandated by either provider, but it's still good practice everywhere.",
+          "For bulk senders, yes. Gmail has required one-click unsubscribe since June 1, 2024 from anyone sending close to 5,000 messages a day to personal Gmail accounts, and Yahoo requires a working List-Unsubscribe header from its bulk senders. Below that volume neither provider mandates it, but it still gives an annoyed recipient an option other than the spam button.",
       },
       {
         question:
@@ -1244,6 +1256,11 @@ export const GLOSSARY: readonly GlossaryTerm[] = [
         question: "Does List-Unsubscribe feed into SES's suppression list?",
         answer:
           "No. It's a separate, sender-managed opt-out mechanism. SES's account-level suppression list only reflects bounces and complaints — a recipient who unsubscribes via this header has to be removed from future sends by the sender's own list-management system.",
+      },
+      {
+        question: "Does Wraps add List-Unsubscribe headers?",
+        answer:
+          "Wraps broadcasts and workflow emails attach both List-Unsubscribe and List-Unsubscribe-Post, with a signed per-recipient URL. Plain SDK sends don't add them; pass them yourself through the headers option.",
       },
     ],
   },

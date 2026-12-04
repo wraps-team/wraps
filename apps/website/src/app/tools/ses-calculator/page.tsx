@@ -40,10 +40,9 @@ const SES_PRICING_URL = "https://aws.amazon.com/ses/pricing/";
 const SES_PLANS_DOCS_URL =
   "https://docs.aws.amazon.com/ses/latest/dg/pricing-plans.html";
 
-const SNIPPET_TITLE =
-  "Amazon SES Pricing 2026: $0.10 or $0.16 per 1,000 Emails";
+const SNIPPET_TITLE = "Amazon SES Pricing: $0.10 or $0.16 per 1,000 Emails";
 const SNIPPET_DESCRIPTION =
-  "SES à la carte is $0.10 per 1,000 emails; since July 2026 new accounts start on Essentials at $0.16. All 4 plans, free tier, switch-back steps, calculator.";
+  "Amazon SES costs $0.10 per 1,000 emails on à la carte. New AWS accounts start on Essentials at $0.16 per 1,000. All 4 plans, other charges and a calculator.";
 
 export const metadata: Metadata = pageMetadata({
   title: SNIPPET_TITLE,
@@ -192,22 +191,36 @@ export default function SESCalculatorPage() {
           <div className="mx-auto max-w-6xl">
             {/* Page Header: the answer comes before the calculator */}
             <div className="mb-10 text-center">
-              <Badge className="mb-4" variant="outline">
-                Checked against AWS pricing, November 2026
-              </Badge>
-              <h1 className="mb-6 text-balance font-bold text-4xl tracking-tight">
-                Amazon SES Pricing Calculator
+              <h1 className="mb-4 text-balance font-bold text-4xl tracking-tight">
+                Amazon SES Pricing
               </h1>
+              <p className="mb-6 text-muted-foreground text-sm">
+                Updated December 2026. Plan rates checked against the AWS
+                pricing page on December 4, 2026.
+              </p>
               <p className="mx-auto max-w-3xl text-pretty text-left text-foreground/90 text-lg leading-relaxed">
                 Amazon SES costs <strong>$0.10 per 1,000 emails</strong> on à la
-                carte pricing, plus $0.12 per GB of attachments, with no monthly
-                fee. Since July 21, 2026, AWS starts new accounts, and any
-                account and Region with no metered SES use since June 1, 2025,
-                on the <strong>Essentials plan at $0.16 per 1,000</strong>{" "}
-                instead. Pro costs $105 a month plus $0.22 per 1,000; Enterprise
-                $500 a month plus $0.23. There is no free sending allowance on
-                the current pricing page: new AWS customers get up to $200 in
-                credits instead.
+                carte pricing, with no monthly fee. New AWS accounts start on
+                the <strong>Essentials plan at $0.16 per 1,000</strong> instead,
+                and you can switch back. Pro is $105 a month plus $0.22 per
+                1,000; Enterprise is $500 plus $0.23. Attachments add $0.12 per
+                GB. SES has no free sending tier.
+              </p>
+              <p className="mx-auto mt-4 max-w-3xl text-pretty text-left text-muted-foreground">
+                AWS also moved any account and Region with no metered SES use
+                since June 1, 2025 onto Essentials on July 21, 2026. New AWS
+                customers get up to $200 in credits instead of a free tier.{" "}
+                <Link className={externalLinkClass} href="#ses-switch-plan">
+                  Check which plan you are on and switch back
+                </Link>
+                , or read{" "}
+                <Link
+                  className={externalLinkClass}
+                  href="/blog/ses-pricing-plans-2026"
+                >
+                  when the Pro or Enterprise plan pays for itself
+                </Link>
+                .
               </p>
             </div>
 
@@ -390,7 +403,7 @@ export default function SESCalculatorPage() {
                     className={externalLinkClass}
                     href="/docs/cli-reference/email"
                   >
-                    CLI reference
+                    wraps email plan reference
                   </Link>
                   ).
                 </p>
@@ -404,12 +417,12 @@ export default function SESCalculatorPage() {
                   >
                     SES pricing plans documentation
                   </a>
-                  . For when Pro or Enterprise pays for itself, read{" "}
+                  . Plan-by-plan break-even math is in{" "}
                   <Link
                     className={externalLinkClass}
                     href="/blog/ses-pricing-plans-2026"
                   >
-                    our breakdown of the 2026 SES plans
+                    SES pricing plans compared
                   </Link>
                   .
                 </p>
@@ -491,6 +504,29 @@ export default function SESCalculatorPage() {
                   </Card>
                 ))}
               </div>
+              <nav
+                aria-label="Related SES pages"
+                className="text-muted-foreground text-sm"
+              >
+                Related:{" "}
+                <Link className={externalLinkClass} href="/ses/limits">
+                  SES sending limits and quotas
+                </Link>
+                {" · "}
+                <Link
+                  className={externalLinkClass}
+                  href="/compare/amazon-ses-vs-wraps"
+                >
+                  Amazon SES vs Wraps
+                </Link>
+                {" · "}
+                <Link
+                  className={externalLinkClass}
+                  href="/tools/bounce-rate-calculator"
+                >
+                  SES bounce rate calculator
+                </Link>
+              </nav>
             </section>
 
             {/* Pricing Notes */}
