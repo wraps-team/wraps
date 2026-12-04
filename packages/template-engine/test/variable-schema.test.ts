@@ -1,3 +1,4 @@
+import { toSesVariableName } from "@wraps/template-render";
 import { describe, expect, it } from "vitest";
 import { compileParts } from "../src/compile";
 import {
@@ -7,6 +8,7 @@ import {
   type ModuleSet,
   type VariableSchemaEntry,
 } from "../src/index";
+import { CORPUS, corpusTemplates, loadFiles } from "./helpers";
 
 const HEAD = `import { Html, Text } from "@react-email/components";\n`;
 
@@ -372,4 +374,61 @@ describe("compile does not emit variableSchema yet (PR 1)", () => {
     expect(bad.issues.length).toBeGreaterThan(0);
     expect("variableSchema" in bad).toBe(false);
   });
+});
+
+// apps/api's renderer adapter nulls a schema unless each entry's name is the
+// variable's (in order), its sesName is toSesVariableName(name) and its
+// fallback is the variable's. Step 7's emit must pass, or every schema with a
+// dotted name or a fallback would be stored as null.
+describe("the derived schema meets the renderer adapter's checks", () => {
+  /** The adapter checks `ms` fails (none when it passes), and its fallback count. */
+  async function violations(
+    ms: ModuleSet
+  ): Promise<{ failed: string[]; withFallback: number }> {
+    const { result } = await compileParts(ms);
+    const schema = await schemaOf(ms);
+    const failed: string[] = [];
+    if (schema.length !== result.variables.length) {
+      failed.push(`${ms.entry}: length`);
+    }
+    for (const [i, e] of schema.entries()) {
+      const v = result.variables[i];
+      if (e.name !== v?.name) {
+        failed.push(`${ms.entry}: name at ${i}`);
+      }
+      if (e.sesName !== toSesVariableName(e.name)) {
+        failed.push(`${ms.entry}: sesName at ${i}`);
+      }
+      if (e.fallback !== v?.fallback) {
+        failed.push(`${ms.entry}: fallback at ${i}`);
+      }
+    }
+    const withFallback = result.variables.filter(
+      (v) => v.fallback !== undefined
+    ).length;
+    return { failed, withFallback };
+  }
+
+  it("for dotted names with fallbacks, one HTML-escaped", async () => {
+    const r = await violations(
+      tpl(
+        "{ orderId }: { orderId: string }",
+        `{"{{contact.firstName|there}} {{contact.company|A & B}} {{orderId}}"}`
+      )
+    );
+    expect(r).toEqual({ failed: [], withFallback: 2 });
+  });
+
+  it("for every corpus template", async () => {
+    const files = loadFiles(CORPUS);
+    const failed: string[] = [];
+    let withFallback = 0;
+    for (const entry of corpusTemplates()) {
+      const r = await violations({ entry, files });
+      failed.push(...r.failed);
+      withFallback += r.withFallback;
+    }
+    expect(failed).toEqual([]);
+    expect(withFallback).toBeGreaterThan(0);
+  }, 120_000);
 });
