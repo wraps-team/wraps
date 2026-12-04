@@ -101,9 +101,10 @@ export const apiHandler = new sst.aws.Function("ApiHandler", {
     NEXT_PUBLIC_APP_URL:
       process.env.NEXT_PUBLIC_APP_URL || "https://app.wraps.dev",
     // Template compile runs in the isolated renderer (infra/renderer.ts),
-    // invoked per org as its tenant. CLI pushes compile 4 templates at a time.
+    // without a TenantId until AWS enables tenant isolation (see infra/renderer.ts).
+    // CLI pushes compile 4 templates at a time.
     TEMPLATE_RENDERER_FUNCTION: templateRenderer.name,
-    TEMPLATE_RENDERER_ISOLATION: "per-tenant",
+    TEMPLATE_RENDERER_ISOLATION: "none",
     TEMPLATE_RENDER_CONCURRENCY: "4",
     // No AI provider config here on purpose: all inference lives in the three
     // apps/web routes, so the keys belong on the web function. This lambda

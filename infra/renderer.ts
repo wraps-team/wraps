@@ -142,7 +142,13 @@ const rendererPolicy = new aws.iam.RolePolicy("TemplateRendererPolicy", {
 /** The renderer's whole environment. Nothing else is set; see transform below. */
 const rendererEnvironment = {
   NODE_ENV: "production",
-  TEMPLATE_RENDERER_ISOLATION: "per-tenant",
+  // "none" until AWS enables Lambda tenant isolation for this account: CreateFunction
+  // with tenancyConfig fails with "Tenancy configuration is not supported for this
+  // account in the us-east-1 Region" (deploy run 47267049615). Warm environments
+  // are shared across orgs meanwhile. To restore: set "per-tenant" here and on
+  // ApiHandler, and add `args.tenancyConfig = { tenantIsolationMode: "PER_TENANT" }`
+  // to transform.function below. Tenancy is fixed at creation: that replaces the function.
+  TEMPLATE_RENDERER_ISOLATION: "none",
   RENDERER_RSS_LIMIT_MB: "768",
 };
 
@@ -175,7 +181,6 @@ export const templateRenderer = new sst.aws.Function("TemplateRenderer", {
   },
   transform: {
     function: (args) => {
-      args.tenancyConfig = { tenantIsolationMode: "PER_TENANT" };
       // Drop SST_RESOURCE_App, SST_KEY and SST_KEY_FILE: the handler links
       // nothing and starts without them, in every stage (`dev: false`).
       args.environment = { variables: rendererEnvironment };
