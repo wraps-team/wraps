@@ -1,5 +1,6 @@
 import { relations, sql } from "drizzle-orm";
 import {
+  bigint,
   boolean,
   foreignKey,
   index,
@@ -11,6 +12,7 @@ import {
   timestamp,
   uniqueIndex,
 } from "drizzle-orm/pg-core";
+import { apiKey } from "./app";
 import { organization, user } from "./auth";
 
 // Enums
@@ -420,6 +422,117 @@ export const aiConversation = pgTable(
   ]
 );
 
+// Template editor ops (plan 089a, design §3.1): a draft holds an AI or MCP
+// turn's staged edits to a template's entry file until a person keeps or
+// discards it. v1 never edits library files, so only the entry is stored; its
+// module set is the org library plus `entry`, rebuilt on each read.
+export const templateDraft = pgTable(
+  "template_draft",
+  {
+    id: text("id")
+      .primaryKey()
+      .$defaultFn(() => crypto.randomUUID()),
+    organizationId: text("organization_id")
+      .references(() => organization.id, { onDelete: "cascade" })
+      .notNull(),
+    templateId: text("template_id")
+      .references(() => template.id, { onDelete: "cascade" })
+      .notNull(),
+    // Client-generated (1-64 of [A-Za-z0-9_-]) or server-generated.
+    turnId: text("turn_id").notNull(),
+    // "api" for API-key callers, "dashboard" for sessions; plan 092 adds "ai".
+    source: text("source").notNull(),
+    // Display only (e.g. "claude-code"); never trusted for authorization.
+    client: text("client"),
+    // The template's computed bundleHash when the draft opened.
+    baseBundleHash: text("base_bundle_hash").notNull(),
+    baseEntry: text("base_entry").notNull(),
+    entry: text("entry").notNull(),
+    // bundleHash of the org library plus `entry`.
+    bundleHash: text("bundle_hash").notNull(),
+    status: text("status").$type<"open" | "kept" | "discarded">().notNull(),
+    createdBy: text("created_by").references(() => user.id, {
+      onDelete: "set null",
+    }),
+    apiKeyId: text("api_key_id").references(() => apiKey.id, {
+      onDelete: "set null",
+    }),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (table) => [
+    index("template_draft_org_template_status_idx").on(
+      table.organizationId,
+      table.templateId,
+      table.status
+    ),
+    // The template FK's cascade deletes by template_id alone; the org-led
+    // indexes can't serve it.
+    index("template_draft_template_idx").on(table.templateId),
+    uniqueIndex("template_draft_open_turn_idx")
+      .on(table.organizationId, table.templateId, table.turnId)
+      .where(sql`status = 'open'`),
+  ]
+);
+
+// One row per ops apply call (one change a person keeps or undoes). `seq`
+// orders a template's changes; `inverse` is the engine's exact undo and never
+// leaves the server.
+export const templateOp = pgTable(
+  "template_op",
+  {
+    id: text("id")
+      .primaryKey()
+      .$defaultFn(() => crypto.randomUUID()),
+    organizationId: text("organization_id")
+      .references(() => organization.id, { onDelete: "cascade" })
+      .notNull(),
+    templateId: text("template_id")
+      .references(() => template.id, { onDelete: "cascade" })
+      .notNull(),
+    seq: bigint("seq", { mode: "number" }).notNull(),
+    // Null for a direct commit.
+    draftId: text("draft_id").references(() => templateDraft.id, {
+      onDelete: "cascade",
+    }),
+    source: text("source").notNull(),
+    client: text("client"),
+    turnId: text("turn_id"),
+    userId: text("user_id").references(() => user.id, {
+      onDelete: "set null",
+    }),
+    apiKeyId: text("api_key_id").references(() => apiKey.id, {
+      onDelete: "set null",
+    }),
+    ops: jsonb("ops").$type<unknown[]>().notNull(),
+    inverse: jsonb("inverse").$type<unknown[]>().notNull(),
+    baseBundleHash: text("base_bundle_hash").notNull(),
+    resultBundleHash: text("result_bundle_hash").notNull(),
+    status: text("status")
+      .$type<"committed" | "staged" | "kept" | "undone" | "discarded">()
+      .notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (table) => [
+    uniqueIndex("template_op_org_template_seq_idx").on(
+      table.organizationId,
+      table.templateId,
+      table.seq
+    ),
+    // Draft queries (change counts, staged rows, undo's lookup) and the
+    // draft FK's cascade filter on draft_id; keep's last staged seq sorts by seq.
+    index("template_op_draft_seq_idx").on(table.draftId, table.seq),
+    // The template FK's cascade deletes by template_id alone.
+    index("template_op_template_idx").on(table.templateId),
+  ]
+);
+
 // Relations
 export const templateRelations = relations(template, ({ one, many }) => ({
   organization: one(organization, {
@@ -572,5 +685,9 @@ export type TemplateVariable = typeof templateVariable.$inferSelect;
 export type NewTemplateVariable = typeof templateVariable.$inferInsert;
 export type BrandKit = typeof brandKit.$inferSelect;
 export type NewBrandKit = typeof brandKit.$inferInsert;
+export type TemplateDraft = typeof templateDraft.$inferSelect;
+export type NewTemplateDraft = typeof templateDraft.$inferInsert;
+export type TemplateOp = typeof templateOp.$inferSelect;
+export type NewTemplateOp = typeof templateOp.$inferInsert;
 export type AIConversation = typeof aiConversation.$inferSelect;
 export type NewAIConversation = typeof aiConversation.$inferInsert;
