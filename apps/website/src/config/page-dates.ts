@@ -212,7 +212,7 @@ export const PAGE_DATES: Record<string, string> = {
   "/tools/mx-lookup": "2026-11-25T11:15:34-07:00",
   "/tools/ses-calculator": "2026-12-04T14:32:11-07:00",
   "/tools/ses-production-access": "2026-11-25T11:15:34-07:00",
-  "/tools/spf-builder": "2026-12-05T11:06:21-07:00",
+  "/tools/spf-builder": "2026-12-05T11:18:43-07:00",
   "/versus": "2026-11-25T11:15:34-07:00",
   "/versus/agentmail-vs-mailslurp": "2026-09-16T16:18:25-06:00",
   "/versus/agentmail-vs-nylas": "2026-09-16T16:18:25-06:00",
