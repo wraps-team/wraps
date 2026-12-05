@@ -1222,7 +1222,15 @@ wraps email check example.com`}
               in the slot the old <code>pct=</code> tile used to occupy. When{" "}
               <code>np</code> is absent it renders{" "}
               <code className="rounded bg-muted px-1.5 py-0.5">np=inherit</code>
-              , which is the honest description of what happens.
+              , which is the honest description of what happens. To read a
+              single record tag by tag, including <code>np=</code>, you can{" "}
+              <a
+                className="text-brand-text underline underline-offset-4 hover:text-brand-text"
+                href="/tools/dmarc-checker"
+              >
+                check your DMARC record
+              </a>{" "}
+              on its own.
             </p>
 
             <Card className="p-6">
