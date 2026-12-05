@@ -121,16 +121,15 @@ not a mock. `vitest.config.ts` loads `apps/web/.env.test` (gitignored — you mu
 create it) and needs a working `DATABASE_URL`. Without it, tests fail with
 opaque connection/query errors, not a helpful message.
 
-- The suite runs as **two vitest projects**. `parallel` holds everything and
-  runs files concurrently; `shared-fixtures` holds the thirteen files in
-  `SHARED_FIXTURE_FILES` and runs serially. Any file that imports
-  `src/app/api/__tests__/setup.ts`, by any path, must be listed, because that
-  file's `afterAll` deletes the shared fixture rows; the other listed files are
-  there for historical reasons. Isolation everywhere else
-  comes from per-file fixture prefixes: `setupPermissionFixtures(filePrefix)`
-  (`src/lib/permissions/__tests__/setup.ts`) builds every fixture ID from the
-  file's prefix plus a per-run random suffix — **any new DB-touching test must
-  namespace its fixtures the same way**, or it will collide under parallelism.
+- The suite runs as **one parallel vitest project**. Isolation comes only from
+  per-file, per-run fixture ids: `setup.ts`'s random prefix
+  (`src/app/api/__tests__/setup.ts`) and `setupPermissionFixtures(filePrefix)`
+  (`src/lib/permissions/__tests__/setup.ts`). Do not
+  reach for `fileParallelism: false` or a serial project: `VITEST_MAX_WORKERS`
+  (set by `pnpm test` and `check:changed`) overrides the single worker it implies,
+  so the files run in parallel anyway. **Any new DB-touching test must namespace
+  every id and every table-wide unique column (email, slug, `external_id`) per
+  run**, or it will collide under parallelism or with rows a killed run left behind.
 - Never run two vitest processes against the same database — check
   `ps aux | grep vitest` before blaming a flake.
 - In a **linked git worktree**, `scripts/test-db/resolve-branch.mjs` gives the

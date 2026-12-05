@@ -69,6 +69,15 @@ vi.mock("@/lib/organization", () => ({
   }),
 }));
 
+// `aws_account.external_id` is unique table-wide, so these are per run: a
+// constant would collide with a row left behind by a killed run (its org id is
+// random, so `beforeEach`'s per-org delete never reaches it).
+const newExternalId = () => `wraps_${crypto.randomUUID().replaceAll("-", "")}`;
+const EXTERNAL_ID = newExternalId();
+const DENIED_EXTERNAL_ID = newExternalId();
+const EXISTING_EXTERNAL_ID = newExternalId();
+const RECONNECT_EXTERNAL_ID = newExternalId();
+
 describe("AWS Validation API - POST /api/[orgSlug]/aws/validate", () => {
   beforeEach(async () => {
     // Clean up any existing test AWS accounts
@@ -95,11 +104,11 @@ describe("AWS Validation API - POST /api/[orgSlug]/aws/validate", () => {
 
     const requestBody = {
       roleArn: "arn:aws:iam::123456789012:role/wraps-console-access",
-      externalId: "wraps_01936f4a7b8c7d9eaf12abcdef012345",
+      externalId: EXTERNAL_ID,
     };
 
     const request = new Request(
-      "http://localhost/api/onboarding-test-org/aws/validate",
+      `http://localhost/api/${testOrganization.slug}/aws/validate`,
       {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -136,11 +145,11 @@ describe("AWS Validation API - POST /api/[orgSlug]/aws/validate", () => {
 
     const requestBody = {
       roleArn: "invalid-arn",
-      externalId: "wraps_01936f4a7b8c7d9eaf12abcdef012345",
+      externalId: EXTERNAL_ID,
     };
 
     const request = new Request(
-      "http://localhost/api/onboarding-test-org/aws/validate",
+      `http://localhost/api/${testOrganization.slug}/aws/validate`,
       {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -169,11 +178,11 @@ describe("AWS Validation API - POST /api/[orgSlug]/aws/validate", () => {
 
     const requestBody = {
       roleArn: "arn:aws:iam::123456789012:role/wraps-console-access",
-      externalId: "wraps_aabbccdd11223344aabbccdd11223344",
+      externalId: DENIED_EXTERNAL_ID,
     };
 
     const request = new Request(
-      "http://localhost/api/onboarding-test-org/aws/validate",
+      `http://localhost/api/${testOrganization.slug}/aws/validate`,
       {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -203,7 +212,7 @@ describe("AWS Validation API - POST /api/[orgSlug]/aws/validate", () => {
         accountId: "123456789012", // Same account ID as the reconnection
         region: "us-east-1",
         roleArn: "arn:aws:iam::123456789012:role/old-role",
-        externalId: "wraps_00000000000000000000000000000001",
+        externalId: EXISTING_EXTERNAL_ID,
         isVerified: false,
         createdBy: testUser.id,
       })
@@ -223,11 +232,11 @@ describe("AWS Validation API - POST /api/[orgSlug]/aws/validate", () => {
 
     const requestBody = {
       roleArn: "arn:aws:iam::123456789012:role/new-role", // Same account, new role
-      externalId: "wraps_00000000000000000000000000000002", // New external ID (e.g., after re-deploying CF stack)
+      externalId: RECONNECT_EXTERNAL_ID, // New external ID (e.g., after re-deploying CF stack)
     };
 
     const request = new Request(
-      "http://localhost/api/onboarding-test-org/aws/validate",
+      `http://localhost/api/${testOrganization.slug}/aws/validate`,
       {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -271,7 +280,7 @@ describe("AWS Validation API - POST /api/[orgSlug]/aws/validate", () => {
     };
 
     const request = new Request(
-      "http://localhost/api/onboarding-test-org/aws/validate",
+      `http://localhost/api/${testOrganization.slug}/aws/validate`,
       {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -302,7 +311,7 @@ describe("AWS Validation API - POST /api/[orgSlug]/aws/validate", () => {
     };
 
     const request = new Request(
-      "http://localhost/api/onboarding-test-org/aws/validate",
+      `http://localhost/api/${testOrganization.slug}/aws/validate`,
       {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -335,7 +344,7 @@ describe("AWS Validation API - POST /api/[orgSlug]/aws/validate", () => {
     };
 
     const request = new Request(
-      "http://localhost/api/onboarding-test-org/aws/validate",
+      `http://localhost/api/${testOrganization.slug}/aws/validate`,
       {
         method: "POST",
         headers: { "Content-Type": "application/json" },
