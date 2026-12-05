@@ -82,6 +82,7 @@ const topic: SesTopic = {
       heading: "Check the number without guessing",
       body: [
         "The SES console's Reputation metrics page shows the account-level bounce rate, and it links each metric into CloudWatch, where Reputation.BounceRate can carry an alarm. An alarm is the difference between finding out from your dashboard and finding out from AWS.",
+        "AWS's number can differ from anything you compute, but you can [estimate your bounce rate](/tools/bounce-rate-calculator) from your sends and hard bounces to see roughly where you sit against the review and pause lines.",
         "From the command line, the account's enforcement status is one call. A healthy account and an account under review answer differently.",
       ],
       code: "aws sesv2 get-account \\\n  --query '{Enforcement:EnforcementStatus,Quota:SendQuota,Enabled:SendingEnabled}'",
@@ -144,12 +145,6 @@ const topic: SesTopic = {
       label: "Complaint rate",
       blurb:
         "The other metric AWS enforces on, with a much smaller margin for error.",
-    },
-    {
-      href: "/tools/bounce-rate-calculator",
-      label: "Estimate your bounce rate",
-      blurb:
-        "Enter your sends and hard bounces for an estimate of where you sit against the review and pause lines. AWS's own number can differ.",
     },
     {
       href: "/docs/guides/bounce-handling",

@@ -10,6 +10,7 @@ import {
   type GlossaryTerm,
   glossaryTermBySlug,
 } from "@/lib/glossary";
+import { renderInlineLinks } from "@/lib/inline-links";
 import { pageMetadata } from "@/lib/page-metadata";
 
 const SITE = "https://wraps.dev";
@@ -131,7 +132,7 @@ export function GlossaryArticle({ term }: { term: GlossaryTerm }) {
                 {section.heading}
               </h2>
               <p className="text-muted-foreground leading-relaxed">
-                {section.content}
+                {renderInlineLinks(section.content)}
               </p>
             </section>
           ))}
@@ -144,7 +145,7 @@ export function GlossaryArticle({ term }: { term: GlossaryTerm }) {
               Why it matters
             </h2>
             <p className="text-muted-foreground leading-relaxed">
-              {term.whyItMatters}
+              {renderInlineLinks(term.whyItMatters)}
             </p>
           </section>
 

@@ -87,7 +87,7 @@ const topic: SesTopic = {
     {
       heading: "Watch it before AWS does",
       body: [
-        "The SES console's Reputation metrics page carries the account-level complaint rate alongside the bounce rate, and both can be graphed and alarmed in CloudWatch. Alarm at a level below the review threshold, not at it, since by the time you cross the line AWS has already acted.",
+        "The SES console's Reputation metrics page carries the account-level complaint rate alongside the bounce rate, and both can be graphed and alarmed in CloudWatch. Alarm at a level below the review threshold, not at it, since by the time you cross the line AWS has already acted. AWS's number can differ from anything you compute, but you can [estimate your complaint rate](/tools/bounce-rate-calculator) from your sends and complaints to see roughly where you sit against the review and pause lines.",
         "The account's current enforcement state is one API call, and worth wiring into whatever you already page on.",
       ],
       code: "aws sesv2 get-account \\\n  --query '{Enforcement:EnforcementStatus,Enabled:SendingEnabled}'",
@@ -135,12 +135,6 @@ const topic: SesTopic = {
       label: "Bounce rate",
       blurb:
         "The other enforced metric, with wider thresholds and different arithmetic.",
-    },
-    {
-      href: "/tools/bounce-rate-calculator",
-      label: "Estimate your complaint rate",
-      blurb:
-        "Enter your sends and complaints for an estimate of where you sit against the review and pause lines. AWS's own number can differ.",
     },
     {
       href: "/ses/account-under-review",
