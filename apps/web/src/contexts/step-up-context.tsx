@@ -15,9 +15,11 @@ import { isReauthRequired } from "@/lib/step-up";
 export type StepUpContextType = {
   /**
    * Runs `fn`. If it comes back `REAUTH_REQUIRED`, asks the user to verify and
-   * runs `fn` once more, returning that result. If the user closes the dialog,
-   * returns the original failure: check it with `isReauthRequired` and show
-   * nothing, because the user cancelled.
+   * runs `fn` once more, returning that result, unless `options.verifiedMessage`
+   * is set: then it toasts that message and returns the original failure
+   * without calling `fn` again. If the user closes the dialog it also returns
+   * the original failure. Either way, check it with `isReauthRequired` and show
+   * nothing more: the user cancelled, or has been told to click again.
    */
   run: <T>(fn: () => Promise<T>, options?: RunOptions) => Promise<T>;
 };

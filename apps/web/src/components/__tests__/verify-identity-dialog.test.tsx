@@ -3,7 +3,7 @@
  */
 
 import "@testing-library/jest-dom/vitest";
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -354,6 +354,62 @@ describe("VerifyIdentityDialog", () => {
     expect(
       screen.getByRole("button", { name: "Continue with Google" })
     ).toBeDisabled();
+  });
+
+  describe("when the redirect does not take the page away", () => {
+    const startGoogle = async () => {
+      withMethods({ password: false, social: ["google"] });
+      client.stepUp.redirectStart.mockResolvedValue({
+        data: { callbackURL: "/api/auth/step-up/complete" },
+        error: null,
+      });
+      const view = renderDialog();
+      await view.user.click(
+        await screen.findByRole("button", { name: "Continue with Google" })
+      );
+      return view;
+    };
+    const pageshow = (persisted: boolean) =>
+      act(() => {
+        window.dispatchEvent(
+          Object.assign(new Event("pageshow"), { persisted })
+        );
+      });
+
+    it("lets go of the busy state when the page comes back from the bfcache", async () => {
+      client.signIn.social.mockResolvedValue({ data: {}, error: null });
+      await startGoogle();
+      const cancel = () => screen.getByRole("button", { name: "Cancel" });
+      await waitFor(() => expect(cancel()).toBeDisabled());
+      pageshow(false);
+      expect(cancel()).toBeDisabled();
+      pageshow(true);
+      await waitFor(() => expect(cancel()).toBeEnabled());
+      expect(
+        screen.getByRole("button", { name: "Continue with Google" })
+      ).toBeEnabled();
+    });
+
+    it("stops and says so when the sign-in call throws", async () => {
+      client.signIn.social.mockRejectedValue(new Error("offline"));
+      await startGoogle();
+      expect(await screen.findByRole("alert")).toHaveTextContent(
+        "Something went wrong. Try again."
+      );
+      expect(screen.getByRole("button", { name: "Cancel" })).toBeEnabled();
+    });
+
+    it("stops and says so when better-auth reports no redirect", async () => {
+      client.signIn.social.mockResolvedValue({
+        data: { url: "x", redirect: false },
+        error: null,
+      });
+      await startGoogle();
+      expect(await screen.findByRole("alert")).toHaveTextContent(
+        "Something went wrong. Try again."
+      );
+      expect(screen.getByRole("button", { name: "Cancel" })).toBeEnabled();
+    });
   });
 
   it("uses the SSO provider id for the SSO button", async () => {

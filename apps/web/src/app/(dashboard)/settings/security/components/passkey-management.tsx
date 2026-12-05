@@ -56,16 +56,16 @@ export function PasskeyManagement() {
     }
     setIsLoading(true);
     // No auto-retry after a verify: Safari can drop the click before the
-    // WebAuthn prompt, so the user clicks Add passkey again.
+    // WebAuthn prompt, so the user clicks Add Passkey again.
     const res = await runStepUp(
       () =>
         authClient.passkey.addPasskey({
           name: passkeyName,
         }),
-      { verifiedMessage: "Verified. Select Add passkey again." }
+      { verifiedMessage: "Verified. Select Add Passkey again." }
     );
     setIsLoading(false);
-    // The user closed the verify dialog: they cancelled, so say nothing.
+    // Cancelled, or verified and told to click again: nothing more to say.
     if (isReauthRequired(res)) {
       return;
     }

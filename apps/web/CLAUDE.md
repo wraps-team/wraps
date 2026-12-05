@@ -61,9 +61,11 @@ themselves: `createApiKey`, and `updateAccountAction` when the email changes.
 Every client caller of a gated action or gated better-auth endpoint
 (`STEP_UP_GATED_PATHS` in `packages/auth/src/index.ts`) wraps the call in
 `const { run } = useStepUp()` (`src/hooks/use-step-up.ts`): `await run(() => action(...))`.
-On `REAUTH_REQUIRED` it opens the "Verify it's you" dialog and retries once. After
-`run`, check `isReauthRequired(result)` and show nothing: the user closed the dialog.
-Never toast the raw `REAUTH_REQUIRED`.
+On `REAUTH_REQUIRED` it opens the "Verify it's you" dialog and retries once, except when
+`{ verifiedMessage }` is passed (Add passkey, which needs a fresh user gesture): then it
+toasts that message and returns the original result without retrying, so the user clicks
+again. After `run`, check `isReauthRequired(result)` and show nothing: the user closed
+the dialog, or was told to click again. Never toast the raw `REAUTH_REQUIRED`.
 
 Call raw `verifyOrgAccess` (`src/actions/shared/verify-org-access.ts`: checks
 session + org membership, returns `null` if unauthorized) only for reads inside

@@ -23,7 +23,6 @@ const client = vi.hoisted(() => ({
     enable: vi.fn(),
     getTotpUri: vi.fn(),
     disable: vi.fn(),
-    generateBackupCodes: vi.fn(),
     verifyTotp: vi.fn(),
   },
   listSessions: vi.fn(),
@@ -91,7 +90,7 @@ describe("security settings with a stale session", () => {
       await verifyWithPassword();
       await waitFor(() =>
         expect(toast.success).toHaveBeenCalledWith(
-          "Verified. Select Add passkey again."
+          "Verified. Select Add Passkey again."
         )
       );
       // Safari can drop the user gesture before the WebAuthn prompt.
@@ -111,6 +110,7 @@ describe("security settings with a stale session", () => {
         )
       );
       expect(client.passkey.addPasskey).toHaveBeenCalledTimes(2);
+      expect(toast.error).not.toHaveBeenCalled();
     });
 
     it("says nothing when the user closes the verify dialog", async () => {

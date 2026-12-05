@@ -103,6 +103,18 @@ function VerifyIdentityBody({
     return () => onBusyChange(false);
   }, [busy, onBusyChange]);
 
+  // Back from the provider through the bfcache: the page is restored as it was,
+  // still "busy" waiting for a navigation that already happened.
+  useEffect(() => {
+    const onPageShow = (event: PageTransitionEvent) => {
+      if (event.persisted) {
+        setBusy(false);
+      }
+    };
+    window.addEventListener("pageshow", onPageShow);
+    return () => window.removeEventListener("pageshow", onPageShow);
+  }, []);
+
   // loadAttempt re-runs the effect for "Try again".
   // biome-ignore lint/correctness/useExhaustiveDependencies: see above
   useEffect(() => {
@@ -214,7 +226,13 @@ function VerifyIdentityBody({
       if (signedIn?.error) {
         return { error: signedIn.error };
       }
-      // The browser is leaving for the provider: stay busy until it does.
+      // better-auth only navigates when it says so; without that the page stays.
+      if (signedIn?.data?.redirect === false) {
+        return { error: { message: "No redirect" } };
+      }
+      // The browser is leaving for the provider: stay busy until it does (a
+      // throw above lands in `attempt`'s catch; a bfcache restore resets via
+      // the `pageshow` listener).
       return new Promise<never>(() => {});
     });
 
