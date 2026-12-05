@@ -6,6 +6,7 @@ import { LandingFooter } from "@/app/landing/components/footer";
 import { LandingNavbar } from "@/app/landing/components/navbar";
 import { JsonLd } from "@/components/json-ld";
 import { SesCodeSnippet } from "@/components/ses-code-snippet";
+import { inlineLinkText, renderInlineLinks } from "@/lib/inline-links";
 import { pageMetadata } from "@/lib/page-metadata";
 
 const SITE = "https://wraps.dev";
@@ -264,15 +265,17 @@ export function SesTopicArticle({ topic }: { topic: SesTopic }) {
               {section.body.map((paragraph) => (
                 <p
                   className="mb-4 text-muted-foreground leading-relaxed"
-                  key={paragraph}
+                  key={inlineLinkText(paragraph)}
                 >
-                  {paragraph}
+                  {renderInlineLinks(paragraph)}
                 </p>
               ))}
               {section.bullets ? (
                 <ul className="mt-2 list-disc space-y-2 pl-6 text-muted-foreground">
                   {section.bullets.map((bullet) => (
-                    <li key={bullet}>{bullet}</li>
+                    <li key={inlineLinkText(bullet)}>
+                      {renderInlineLinks(bullet)}
+                    </li>
                   ))}
                 </ul>
               ) : null}

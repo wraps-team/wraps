@@ -168,7 +168,7 @@ export const GLOSSARY: readonly GlossaryTerm[] = [
       {
         heading: "Key size is a real, checkable number",
         content:
-          "For RSA keys, Wraps' email-check package estimates bit length from the base64-decoded `p=` value and treats anything under 1024 bits as an outright error and anything under 2048 as a warning. 2048-bit RSA is the current baseline; some providers still publish 1024-bit keys from years-old setups, and those are the ones most likely to fail a modern deliverability audit even though they technically still validate.",
+          "For RSA keys, Wraps' email-check package estimates bit length from the base64-decoded `p=` value and treats anything under 1024 bits as an outright error and anything under 2048 as a warning. 2048-bit RSA is the current baseline; some providers still publish 1024-bit keys from years-old setups, and those are the ones most likely to fail a modern deliverability audit even though they technically still validate. To see where a live record lands, [check a domain's DKIM record](/tools/dkim-checker): it shows each selector's key type and size, and flags a key under 2048 bits or a record in testing mode (`t=y`).",
       },
       {
         heading: "Providers don't all use predictable selectors",
@@ -181,10 +181,6 @@ export const GLOSSARY: readonly GlossaryTerm[] = [
     howToCheck: "dig +short TXT selector._domainkey.example.com",
     relatedSlugs: ["dkim-selector", "dmarc", "dmarc-alignment", "spf"],
     seeAlso: [
-      {
-        label: "Check your DKIM record",
-        href: "/tools/dkim-checker",
-      },
       {
         label: "Domain Verification guide",
         href: "/docs/guides/domain-verification",
@@ -223,7 +219,7 @@ export const GLOSSARY: readonly GlossaryTerm[] = [
       {
         heading: "The one required tag decides everything downstream",
         content:
-          'The record lives at `_dmarc.<domain>`, starts with `v=DMARC1`, and requires exactly one tag: `p=`, set to `none`, `quarantine`, or `reject`. `none` means monitor only — nothing is rejected because of this policy, which makes it the correct starting point while you confirm every legitimate sending source is authenticated, but it is not enforcement and should not be treated as "DMARC is set up." `quarantine` and `reject` are the two enforcing policies; only they change what a receiver actually does with a failing message.',
+          'The record lives at `_dmarc.<domain>`, starts with `v=DMARC1`, and requires exactly one tag: `p=`, set to `none`, `quarantine`, or `reject`. `none` means monitor only — nothing is rejected because of this policy, which makes it the correct starting point while you confirm every legitimate sending source is authenticated, but it is not enforcement and should not be treated as "DMARC is set up." `quarantine` and `reject` are the two enforcing policies; only they change what a receiver actually does with a failing message. To get the record text with these tags set, [build a DMARC record](/tools/dmarc-builder): it warns when a policy would drop legitimate mail or leave spoofed mail unenforced.',
       },
       {
         heading: "np= closes a gap p= and sp= do not cover",
@@ -246,10 +242,6 @@ export const GLOSSARY: readonly GlossaryTerm[] = [
     howToCheck: "dig +short TXT _dmarc.example.com",
     relatedSlugs: ["spf", "dkim", "dmarc-alignment", "bimi"],
     seeAlso: [
-      {
-        label: "Build a DMARC record",
-        href: "/tools/dmarc-builder",
-      },
       {
         label: "Your DMARC Policy Is Useless",
         href: "/blog/your-dmarc-policy-is-useless",
@@ -468,7 +460,7 @@ export const GLOSSARY: readonly GlossaryTerm[] = [
       {
         heading: "Discovery has to guess, because there is no fixed name",
         content:
-          "Since the selector is arbitrary, a tool that wants to find a domain's DKIM records without being told the selector has to guess from known conventions. Wraps' email-check package ships both a quick list (~25 common selectors) and a full list (~100), checked in batches of 10 in parallel, stopping at the first valid, non-revoked hit unless verbose output is requested. That is a scan against likely names, not an exhaustive proof that no DKIM record exists.",
+          "Since the selector is arbitrary, a tool that wants to find a domain's DKIM records without being told the selector has to guess from known conventions. Wraps' email-check package ships both a quick list (~25 common selectors) and a full list (~100), checked in batches of 10 in parallel, stopping at the first valid, non-revoked hit unless verbose output is requested. That is a scan against likely names, not an exhaustive proof that no DKIM record exists. To run that scan on a domain, [check its DKIM selectors](/tools/dkim-checker): the tool tries the quick list of 25, or the selectors you enter.",
       },
       {
         heading: "Some providers make guessing pointless",
@@ -486,10 +478,6 @@ export const GLOSSARY: readonly GlossaryTerm[] = [
     howToCheck: "wraps email verify",
     relatedSlugs: ["dkim", "dmarc-alignment"],
     seeAlso: [
-      {
-        label: "Check your DKIM selectors",
-        href: "/tools/dkim-checker",
-      },
       {
         label: "Domain Verification guide",
         href: "/docs/guides/domain-verification",
@@ -530,7 +518,7 @@ export const GLOSSARY: readonly GlossaryTerm[] = [
       {
         heading: "Relaxed is the default, and it means organizational domain",
         content:
-          "The `aspf=` and `adkim=` tags in a DMARC record set alignment mode, each independently, to `r` (relaxed, the default when omitted) or `s` (strict). Relaxed mode considers `mail.example.com` and `example.com` aligned, because they share an organizational domain — the registrable domain one level below the public suffix. That is the mode almost every real-world setup with subdomains for different sending systems needs.",
+          "The `aspf=` and `adkim=` tags in a DMARC record set alignment mode, each independently, to `r` (relaxed, the default when omitted) or `s` (strict). Relaxed mode considers `mail.example.com` and `example.com` aligned, because they share an organizational domain — the registrable domain one level below the public suffix. That is the mode almost every real-world setup with subdomains for different sending systems needs. To see which modes a domain's record sets, [look up its DMARC record](/tools/dmarc-checker).",
       },
       {
         heading: "Strict mode requires an exact match",
@@ -547,10 +535,6 @@ export const GLOSSARY: readonly GlossaryTerm[] = [
       "Alignment is the actual anti-spoofing mechanism in DMARC — without it, DMARC would only be checking that SPF or DKIM passed for some domain, which an attacker can arrange for a domain they control while still forging your visible From address. Getting alignment mode wrong (usually by assuming strict when relaxed was needed for a subdomain setup) is a common reason a domain's DMARC pass rate looks lower than its actual SPF/DKIM health would suggest.",
     relatedSlugs: ["dmarc", "spf", "dkim"],
     seeAlso: [
-      {
-        label: "Check your DMARC record",
-        href: "/tools/dmarc-checker",
-      },
       {
         label: "Your DMARC Policy Is Useless",
         href: "/blog/your-dmarc-policy-is-useless",
@@ -893,7 +877,7 @@ export const GLOSSARY: readonly GlossaryTerm[] = [
       {
         heading: "Not every blocklist carries equal weight",
         content:
-          "Spamhaus's ZEN, SBL, XBL, and DBL lists, along with Barracuda's list, are treated as high-priority because major mailbox providers actually consult them when making delivery decisions. Smaller or more niche blocklists exist by the dozens and being listed on one of those carries far less real-world consequence — a comprehensive check still reports them, but not every listing deserves the same urgency.",
+          "Spamhaus's ZEN, SBL, XBL, and DBL lists, along with Barracuda's list, are treated as high-priority because major mailbox providers actually consult them when making delivery decisions. Smaller or more niche blocklists exist by the dozens and being listed on one of those carries far less real-world consequence — a comprehensive check still reports them, but not every listing deserves the same urgency. To see where a domain stands, [check the domain and its MX hosts against DNS blocklists](/tools/blacklist-check): it queries 10 widely used lists, Spamhaus ZEN and DBL among them, and tags each listing critical, high or medium.",
       },
       {
         heading: "Domains get listed too, separately from IPs",
@@ -906,10 +890,6 @@ export const GLOSSARY: readonly GlossaryTerm[] = [
     howToCheck: "dig +short A 4.3.2.1.zen.spamhaus.org",
     relatedSlugs: ["spam-trap", "hard-bounce", "dedicated-ip"],
     seeAlso: [
-      {
-        label: "Check a domain against DNS blocklists",
-        href: "/tools/blacklist-check",
-      },
       {
         label: "SES Account Under Review or Paused",
         href: "/ses/account-under-review",
@@ -1363,7 +1343,7 @@ export const GLOSSARY: readonly GlossaryTerm[] = [
       {
         heading: "The exchange has to actually resolve, and shouldn't be an IP",
         content:
-          "An MX record names a hostname, which then needs its own A and/or AAAA records to actually resolve to an address — a common misconfiguration is an MX record whose hostname has no matching A record, meaning mail addressed to that domain has nowhere to actually be delivered even though the MX record itself looks fine. Pointing an MX record directly at a bare IP address instead of a hostname is technically invalid per the DNS specification and flagged as bad practice by any thorough checker.",
+          "An MX record names a hostname, which then needs its own A and/or AAAA records to actually resolve to an address — a common misconfiguration is an MX record whose hostname has no matching A record, meaning mail addressed to that domain has nowhere to actually be delivered even though the MX record itself looks fine. Pointing an MX record directly at a bare IP address instead of a hostname is technically invalid per the DNS specification and flagged as bad practice by any thorough checker. To see each host and its priority, and whether any of them fails to resolve, [look up a domain's MX records](/tools/mx-lookup).",
       },
       {
         heading: "MX is what SPF's mx mechanism actually checks",
@@ -1376,10 +1356,6 @@ export const GLOSSARY: readonly GlossaryTerm[] = [
     howToCheck: "dig +short MX example.com",
     relatedSlugs: ["spf", "return-path", "smtp-relay"],
     seeAlso: [
-      {
-        label: "Look up a domain's MX records",
-        href: "/tools/mx-lookup",
-      },
       {
         label: "MAIL FROM domain is not verified",
         href: "/ses/errors/mail-from-domain-not-verified",
@@ -1610,7 +1586,7 @@ export const GLOSSARY: readonly GlossaryTerm[] = [
       {
         heading: "Two related but distinct identifiers",
         content:
-          "The RFC 5322 `Message-ID` header is generated by the sending mail system and embedded in the message itself, in the form `<unique-string@domain>` — it's what lets mail clients thread replies and lets any system inspecting the raw message identify it uniquely. SES's own `MessageId`, returned in the response to a successful `SendEmail` or `SendBulkEmail` call, is a related but separate identifier — SES's own handle for tracking that specific send through its systems, not necessarily byte-identical to the RFC 5322 header value.",
+          "The RFC 5322 `Message-ID` header is generated by the sending mail system and embedded in the message itself, in the form `<unique-string@domain>` — it's what lets mail clients thread replies and lets any system inspecting the raw message identify it uniquely. SES's own `MessageId`, returned in the response to a successful `SendEmail` or `SendBulkEmail` call, is a related but separate identifier — SES's own handle for tracking that specific send through its systems, not necessarily byte-identical to the RFC 5322 header value. To read the header on a message you received, [paste its raw headers into the header analyzer](/tools/email-header-analyzer).",
       },
       {
         heading: "It's the join key across the entire event stream",
@@ -1632,10 +1608,6 @@ export const GLOSSARY: readonly GlossaryTerm[] = [
       "Without capturing MessageId at send time, an application has no way to answer basic operational questions about a specific email after the fact — whether it was delivered, whether it bounced, or whether it's the reason a retry is about to send a duplicate — which is why persisting it is one of the first things any serious send pipeline does, before any subsequent step that could fail.",
     relatedSlugs: ["sending-quota", "hard-bounce"],
     seeAlso: [
-      {
-        label: "Read an email's headers",
-        href: "/tools/email-header-analyzer",
-      },
       {
         label: "Preventing Duplicate Sends guide",
         href: "/docs/guides/idempotency",

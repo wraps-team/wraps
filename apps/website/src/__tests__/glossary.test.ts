@@ -1,4 +1,4 @@
-import { globSync, readdirSync } from "node:fs";
+import { readdirSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
@@ -6,19 +6,11 @@ import {
   type GlossaryTerm,
   glossaryTermBySlug,
 } from "@/lib/glossary";
+import { pageRoutes } from "./page-routes";
 
 const webRoot = resolve(__dirname, "..", "..");
 const appDir = resolve(webRoot, "src/app");
 const glossaryAppDir = resolve(appDir, "glossary");
-
-/** Every real route on disk, `/foo/bar` form — same shape sitemap.test.ts uses. */
-function pageRoutes(): Set<string> {
-  return new Set(
-    globSync("**/page.tsx", { cwd: appDir }).map(
-      (file) => `/${file.replace(/\/page\.tsx$/, "")}`
-    )
-  );
-}
 
 function wordCount(text: string): number {
   return text.trim().split(/\s+/).filter(Boolean).length;
