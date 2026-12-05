@@ -385,6 +385,24 @@ describe("POST /step-up/password", () => {
       });
     });
 
+    it("refuses a correct code from a TOTP row that was never verified", async () => {
+      const { userId, jar } = await signUp(auth, f.email(), password);
+      const { totpURI } = await enrol(jar);
+      await db
+        .update(twoFactor)
+        .set({ verified: false })
+        .where(eq(twoFactor.userId, userId));
+
+      expect(
+        await rejection(
+          api.stepUpPassword({
+            body: { password, code: await currentCode(totpURI) },
+            headers: jar.headers(),
+          })
+        )
+      ).toEqual({ code: "STEP_UP_FAILED", status: 400 });
+    });
+
     it("needs exactly one of code and backupCode, and doesn't count asking wrong", async () => {
       const { jar } = await signUp(auth, f.email(), password);
       const { totpURI, backupCodes } = await enrol(jar);

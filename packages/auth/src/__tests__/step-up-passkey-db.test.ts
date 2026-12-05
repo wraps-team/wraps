@@ -228,6 +228,36 @@ describe("POST /step-up/passkey", () => {
     expect(await counterOf(othersKey.credentialID)).toBe(0);
   });
 
+  it("refuses a challenge issued to another user's session", async () => {
+    const { userId, jar } = await signUp(auth, f.email(), password);
+    const myKey = await addPasskey(userId);
+    const sessionId = await staleSessionOf(jar);
+    const { jar: otherJar } = await signUp(auth, f.email(), password);
+    // B asks for the challenge; A presents it, with A's own valid passkey.
+    const { headers, response } =
+      await api.generatePasskeyAuthenticationOptions({
+        headers: otherJar.headers(),
+        returnHeaders: true,
+      });
+    jar.absorb(headers);
+
+    expect(
+      await rejection(
+        api.stepUpPasskey({
+          body: {
+            response: assertion(myKey, response.challenge, {
+              counter: 1,
+              flags: FLAG_USER_PRESENT | FLAG_USER_VERIFIED,
+            }),
+          },
+          headers: jar.headers(),
+        })
+      )
+    ).toEqual({ code: "STEP_UP_FAILED", status: 400 });
+    expect(await requireRecentAuth(sessionId)).toMatchObject({ ok: false });
+    expect(await counterOf(myKey.credentialID)).toBe(0);
+  });
+
   it("refuses a replayed challenge", async () => {
     const { userId, jar } = await signUp(auth, f.email(), password);
     const key = await addPasskey(userId);

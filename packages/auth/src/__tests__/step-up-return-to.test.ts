@@ -17,6 +17,12 @@ describe("safeReturnTo", () => {
     ["/%09/evil.com"],
     ["/%0A/evil.com"],
     ["/%E0%A4%A"],
+    // Dot segments normalise to a protocol-relative path.
+    ["/.//evil.com"],
+    ["/a/..//evil.com"],
+    ["/%2e//evil.com"],
+    ["/%2e%2e//evil.com"],
+    ["/./\\evil.com"],
     [""],
   ])("refuses %j", (raw) => {
     expect(safeReturnTo(raw, base)).toBeNull();

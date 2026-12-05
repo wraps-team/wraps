@@ -18,7 +18,8 @@ function hasUnsafeChar(value: string): boolean {
  * Returns the `pathname + search` to store, or null to refuse. Rejects a
  * backslash or control character in the raw value or after one decode, any
  * value not starting with a single `/` (so `evil` can't resolve relative to
- * `/api/auth/`), and anything that resolves off `baseURL`'s origin.
+ * `/api/auth/`), anything that resolves off `baseURL`'s origin, and any
+ * normalised result that isn't a single-`/` path.
  */
 export function safeReturnTo(raw: string, baseURL: string): string | null {
   let decoded: string;
@@ -42,5 +43,11 @@ export function safeReturnTo(raw: string, baseURL: string): string | null {
   if (url.origin !== new URL(baseURL).origin) {
     return null;
   }
-  return url.pathname + url.search;
+  // Check what we store, not only what we got: dot segments normalise
+  // `/.//evil.com` to `//evil.com`, which a browser reads as another host.
+  const out = url.pathname + url.search;
+  if (!out.startsWith("/") || out.startsWith("//") || out.includes("\\")) {
+    return null;
+  }
+  return out;
 }

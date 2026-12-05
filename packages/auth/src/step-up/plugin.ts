@@ -208,6 +208,16 @@ function parseStoredRedirect(value: string): StoredRedirect | null {
   return null;
 }
 
+/** `verified_at` is not declared to better-auth, so it is read from the row. */
+async function readVerifiedAt(sessionId: string): Promise<Date | null> {
+  const [row] = await db
+    .select({ verifiedAt: sessionTable.verifiedAt })
+    .from(sessionTable)
+    .where(eq(sessionTable.id, sessionId))
+    .limit(1);
+  return row?.verifiedAt ?? null;
+}
+
 async function deleteSessionById(context: AuthContext, sessionId: string) {
   const row = await context.adapter.findOne<{ token: string }>({
     model: "session",
@@ -235,18 +245,14 @@ export const stepUp = (options: StepUpOptions) =>
         { method: "GET", use: [sensitiveSessionMiddleware] },
         async (ctx) => {
           const signedIn = ctx.context.session as unknown as SignedIn;
-          const [methods, [row]] = await Promise.all([
+          const [methods, verifiedAt] = await Promise.all([
             availableMethods(ctx.context, signedIn.user.id),
-            db
-              .select({ verifiedAt: sessionTable.verifiedAt })
-              .from(sessionTable)
-              .where(eq(sessionTable.id, signedIn.session.id))
-              .limit(1),
+            readVerifiedAt(signedIn.session.id),
           ]);
           return ctx.json({
             ...methods,
             twoFactor: signedIn.user.twoFactorEnabled === true,
-            verifiedAt: row?.verifiedAt?.toISOString() ?? null,
+            verifiedAt: verifiedAt?.toISOString() ?? null,
           });
         }
       ),
@@ -406,7 +412,9 @@ export const stepUp = (options: StepUpOptions) =>
             : null;
           expireCookie(ctx, cookie);
           const stored = row ? parseStoredRedirect(row.value) : null;
-          const current = await getSessionFromCtx(ctx);
+          const current = await getSessionFromCtx(ctx, {
+            disableCookieCache: true,
+          });
           if (!(stored && current)) {
             throw ctx.redirect(SIGN_IN_URL);
           }
@@ -465,8 +473,15 @@ export const stepUp = (options: StepUpOptions) =>
             }
           }
           await deleteSessionById(ctx.context, stored.sessionId);
+          // Only a sign-in stamps the new session (104's hook). A rotation
+          // that happened to land here leaves it stale: not a verification.
+          const verifiedAt = await readVerifiedAt(current.session.id);
+          const stamped =
+            verifiedAt !== null &&
+            verifiedAt.getTime() >= Date.parse(stored.createdAt);
           await writeStepUpAudit({
-            action: "auth.step_up.verified",
+            action: stamped ? "auth.step_up.verified" : "auth.step_up.failed",
+            ...(stamped ? {} : { reason: "not_verified" }),
             method: "redirect",
             userId: current.user.id,
             actorEmail: current.user.email,

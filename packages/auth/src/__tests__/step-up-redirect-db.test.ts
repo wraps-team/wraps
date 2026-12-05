@@ -247,6 +247,33 @@ describe("GET /step-up/complete", () => {
     ]);
   });
 
+  it("audits a failure, not a verification, when the new session isn't stamped", async () => {
+    const email = f.email();
+    const { userId } = await signUp(auth, email, password);
+    await linkGoogle(userId);
+    const orgId = await f.createOrg();
+    await f.addMember(orgId, userId);
+    const jar = new CookieJar().absorb(await signIn(email));
+    await start(jar);
+    jar.absorb(await signIn(email));
+    const fresh = await currentSession(jar);
+    // As if a rotation, not a sign-in, had created it.
+    await db
+      .update(session)
+      .set({ verifiedAt: null })
+      .where(eq(session.id, fresh.id));
+
+    expect(await complete(jar)).toEqual({ status: 302, location: "/ok?x=1" });
+
+    expect(await stepUpAudit(fresh.id)).toEqual([
+      {
+        action: "auth.step_up.failed",
+        organizationId: orgId,
+        metadata: { method: "redirect", reason: "not_verified" },
+      },
+    ]);
+  });
+
   it("doesn't copy an org the user has left in the meantime", async () => {
     const email = f.email();
     const { userId } = await signUp(auth, email, password);
