@@ -58,6 +58,16 @@ you add a queue, add both. Nothing processes messages in an undrained DLQ: the b
 consumer is what re-enqueues a broadcast's next chunk, so without it the broadcast stalls
 for good.
 
+## Ops API (rollout)
+
+`src/routes/templates-ops.ts` (plan 089a) serves the template editor's ops: `GET /v1/templates/:id/tree`, `POST /:id/ops`, `GET /:id/ops?after=&limit=` (the poll), `GET /:id/drafts`, `POST /:id/drafts/:turnId/keep`, `POST /:id/drafts/:turnId/undo`, `DELETE /:id/drafts/:turnId`. The store side is `@wraps/template-store`'s `src/ops.ts` (its CLAUDE.md rule 7).
+
+- **Gate order, in every handler:** `requireRollout(ctx, "template-editor")`, then `requirePermission(ctx, "templates", [read|write])`, then zod on params, query and body. No Elysia `body`/`query`/`params` schema: it would answer invalid input with a 422 before the rollout gate and reveal the route. Every route sets `detail: { hide: true }` until GA (`openapi-hidden-routes.test.ts`). What a refused org can still tell apart from an unknown path is listed on `requireRollout`.
+- **Pending by default.** `POST /:id/ops` stages into the draft for `turnId` (server-generated when absent) unless `commit: true`. A person keeps it with `.../keep`. Commit and keep check the compile budget (`lib/compile-budget.ts`, 429) and write a `template.updated` audit row in the store's transaction (`services/template-ops.ts`); staging, undo and discard write none.
+- **Errors** are `{ error: <code>, message, ... }`: 409 `conflict` with `reason` `bundleHash` / `id` / `not_last` and `currentBundleHash`; 422 `invalid_op` (with `opIndex`), `invalid_request`, `library_edit_unsupported`, `unsupported_template`, `draft_limit`; 404 `not_found`.
+- Ops are validated with the engine's public `opSchema` only, never `internalOpSchema`; `inverse` is never returned. The routes run `parse` in-process and never `compile` or `render` (`renderer-architecture.test.ts`).
+- `template_op.source` is `"api"` for an API key and `"dashboard"` for a session; the body's `client` is a display label only.
+
 ## Commands
 
 ```bash
