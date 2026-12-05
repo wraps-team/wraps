@@ -540,7 +540,9 @@ async function writeTarget(
         kind: "conflict",
         reason: "bundleHash",
         opIndex: null,
-        currentBundleHash: applied.baseBundleHash,
+        // The row lock should make this unreachable; if it fires, the
+        // template is at a hash this transaction never computed.
+        currentBundleHash: null,
       };
     }
     return {
@@ -651,7 +653,8 @@ export type KeepDraftResult =
 /**
  * Save the draft's entry to the template and mark its staged changes kept.
  * Refused as a `bundleHash` conflict when the draft's base is no longer the
- * template's current bundleHash. v1 keeps the whole draft: `through` is
+ * template's current bundleHash, and as `invalid` when it has no staged
+ * change left (all undone). v1 keeps the whole draft: `through` is
  * reserved and refused.
  */
 export function keepDraft(
@@ -672,6 +675,15 @@ export function keepDraft(
       return locked;
     }
     const { row, draft, library } = locked;
+    // Every change undone: keeping would compile, rewrite identical source
+    // and audit a change that never happened.
+    if ((await lastStagedSeq(tx, org, draft.id)) === null) {
+      return {
+        kind: "invalid",
+        message: "draft has no staged changes; discard it instead",
+        opIndex: null,
+      };
+    }
     const current = tryBundleHash(
       moduleSetOf(entryPathFor(row), library, row.source as string)
     );
@@ -705,7 +717,8 @@ export function keepDraft(
         kind: "conflict",
         reason: "bundleHash",
         opIndex: null,
-        currentBundleHash: current.hash,
+        // As in a commit: unreachable under the lock, and the hash is unknown.
+        currentBundleHash: null,
       };
     }
     const kept = await tx

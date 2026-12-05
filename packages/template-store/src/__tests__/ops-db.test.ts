@@ -112,6 +112,28 @@ async function setText(
   });
 }
 
+/** Stage a setText as `c` (another org's context, say) on its own template. */
+async function stageAs(
+  c: ReturnType<typeof ctx>,
+  id: string,
+  from: string,
+  to: string,
+  turnId: string
+) {
+  const at = await loadTemplateModuleSet(c, id);
+  if (at.kind !== "ok") {
+    throw new Error(`load: ${at.kind}`);
+  }
+  return applyTemplateOps(c, {
+    id,
+    ops: [{ op: "setText", id: textId(at.moduleSet, from), text: to }],
+    bundleHash: at.bundleHash,
+    turnId,
+    commit: false,
+    source: "api",
+  });
+}
+
 async function rowOf(id: string) {
   const [row] = await db
     .select()
@@ -406,6 +428,24 @@ describe("applyTemplateOps: stage, keep, undo, discard", () => {
     expect((await draftOf(t.id, "turn-t"))?.status).toBe("open");
   });
 
+  it("refuses to keep a draft whose changes are all undone, writing nothing", async () => {
+    const t = await create(TWO_LINES);
+    await setText(t.id, "First line", "Undone", { turnId: "turn-e" });
+    await undoDraftChange(ctx(), { id: t.id, turnId: "turn-e", seq: 1 });
+    const before = await rowOf(t.id);
+    const r = await keepDraft(ctx(), { id: t.id, turnId: "turn-e" });
+    expect(r).toEqual({
+      kind: "invalid",
+      message: "draft has no staged changes; discard it instead",
+      opIndex: null,
+    });
+    const after = await rowOf(t.id);
+    expect(after.updatedAt).toEqual(before.updatedAt);
+    expect(after.source).toBe(before.source);
+    expect((await draftOf(t.id, "turn-e"))?.status).toBe("open");
+    expect((await opsOf(t.id)).map((o) => o.status)).toEqual(["undone"]);
+  });
+
   it("undoes the newest change, then the one before, back to the base bytes", async () => {
     const t = await create(TWO_LINES);
     await setText(t.id, "First line", "One", { turnId: "turn-u" });
@@ -547,7 +587,7 @@ describe("refusals", () => {
     });
   });
 
-  it("an invalid op is invalid with its index", async () => {
+  it("a node id that isn't in the tree is an id conflict with its index", async () => {
     const t = await create(TWO_LINES);
     const at = await state(t.id);
     const r = await applyTemplateOps(ctx(), {
@@ -557,8 +597,15 @@ describe("refusals", () => {
       commit: true,
       source: "api",
     });
-    expect(r).toMatchObject({ opIndex: 0 });
-    expect(["invalid", "conflict"]).toContain(r.kind);
+    // The engine reports a missing node id as stale (StaleOpError "id"),
+    // never as OpError: a client re-reads the tree.
+    expect(r).toEqual({
+      kind: "conflict",
+      reason: "id",
+      opIndex: 0,
+      currentBundleHash: at.bundleHash,
+    });
+    expect(await opsOf(t.id)).toHaveLength(0);
   });
 });
 
@@ -702,19 +749,59 @@ describe("org scope", () => {
       (await loadTemplateModuleSet(other, t.id, { turnId: "turn-x" })).kind
     ).toBe("not_found");
 
-    // A template of the other org, with a draft under the same turnId:
-    // this org's calls can't reach it either.
+    // A template of the other org, with its own open draft under the same
+    // turnId: this org's calls can't reach it either.
     const theirs = await createTemplate(other, {
       name: "Theirs",
       slug: "theirs",
       content: {},
       source: TWO_LINES,
     });
+    expect(
+      await stageAs(other, theirs.id, "First line", "Theirs", "turn-x")
+    ).toMatchObject({ kind: "ok", turnId: "turn-x", seq: 1 });
+    const theirDraft = await draftOf(theirs.id, "turn-x");
+    expect(theirDraft?.organizationId).toBe(ids.otherOrg);
     expect(await keepDraft(ctx(), { id: theirs.id, turnId: "turn-x" })).toEqual(
       { kind: "not_found" }
     );
+    expect(
+      await undoDraftChange(ctx(), { id: theirs.id, turnId: "turn-x", seq: 1 })
+    ).toEqual({ kind: "not_found" });
+    expect(
+      await discardDraft(ctx(), { id: theirs.id, turnId: "turn-x" })
+    ).toEqual({ kind: "not_found" });
+    const theirsAfter = await draftOf(theirs.id, "turn-x");
+    expect(theirsAfter?.status).toBe("open");
+    expect(theirsAfter?.entry).toBe(theirDraft?.entry);
+    expect((await opsOf(theirs.id)).map((o) => o.status)).toEqual(["staged"]);
     // Nothing changed for this org.
     expect((await draftOf(t.id, "turn-x"))?.status).toBe("open");
     expect((await opsOf(t.id)).map((o) => o.status)).toEqual(["staged"]);
+  });
+
+  it("answers not_found for a turnId that belongs to another template of the org", async () => {
+    const a = await create(TWO_LINES);
+    const b = await create(TWO_LINES);
+    await setText(a.id, "First line", "On A", { turnId: "turn-y" });
+    const draftA = await draftOf(a.id, "turn-y");
+
+    expect(await keepDraft(ctx(), { id: b.id, turnId: "turn-y" })).toEqual({
+      kind: "not_found",
+    });
+    expect(
+      await undoDraftChange(ctx(), { id: b.id, turnId: "turn-y", seq: 1 })
+    ).toEqual({ kind: "not_found" });
+    expect(await discardDraft(ctx(), { id: b.id, turnId: "turn-y" })).toEqual({
+      kind: "not_found",
+    });
+    expect(
+      (await loadTemplateModuleSet(ctx(), b.id, { turnId: "turn-y" })).kind
+    ).toBe("not_found");
+    // B is untouched, and A's draft is still open with its entry.
+    expect((await rowOf(b.id)).source).toBe(TWO_LINES);
+    const after = await draftOf(a.id, "turn-y");
+    expect(after?.status).toBe("open");
+    expect(after?.entry).toBe(draftA?.entry);
   });
 });
