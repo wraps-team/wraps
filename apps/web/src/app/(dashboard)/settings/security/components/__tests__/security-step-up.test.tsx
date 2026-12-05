@@ -1,0 +1,205 @@
+/**
+ * Every gated call on the security settings page opens the verify dialog on
+ * REAUTH_REQUIRED instead of toasting it, and carries on after the password.
+ *
+ * @vitest-environment jsdom
+ */
+
+import "@testing-library/jest-dom/vitest";
+import { cleanup, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+const client = vi.hoisted(() => ({
+  passkey: {
+    addPasskey: vi.fn(),
+    updatePasskey: vi.fn(),
+    deletePasskey: vi.fn(),
+  },
+  useListPasskeys: vi.fn(),
+  twoFactor: {
+    enable: vi.fn(),
+    getTotpUri: vi.fn(),
+    disable: vi.fn(),
+    generateBackupCodes: vi.fn(),
+    verifyTotp: vi.fn(),
+  },
+  listSessions: vi.fn(),
+  revokeSession: vi.fn(),
+}));
+
+vi.mock("@/lib/auth-client", async () => {
+  const { stepUpAuthClient } = await import(
+    "@/__tests__/helpers/step-up-auth-client"
+  );
+  return {
+    authClient: { ...stepUpAuthClient(), ...client },
+    useSession: () => ({
+      data: {
+        user: { twoFactorEnabled: false },
+        session: { id: "s_current" },
+      },
+    }),
+  };
+});
+vi.mock("sonner", () => ({ toast: { error: vi.fn(), success: vi.fn() } }));
+vi.mock("qrcode.react", () => ({ QRCodeSVG: () => null }));
+
+import { toast } from "sonner";
+import {
+  cancelVerify,
+  clientReauth,
+  renderWithStepUp,
+  verifyWithPassword,
+} from "@/__tests__/helpers/step-up";
+import { ActiveSessions } from "../active-sessions";
+import { PasskeyManagement } from "../passkey-management";
+import { TwoFactorAuth } from "../two-factor-auth";
+
+describe("security settings with a stale session", () => {
+  beforeEach(() => {
+    client.useListPasskeys.mockReturnValue({ data: [], isPending: false });
+  });
+  afterEach(() => {
+    cleanup();
+    vi.clearAllMocks();
+  });
+
+  describe("adding a passkey", () => {
+    async function submit() {
+      renderWithStepUp(<PasskeyManagement />);
+      const user = userEvent.setup();
+      await user.click(screen.getByRole("button", { name: /Add Passkey/ }));
+      await user.type(
+        await screen.findByPlaceholderText("e.g., MacBook Pro, iPhone"),
+        "laptop"
+      );
+      const dialog = screen.getByRole("dialog", { name: "Add Passkey" });
+      await user.click(
+        within(dialog).getByRole("button", { name: "Add Passkey" })
+      );
+    }
+
+    it("verifies, then adds the passkey", async () => {
+      client.passkey.addPasskey
+        .mockResolvedValueOnce(clientReauth)
+        .mockResolvedValueOnce({ data: { id: "p1" }, error: null });
+      await submit();
+      await verifyWithPassword();
+      await waitFor(() =>
+        expect(toast.success).toHaveBeenCalledWith(
+          "Passkey added successfully. You can now use it to sign in."
+        )
+      );
+      expect(client.passkey.addPasskey).toHaveBeenCalledTimes(2);
+      expect(toast.error).not.toHaveBeenCalled();
+    });
+
+    it("says nothing when the user closes the verify dialog", async () => {
+      client.passkey.addPasskey.mockResolvedValue(clientReauth);
+      await submit();
+      await cancelVerify();
+      expect(toast.error).not.toHaveBeenCalled();
+      expect(toast.success).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("two-factor auth", () => {
+    async function enable() {
+      renderWithStepUp(<TwoFactorAuth />);
+      const user = userEvent.setup();
+      await user.click(screen.getByRole("button", { name: "Enable 2FA" }));
+      await user.type(
+        await screen.findByPlaceholderText("Enter your password"),
+        "account-password"
+      );
+      await user.click(screen.getByRole("button", { name: "Confirm" }));
+    }
+
+    it("verifies, then enables, and keeps the account password for the retry", async () => {
+      client.twoFactor.enable
+        .mockResolvedValueOnce(clientReauth)
+        .mockResolvedValueOnce({
+          data: { method: "totp", backupCodes: ["a", "b"] },
+          error: null,
+        });
+      client.twoFactor.getTotpUri.mockResolvedValue({
+        data: { totpURI: "otpauth://totp/x?secret=ABC" },
+        error: null,
+      });
+      await enable();
+      await verifyWithPassword("login-password");
+      expect(await screen.findByText("Verification Code")).toBeInTheDocument();
+      expect(client.twoFactor.enable).toHaveBeenCalledTimes(2);
+      expect(client.twoFactor.enable).toHaveBeenLastCalledWith({
+        password: "account-password",
+      });
+      expect(toast.error).not.toHaveBeenCalled();
+    });
+
+    it("says nothing when the user closes the verify dialog", async () => {
+      client.twoFactor.enable.mockResolvedValue(clientReauth);
+      await enable();
+      await cancelVerify();
+      expect(client.twoFactor.enable).toHaveBeenCalledTimes(1);
+      expect(client.twoFactor.getTotpUri).not.toHaveBeenCalled();
+      expect(toast.error).not.toHaveBeenCalled();
+    });
+
+    it("also covers getTotpUri, the second gated call after enable", async () => {
+      client.twoFactor.enable.mockResolvedValue({
+        data: { method: "totp", backupCodes: [] },
+        error: null,
+      });
+      client.twoFactor.getTotpUri
+        .mockResolvedValueOnce(clientReauth)
+        .mockResolvedValueOnce({
+          data: { totpURI: "otpauth://totp/x?secret=ABC" },
+          error: null,
+        });
+      await enable();
+      await verifyWithPassword();
+      expect(await screen.findByText("Verification Code")).toBeInTheDocument();
+      expect(client.twoFactor.getTotpUri).toHaveBeenCalledTimes(2);
+    });
+  });
+
+  describe("active sessions", () => {
+    it("loads the list after the user verifies", async () => {
+      client.listSessions
+        .mockResolvedValueOnce(clientReauth)
+        .mockResolvedValueOnce({
+          data: [
+            {
+              id: "s_other",
+              token: "t",
+              userAgent: "Mozilla/5.0 (X11; Linux x86_64) Firefox/120.0",
+              ipAddress: "203.0.113.9",
+            },
+          ],
+          error: null,
+        });
+      renderWithStepUp(<ActiveSessions />);
+      await verifyWithPassword();
+      expect(await screen.findByText("IP: 203.0.113.9")).toBeInTheDocument();
+      expect(client.listSessions).toHaveBeenCalledTimes(2);
+      expect(toast.error).not.toHaveBeenCalled();
+    });
+
+    it("offers a way back to the prompt when the user closes it", async () => {
+      client.listSessions.mockResolvedValue(clientReauth);
+      renderWithStepUp(<ActiveSessions />);
+      await cancelVerify();
+      expect(
+        await screen.findByText("Verify it's you to see your sessions")
+      ).toBeInTheDocument();
+      expect(screen.queryByText("No active sessions")).not.toBeInTheDocument();
+      expect(toast.error).not.toHaveBeenCalled();
+
+      const user = userEvent.setup();
+      await user.click(screen.getByRole("button", { name: "Verify" }));
+      await cancelVerify();
+      expect(client.listSessions).toHaveBeenCalledTimes(2);
+    });
+  });
+});

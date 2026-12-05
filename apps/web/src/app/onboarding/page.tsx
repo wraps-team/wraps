@@ -18,9 +18,11 @@ import { toast } from "sonner";
 import { CreateOrganizationForm } from "@/components/forms/create-organization-form";
 import Loader from "@/components/loader";
 import { Button } from "@/components/ui/button";
+import { isReauthRequired, useStepUp } from "@/hooks/use-step-up";
 import { authClient } from "@/lib/auth-client";
 
 export default function OnboardingPage() {
+  const { run: runStepUp } = useStepUp();
   const router = useRouter();
   const searchParams = useSearchParams();
   const plan = searchParams.get("plan");
@@ -100,7 +102,14 @@ export default function OnboardingPage() {
                   onClick={async () => {
                     setIsDeleting(true);
                     try {
-                      const { error } = await authClient.deleteUser();
+                      const result = await runStepUp(() =>
+                        authClient.deleteUser()
+                      );
+                      // The user closed the verify dialog: they cancelled.
+                      if (isReauthRequired(result)) {
+                        return;
+                      }
+                      const { error } = result;
                       if (error) {
                         toast.error(
                           error.message || "Failed to delete account"

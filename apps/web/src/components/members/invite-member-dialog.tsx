@@ -22,6 +22,7 @@ import { toast } from "sonner";
 import { inviteMember } from "@/actions/members";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { isReauthRequired, useStepUp } from "@/hooks/use-step-up";
 
 type InviteMemberDialogProps = {
   organizationId: string;
@@ -36,6 +37,7 @@ export function InviteMemberDialog({
   onOpenChange,
   onInviteSent,
 }: InviteMemberDialogProps) {
+  const { run: runStepUp } = useStepUp();
   const [email, setEmail] = useState("");
   const [role, setRole] = useState<"admin" | "member">("member");
   const [isInviting, setIsInviting] = useState(false);
@@ -49,7 +51,15 @@ export function InviteMemberDialog({
     }
 
     setIsInviting(true);
-    const result = await inviteMember(email, role, organizationId);
+    const result = await runStepUp(() =>
+      inviteMember(email, role, organizationId)
+    );
+
+    if (isReauthRequired(result)) {
+      // The user closed the verify dialog: they cancelled, so say nothing.
+      setIsInviting(false);
+      return;
+    }
 
     if (result.success) {
       // Capture invitation sent event in PostHog

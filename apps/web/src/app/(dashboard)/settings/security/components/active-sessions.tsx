@@ -12,10 +12,11 @@ import {
 } from "@wraps/ui/components/ui/alert-dialog";
 import { Panel, PanelTitle } from "@wraps/ui/components/ui/panel";
 import { Laptop, Loader2, LogOut, Smartphone } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
 import { UAParser } from "ua-parser-js";
 import { Button } from "@/components/ui/button";
+import { isReauthRequired, useStepUp } from "@/hooks/use-step-up";
 import { authClient, useSession } from "@/lib/auth-client";
 
 type ActiveSession = {
@@ -27,31 +28,39 @@ type ActiveSession = {
 
 export function ActiveSessions() {
   const { data: session } = useSession();
+  const { run: runStepUp } = useStepUp();
   const [activeSessions, setActiveSessions] = useState<ActiveSession[]>([]);
   const [isLoading, setIsLoading] = useState(true);
+  // The user closed the verify dialog, so the list was never fetched.
+  const [needsVerify, setNeedsVerify] = useState(false);
   const [isTerminating, setIsTerminating] = useState<string>();
   const [isRevokingAll, setIsRevokingAll] = useState(false);
   const [_selectedSession, _setSelectedSession] =
     useState<ActiveSession | null>(null);
 
+  // /list-sessions is step-up gated: it returns every session's token.
+  const fetchSessions = useCallback(async () => {
+    setIsLoading(true);
+    try {
+      const sessions = await runStepUp(() => authClient.listSessions());
+      if (isReauthRequired(sessions)) {
+        setNeedsVerify(true);
+      } else if (sessions.data) {
+        setNeedsVerify(false);
+        setActiveSessions(sessions.data as ActiveSession[]);
+      }
+    } catch (error) {
+      console.error("Failed to fetch sessions:", error);
+      toast.error("Failed to load active sessions");
+    } finally {
+      setIsLoading(false);
+    }
+  }, [runStepUp]);
+
   // Fetch all active sessions on mount
   useEffect(() => {
-    const fetchSessions = async () => {
-      try {
-        const sessions = await authClient.listSessions();
-        if (sessions.data) {
-          setActiveSessions(sessions.data as ActiveSession[]);
-        }
-      } catch (error) {
-        console.error("Failed to fetch sessions:", error);
-        toast.error("Failed to load active sessions");
-      } finally {
-        setIsLoading(false);
-      }
-    };
-
     fetchSessions();
-  }, []);
+  }, [fetchSessions]);
 
   const removeActiveSession = (id: string) =>
     setActiveSessions(activeSessions.filter((s) => s.id !== id));
@@ -133,6 +142,19 @@ export function ActiveSessions() {
           {isLoading ? (
             <div className="flex items-center justify-center p-8">
               <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
+            </div>
+          ) : needsVerify ? (
+            <div className="flex flex-col items-center justify-center rounded-lg border border-dashed p-8 text-center">
+              <Laptop className="mb-4 h-12 w-12 text-muted-foreground" />
+              <h3 className="mb-2 font-semibold text-lg">
+                Verify it&apos;s you to see your sessions
+              </h3>
+              <p className="mb-4 max-w-sm text-muted-foreground text-sm">
+                Your active sessions need a recent sign-in to load.
+              </p>
+              <Button onClick={fetchSessions} variant="outline">
+                Verify
+              </Button>
             </div>
           ) : activeSessions.length === 0 ? (
             <div className="flex flex-col items-center justify-center rounded-lg border border-dashed p-8 text-center">

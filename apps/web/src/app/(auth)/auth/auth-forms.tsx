@@ -27,6 +27,9 @@ const AUTH_ERROR_MESSAGES: Record<string, string> = {
   invalid_state:
     "The sign-in attempt expired or was tampered with. Please try again.",
   access_denied: "Sign-in was cancelled at your identity provider.",
+  // From /api/auth/step-up/complete (packages/auth/src/step-up/plugin.ts).
+  step_up_different_account:
+    "You verified as a different account, so we signed you out. Sign in again.",
 };
 
 function AuthErrorToast() {

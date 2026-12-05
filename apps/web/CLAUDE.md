@@ -58,6 +58,13 @@ account (`inviteMember`, `saveSsoProvider`, `generateScimToken`). It calls
 before the handler runs. Actions outside `orgAction` call the helper
 themselves: `createApiKey`, and `updateAccountAction` when the email changes.
 
+Every client caller of a gated action or gated better-auth endpoint
+(`STEP_UP_GATED_PATHS` in `packages/auth/src/index.ts`) wraps the call in
+`const { run } = useStepUp()` (`src/hooks/use-step-up.ts`): `await run(() => action(...))`.
+On `REAUTH_REQUIRED` it opens the "Verify it's you" dialog and retries once. After
+`run`, check `isReauthRequired(result)` and show nothing: the user closed the dialog.
+Never toast the raw `REAUTH_REQUIRED`.
+
 Call raw `verifyOrgAccess` (`src/actions/shared/verify-org-access.ts`: checks
 session + org membership, returns `null` if unauthorized) only for reads inside
 a `page.tsx` server component. Mutations go through `orgAction`, because raw

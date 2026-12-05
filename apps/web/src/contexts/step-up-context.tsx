@@ -1,0 +1,88 @@
+"use client";
+
+import {
+  createContext,
+  type ReactNode,
+  useCallback,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import { toast } from "sonner";
+import { VerifyIdentityDialog } from "@/components/auth/verify-identity-dialog";
+import { isReauthRequired } from "@/lib/step-up";
+
+export type StepUpContextType = {
+  /**
+   * Runs `fn`. If it comes back `REAUTH_REQUIRED`, asks the user to verify and
+   * runs `fn` once more, returning that result. If the user closes the dialog,
+   * returns the original failure: check it with `isReauthRequired` and show
+   * nothing, because the user cancelled.
+   */
+  run: <T>(fn: () => Promise<T>) => Promise<T>;
+};
+
+export const StepUpContext = createContext<StepUpContextType | undefined>(
+  undefined
+);
+
+type Pending = { promise: Promise<boolean>; settle: (ok: boolean) => void };
+
+export function StepUpProvider({ children }: { children: ReactNode }) {
+  const [open, setOpen] = useState(false);
+  const pending = useRef<Pending | null>(null);
+
+  // One dialog at a time: a second gated call while it is open waits on the
+  // same verification instead of stacking another dialog.
+  const requestVerification = useCallback(() => {
+    if (pending.current) {
+      return pending.current.promise;
+    }
+    let settle: (ok: boolean) => void = () => {};
+    const promise = new Promise<boolean>((resolve) => {
+      settle = resolve;
+    });
+    pending.current = { promise, settle };
+    setOpen(true);
+    return promise;
+  }, []);
+
+  const finish = useCallback((verified: boolean) => {
+    const current = pending.current;
+    pending.current = null;
+    setOpen(false);
+    current?.settle(verified);
+  }, []);
+
+  const run = useCallback(
+    async <T,>(fn: () => Promise<T>): Promise<T> => {
+      const first = await fn();
+      if (!isReauthRequired(first)) {
+        return first;
+      }
+      if (!(await requestVerification())) {
+        return first;
+      }
+      const second = await fn();
+      if (isReauthRequired(second)) {
+        // Verified, yet the server still says stale. Don't loop.
+        toast.error("We couldn't confirm your sign-in. Try again.");
+      }
+      return second;
+    },
+    [requestVerification]
+  );
+
+  const value = useMemo(() => ({ run }), [run]);
+
+  return (
+    <StepUpContext.Provider value={value}>
+      {children}
+      <VerifyIdentityDialog
+        onCancel={() => finish(false)}
+        onVerified={() => finish(true)}
+        open={open}
+      />
+    </StepUpContext.Provider>
+  );
+}
