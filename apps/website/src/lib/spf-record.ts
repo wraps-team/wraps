@@ -22,6 +22,16 @@ export type SpfRecordInput = {
   includes?: string[];
   /** Defaults to "~all". */
   qualifier?: SpfQualifier;
+  /**
+   * Terms the builder has no control for (a, mx, ptr, exists, redirect=, and
+   * include, ip4 or ip6 with a -, ~ or ? qualifier), written verbatim in their
+   * original order. Qualified terms go first, before the IPs, so an exclusion
+   * acts before the addresses it narrows; the rest go after the IPs. A
+   * redirect= goes last and replaces the catch-all, since a record with
+   * redirect= has no "all" (RFC 7208 section 6.1). Cost per term:
+   * keptTermLookups.
+   */
+  kept?: string[];
 };
 
 export type SpfRecordResult = {
@@ -199,6 +209,40 @@ export const SPF_QUALIFIERS: Record<SpfQualifier, SpfQualifierInfo> = {
   },
 };
 
+const REDIRECT_TERM = /^redirect=/i;
+const QUALIFIED_TERM = /^[-~?]/;
+const IP_TERM = /^[+\-~?]?ip[46]:/i;
+const RESOLVED_TERM = /^[+\-~?]?(?:include:|redirect=)(.+)$/i;
+
+/** Matches a leading SPF qualifier (+, -, ~ or ?). */
+export const QUALIFIER_PREFIX = /^[+\-~?]/;
+
+export function isRedirect(token: string): boolean {
+  return REDIRECT_TERM.test(token);
+}
+
+/** True for a term with a -, ~ or ? qualifier, which changes the result. */
+export function isQualifiedTerm(token: string): boolean {
+  return QUALIFIED_TERM.test(token);
+}
+
+/** The domain a kept include or redirect= points at, or null for other terms. */
+export function keptTermTarget(token: string): string | null {
+  return RESOLVED_TERM.exec(token)?.[1] ?? null;
+}
+
+/**
+ * Fixed cost of a kept term: 0 for ip4/ip6, 1 for a, mx, ptr and exists.
+ * Null for an include or redirect=, which cost 1 plus what is at the name
+ * they point to and have to be resolved over DNS.
+ */
+export function keptTermLookups(token: string): number | null {
+  if (IP_TERM.test(token)) {
+    return 0;
+  }
+  return keptTermTarget(token) === null ? 1 : null;
+}
+
 export function estimateSpfLookups(input: SpfRecordInput): number {
   const providerLookups = (input.providers ?? []).reduce(
     (sum, key) => sum + (SPF_PROVIDERS[key]?.lookups ?? 0),
@@ -206,17 +250,30 @@ export function estimateSpfLookups(input: SpfRecordInput): number {
   );
   const customLookups =
     (input.includes ?? []).length * ASSUMED_CUSTOM_INCLUDE_LOOKUPS;
-  return providerLookups + customLookups;
+  const keptLookups = (input.kept ?? []).reduce(
+    (sum, token) =>
+      sum + (keptTermLookups(token) ?? ASSUMED_CUSTOM_INCLUDE_LOOKUPS),
+    0
+  );
+  return providerLookups + customLookups + keptLookups;
 }
 
 export function buildSpfRecord(input: SpfRecordInput): SpfRecordResult {
   const qualifier = input.qualifier ?? DEFAULT_SPF_QUALIFIER;
   const parts = ["v=spf1"];
 
-  // IPs first: they don't count toward lookups.
+  const kept = input.kept ?? [];
+  const terms = kept.filter((token) => !isRedirect(token));
+
+  // Qualified terms first, so an exclusion acts before the IPs it narrows.
+  parts.push(...terms.filter(isQualifiedTerm));
+
+  // IPs: they don't count toward lookups.
   for (const ip of input.ips ?? []) {
     parts.push(ip.includes(":") ? `ip6:${ip}` : `ip4:${ip}`);
   }
+
+  parts.push(...terms.filter((token) => !isQualifiedTerm(token)));
 
   const unknownProviders: string[] = [];
   for (const key of input.providers ?? []) {
@@ -232,7 +289,8 @@ export function buildSpfRecord(input: SpfRecordInput): SpfRecordResult {
     parts.push(`include:${domain}`);
   }
 
-  parts.push(qualifier);
+  const redirect = kept.find(isRedirect);
+  parts.push(redirect ?? qualifier);
 
   const lookups = estimateSpfLookups(input);
   const warnings: string[] = [];
