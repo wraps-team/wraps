@@ -25,28 +25,23 @@ import type * as React from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ToolSignupBox } from "@/components/tool-signup-box";
 import {
+  builderStateFromRecord,
+  type CustomInclude,
   countIncludeLookups,
   countSpfLookups as countLookupsIn,
-  parseSpfRecord,
+  hasQualifiedKept,
+  type KeptTerm,
 } from "@/lib/spf-import";
 import {
   buildSpfRecord,
+  isQualifiedTerm,
   isRedirect,
+  keptTermTarget,
   SPF_PROVIDERS as PROVIDERS,
   SPF_QUALIFIERS as QUALIFIERS,
   type SpfQualifier,
 } from "@/lib/spf-record";
 import { builderCta } from "@/lib/tool-cta";
-
-// Custom include with resolved lookup count
-type CustomInclude = {
-  domain: string;
-  lookups: number | null; // null = loading/unknown
-  loading?: boolean;
-  error?: string;
-  // The name has no SPF record, so receivers will return a permerror.
-  missing?: boolean;
-};
 
 // Fetch SPF record via Cloudflare DNS-over-HTTPS
 async function fetchSpfRecord(domain: string): Promise<string | null> {
@@ -76,10 +71,12 @@ async function fetchSpfRecord(domain: string): Promise<string | null> {
 const countSpfLookups = (domain: string) =>
   countLookupsIn(domain, fetchSpfRecord);
 
+const PTR_TERM = /^[+\-~?]?ptr/i;
+
 // Resolve what adding include:domain costs: 1 for the include plus its contents.
 async function resolveInclude(
   domain: string
-): Promise<Pick<CustomInclude, "lookups" | "missing">> {
+): Promise<{ lookups: number; missing: boolean }> {
   const { lookups, missing } = await countIncludeLookups(
     domain,
     fetchSpfRecord
@@ -97,7 +94,7 @@ export default function SPFBuilderWidget() {
   const [selectedProviders, setSelectedProviders] = useState<string[]>(["ses"]);
   const [customIPs, setCustomIPs] = useState<string[]>([]);
   const [customIncludes, setCustomIncludes] = useState<CustomInclude[]>([]);
-  const [kept, setKept] = useState<string[]>([]);
+  const [kept, setKept] = useState<KeptTerm[]>([]);
   const [plusAllWarning, setPlusAllWarning] = useState(false);
   const [newIP, setNewIP] = useState("");
   const [newInclude, setNewInclude] = useState("");
@@ -115,6 +112,48 @@ export default function SPFBuilderWidget() {
     null
   );
   const [lookupError, setLookupError] = useState<string | null>(null);
+
+  const resolveCustomInclude = useCallback(async (domain: string) => {
+    try {
+      const resolved = await resolveInclude(domain);
+      setCustomIncludes((prev) =>
+        prev.map((inc) =>
+          inc.domain === domain ? { ...inc, ...resolved, loading: false } : inc
+        )
+      );
+    } catch {
+      setCustomIncludes((prev) =>
+        prev.map((inc) =>
+          inc.domain === domain
+            ? { ...inc, lookups: 1, loading: false, error: "Failed to resolve" }
+            : inc
+        )
+      );
+    }
+  }, []);
+
+  const resolveKeptTerm = useCallback(async (token: string) => {
+    const target = keptTermTarget(token);
+    if (!target) {
+      return;
+    }
+    try {
+      const resolved = await resolveInclude(target);
+      setKept((prev) =>
+        prev.map((k) =>
+          k.token === token ? { ...k, ...resolved, loading: false } : k
+        )
+      );
+    } catch {
+      setKept((prev) =>
+        prev.map((k) =>
+          k.token === token
+            ? { ...k, lookups: 1, loading: false, error: "Failed to resolve" }
+            : k
+        )
+      );
+    }
+  }, []);
 
   const lookUpSpf = async () => {
     const trimmed = lookupDomain.trim();
@@ -248,29 +287,21 @@ export default function SPFBuilderWidget() {
       }
       // The record replaces the builder's state outright: what it doesn't
       // contain is not selected.
-      const parsed = parseSpfRecord(record);
-      setSelectedProviders(parsed.providers);
-      setCustomIPs(parsed.ips);
-      setKept(parsed.kept);
-      setQualifier(parsed.qualifier);
-      setPlusAllWarning(parsed.plusAll);
-      setCustomIncludes(
-        parsed.customIncludes.map((d) => ({
-          domain: d,
-          lookups: null,
-          loading: true,
-        }))
-      );
+      const state = builderStateFromRecord(record);
+      setSelectedProviders(state.providers);
+      setCustomIPs(state.ips);
+      setKept(state.kept);
+      setQualifier(state.qualifier);
+      setPlusAllWarning(state.plusAll);
+      setCustomIncludes(state.customIncludes);
 
-      // Resolve lookups for each custom include
-      for (const inc of parsed.customIncludes) {
-        resolveInclude(inc).then((resolved) => {
-          setCustomIncludes((prev) =>
-            prev.map((i) =>
-              i.domain === inc ? { ...i, ...resolved, loading: false } : i
-            )
-          );
-        });
+      // Resolve lookups for each custom include, and each kept include or
+      // redirect=, which cost 1 plus what is at the name they point to.
+      for (const inc of state.customIncludes) {
+        resolveCustomInclude(inc.domain);
+      }
+      for (const term of state.kept) {
+        resolveKeptTerm(term.token);
       }
 
       setLookupResult({ record, lookups, warnings });
@@ -296,7 +327,7 @@ export default function SPFBuilderWidget() {
         providers: selectedProviders,
         ips: customIPs,
         includes: customIncludes.map((inc) => inc.domain),
-        kept,
+        kept: kept.map((k) => k.token),
         qualifier: qualifier as SpfQualifier,
       }),
     [selectedProviders, customIPs, customIncludes, kept, qualifier]
@@ -314,10 +345,30 @@ export default function SPFBuilderWidget() {
       (sum, inc) => sum + (inc.lookups ?? 2),
       0
     );
-    return providerLookups + customLookups + kept.length;
+    const keptLookups = kept.reduce((sum, k) => sum + (k.lookups ?? 2), 0);
+    return providerLookups + customLookups + keptLookups;
   }, [selectedProviders, customIncludes, kept]);
 
   const spfRecord = built.record;
+
+  // Same placement as buildSpfRecord, split for the colored preview.
+  const keptTokens = kept.map((k) => k.token);
+  const redirectTerm = keptTokens.find(isRedirect);
+  const qualifiedKept = keptTokens.filter(
+    (t) => !isRedirect(t) && isQualifiedTerm(t)
+  );
+  const otherKept = keptTokens.filter(
+    (t) => !(isRedirect(t) || isQualifiedTerm(t))
+  );
+
+  // Kept terms and custom includes whose name, or an include under it, has no
+  // SPF record.
+  const missingNames = [
+    ...customIncludes.filter((i) => i.missing).map((i) => i.domain),
+    ...kept
+      .filter((k) => k.missing)
+      .map((k) => keptTermTarget(k.token) ?? k.token),
+  ];
 
   const toggleProvider = (key: string) => {
     setSelectedProviders((prev) =>
@@ -364,28 +415,13 @@ export default function SPFBuilderWidget() {
     setCustomIncludes((prev) => [...prev, newInc]);
 
     // Resolve the actual lookup count
-    try {
-      const resolved = await resolveInclude(trimmed);
-      setCustomIncludes((prev) =>
-        prev.map((inc) =>
-          inc.domain === trimmed ? { ...inc, ...resolved, loading: false } : inc
-        )
-      );
-    } catch {
-      setCustomIncludes((prev) =>
-        prev.map((inc) =>
-          inc.domain === trimmed
-            ? { ...inc, lookups: 1, loading: false, error: "Failed to resolve" }
-            : inc
-        )
-      );
-    }
+    await resolveCustomInclude(trimmed);
 
     setNewIncludeLoading(false);
-  }, [newInclude, customIncludes]);
+  }, [newInclude, customIncludes, resolveCustomInclude]);
 
   const removeKept = (token: string) => {
-    setKept((prev) => prev.filter((t) => t !== token));
+    setKept((prev) => prev.filter((k) => k.token !== token));
   };
 
   const removeInclude = (domain: string) => {
@@ -677,26 +713,25 @@ export default function SPFBuilderWidget() {
                   ))}
                 </div>
               )}
-              {customIncludes.some((inc) => inc.missing) && (
+              {missingNames.length > 0 && (
                 <div className="mt-3 space-y-2">
-                  {customIncludes
-                    .filter((inc) => inc.missing)
-                    .map((inc) => (
-                      <div
-                        className="flex items-start gap-2 text-sm text-warning"
-                        key={inc.domain}
-                        role="alert"
-                      >
-                        <AlertTriangle
-                          aria-hidden="true"
-                          className="mt-0.5 h-4 w-4 flex-shrink-0"
-                        />
-                        <span>
-                          No SPF record found for {inc.domain}. The include will
-                          cause a permerror if the name has no SPF record.
-                        </span>
-                      </div>
-                    ))}
+                  {missingNames.map((name) => (
+                    <div
+                      className="flex items-start gap-2 text-sm text-warning"
+                      key={name}
+                      role="alert"
+                    >
+                      <AlertTriangle
+                        aria-hidden="true"
+                        className="mt-0.5 h-4 w-4 flex-shrink-0"
+                      />
+                      <span>
+                        {name}, or an include inside it, has no SPF record we
+                        could read. Receivers return a permerror for an include
+                        of a name with no SPF record.
+                      </span>
+                    </div>
+                  ))}
                 </div>
               )}
               {kept.length > 0 && (
@@ -706,20 +741,27 @@ export default function SPFBuilderWidget() {
                   </p>
                   <p className="mb-2 text-muted-foreground text-xs">
                     The builder has no control for these, so they are written
-                    into the record as they were. Each costs 1 lookup.
+                    into the record as they were. The count next to each is what
+                    it costs.
                   </p>
                   <div className="flex flex-wrap gap-2">
-                    {kept.map((token) => (
+                    {kept.map((k) => (
                       <span
-                        className="inline-flex items-center gap-2 rounded-lg border bg-muted/50 px-3 py-1.5 text-sm"
-                        key={token}
+                        className="inline-flex items-center gap-2 border bg-muted/50 px-3 py-1.5 text-sm"
+                        key={k.token}
                       >
-                        <span className="font-mono">{token}</span>
-                        <span className="text-muted-foreground">+1</span>
+                        <span className="font-mono">{k.token}</span>
+                        <span className="text-muted-foreground">
+                          {k.loading ? (
+                            <Loader2 className="h-3 w-3 animate-spin" />
+                          ) : (
+                            `+${k.lookups}`
+                          )}
+                        </span>
                         <button
-                          aria-label={`Remove ${token}`}
+                          aria-label={`Remove ${k.token}`}
                           className="text-muted-foreground hover:text-destructive"
-                          onClick={() => removeKept(token)}
+                          onClick={() => removeKept(k.token)}
                           type="button"
                         >
                           <Trash2 aria-hidden="true" className="h-3.5 w-3.5" />
@@ -727,7 +769,7 @@ export default function SPFBuilderWidget() {
                       </span>
                     ))}
                   </div>
-                  {kept.some((t) => /^[+\-~?]?ptr/i.test(t)) && (
+                  {kept.some((k) => PTR_TERM.test(k.token)) && (
                     <p className="mt-2 text-sm text-warning">
                       ptr is deprecated (RFC 7208). Replace it with ip4, ip6 or
                       an include for the service that sends your mail.
@@ -814,7 +856,7 @@ export default function SPFBuilderWidget() {
                 </span>
               </div>
             )}
-            {kept.some(isRedirect) && (
+            {redirectTerm && (
               <p className="mb-3 text-muted-foreground text-sm">
                 Your record has a redirect=, so the generated record has no
                 catch-all. Remove the redirect to use one of these.
@@ -838,6 +880,7 @@ export default function SPFBuilderWidget() {
                       setQualifier(key);
                       setPlusAllWarning(false);
                     }}
+                    onClick={() => setPlusAllWarning(false)}
                     type="radio"
                     value={key}
                   />
@@ -879,6 +922,12 @@ export default function SPFBuilderWidget() {
           <CardContent>
             <div className="overflow-x-auto rounded-lg border bg-muted/50 p-4 font-mono text-sm">
               <span className="text-muted-foreground">v=spf1</span>
+              {qualifiedKept.map((t) => (
+                <span className="text-muted-foreground" key={t}>
+                  {" "}
+                  {t}
+                </span>
+              ))}
               {customIPs.map((ip) => (
                 <span className="text-brand-text" key={ip}>
                   {" "}
@@ -886,14 +935,12 @@ export default function SPFBuilderWidget() {
                   {ip}
                 </span>
               ))}
-              {kept
-                .filter((t) => !isRedirect(t))
-                .map((t) => (
-                  <span className="text-muted-foreground" key={t}>
-                    {" "}
-                    {t}
-                  </span>
-                ))}
+              {otherKept.map((t) => (
+                <span className="text-muted-foreground" key={t}>
+                  {" "}
+                  {t}
+                </span>
+              ))}
               {selectedProviders.map((p) => (
                 <span className="text-success" key={p}>
                   {" "}
@@ -906,11 +953,8 @@ export default function SPFBuilderWidget() {
                   include:{inc.domain}
                 </span>
               ))}
-              {kept.some(isRedirect) ? (
-                <span className="text-muted-foreground">
-                  {" "}
-                  {kept.find(isRedirect)}
-                </span>
+              {redirectTerm ? (
+                <span className="text-muted-foreground"> {redirectTerm}</span>
               ) : (
                 <span
                   className={
@@ -924,6 +968,20 @@ export default function SPFBuilderWidget() {
                 </span>
               )}
             </div>
+            {hasQualifiedKept(kept) && (
+              <p className="mt-3 flex items-start gap-2 text-sm text-warning">
+                <AlertTriangle
+                  aria-hidden="true"
+                  className="mt-0.5 h-4 w-4 flex-shrink-0"
+                />
+                <span>
+                  Your record has terms with a -, ~ or ? qualifier. SPF uses the
+                  first term that matches, and the builder writes them first,
+                  before your IPs and includes. Check that the generated record
+                  still puts them where you need them before you publish it.
+                </span>
+              </p>
+            )}
             <p className="mt-3 text-muted-foreground text-xs">
               Add this as a TXT record at your domain's root (@). If you already
               have an SPF record, you'll need to merge them — you can only have
