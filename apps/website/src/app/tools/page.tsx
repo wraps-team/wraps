@@ -16,9 +16,9 @@ import { pageMetadata } from "@/lib/page-metadata";
 import ToolsPageContent from "./page-content";
 
 export const metadata: Metadata = pageMetadata({
-  title: "Free Email Tools - SPF, DMARC, and Amazon SES Checks",
+  title: "Free Email Deliverability Checker: SPF, DKIM, DMARC",
   description:
-    "Free tools to check your email deliverability setup. DMARC analyzer, SPF validator, and more.",
+    "Check a domain's SPF, DKIM, DMARC, MX and blocklist status in one free scan and get a graded score. Plus SPF and DMARC builders, an SES cost calculator and more free email tools.",
   path: "/tools",
   social: { title: "Email Tools" },
 });

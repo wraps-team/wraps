@@ -68,6 +68,13 @@ const nextConfig = {
         ],
       },
       {
+        // GSC indexed /_next/static/chunks URLs. Noindex them rather than
+        // disallowing /_next/ in robots.txt, which stops Google fetching the
+        // JS and CSS it needs to render pages.
+        source: "/_next/static/:path*",
+        headers: [{ key: "X-Robots-Tag", value: "noindex" }],
+      },
+      {
         source: "/(.*)",
         headers: [
           {
