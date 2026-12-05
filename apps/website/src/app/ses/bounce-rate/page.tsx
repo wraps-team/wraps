@@ -147,9 +147,9 @@ const topic: SesTopic = {
     },
     {
       href: "/tools/bounce-rate-calculator",
-      label: "Bounce rate calculator",
+      label: "Estimate your bounce rate",
       blurb:
-        "Enter your sends and hard bounces to see where you sit against the review and pause lines.",
+        "Enter your sends and hard bounces for an estimate of where you sit against the review and pause lines. AWS's own number can differ.",
     },
     {
       href: "/docs/guides/bounce-handling",

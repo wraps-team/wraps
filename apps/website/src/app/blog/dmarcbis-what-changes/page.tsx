@@ -1210,27 +1210,19 @@ wraps email check example.com`}
             />
 
             <p className="mt-4 mb-4 text-foreground/80 text-lg leading-relaxed">
-              Or skip the install entirely and use the{" "}
+              Or skip the install entirely and{" "}
               <a
                 className="text-brand-text underline underline-offset-4 hover:text-brand-text"
-                href="/tools"
+                href="/tools/dmarc-checker"
               >
-                checker on the site
+                check your DMARC record on the site
               </a>
               , where the DMARC panel now has a{" "}
               <span className="font-medium">Non-Existent Subdomains</span> tile
               in the slot the old <code>pct=</code> tile used to occupy. When{" "}
               <code>np</code> is absent it renders{" "}
               <code className="rounded bg-muted px-1.5 py-0.5">np=inherit</code>
-              , which is the honest description of what happens. To read a
-              single record tag by tag, including <code>np=</code>, you can{" "}
-              <a
-                className="text-brand-text underline underline-offset-4 hover:text-brand-text"
-                href="/tools/dmarc-checker"
-              >
-                check your DMARC record
-              </a>{" "}
-              on its own.
+              , which is the honest description of what happens.
             </p>
 
             <Card className="p-6">

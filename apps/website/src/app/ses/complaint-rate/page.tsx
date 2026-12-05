@@ -138,9 +138,9 @@ const topic: SesTopic = {
     },
     {
       href: "/tools/bounce-rate-calculator",
-      label: "Complaint rate calculator",
+      label: "Estimate your complaint rate",
       blurb:
-        "Enter your sends and complaints to see where you sit against the review and pause lines.",
+        "Enter your sends and complaints for an estimate of where you sit against the review and pause lines. AWS's own number can differ.",
     },
     {
       href: "/ses/account-under-review",
