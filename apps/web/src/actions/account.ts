@@ -134,6 +134,11 @@ export async function updateAccountAction(
     // better-auth rejections carry a client-safe message (e.g. "Email is the
     // same") — surface it instead of a generic failure.
     if (error instanceof APIError) {
+      // The step-up hook refused auth.api.changeEmail: same result as the
+      // action's own gate, so the dashboard re-verifies.
+      if (error.body?.code === REAUTH_REQUIRED) {
+        return { success: false, error: REAUTH_REQUIRED };
+      }
       log.warn({ err: error }, "Account update rejected by better-auth");
       return {
         success: false,

@@ -17,6 +17,7 @@ import {
   ssoProvider,
   user,
 } from "@wraps/db";
+import { APIError } from "better-auth/api";
 import { eq, inArray } from "drizzle-orm";
 import {
   afterAll,
@@ -284,6 +285,21 @@ describe("updateAccountAction", () => {
       expect.objectContaining({ body: { name: "Renamed User" } })
     );
     expect(authApi.changeEmail).not.toHaveBeenCalled();
+  });
+
+  it("the hook refusing changeEmail at the window boundary maps to REAUTH_REQUIRED", async () => {
+    as("fresh");
+    authApi.changeEmail.mockRejectedValueOnce(
+      APIError.from("FORBIDDEN", {
+        code: "REAUTH_REQUIRED",
+        message: "This action needs a sign-in from the last 10 minutes.",
+      })
+    );
+    const result = await updateAccountAction(
+      null,
+      accountForm({ firstName: "Step", lastName: "Up", email: newEmail })
+    );
+    expect(result).toEqual(reauth);
   });
 
   it("fresh with an email change: starts the email change", async () => {

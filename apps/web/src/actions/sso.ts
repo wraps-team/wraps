@@ -20,7 +20,7 @@ import { verifyOrgAccess } from "@/actions/shared/verify-org-access";
 import { auditLogEntry, getAuditContext } from "@/lib/audit";
 import { getOrAssumeRole } from "@/lib/aws/credential-cache";
 import { createActionLogger } from "@/lib/logger";
-import { orgAction } from "./shared/org-action";
+import { orgAction, REAUTH_REQUIRED } from "./shared/org-action";
 import { checkPermission } from "./shared/permissions";
 
 type SsoScimApi = {
@@ -104,8 +104,16 @@ async function callAuthApi<T>(
     return { ok: true, value: await fn() };
   } catch (err) {
     if (err instanceof APIError) {
-      const message = (err.body as { message?: string } | undefined)?.message;
-      return { ok: false, error: explainAuthError(message ?? err.message) };
+      const body = err.body as { message?: string; code?: string } | undefined;
+      // The step-up hook refused the inner call: hand the dashboard the same
+      // constant the action's own gate returns, so it re-verifies.
+      if (body?.code === REAUTH_REQUIRED) {
+        return { ok: false, error: REAUTH_REQUIRED };
+      }
+      return {
+        ok: false,
+        error: explainAuthError(body?.message ?? err.message),
+      };
     }
     throw err;
   }
