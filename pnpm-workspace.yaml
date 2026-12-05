@@ -19,7 +19,7 @@ minimumReleaseAgeExclude:
   - '@wraps.dev/better-auth'
   - '@wraps.dev/email@0.15.1'
   - '@wraps.dev/sms@0.2.0'
-  - '@wraps.dev/mcp@0.12.1'
+  - '@wraps.dev/mcp@0.13.0'
   - cn@0.2.4
   - '@shadcn/lint@0.1.0'
   # better-auth security release 2026-11-03 (12 advisories):
