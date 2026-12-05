@@ -558,6 +558,8 @@ The API compiles a template's \`source\` with the template engine when it can. S
 
 Template detail responses (\`GET /v1/templates/:id\`, create, \`PATCH\` and duplicate) include \`variableSchema\`: one entry per variable, with \`name\`, \`sesName\` (its name in the compiled HTML, dots camel-cased), \`type\` (\`string\`, \`number\` or \`boolean\` from the template's \`Props\` type, else \`unknown\`), \`required\`, and \`example\` (from \`testData\`), \`fallback\` (the \`|fallback\` default on the variable's first occurrence in the HTML (omitted when that occurrence has none), HTML-escaped as in the HTML) and \`label\` (from the organization's template variable of the same name), each only when known. An \`example\` is left out when the value is a string over 1,024 characters or isn't a string, number or boolean. It is derived when the server's template engine compiles the source, and is \`null\` when no such compile produced the stored HTML: a template with no source, an SMS template, a template whose source format isn't React Email, a source the engine can't render statically (it reported issues, or it imports something outside the allowlist), a template not compiled since this field shipped, a CLI push whose HTML differs from the engine's, or compiled output later set by hand (a source-less \`PATCH\` that changes \`compiledHtml\`, \`compiledText\` or \`variables\`, or a dashboard edit of \`variables\`). \`required\` is true only when all four hold: \`Props\` declares the variable non-optional (no \`?\`, \`| undefined\` or \`| null\`), the HTML renders it at least once outside the then-branch of an \`{{#if}}\` on its own name (a use in that \`{{else}}\` branch counts), no occurrence has a \`|fallback\`, and Wraps doesn't fill it on batch sends (\`unsubscribeUrl\`, \`preferencesUrl\`, \`organizationName\`, \`email\`, \`contactEmail\`, \`contactFirstName\`, \`contactLastName\`, \`contactCompany\`, \`contactJobTitle\`, and any name starting \`contactProperties\`). The subject is not considered. A template with no readable \`Props\` type requires nothing.
 
+Skipped recipients: a broadcast, or a workflow send step, that sends through the template's SES copy skips a recipient instead of sending a required variable (as \`required\` defines it above) as an empty string, when that variable has no value for them: absent, null or an empty string after variable mappings (\`0\` and \`false\` are values). The check runs only when the template is published and current: it has a \`variableSchema\`, and the source SES holds is the stored source. The subject's variables are never checked, and a workflow step with its own subject sends raw HTML and isn't checked. A skipped recipient gets status \`skipped\`, with the missing names in \`error\` (\`Missing required template variables: firstName\`). It is never sent or retried, and counts as neither sent nor failed. Find them on the broadcast page (the Skipped count and the Skipped recipients tab), in a broadcast's \`skipped\` count, with \`GET /v1/batch/:id/recipients?status=skipped\` and with \`GET /v1/email/logs?status=skipped\`. In a workflow, the run moves on to the next step, and the send step's result has \`skipped: true\`, \`reason: "missing_required_variables"\` and \`missing\`. Skipped messages don't appear in the dashboard's Emails list.
+
 ### Create a Template
 
 \`POST /v1/templates\` -- Creates a \`DRAFT\`, always \`react-email\` format. A duplicate \`slug\` in the org returns 409. \`variables\` is an array of \`{ name, fallback? }\`.
@@ -2258,6 +2260,55 @@ export default function PageContent() {
           ). The subject is not considered. A template with no readable{" "}
           <code className="rounded bg-muted px-1 py-0.5 text-xs">Props</code>{" "}
           type requires nothing.
+        </p>
+        <p className="mb-4 text-muted-foreground">
+          Skipped recipients: a broadcast, or a workflow send step, that sends
+          through the template&apos;s SES copy skips a recipient instead of
+          sending a required variable (as{" "}
+          <code className="rounded bg-muted px-1 py-0.5 text-xs">required</code>{" "}
+          defines it above) as an empty string, when that variable has no value
+          for them: absent, null or an empty string after variable mappings (
+          <code className="rounded bg-muted px-1 py-0.5 text-xs">0</code> and{" "}
+          <code className="rounded bg-muted px-1 py-0.5 text-xs">false</code>{" "}
+          are values). The check runs only when the template is published and
+          current: it has a{" "}
+          <code className="rounded bg-muted px-1 py-0.5 text-xs">
+            variableSchema
+          </code>
+          , and the source SES holds is the stored source. The subject&apos;s
+          variables are never checked, and a workflow step with its own subject
+          sends raw HTML and isn&apos;t checked. A skipped recipient gets status{" "}
+          <code className="rounded bg-muted px-1 py-0.5 text-xs">skipped</code>,
+          with the missing names in{" "}
+          <code className="rounded bg-muted px-1 py-0.5 text-xs">error</code> (
+          <code className="rounded bg-muted px-1 py-0.5 text-xs">
+            Missing required template variables: firstName
+          </code>
+          ). It is never sent or retried, and counts as neither sent nor failed.
+          Find them on the broadcast page (the Skipped count and the Skipped
+          recipients tab), in a broadcast&apos;s{" "}
+          <code className="rounded bg-muted px-1 py-0.5 text-xs">skipped</code>{" "}
+          count, with{" "}
+          <code className="rounded bg-muted px-1 py-0.5 text-xs">
+            GET /v1/batch/:id/recipients?status=skipped
+          </code>{" "}
+          and with{" "}
+          <code className="rounded bg-muted px-1 py-0.5 text-xs">
+            GET /v1/email/logs?status=skipped
+          </code>
+          . In a workflow, the run moves on to the next step, and the send
+          step&apos;s result has{" "}
+          <code className="rounded bg-muted px-1 py-0.5 text-xs">
+            skipped: true
+          </code>
+          ,{" "}
+          <code className="rounded bg-muted px-1 py-0.5 text-xs">
+            reason: &quot;missing_required_variables&quot;
+          </code>{" "}
+          and{" "}
+          <code className="rounded bg-muted px-1 py-0.5 text-xs">missing</code>.
+          Skipped messages don&apos;t appear in the dashboard&apos;s Emails
+          list.
         </p>
         <CodeBlock
           className="mb-8 h-auto"
