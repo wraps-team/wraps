@@ -38,28 +38,35 @@ export function ActiveSessions() {
   const [_selectedSession, _setSelectedSession] =
     useState<ActiveSession | null>(null);
 
-  // /list-sessions is step-up gated: it returns every session's token.
-  const fetchSessions = useCallback(async () => {
-    setIsLoading(true);
-    try {
-      const sessions = await runStepUp(() => authClient.listSessions());
-      if (isReauthRequired(sessions)) {
-        setNeedsVerify(true);
-      } else if (sessions.data) {
-        setNeedsVerify(false);
-        setActiveSessions(sessions.data as ActiveSession[]);
+  // /list-sessions is step-up gated: it returns every session's token. The
+  // page holds other settings, so a stale session is not asked to verify on
+  // load: the card offers a Verify button, which passes `verify` and so goes
+  // through the dialog.
+  const fetchSessions = useCallback(
+    async (verify: boolean) => {
+      setIsLoading(true);
+      try {
+        const load = () => authClient.listSessions();
+        const sessions = await (verify ? runStepUp(load) : load());
+        if (isReauthRequired(sessions)) {
+          setNeedsVerify(true);
+        } else if (sessions.data) {
+          setNeedsVerify(false);
+          setActiveSessions(sessions.data as ActiveSession[]);
+        }
+      } catch (error) {
+        console.error("Failed to fetch sessions:", error);
+        toast.error("Failed to load active sessions");
+      } finally {
+        setIsLoading(false);
       }
-    } catch (error) {
-      console.error("Failed to fetch sessions:", error);
-      toast.error("Failed to load active sessions");
-    } finally {
-      setIsLoading(false);
-    }
-  }, [runStepUp]);
+    },
+    [runStepUp]
+  );
 
   // Fetch all active sessions on mount
   useEffect(() => {
-    fetchSessions();
+    fetchSessions(false);
   }, [fetchSessions]);
 
   const removeActiveSession = (id: string) =>
@@ -152,7 +159,7 @@ export function ActiveSessions() {
               <p className="mb-4 max-w-sm text-muted-foreground text-sm">
                 Your active sessions need a recent sign-in to load.
               </p>
-              <Button onClick={fetchSessions} variant="outline">
+              <Button onClick={() => fetchSessions(true)} variant="outline">
                 Verify
               </Button>
             </div>

@@ -170,7 +170,9 @@ function VerifyIdentityBody({
       try {
         assertion = await startAuthentication({ optionsJSON: options.data });
       } catch {
-        setError("Passkey verification was cancelled.");
+        setError(
+          "Passkey verification didn't finish. Try again or use another method."
+        );
         return null;
       }
       const { clientExtensionResults: _, ...response } = assertion;

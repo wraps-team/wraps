@@ -165,41 +165,61 @@ describe("security settings with a stale session", () => {
   });
 
   describe("active sessions", () => {
-    it("loads the list after the user verifies", async () => {
-      client.listSessions
-        .mockResolvedValueOnce(clientReauth)
-        .mockResolvedValueOnce({
-          data: [
-            {
-              id: "s_other",
-              token: "t",
-              userAgent: "Mozilla/5.0 (X11; Linux x86_64) Firefox/120.0",
-              ipAddress: "203.0.113.9",
-            },
-          ],
-          error: null,
-        });
-      renderWithStepUp(<ActiveSessions />);
-      await verifyWithPassword();
-      expect(await screen.findByText("IP: 203.0.113.9")).toBeInTheDocument();
-      expect(client.listSessions).toHaveBeenCalledTimes(2);
-      expect(toast.error).not.toHaveBeenCalled();
-    });
+    const sessionsOk = {
+      data: [
+        {
+          id: "s_other",
+          token: "t",
+          userAgent: "Mozilla/5.0 (X11; Linux x86_64) Firefox/120.0",
+          ipAddress: "203.0.113.9",
+        },
+      ],
+      error: null,
+    };
 
-    it("offers a way back to the prompt when the user closes it", async () => {
+    it("does not open the dialog on load: it offers a Verify button instead", async () => {
       client.listSessions.mockResolvedValue(clientReauth);
       renderWithStepUp(<ActiveSessions />);
-      await cancelVerify();
       expect(
         await screen.findByText("Verify it's you to see your sessions")
       ).toBeInTheDocument();
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
       expect(screen.queryByText("No active sessions")).not.toBeInTheDocument();
       expect(toast.error).not.toHaveBeenCalled();
+    });
 
+    it("loads the list after the user clicks Verify and enters the password", async () => {
+      client.listSessions
+        .mockResolvedValueOnce(clientReauth)
+        .mockResolvedValueOnce(clientReauth)
+        .mockResolvedValueOnce(sessionsOk);
+      renderWithStepUp(<ActiveSessions />);
       const user = userEvent.setup();
-      await user.click(screen.getByRole("button", { name: "Verify" }));
+      await user.click(await screen.findByRole("button", { name: "Verify" }));
+      await verifyWithPassword();
+      expect(await screen.findByText("IP: 203.0.113.9")).toBeInTheDocument();
+      expect(client.listSessions).toHaveBeenCalledTimes(3);
+      expect(toast.error).not.toHaveBeenCalled();
+    });
+
+    it("keeps the placeholder when the user closes the dialog", async () => {
+      client.listSessions.mockResolvedValue(clientReauth);
+      renderWithStepUp(<ActiveSessions />);
+      const user = userEvent.setup();
+      await user.click(await screen.findByRole("button", { name: "Verify" }));
       await cancelVerify();
-      expect(client.listSessions).toHaveBeenCalledTimes(2);
+      expect(
+        screen.getByText("Verify it's you to see your sessions")
+      ).toBeInTheDocument();
+      expect(toast.error).not.toHaveBeenCalled();
+    });
+
+    it("loads straight away when the session is fresh", async () => {
+      client.listSessions.mockResolvedValue(sessionsOk);
+      renderWithStepUp(<ActiveSessions />);
+      expect(await screen.findByText("IP: 203.0.113.9")).toBeInTheDocument();
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+      expect(client.listSessions).toHaveBeenCalledTimes(1);
     });
   });
 });

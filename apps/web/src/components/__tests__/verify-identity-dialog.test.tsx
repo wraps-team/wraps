@@ -253,7 +253,7 @@ describe("VerifyIdentityDialog", () => {
     expect(screen.getByRole("button", { name: "Use passkey" })).toBeEnabled();
   });
 
-  it("stays open and says so when the user dismisses the passkey prompt", async () => {
+  it("stays open and says so when the user dismisses or can't complete the passkey prompt", async () => {
     withMethods({ passkey: true });
     client.$fetch.mockResolvedValue({
       data: { challenge: "abc" },
@@ -265,7 +265,7 @@ describe("VerifyIdentityDialog", () => {
       await screen.findByRole("button", { name: "Use passkey" })
     );
     expect(await screen.findByRole("alert")).toHaveTextContent(
-      "Passkey verification was cancelled."
+      "Passkey verification didn't finish. Try again or use another method."
     );
     expect(client.stepUp.passkey).not.toHaveBeenCalled();
     expect(onVerified).not.toHaveBeenCalled();
