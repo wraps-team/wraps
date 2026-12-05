@@ -496,7 +496,8 @@ async function notifyBroadcastFinished(
     const skipped = skippedRow?.count ?? 0;
     const label = batch.name || batch.subject || "Broadcast";
     const received = `${batch.sent} of ${batch.totalRecipients} recipients received the email.`;
-    const skippedWhy = `${skipped} were skipped because the template needs a value they don't have.`;
+    const skippedRecipients = `${skipped} skipped ${skipped === 1 ? "recipient" : "recipients"}`;
+    const skippedWhy = `${skipped === 1 ? "1 was" : `${skipped} were`} skipped because the template needs a value they don't have.`;
 
     let title: string;
     let body: string | undefined;
@@ -504,13 +505,13 @@ async function notifyBroadcastFinished(
       title = `Broadcast "${label}" failed`;
       body = batch.errorMessage ?? undefined;
     } else if (realFailed > 0 && skipped > 0) {
-      title = `Broadcast "${label}" finished with ${realFailed} failed sends and ${skipped} skipped recipients`;
+      title = `Broadcast "${label}" finished with ${realFailed} failed sends and ${skippedRecipients}`;
       body = `${received} ${realFailed} sends failed. ${skippedWhy}`;
     } else if (realFailed > 0) {
       title = `Broadcast "${label}" finished with ${realFailed} failed sends`;
       body = `${received} ${realFailed} sends failed.`;
     } else if (skipped > 0) {
-      title = `Broadcast "${label}" finished with ${skipped} skipped recipients`;
+      title = `Broadcast "${label}" finished with ${skippedRecipients}`;
       body = `${received} ${skippedWhy}`;
     } else {
       title = `Broadcast "${label}" sent`;
@@ -1068,7 +1069,11 @@ async function releaseUnusedClaims(
         messageSend.contactId,
         contacts.map((c) => c.id)
       ),
-      eq(messageSend.status, "queued")
+      // 'skipped' too (plan 099b): `contacts` is this invocation's own
+      // claimed list, so the only skipped rows matched are ones it wrote
+      // this time. The redelivery re-evaluates and counts them. Kept, they
+      // would block its claim and drop out of processedRecipients.
+      inArray(messageSend.status, ["queued", "skipped"])
     )
   );
 }
@@ -1775,8 +1780,8 @@ async function processJob(
         // Record the skips BEFORE the SES call. Only this sub-batch's own
         // pre-send rows: never a row SES accepted, and never sentAt or
         // messageId. One UPDATE per distinct missing list (usually one).
-        // A throttle or quota exit below releases only 'queued' rows, so a
-        // skipped row survives the re-enqueue and is never re-evaluated.
+        // A throttle or quota exit below releases these rows with the unsent
+        // ones, so the redelivery re-evaluates and counts them.
         try {
           for (const [error, contactIds] of skippedByError) {
             await withBookkeepingRetries(() =>
@@ -1796,8 +1801,8 @@ async function processJob(
           }
         } catch (updateError) {
           // The recipients are still left out of the send. Their rows stay
-          // claimed ('queued') and become stale-reclaimable, like a failed
-          // recordSendFailure write.
+          // claimed ('queued'); only a later run of this chunk (a redelivery,
+          // DLQ replay or resume) re-claims and re-evaluates them.
           captureException(updateError, {
             tags: { worker: "batch-sender", stage: "record-skipped" },
             extra: { batchId, organizationId },
@@ -1805,7 +1810,7 @@ async function processJob(
           log.error(
             "Failed to record skipped recipients; rows remain claimed",
             updateError,
-            { batchId, organizationId, chunkIndex }
+            { batchId, organizationId, chunkIndex, count: skippedHere }
           );
         }
         skipped += skippedHere;

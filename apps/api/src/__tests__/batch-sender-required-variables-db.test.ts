@@ -47,7 +47,7 @@ type BulkCall = { to: string; data: Record<string, string> }[];
 
 const sesState = vi.hoisted(() => ({
   bulkSendCalls: [] as { to: string; data: Record<string, string> }[][],
-  mode: "accept" as "accept" | "reject",
+  mode: "accept" as "accept" | "reject" | "throttle-once",
 }));
 
 vi.mock("@aws-sdk/client-sesv2", () => {
@@ -78,6 +78,12 @@ vi.mock("@aws-sdk/client-sesv2", () => {
             ),
           }))
         );
+        if (sesState.mode === "throttle-once") {
+          sesState.mode = "accept";
+          const error = new Error("Rate exceeded");
+          error.name = "TooManyRequestsException";
+          throw error;
+        }
         if (sesState.mode === "reject") {
           const error = new Error("Template rendering failed upstream");
           error.name = "BadRequestException";
@@ -248,6 +254,34 @@ async function loadBatch() {
   return row;
 }
 
+/**
+ * Make every skip UPDATE fail, on every attempt, so the worker's bookkeeping
+ * retries run out. Other UPDATEs go through.
+ */
+function failEverySkipUpdate() {
+  const realUpdate = db.update.bind(db);
+  let attempts = 0;
+  const spy = vi.spyOn(db, "update").mockImplementation(((table: unknown) => {
+    // biome-ignore lint/suspicious/noExplicitAny: drizzle builder
+    const builder: any = realUpdate(table as any);
+    const realSet = builder.set.bind(builder);
+    // biome-ignore lint/suspicious/noExplicitAny: drizzle builder
+    builder.set = (values: any) => {
+      if (values?.status === "skipped") {
+        attempts++;
+        return {
+          where: () =>
+            Promise.reject(new Error("Failed query: update message_send ...")),
+        };
+      }
+      return realSet(values);
+    };
+    return builder;
+    // biome-ignore lint/suspicious/noExplicitAny: spy signature
+  }) as any);
+  return { spy, attempts: () => attempts };
+}
+
 function recipientsOf(calls: BulkCall[]): string[] {
   return calls.flat().map((e) => e.to);
 }
@@ -381,6 +415,19 @@ describe("Batch sender skips recipients missing a required variable (real DB)", 
     });
   });
 
+  it("words the notification in the singular for one skipped recipient", async () => {
+    await seedContacts(2, [1]);
+    await resetBatch(2);
+
+    await runWorker();
+
+    expect(notifyOrgMock.mock.calls[0][0]).toMatchObject({
+      type: "broadcast.finished",
+      title: 'Broadcast "Required vars" finished with 1 skipped recipient',
+      body: "1 of 2 recipients received the email. 1 was skipped because the template needs a value they don't have.",
+    });
+  });
+
   it("makes no SES call and doesn't trip the breaker when every recipient is skipped", async () => {
     await seedContacts(3, []);
     await resetBatch(3);
@@ -455,5 +502,72 @@ describe("Batch sender skips recipients missing a required variable (real DB)", 
     const rows = await rowsByContact();
     expect([...rows.values()].every((r) => r.status === "sent")).toBe(true);
     expect((await loadBatch()).sent).toBe(5);
+  });
+
+  it("counts skipped recipients once when a throttle re-enqueues the chunk", async () => {
+    await seedContacts(5, [1, 3, 5]);
+    await resetBatch(5);
+    sesState.mode = "throttle-once";
+
+    // The SQS mock drops the re-enqueue, so the second run stands in for the
+    // redelivery of the same chunk.
+    await runWorker();
+    await runWorker();
+
+    expect(sesState.bulkSendCalls).toHaveLength(2);
+    expect(recipientsOf([sesState.bulkSendCalls[1]])).toEqual([
+      emailOf(1),
+      emailOf(3),
+      emailOf(5),
+    ]);
+
+    const rows = await rowsByContact();
+    for (const n of [2, 4]) {
+      expect(rows.get(contactId(n))).toMatchObject({
+        status: "skipped",
+        error: MISSING_FIRST_NAME,
+      });
+    }
+
+    expect(await loadBatch()).toMatchObject({
+      status: "completed",
+      sent: 3,
+      failed: 0,
+      processedRecipients: 5,
+    });
+  });
+
+  it("still leaves the recipients out of the send when the skip write fails after its retries", async () => {
+    await seedContacts(5, [1, 3, 5]);
+    await resetBatch(5);
+
+    const inj = failEverySkipUpdate();
+    try {
+      await runWorker();
+    } finally {
+      inj.spy.mockRestore();
+    }
+
+    // Every bookkeeping attempt ran and failed.
+    expect(inj.attempts()).toBe(3);
+    expect(recipientsOf(sesState.bulkSendCalls)).toEqual([
+      emailOf(1),
+      emailOf(3),
+      emailOf(5),
+    ]);
+
+    const rows = await rowsByContact();
+    for (const n of [1, 3, 5]) {
+      expect(rows.get(contactId(n))?.status).toBe("sent");
+    }
+    // Unrecorded: the rows stay claimed, with no messageId.
+    for (const n of [2, 4]) {
+      expect(rows.get(contactId(n))).toMatchObject({
+        status: "queued",
+        error: null,
+        messageId: null,
+      });
+    }
+    expect(await loadBatch()).toMatchObject({ sent: 3, failed: 0 });
   });
 });
