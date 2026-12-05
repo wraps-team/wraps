@@ -15,6 +15,7 @@ import {
   contactEvent,
   db,
   member,
+  messageSend,
   organization,
   subscription,
   user,
@@ -416,5 +417,61 @@ describe("getContactTimeline — pagination past the old ceiling (F12)", () => {
 
     expect(seen).toHaveLength(61);
     expect(new Set(seen).size).toBe(61);
+  });
+});
+
+describe("getContactTimeline — skipped sends (plan 099b)", () => {
+  // Counters say 3 emails went out; the only surviving row was skipped for a
+  // missing required template variable, so it was never one of those sends.
+  const skippedOnly = { id: `${PREFIX}-c-skipped-only` };
+
+  beforeAll(async () => {
+    await db.insert(contact).values({
+      id: skippedOnly.id,
+      organizationId: testOrg.id,
+      email: `${skippedOnly.id}@example.com`,
+      emailHash: skippedOnly.id,
+      emailStatus: "active",
+      emailsSent: 3,
+    });
+    await db.insert(messageSend).values({
+      organizationId: testOrg.id,
+      contactId: skippedOnly.id,
+      channel: "email",
+      sourceType: "batch",
+      recipient: `${skippedOnly.id}@example.com`,
+      status: "skipped",
+      error: "Missing required template variables: firstName",
+    });
+  });
+
+  afterAll(async () => {
+    await db
+      .delete(messageSend)
+      .where(eq(messageSend.contactId, skippedOnly.id));
+    await db.delete(contact).where(eq(contact.id, skippedOnly.id));
+  });
+
+  it("carries the skipped status on the message event", async () => {
+    const result = await getContactTimeline(skippedOnly.id, testOrg.id);
+    expect(result.success).toBe(true);
+    if (!result.success) {
+      return;
+    }
+
+    const message = result.events.find((e) => e.type === "message");
+    expect(message?.sendStatus).toBe("skipped");
+    expect(message?.status?.sentAt).toBeNull();
+  });
+
+  it("doesn't count a skipped row as showable history", async () => {
+    const result = await getContactTimeline(skippedOnly.id, testOrg.id);
+    expect(result.success).toBe(true);
+    if (!result.success) {
+      return;
+    }
+
+    expect(result.history.hasUnshowableHistory).toBe(true);
+    expect(result.history.recordedEmailsSent).toBe(3);
   });
 });

@@ -1,5 +1,6 @@
 "use client";
 
+import { Badge } from "@wraps/ui/components/ui/badge";
 import { Skeleton } from "@wraps/ui/components/ui/skeleton";
 import {
   Tooltip,
@@ -335,6 +336,11 @@ function TimelineEventRow({
           <div className="flex items-center gap-2">
             <span className="font-medium text-sm">{config.label}</span>
             <StatusDots channel={event.channel} status={event.status} />
+            {event.sendStatus === "skipped" && (
+              // Left out of the send for a missing required template
+              // variable (plan 099b): no timestamps, so no dots to show.
+              <Badge variant="warning">Skipped</Badge>
+            )}
             <span className="text-muted-foreground text-xs">
               {formatTimestamp(new Date(event.timestamp))}
             </span>
