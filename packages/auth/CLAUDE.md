@@ -150,8 +150,12 @@ session, so neither works for this.
 | `POST /step-up/redirect/start` | `{ provider: "google" \| "github" \| "sso", returnTo }`. Stores the round trip in a `step-up-redirect:<token>` verification row and a signed `step_up` cookie; returns `callbackURL` for `signIn.social`/`signIn.sso` |
 | `GET /step-up/complete` | After the round trip: a different account deletes both sessions and redirects to `/auth?mode=signin&error=step_up_different_account`; the same account gets its active org back (membership checked) and the old session is deleted. No new session means nothing changes |
 
-- Every failure is `STEP_UP_FAILED`, whatever the cause. A backup code is spent
-  only when the password also passed, with better-auth's compare-and-swap.
+- Error codes (`STEP_UP_ERROR_CODES`): `STEP_UP_FAILED` (400) for every failed
+  check, whatever the cause; `STEP_UP_LOCKED` (429); `STEP_UP_NOT_AVAILABLE` and
+  `STEP_UP_INVALID_RETURN` (400, redirect start); `STEP_UP_SECOND_FACTOR_REQUIRED`
+  (400) when 2FA is on and not exactly one of `code`/`backupCode` was sent, which
+  is not counted as an attempt. A backup code is spent only when the password
+  also passed, with better-auth's compare-and-swap.
 - **Attempt lock** (`attempts.ts`): password and passkey attempts insert a
   `step-up-attempt:<userId>` verification row *before* checking, then count the
   live ones. More than 5 in 15 minutes returns 429 `STEP_UP_LOCKED`; a success
