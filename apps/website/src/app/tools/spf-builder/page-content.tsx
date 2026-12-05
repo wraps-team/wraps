@@ -25,7 +25,13 @@ import type * as React from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ToolSignupBox } from "@/components/tool-signup-box";
 import {
+  countIncludeLookups,
+  countSpfLookups as countLookupsIn,
+  parseSpfRecord,
+} from "@/lib/spf-import";
+import {
   buildSpfRecord,
+  isRedirect,
   SPF_PROVIDERS as PROVIDERS,
   SPF_QUALIFIERS as QUALIFIERS,
   type SpfQualifier,
@@ -38,6 +44,8 @@ type CustomInclude = {
   lookups: number | null; // null = loading/unknown
   loading?: boolean;
   error?: string;
+  // The name has no SPF record, so receivers will return a permerror.
+  missing?: boolean;
 };
 
 // Fetch SPF record via Cloudflare DNS-over-HTTPS
@@ -65,57 +73,18 @@ async function fetchSpfRecord(domain: string): Promise<string | null> {
   }
 }
 
-// Count DNS lookups in an SPF record (recursive)
-async function countSpfLookups(
-  domain: string,
-  visited: Set<string> = new Set()
-): Promise<number> {
-  // Prevent infinite loops
-  if (visited.has(domain)) {
-    return 0;
-  }
-  visited.add(domain);
+const countSpfLookups = (domain: string) =>
+  countLookupsIn(domain, fetchSpfRecord);
 
-  const record = await fetchSpfRecord(domain);
-  if (!record) {
-    return 1; // Count the failed lookup attempt
-  }
-
-  let count = 0;
-  const parts = record.split(/\s+/);
-
-  for (const part of parts) {
-    const mechanism = part.replace(/^[+\-~?]/, ""); // Remove qualifier
-
-    if (mechanism.startsWith("include:")) {
-      const includeDomain = mechanism.replace("include:", "");
-      count += 1; // The include itself is 1 lookup
-      count += await countSpfLookups(includeDomain, visited); // Plus nested lookups
-    } else if (mechanism.startsWith("redirect=")) {
-      const redirectDomain = mechanism.replace("redirect=", "");
-      count += 1;
-      count += await countSpfLookups(redirectDomain, visited);
-    } else if (
-      mechanism.startsWith("a:") ||
-      mechanism.startsWith("a/") ||
-      mechanism === "a"
-    ) {
-      count += 1;
-    } else if (
-      mechanism.startsWith("mx:") ||
-      mechanism.startsWith("mx/") ||
-      mechanism === "mx"
-    ) {
-      count += 1;
-    } else if (mechanism.startsWith("ptr") || mechanism === "ptr") {
-      count += 1;
-    } else if (mechanism.startsWith("exists:")) {
-      count += 1;
-    }
-    // ip4:, ip6:, all don't count as lookups
-  }
-
-  return count;
+// Resolve what adding include:domain costs: 1 for the include plus its contents.
+async function resolveInclude(
+  domain: string
+): Promise<Pick<CustomInclude, "lookups" | "missing">> {
+  const { lookups, missing } = await countIncludeLookups(
+    domain,
+    fetchSpfRecord
+  );
+  return { lookups, missing };
 }
 
 type SpfLookupResult = {
@@ -128,6 +97,8 @@ export default function SPFBuilderWidget() {
   const [selectedProviders, setSelectedProviders] = useState<string[]>(["ses"]);
   const [customIPs, setCustomIPs] = useState<string[]>([]);
   const [customIncludes, setCustomIncludes] = useState<CustomInclude[]>([]);
+  const [kept, setKept] = useState<string[]>([]);
+  const [plusAllWarning, setPlusAllWarning] = useState(false);
   const [newIP, setNewIP] = useState("");
   const [newInclude, setNewInclude] = useState("");
   const [newIncludeLoading, setNewIncludeLoading] = useState(false);
@@ -275,90 +246,31 @@ export default function SPFBuilderWidget() {
           `Record has ${includes.length} includes — consider consolidating providers to reduce complexity`
         );
       }
-      const matchedProviders: string[] = [];
-      const unmatchedIncludes: string[] = [];
-      const detectedIPs: string[] = [];
-      let detectedQualifier: string | null = null;
-
-      // Build a reverse map: include domain -> provider key
-      const mechanismToProvider = new Map<string, string>();
-      for (const [key, provider] of Object.entries(PROVIDERS)) {
-        mechanismToProvider.set(provider.mechanism, key);
-      }
-
-      for (const part of parts) {
-        const clean = part.replace(/^[+\-~?]/, "");
-
-        if (mechanismToProvider.has(clean)) {
-          matchedProviders.push(mechanismToProvider.get(clean)!);
-        } else if (clean.startsWith("include:")) {
-          unmatchedIncludes.push(clean.replace("include:", ""));
-        } else if (clean.startsWith("ip4:") || clean.startsWith("ip6:")) {
-          detectedIPs.push(clean.replace(/^ip[46]:/, ""));
-        } else if (
-          clean === "all" ||
-          part === "-all" ||
-          part === "~all" ||
-          part === "?all" ||
-          part === "+all"
-        ) {
-          detectedQualifier = part.startsWith("+")
-            ? "+all"
-            : part.startsWith("~")
-              ? "~all"
-              : part.startsWith("?")
-                ? "?all"
-                : "-all";
-        }
-      }
-
-      if (matchedProviders.length > 0) {
-        setSelectedProviders(matchedProviders);
-      }
-      if (detectedIPs.length > 0) {
-        setCustomIPs(detectedIPs);
-      }
-      if (detectedQualifier && detectedQualifier in QUALIFIERS) {
-        setQualifier(detectedQualifier);
-      }
-      // Add unmatched includes with lookup resolution
-      if (unmatchedIncludes.length > 0) {
-        const newIncludes: CustomInclude[] = unmatchedIncludes.map((d) => ({
+      // The record replaces the builder's state outright: what it doesn't
+      // contain is not selected.
+      const parsed = parseSpfRecord(record);
+      setSelectedProviders(parsed.providers);
+      setCustomIPs(parsed.ips);
+      setKept(parsed.kept);
+      setQualifier(parsed.qualifier);
+      setPlusAllWarning(parsed.plusAll);
+      setCustomIncludes(
+        parsed.customIncludes.map((d) => ({
           domain: d,
           lookups: null,
           loading: true,
-        }));
-        setCustomIncludes(newIncludes);
+        }))
+      );
 
-        // Resolve lookups for each unmatched include
-        for (const inc of unmatchedIncludes) {
-          countSpfLookups(inc)
-            .then((resolved) => {
-              setCustomIncludes((prev) =>
-                prev.map((i) =>
-                  i.domain === inc
-                    ? { ...i, lookups: resolved, loading: false }
-                    : i
-                )
-              );
-            })
-            .catch(() => {
-              setCustomIncludes((prev) =>
-                prev.map((i) =>
-                  i.domain === inc
-                    ? {
-                        ...i,
-                        lookups: 2,
-                        loading: false,
-                        error: "Failed to resolve",
-                      }
-                    : i
-                )
-              );
-            });
-        }
-      } else {
-        setCustomIncludes([]);
+      // Resolve lookups for each custom include
+      for (const inc of parsed.customIncludes) {
+        resolveInclude(inc).then((resolved) => {
+          setCustomIncludes((prev) =>
+            prev.map((i) =>
+              i.domain === inc ? { ...i, ...resolved, loading: false } : i
+            )
+          );
+        });
       }
 
       setLookupResult({ record, lookups, warnings });
@@ -384,13 +296,15 @@ export default function SPFBuilderWidget() {
         providers: selectedProviders,
         ips: customIPs,
         includes: customIncludes.map((inc) => inc.domain),
+        kept,
         qualifier: qualifier as SpfQualifier,
       }),
-    [selectedProviders, customIPs, customIncludes, qualifier]
+    [selectedProviders, customIPs, customIncludes, kept, qualifier]
   );
 
-  // Custom includes resolve their real lookup count over DNS; the library
-  // can only assume 2, so the page's total prefers the resolved value.
+  // Custom includes resolve their real lookup count over DNS (the include
+  // plus what is inside it); the library can only assume 2, so the page's
+  // total prefers the resolved value.
   const lookupCount = useMemo(() => {
     const providerLookups = selectedProviders.reduce(
       (sum, p) => sum + (PROVIDERS[p]?.lookups || 0),
@@ -400,8 +314,8 @@ export default function SPFBuilderWidget() {
       (sum, inc) => sum + (inc.lookups ?? 2),
       0
     );
-    return providerLookups + customLookups;
-  }, [selectedProviders, customIncludes]);
+    return providerLookups + customLookups + kept.length;
+  }, [selectedProviders, customIncludes, kept]);
 
   const spfRecord = built.record;
 
@@ -451,17 +365,17 @@ export default function SPFBuilderWidget() {
 
     // Resolve the actual lookup count
     try {
-      const lookups = await countSpfLookups(trimmed);
+      const resolved = await resolveInclude(trimmed);
       setCustomIncludes((prev) =>
         prev.map((inc) =>
-          inc.domain === trimmed ? { ...inc, lookups, loading: false } : inc
+          inc.domain === trimmed ? { ...inc, ...resolved, loading: false } : inc
         )
       );
     } catch {
       setCustomIncludes((prev) =>
         prev.map((inc) =>
           inc.domain === trimmed
-            ? { ...inc, lookups: 2, loading: false, error: "Failed to resolve" }
+            ? { ...inc, lookups: 1, loading: false, error: "Failed to resolve" }
             : inc
         )
       );
@@ -469,6 +383,10 @@ export default function SPFBuilderWidget() {
 
     setNewIncludeLoading(false);
   }, [newInclude, customIncludes]);
+
+  const removeKept = (token: string) => {
+    setKept((prev) => prev.filter((t) => t !== token));
+  };
 
   const removeInclude = (domain: string) => {
     setCustomIncludes((prev) => prev.filter((i) => i.domain !== domain));
@@ -759,6 +677,64 @@ export default function SPFBuilderWidget() {
                   ))}
                 </div>
               )}
+              {customIncludes.some((inc) => inc.missing) && (
+                <div className="mt-3 space-y-2">
+                  {customIncludes
+                    .filter((inc) => inc.missing)
+                    .map((inc) => (
+                      <div
+                        className="flex items-start gap-2 text-sm text-warning"
+                        key={inc.domain}
+                        role="alert"
+                      >
+                        <AlertTriangle
+                          aria-hidden="true"
+                          className="mt-0.5 h-4 w-4 flex-shrink-0"
+                        />
+                        <span>
+                          No SPF record found for {inc.domain}. The include will
+                          cause a permerror if the name has no SPF record.
+                        </span>
+                      </div>
+                    ))}
+                </div>
+              )}
+              {kept.length > 0 && (
+                <div className="mt-4 border-t pt-4">
+                  <p className="mb-1 font-medium text-sm">
+                    Kept from your record
+                  </p>
+                  <p className="mb-2 text-muted-foreground text-xs">
+                    The builder has no control for these, so they are written
+                    into the record as they were. Each costs 1 lookup.
+                  </p>
+                  <div className="flex flex-wrap gap-2">
+                    {kept.map((token) => (
+                      <span
+                        className="inline-flex items-center gap-2 rounded-lg border bg-muted/50 px-3 py-1.5 text-sm"
+                        key={token}
+                      >
+                        <span className="font-mono">{token}</span>
+                        <span className="text-muted-foreground">+1</span>
+                        <button
+                          aria-label={`Remove ${token}`}
+                          className="text-muted-foreground hover:text-destructive"
+                          onClick={() => removeKept(token)}
+                          type="button"
+                        >
+                          <Trash2 aria-hidden="true" className="h-3.5 w-3.5" />
+                        </button>
+                      </span>
+                    ))}
+                  </div>
+                  {kept.some((t) => /^[+\-~?]?ptr/i.test(t)) && (
+                    <p className="mt-2 text-sm text-warning">
+                      ptr is deprecated (RFC 7208). Replace it with ip4, ip6 or
+                      an include for the service that sends your mail.
+                    </p>
+                  )}
+                </div>
+              )}
             </div>
           </CardContent>
         </Card>
@@ -823,6 +799,27 @@ export default function SPFBuilderWidget() {
             </p>
           </CardHeader>
           <CardContent>
+            {plusAllWarning && (
+              <div
+                className="mb-3 flex items-start gap-2 text-sm text-warning"
+                role="alert"
+              >
+                <AlertTriangle
+                  aria-hidden="true"
+                  className="mt-0.5 h-4 w-4 flex-shrink-0"
+                />
+                <span>
+                  Your record ends in +all, which authorizes every server. Pick
+                  one of these instead.
+                </span>
+              </div>
+            )}
+            {kept.some(isRedirect) && (
+              <p className="mb-3 text-muted-foreground text-sm">
+                Your record has a redirect=, so the generated record has no
+                catch-all. Remove the redirect to use one of these.
+              </p>
+            )}
             <fieldset aria-label="SPF qualifier" className="space-y-2">
               {Object.entries(QUALIFIERS).map(([key, q]) => (
                 <label
@@ -837,7 +834,10 @@ export default function SPFBuilderWidget() {
                     checked={qualifier === key}
                     className="sr-only"
                     name="spf-qualifier"
-                    onChange={() => setQualifier(key)}
+                    onChange={() => {
+                      setQualifier(key);
+                      setPlusAllWarning(false);
+                    }}
                     type="radio"
                     value={key}
                   />
@@ -886,6 +886,14 @@ export default function SPFBuilderWidget() {
                   {ip}
                 </span>
               ))}
+              {kept
+                .filter((t) => !isRedirect(t))
+                .map((t) => (
+                  <span className="text-muted-foreground" key={t}>
+                    {" "}
+                    {t}
+                  </span>
+                ))}
               {selectedProviders.map((p) => (
                 <span className="text-success" key={p}>
                   {" "}
@@ -898,16 +906,23 @@ export default function SPFBuilderWidget() {
                   include:{inc.domain}
                 </span>
               ))}
-              <span
-                className={
-                  qualifier === "-all" || qualifier === "~all"
-                    ? "text-success"
-                    : "text-muted-foreground"
-                }
-              >
-                {" "}
-                {qualifier}
-              </span>
+              {kept.some(isRedirect) ? (
+                <span className="text-muted-foreground">
+                  {" "}
+                  {kept.find(isRedirect)}
+                </span>
+              ) : (
+                <span
+                  className={
+                    qualifier === "-all" || qualifier === "~all"
+                      ? "text-success"
+                      : "text-muted-foreground"
+                  }
+                >
+                  {" "}
+                  {qualifier}
+                </span>
+              )}
             </div>
             <p className="mt-3 text-muted-foreground text-xs">
               Add this as a TXT record at your domain's root (@). If you already

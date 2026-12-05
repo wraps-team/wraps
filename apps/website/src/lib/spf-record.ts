@@ -22,6 +22,13 @@ export type SpfRecordInput = {
   includes?: string[];
   /** Defaults to "~all". */
   qualifier?: SpfQualifier;
+  /**
+   * Mechanisms the builder has no control for (a, mx, ptr, exists, redirect=),
+   * written verbatim in their original order. Each costs 1 lookup. They go
+   * after the IPs; a redirect= goes last and replaces the catch-all, since a
+   * record with redirect= has no "all" (RFC 7208 section 6.1).
+   */
+  kept?: string[];
 };
 
 export type SpfRecordResult = {
@@ -199,6 +206,10 @@ export const SPF_QUALIFIERS: Record<SpfQualifier, SpfQualifierInfo> = {
   },
 };
 
+export function isRedirect(token: string): boolean {
+  return /^redirect=/i.test(token);
+}
+
 export function estimateSpfLookups(input: SpfRecordInput): number {
   const providerLookups = (input.providers ?? []).reduce(
     (sum, key) => sum + (SPF_PROVIDERS[key]?.lookups ?? 0),
@@ -206,7 +217,7 @@ export function estimateSpfLookups(input: SpfRecordInput): number {
   );
   const customLookups =
     (input.includes ?? []).length * ASSUMED_CUSTOM_INCLUDE_LOOKUPS;
-  return providerLookups + customLookups;
+  return providerLookups + customLookups + (input.kept ?? []).length;
 }
 
 export function buildSpfRecord(input: SpfRecordInput): SpfRecordResult {
@@ -217,6 +228,9 @@ export function buildSpfRecord(input: SpfRecordInput): SpfRecordResult {
   for (const ip of input.ips ?? []) {
     parts.push(ip.includes(":") ? `ip6:${ip}` : `ip4:${ip}`);
   }
+
+  const kept = input.kept ?? [];
+  parts.push(...kept.filter((token) => !isRedirect(token)));
 
   const unknownProviders: string[] = [];
   for (const key of input.providers ?? []) {
@@ -232,7 +246,8 @@ export function buildSpfRecord(input: SpfRecordInput): SpfRecordResult {
     parts.push(`include:${domain}`);
   }
 
-  parts.push(qualifier);
+  const redirect = kept.find(isRedirect);
+  parts.push(redirect ?? qualifier);
 
   const lookups = estimateSpfLookups(input);
   const warnings: string[] = [];
