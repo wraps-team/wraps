@@ -3,6 +3,12 @@ import { db } from "@wraps/db";
 import { headers } from "next/headers";
 
 export type OrgAccess = {
+  /**
+   * The caller's session, for the step-up check in `orgAction`. Read with `?.`
+   * so a session object without one still resolves membership;
+   * `requireRecentAuth` fails closed on a missing id.
+   */
+  sessionId: string | undefined;
   userId: string;
   userEmail: string;
   userName: string | null | undefined;
@@ -40,6 +46,7 @@ export async function verifyOrgAccess(
   }
 
   return {
+    sessionId: session.session?.id,
     userId: session.user.id,
     userEmail: session.user.email,
     userName: session.user.name,

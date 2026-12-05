@@ -84,10 +84,17 @@ type AuthContext = {
   organizationId: string;        // Always set
   userId: string | null;         // the session's user, or an API key's creator (null if gone); use apiKeyId to tell a key from a session
   planId: string | null;         // null if no valid subscription
+  apiKeyScopes?: string[];       // the key's scopes, API key auth only
+  sessionId?: string | null;     // the session for session auth; null for API key auth
 };
 ```
 
 Access via `ctx.auth` in authenticated routes. Use `createAuthenticatedRoutes()` to create route groups with auth middleware.
+
+`POST /v1/api-keys` also needs a sign-in from the last 10 minutes:
+`requireRecentAuth(getAuth(ctx).sessionId)` from `@wraps/auth/step-up/session`,
+after the API-key refusal and the permission check. On failure it returns 403
+`{ error: "REAUTH_REQUIRED", message }`.
 
 ## Key Files
 

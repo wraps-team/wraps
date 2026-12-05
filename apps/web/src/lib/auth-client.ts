@@ -9,6 +9,7 @@ import {
   twoFactorClient,
 } from "better-auth/client/plugins";
 import { createAuthClient } from "better-auth/react";
+import { stepUpClient } from "@/lib/step-up-client";
 
 export const authClient = createAuthClient({
   baseURL:
@@ -19,6 +20,7 @@ export const authClient = createAuthClient({
     lastLoginMethodClient(),
     passkeyClient(),
     twoFactorClient(),
+    stepUpClient(),
     organizationClient(),
     inboxClient(),
     stripeClient({

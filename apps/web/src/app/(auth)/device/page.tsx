@@ -7,6 +7,7 @@ import { Suspense, useCallback, useEffect, useState } from "react";
 import { createOrganizationAction } from "@/actions/organizations";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { isReauthRequired, useStepUp } from "@/hooks/use-step-up";
 import { authClient, useSession } from "@/lib/auth-client";
 import { generateSlug } from "@/lib/utils/slug";
 
@@ -33,6 +34,7 @@ function getRawCode(formatted: string): string {
 }
 
 function DeviceFlow() {
+  const { run: runStepUp } = useStepUp();
   const router = useRouter();
   const searchParams = useSearchParams();
   const { data: session, isPending: sessionPending } = useSession();
@@ -128,9 +130,14 @@ function DeviceFlow() {
     setError(null);
 
     try {
-      const { error: approveError } = await authClient.device.approve({
-        userCode: validatedCode,
-      });
+      const approved = await runStepUp(() =>
+        authClient.device.approve({ userCode: validatedCode })
+      );
+      // The user closed the verify dialog: they cancelled, so say nothing.
+      if (isReauthRequired(approved)) {
+        return;
+      }
+      const { error: approveError } = approved;
 
       if (approveError) {
         const errorMsg =

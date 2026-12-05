@@ -66,6 +66,7 @@
     "@react-email/render": "catalog:",
     "@sentry/nextjs": "10.75.3",
     "@shadcn/react": "0.2.0",
+    "@simplewebauthn/browser": "13.3.0",
     "@tailwindcss/postcss": "^4.3.3",
     "@tanstack/pacer": "0.21.1",
     "@tanstack/react-form": "^1.33.2",

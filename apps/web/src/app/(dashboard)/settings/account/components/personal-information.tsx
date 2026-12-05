@@ -10,6 +10,7 @@ import { updateAccountAction } from "@/actions/account";
 import { Button } from "@/components/ui/button";
 import { Field, FieldContent, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
+import { isReauthRequired, useStepUp } from "@/hooks/use-step-up";
 import { authClient } from "@/lib/auth-client";
 import {
   splitFullName,
@@ -18,12 +19,18 @@ import {
 
 export function PersonalInformation() {
   const { data: session, refetch } = authClient.useSession();
+  const { run: runStepUp } = useStepUp();
 
-  // Account update form
+  // Account update form. An email change needs a recent sign-in: `runStepUp`
+  // verifies and retries with the same FormData. If the user closes the
+  // dialog they cancelled, so the form keeps its previous state.
   const [accountState, accountAction, isAccountPending] = useActionState<
     any,
     FormData
-  >(updateAccountAction, initialFormState);
+  >(async (prev, formData) => {
+    const result = await runStepUp(() => updateAccountAction(prev, formData));
+    return isReauthRequired(result) ? prev : result;
+  }, initialFormState);
 
   const accountForm = useForm({
     ...updateAccountFormOpts,

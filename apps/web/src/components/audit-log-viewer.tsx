@@ -66,6 +66,9 @@ const ACTION_LABELS: Record<AuditLogAction, string> = {
   "auth.login": "Login",
   "auth.login_failed": "Login Failed",
   "auth.password_reset": "Password Reset",
+  "auth.step_up.verified": "Identity Verified",
+  "auth.step_up.failed": "Verification Failed",
+  "auth.step_up.locked": "Verification Locked",
   "template.created": "Template Created",
   "template.updated": "Template Updated",
   "template.published": "Template Published",
@@ -150,7 +153,9 @@ type BadgeVariant = ComponentProps<typeof Badge>["variant"];
 function getActionBadgeVariant(action: string): BadgeVariant {
   if (
     action.startsWith("resource.deleted") ||
-    action.startsWith("auth.login_failed")
+    action.startsWith("auth.login_failed") ||
+    action === "auth.step_up.failed" ||
+    action === "auth.step_up.locked"
   ) {
     return "destructive";
   }

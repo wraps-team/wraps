@@ -26,6 +26,7 @@ import { useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { isReauthRequired, useStepUp } from "@/hooks/use-step-up";
 import { authClient, useSession } from "@/lib/auth-client";
 
 type TwoFactorSetup = {
@@ -35,6 +36,7 @@ type TwoFactorSetup = {
 
 export function TwoFactorAuth() {
   const { data: session } = useSession();
+  const { run: runStepUp } = useStepUp();
   const isEnabled = session?.user?.twoFactorEnabled;
 
   const [showPasswordPrompt, setShowPasswordPrompt] = useState(false);
@@ -75,9 +77,16 @@ export function TwoFactorAuth() {
   const handleEnable2FA = async () => {
     setIsLoading(true);
     try {
-      const result = await authClient.twoFactor.enable({
-        password,
-      });
+      const result = await runStepUp(() =>
+        authClient.twoFactor.enable({
+          password,
+        })
+      );
+
+      // The user closed the verify dialog: they cancelled, so say nothing.
+      if (isReauthRequired(result)) {
+        return;
+      }
 
       if (result.error) {
         toast.error(result.error.message || "Failed to enable 2FA");
@@ -85,9 +94,15 @@ export function TwoFactorAuth() {
       }
 
       // Get TOTP URI after enabling
-      const uriResult = await authClient.twoFactor.getTotpUri({
-        password,
-      });
+      const uriResult = await runStepUp(() =>
+        authClient.twoFactor.getTotpUri({
+          password,
+        })
+      );
+
+      if (isReauthRequired(uriResult)) {
+        return;
+      }
 
       if (uriResult.error) {
         toast.error(uriResult.error.message || "Failed to get TOTP URI");
@@ -146,9 +161,16 @@ export function TwoFactorAuth() {
   const handleDisable2FA = async () => {
     setIsLoading(true);
     try {
-      const result = await authClient.twoFactor.disable({
-        password,
-      });
+      const result = await runStepUp(() =>
+        authClient.twoFactor.disable({
+          password,
+        })
+      );
+
+      // The user closed the verify dialog: they cancelled, so say nothing.
+      if (isReauthRequired(result)) {
+        return;
+      }
 
       if (result.error) {
         toast.error(result.error.message || "Failed to disable 2FA");
@@ -162,37 +184,6 @@ export function TwoFactorAuth() {
     } catch (error) {
       console.error("Failed to disable 2FA:", error);
       toast.error("Failed to disable two-factor authentication");
-    } finally {
-      setIsLoading(false);
-    }
-  };
-
-  const _handleGenerateBackupCodes = async () => {
-    setPasswordAction("enable"); // Use enable action to get password
-    setShowPasswordPrompt(true);
-
-    // After password is provided, generate codes
-    if (!password) {
-      return;
-    }
-
-    setIsLoading(true);
-    try {
-      const result = await authClient.twoFactor.generateBackupCodes({
-        password,
-      });
-
-      if (result.error) {
-        toast.error(result.error.message || "Failed to generate backup codes");
-        return;
-      }
-
-      setBackupCodes(result.data?.backupCodes || []);
-      setShowBackupCodes(true);
-      toast.success("New backup codes generated");
-    } catch (error) {
-      console.error("Failed to generate backup codes:", error);
-      toast.error("Failed to generate backup codes");
     } finally {
       setIsLoading(false);
     }

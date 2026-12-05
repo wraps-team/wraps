@@ -1,4 +1,8 @@
 import type { ResourceName } from "@wraps/auth/access";
+import {
+  REAUTH_REQUIRED,
+  requireRecentAuth,
+} from "@wraps/auth/step-up/session";
 import { auditLog, db } from "@wraps/db";
 import {
   type AuditLogAction,
@@ -47,6 +51,12 @@ type Failure = { success: false; error: string };
  */
 export const UNAUTHORIZED = "You don't have access to this organization";
 
+/**
+ * The error a `stepUp` action returns when the session has not proved who the
+ * user is in the last 10 minutes. The dashboard re-verifies and retries.
+ */
+export { REAUTH_REQUIRED } from "@wraps/auth/step-up/session";
+
 export function orgAction<TArgs extends unknown[], TResult>(
   opts: {
     name: string;
@@ -55,6 +65,8 @@ export function orgAction<TArgs extends unknown[], TResult>(
     orgId: (...args: TArgs) => string;
     onError: string;
     feature?: PlanFeature;
+    /** Require a sign-in from the last 10 minutes (`requireRecentAuth`). */
+    stepUp?: true;
   },
   handler: (ctx: OrgActionCtx, ...args: TArgs) => Promise<TResult>
 ): (...args: TArgs) => Promise<TResult | Failure> {
@@ -86,6 +98,13 @@ export function orgAction<TArgs extends unknown[], TResult>(
             error:
               featureAccess.message ?? "This feature requires a plan upgrade.",
           };
+        }
+      }
+
+      if (opts.stepUp) {
+        const stepUp = await requireRecentAuth(access.sessionId);
+        if (!stepUp.ok) {
+          return { success: false, error: REAUTH_REQUIRED };
         }
       }
 

@@ -35,6 +35,12 @@ const { mockNotifyOrg } = vi.hoisted(() => ({
   mockNotifyOrg: vi.fn().mockResolvedValue(undefined),
 }));
 
+// Step-up passes here; the gate itself is covered by the step-up tests.
+vi.mock("@wraps/auth/step-up/session", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@wraps/auth/step-up/session")>()),
+  requireRecentAuth: async () => ({ ok: true }),
+}));
+
 vi.mock("@wraps/auth/notify", () => ({
   notifyOrg: (...args: unknown[]) => mockNotifyOrg(...args),
 }));
@@ -105,6 +111,7 @@ function appFor(auth: {
   apiKeyId: string | null;
   organizationId: string;
   userId: string | null;
+  sessionId?: string | null;
 }) {
   return createErrorHarness()
     .app.use(errorContract)

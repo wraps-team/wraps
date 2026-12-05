@@ -23,6 +23,11 @@ export type AuthContext = {
    * `requirePermission` checks these instead of the creator's role.
    */
   apiKeyScopes?: string[];
+  /**
+   * The session that authenticated the request, for the step-up check
+   * (`requireRecentAuth`). null for API key auth.
+   */
+  sessionId?: string | null;
 };
 
 /**
@@ -124,6 +129,7 @@ async function validateApiKey(key: string): Promise<AuthContext | null> {
 
   return {
     apiKeyId: result.id,
+    sessionId: null,
     organizationId: result.organizationId,
     userId: result.createdBy,
     planId: licenseOverride.valid ? licenseOverride.tier : extractPlan(result),
@@ -199,6 +205,7 @@ async function validateSessionWithReason(
     return {
       auth: {
         apiKeyId: null,
+        sessionId: result.sessionId,
         organizationId: orgId,
         userId: result.userId,
         planId: licenseOverride.valid

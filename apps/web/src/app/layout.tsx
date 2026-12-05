@@ -10,6 +10,7 @@ import { ThemeProvider } from "@/components/theme-provider";
 import { QueryProvider } from "@/contexts/query-client-context";
 import { SessionProvider } from "@/contexts/session-context";
 import { SidebarConfigProvider } from "@/contexts/sidebar-context";
+import { StepUpProvider } from "@/contexts/step-up-context";
 import { inter, jetbrainsMono, spaceGrotesk } from "@/lib/fonts";
 import { cn } from "@/lib/utils";
 
@@ -62,7 +63,9 @@ export default async function RootLayout({
           <QueryProvider>
             <SessionProvider>
               <ThemeProvider defaultTheme="system" storageKey="nextjs-ui-theme">
-                <SidebarConfigProvider>{children}</SidebarConfigProvider>
+                <StepUpProvider>
+                  <SidebarConfigProvider>{children}</SidebarConfigProvider>
+                </StepUpProvider>
                 <Toaster />
               </ThemeProvider>
               {process.env.VERCEL && <Analytics />}

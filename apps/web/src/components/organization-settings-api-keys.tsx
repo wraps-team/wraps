@@ -56,6 +56,7 @@ import {
 import { useVolumeData } from "@/app/(dashboard)/[orgSlug]/emails/analytics/hooks/use-analytics";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { isReauthRequired, useStepUp } from "@/hooks/use-step-up";
 import {
   API_KEY_PERMISSIONS,
   type ApiKeyPermission,
@@ -111,6 +112,7 @@ export function OrganizationSettingsApiKeys({
   const sparkData = volumeData?.map((d) => ({ v: d.sent })) ?? [];
 
   const [apiKeys, setApiKeys] = useState<ApiKeyWithMeta[]>([]);
+  const { run: runStepUp } = useStepUp();
   const [loading, setLoading] = useState(true);
   const [createDialogOpen, setCreateDialogOpen] = useState(false);
   const [secretKeyDialogOpen, setSecretKeyDialogOpen] = useState(false);
@@ -196,17 +198,24 @@ export function OrganizationSettingsApiKeys({
         ? createCustomPermissions
         : createPermissionPreset;
 
-    const result = await createApiKey(organization.id, {
-      name: createName.trim(),
-      type: createType,
-      permissions,
-      expiresInDays:
-        createExpiresInDays !== "never"
-          ? Number.parseInt(createExpiresInDays, 10)
-          : undefined,
-    });
+    const result = await runStepUp(() =>
+      createApiKey(organization.id, {
+        name: createName.trim(),
+        type: createType,
+        permissions,
+        expiresInDays:
+          createExpiresInDays !== "never"
+            ? Number.parseInt(createExpiresInDays, 10)
+            : undefined,
+      })
+    );
 
     setCreateSubmitting(false);
+
+    // The user closed the verify dialog: they cancelled, so say nothing.
+    if (isReauthRequired(result)) {
+      return;
+    }
 
     if (result.success) {
       toast.success("API key created");

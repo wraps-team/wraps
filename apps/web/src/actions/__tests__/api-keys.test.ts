@@ -85,6 +85,12 @@ const testSubscription = {
 
 let currentMockUserId: string | null = testUser.id;
 
+// Step-up passes here; the gate itself is covered by the step-up tests.
+vi.mock("@wraps/auth/step-up/session", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@wraps/auth/step-up/session")>()),
+  requireRecentAuth: async () => ({ ok: true }),
+}));
+
 // Mock next/headers
 vi.mock("next/headers", () => ({
   headers: () => new Headers(),
