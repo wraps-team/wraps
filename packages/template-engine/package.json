@@ -8,6 +8,10 @@
     ".": {
       "types": "./dist/index.d.ts",
       "default": "./src/index.ts"
+    },
+    "./handlebars-rule": {
+      "types": "./dist/handlebars-rule.d.ts",
+      "default": "./src/handlebars-rule.ts"
     }
   },
   "scripts": {
