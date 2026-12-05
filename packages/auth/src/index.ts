@@ -683,6 +683,9 @@ const STEP_UP_GATED_PATHS: ReadonlySet<string> = new Set([
   "/unlink-account",
   "/delete-user",
   "/sso/register",
+  // Returns every active session's token, a fresh sibling's included, which
+  // would let a stale session borrow that sibling's step-up.
+  "/list-sessions",
 ]);
 
 /**
@@ -704,15 +707,23 @@ const stepUpGate = createAuthMiddleware(async (ctx) => {
   if (!STEP_UP_GATED_PATHS.has(ctx.path)) {
     return;
   }
-  if (ctx.headers?.has("authorization")) {
+  if (
+    ctx.headers?.has("authorization") ||
+    ctx.request?.headers.has("authorization")
+  ) {
     throw APIError.from("FORBIDDEN", {
       code: "BEARER_NOT_ACCEPTED",
       message: "This action needs a signed-in browser session.",
     });
   }
+  // getSessionFromCtx turns a failed read into null; refuse rather than let
+  // the endpoint re-read and run unchecked.
   const session = await getSessionFromCtx(ctx);
   if (!session) {
-    return;
+    throw APIError.from("UNAUTHORIZED", {
+      code: "UNAUTHORIZED",
+      message: "Unauthorized",
+    });
   }
   const stepUp = await requireRecentAuth(session.session.id);
   if (!stepUp.ok) {
@@ -826,8 +837,7 @@ export const auth = betterAuth<BetterAuthOptions>({
     // Off: better-auth's check measures session age from createdAt, so it
     // would refuse passkey register after a step-up on any session over a day
     // old. `stepUpGate` guards what it covered (passkey register,
-    // /unlink-account, /delete-user without a password); /list-sessions loses
-    // it, which is read-only.
+    // /unlink-account, /delete-user without a password, /list-sessions).
     freshAge: 0,
   },
   disabledPaths: DISABLED_PATHS,

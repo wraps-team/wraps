@@ -178,12 +178,16 @@ template, against `STEP_UP_GATED_PATHS`: `/device/approve`,
 `/passkey/generate-register-options`, `/passkey/verify-registration`,
 `/two-factor/enable`, `/two-factor/disable`, `/two-factor/get-totp-uri`,
 `/two-factor/generate-backup-codes`, `/change-email`, `/link-social`,
-`/unlink-account`, `/delete-user`, `/sso/register`. On those paths:
+`/unlink-account`, `/delete-user`, `/sso/register`, `/list-sessions`. `/list-sessions`
+is gated because it returns every active session's token: a stale session could
+borrow a fresh sibling's token and pass the step-up checks that read `verified_at`
+by session id (`POST /v1/api-keys`, the dashboard actions). On those paths:
 
 - An `Authorization` header gets 403 `BEARER_NOT_ACCEPTED`. The hook runs
   before `bearer()` turns the header into a session cookie, so it cannot see a
   bearer session. The dashboard sends cookies; the CLI calls none of these.
-- No session: the hook returns and the endpoint answers 401 itself.
+- No session: 401 `UNAUTHORIZED` from the hook. `getSessionFromCtx` turns a failed
+  read into null, so returning would let the endpoint re-read and run unchecked.
 - A session that is not fresh gets 403 `REAUTH_REQUIRED`.
 - Hooks run on `auth.api.*` server calls too, so actions that call these
   endpoints are covered.
@@ -191,7 +195,7 @@ template, against `STEP_UP_GATED_PATHS`: `/device/approve`,
 `session.freshAge: 0` turns off better-auth's createdAt-based freshness check,
 which would refuse passkey register after a step-up on any session over a day
 old. The gate covers what it guarded (passkey register, `/unlink-account`,
-`/delete-user` without a password); `/list-sessions` loses it (read-only).
+`/delete-user` without a password, `/list-sessions`).
 
 `disabledPaths` 404s `/organization/invite-member` and `/sso/update-provider`
 over HTTP; the hook repeats that for HTTP requests only. Invites go through

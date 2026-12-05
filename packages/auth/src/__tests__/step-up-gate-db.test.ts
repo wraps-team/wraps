@@ -26,43 +26,88 @@ type Gated = {
   path: string;
   /** A body that gets past schema validation where that matters. */
   body?: Record<string, unknown>;
+  /**
+   * What a fresh session gets: the endpoint's own answer once the gate lets it
+   * through. `code` is the body's `code`, or `error` for device approve.
+   */
+  fresh: { status: number; code?: string };
 };
 
 // Every gated endpoint. Bodies carry a wrong password or an unknown id, so a
 // request that gets through the gate fails harmlessly inside the endpoint.
 const GATED: Gated[] = [
-  { method: "POST", path: "/device/approve", body: { userCode: "NOPE1234" } },
-  { method: "GET", path: "/passkey/generate-register-options" },
+  {
+    method: "POST",
+    path: "/device/approve",
+    body: { userCode: "NOPE1234" },
+    fresh: { status: 400, code: "invalid_request" },
+  },
+  {
+    method: "GET",
+    path: "/passkey/generate-register-options",
+    fresh: { status: 200 },
+  },
   {
     method: "POST",
     path: "/passkey/verify-registration",
     body: { response: {} },
+    fresh: { status: 400, code: "CHALLENGE_NOT_FOUND" },
   },
-  { method: "POST", path: "/two-factor/enable", body: { password: "wrong" } },
-  { method: "POST", path: "/two-factor/disable", body: { password: "wrong" } },
+  {
+    method: "POST",
+    path: "/two-factor/enable",
+    body: { password: "wrong" },
+    fresh: { status: 400, code: "INVALID_PASSWORD" },
+  },
+  {
+    method: "POST",
+    path: "/two-factor/disable",
+    body: { password: "wrong" },
+    fresh: { status: 400, code: "INVALID_PASSWORD" },
+  },
   {
     method: "POST",
     path: "/two-factor/get-totp-uri",
     body: { password: "wrong" },
+    fresh: { status: 400, code: "TOTP_NOT_ENABLED" },
   },
   {
     method: "POST",
     path: "/two-factor/generate-backup-codes",
     body: { password: "wrong" },
+    fresh: { status: 400, code: "TWO_FACTOR_NOT_ENABLED" },
   },
   {
     method: "POST",
     path: "/change-email",
     body: { newEmail: "not-an-email" },
+    fresh: { status: 400, code: "VALIDATION_ERROR" },
   },
-  { method: "POST", path: "/link-social", body: { provider: "nope" } },
+  {
+    method: "POST",
+    path: "/link-social",
+    body: { provider: "nope" },
+    fresh: { status: 404, code: "PROVIDER_NOT_FOUND" },
+  },
   {
     method: "POST",
     path: "/unlink-account",
     body: { providerId: "credential", accountId: "no-such-account" },
+    fresh: { status: 400, code: "FAILED_TO_UNLINK_LAST_ACCOUNT" },
   },
-  { method: "POST", path: "/delete-user", body: { password: "wrong" } },
-  { method: "POST", path: "/sso/register", body: {} },
+  {
+    method: "POST",
+    path: "/delete-user",
+    body: { password: "wrong" },
+    fresh: { status: 400, code: "INVALID_PASSWORD" },
+  },
+  {
+    method: "POST",
+    path: "/sso/register",
+    body: {},
+    fresh: { status: 400, code: "VALIDATION_ERROR" },
+  },
+  { method: "GET", path: "/list-sessions", fresh: { status: 200 } },
 ];
 
 describe("step-up gate on better-auth endpoints", () => {
@@ -105,7 +150,8 @@ describe("step-up gate on better-auth endpoints", () => {
   async function code(res: Response): Promise<string | undefined> {
     const text = await res.text();
     try {
-      return (JSON.parse(text) as { code?: string }).code;
+      const body = JSON.parse(text) as { code?: string; error?: string };
+      return body.code ?? body.error;
     } catch {
       return undefined;
     }
@@ -173,12 +219,11 @@ describe("step-up gate on better-auth endpoints", () => {
     });
 
     it.each(GATED)(
-      "$method $path → neither REAUTH_REQUIRED nor SESSION_NOT_FRESH",
+      "$method $path → the endpoint's own answer ($fresh.status $fresh.code)",
       async (gated) => {
         const res = await call(gated, cookie());
-        const errorCode = await code(res);
-        expect(errorCode).not.toBe("REAUTH_REQUIRED");
-        expect(errorCode).not.toBe("SESSION_NOT_FRESH");
+        expect(res.status).toBe(gated.fresh.status);
+        expect(await code(res)).toBe(gated.fresh.code);
       }
     );
 
@@ -222,12 +267,49 @@ describe("step-up gate on better-auth endpoints", () => {
     }
   });
 
-  it("no session at all: the endpoint answers 401 itself", async () => {
-    const res = await call(
-      { method: "POST", path: "/two-factor/enable", body: { password } },
-      {}
-    );
-    expect(res.status).toBe(401);
+  it.each(GATED)(
+    "no session: $method $path → 401 UNAUTHORIZED",
+    async (gated) => {
+      const res = await call(gated, {});
+      expect(res.status).toBe(401);
+      expect(await code(res)).toBe("UNAUTHORIZED");
+    }
+  );
+
+  describe("/list-sessions and a fresh sibling session", () => {
+    let siblingToken: string;
+
+    beforeAll(async () => {
+      // A second sign-in: its session is stamped fresh, like a CLI login.
+      const { token } = await auth.api.signInEmail({
+        body: { email: `${PREFIX}-${stamp}@example.com`, password },
+      });
+      siblingToken = token;
+    });
+
+    it("a stale session is refused and never sees the sibling's token", async () => {
+      await setSession({ verifiedAt: new Date(Date.now() - 11 * MINUTE) });
+      const res = await call(
+        { method: "GET", path: "/list-sessions" } as Gated,
+        cookie()
+      );
+      const text = await res.text();
+      expect(res.status).toBe(403);
+      expect(JSON.parse(text)).toMatchObject({ code: "REAUTH_REQUIRED" });
+      expect(text).not.toContain(siblingToken);
+    });
+
+    it("a fresh session still lists both sessions", async () => {
+      await setSession({ verifiedAt: new Date() });
+      const res = await call(
+        { method: "GET", path: "/list-sessions" } as Gated,
+        cookie()
+      );
+      expect(res.status).toBe(200);
+      const sessions = (await res.json()) as { id: string; token: string }[];
+      expect(sessions.map((s) => s.id)).toContain(sessionId);
+      expect(sessions.map((s) => s.token)).toContain(siblingToken);
+    });
   });
 
   describe("disabled endpoints", () => {
