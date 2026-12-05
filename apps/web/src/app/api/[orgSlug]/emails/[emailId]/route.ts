@@ -4,6 +4,7 @@ import { awsAccount } from "@wraps/db/schema/app";
 import { messageSend } from "@wraps/db/schema/batch";
 import { and, eq, or } from "drizzle-orm";
 import { NextResponse } from "next/server";
+import { pgStatusToEmailStatus } from "@/app/(dashboard)/[orgSlug]/emails/lib/pg-status";
 import type { EmailStatus } from "@/app/(dashboard)/[orgSlug]/emails/types";
 import { queryEmailEvents, queryEventsByMessageIds } from "@/lib/aws/dynamodb";
 import { createRequestLogger } from "@/lib/logger";
@@ -32,18 +33,6 @@ function mapEventTypeToStatus(eventType: string): EmailStatus {
     DeliveryDelay: "delivery_delay",
   };
   return (mapping[eventType] as EmailStatus) || "sent";
-}
-
-function pgStatusToEmailStatus(status: string | null | undefined): EmailStatus {
-  switch (status) {
-    case "pending":
-    case "queued":
-      return "sent";
-    case "opted_out":
-      return "suppressed";
-    default:
-      return (status as EmailStatus) ?? "sent";
-  }
 }
 
 export async function GET(_request: Request, context: RouteContext) {

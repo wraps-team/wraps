@@ -38,7 +38,16 @@ type RecipientRow = {
   createdAt: Date;
 };
 
-type StatusFilter = "failed" | "all";
+type StatusFilter = "failed" | "skipped" | "all";
+
+function isStatusFilter(value: string): value is StatusFilter {
+  return value === "failed" || value === "skipped" || value === "all";
+}
+
+// "all" means no status filter; every other tab filters on its own status.
+function statusParam(filter: StatusFilter): "failed" | "skipped" | undefined {
+  return filter === "all" ? undefined : filter;
+}
 
 // Three distinguishable states — loading, empty, and error — so a broken
 // query can never present itself as "no failures".
@@ -48,6 +57,22 @@ type LoadState =
   | { kind: "ready"; rows: RecipientRow[]; total: number };
 
 const PAGE_SIZE = 50;
+
+const EMPTY_MESSAGES: Record<StatusFilter, string> = {
+  failed: "No failed recipients.",
+  skipped: "No skipped recipients.",
+  all: "No recipients yet.",
+};
+
+function badgeVariant(status: string) {
+  if (status === "failed") {
+    return "destructive";
+  }
+  if (status === "skipped") {
+    return "warning";
+  }
+  return "secondary";
+}
 
 function bounceLabel(row: RecipientRow): string {
   if (!row.bounceType) {
@@ -74,7 +99,7 @@ export function RecipientsPanel({
       batchId,
       organizationId,
       {
-        status: statusFilter === "failed" ? "failed" : undefined,
+        status: statusParam(statusFilter),
         limit: PAGE_SIZE,
         offset,
       }
@@ -95,7 +120,7 @@ export function RecipientsPanel({
   }, [load]);
 
   const handleFilterChange = (value: string) => {
-    setStatusFilter(value === "all" ? "all" : "failed");
+    setStatusFilter(isStatusFilter(value) ? value : "failed");
     setOffset(0);
   };
 
@@ -103,7 +128,7 @@ export function RecipientsPanel({
     setIsExporting(true);
     try {
       const result = await exportBroadcastRecipients(batchId, organizationId, {
-        status: statusFilter === "failed" ? "failed" : undefined,
+        status: statusParam(statusFilter),
       });
       if (result.success) {
         exportTableToCSV(
@@ -151,6 +176,7 @@ export function RecipientsPanel({
         <Tabs onValueChange={handleFilterChange} value={statusFilter}>
           <TabsList>
             <TabsTrigger value="failed">Failed</TabsTrigger>
+            <TabsTrigger value="skipped">Skipped</TabsTrigger>
             <TabsTrigger value="all">All recipients</TabsTrigger>
           </TabsList>
         </Tabs>
@@ -176,9 +202,7 @@ export function RecipientsPanel({
 
         {state.kind === "ready" && rows.length === 0 && (
           <p className="py-8 text-center text-muted-foreground text-sm">
-            {statusFilter === "failed"
-              ? "No failed recipients."
-              : "No recipients yet."}
+            {EMPTY_MESSAGES[statusFilter]}
           </p>
         )}
 
@@ -200,11 +224,7 @@ export function RecipientsPanel({
                       {row.recipient}
                     </TableCell>
                     <TableCell>
-                      <Badge
-                        variant={
-                          row.status === "failed" ? "destructive" : "secondary"
-                        }
-                      >
+                      <Badge variant={badgeVariant(row.status)}>
                         {row.status}
                       </Badge>
                     </TableCell>

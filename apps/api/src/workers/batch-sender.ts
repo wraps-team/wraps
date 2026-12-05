@@ -247,8 +247,10 @@ function isMessageIdUniqueViolation(err: unknown): boolean {
 // webhook's own status-precedence checks (processDelivery et al.): later
 // lifecycle events always outrank "sent", and bounced/complained/suppressed
 // outrank delivered/opened/clicked too. Statuses not listed here (pending,
-// queued, failed, opted_out) can't legitimately appear on an SDK-materialized
-// orphan and are treated as no-more-advanced-than-sent.
+// queued, failed, opted_out, skipped) can't legitimately appear on an
+// SDK-materialized orphan and are treated as no-more-advanced-than-sent. An
+// orphan is created from a webhook carrying a messageId, and a skipped row
+// never has one.
 const ORPHAN_STATUS_RANK: Partial<Record<MessageSendStatus, number>> = {
   sent: 0,
   delivered: 1,

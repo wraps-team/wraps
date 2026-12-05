@@ -36,6 +36,7 @@ export const emailLogsRoutes = createAuthenticatedRoutes("/v1/email/logs")
             t.Literal("queued"),
             t.Literal("pending"),
             t.Literal("opted_out"),
+            t.Literal("skipped"),
           ])
         ),
         limit: t.Optional(t.Number({ default: 20, minimum: 1, maximum: 100 })),

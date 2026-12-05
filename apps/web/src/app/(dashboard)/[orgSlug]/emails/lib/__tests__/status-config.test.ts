@@ -8,8 +8,10 @@
  * any new SES event type or enum value.
  */
 
+import { messageSendStatusEnum } from "@wraps/db/schema/batch";
 import { describe, expect, it } from "vitest";
 import type { EmailStatus } from "../../types";
+import { pgStatusToEmailStatus } from "../pg-status";
 import {
   getEmailStatusConfig,
   getEmailStatusLabel,
@@ -29,6 +31,7 @@ const ALL_STATUSES: EmailStatus[] = [
   "rendering_failure",
   "delivery_delay",
   "suppressed",
+  "skipped",
 ];
 
 const RAW_COLOR =
@@ -113,6 +116,11 @@ describe("normalizeEmailStatus", () => {
     expect(normalizeEmailStatus("deliverydelay")).toBe("delivery_delay");
   });
 
+  it("knows the skipped status", () => {
+    expect(normalizeEmailStatus("skipped")).toBe("skipped");
+    expect(getEmailStatusConfig("skipped").label).toBe("Skipped");
+  });
+
   it("returns null rather than guessing", () => {
     expect(normalizeEmailStatus("archived")).toBeNull();
   });
@@ -137,5 +145,21 @@ describe("getEmailStatusLabel", () => {
   it("falls back to the humanized label for an unknown status", () => {
     expect(() => getEmailStatusLabel("archived", "hard")).not.toThrow();
     expect(getEmailStatusLabel("archived", "hard")).toBe("Archived");
+  });
+});
+
+describe("pgStatusToEmailStatus", () => {
+  it("renders every message_send status with a known EmailStatus", () => {
+    // A new enum value must not fall through to the neutral "unknown" badge.
+    for (const status of messageSendStatusEnum.enumValues) {
+      expect(
+        normalizeEmailStatus(pgStatusToEmailStatus(status)),
+        status
+      ).not.toBeNull();
+    }
+  });
+
+  it("maps skipped to itself, never to sent", () => {
+    expect(pgStatusToEmailStatus("skipped")).toBe("skipped");
   });
 });

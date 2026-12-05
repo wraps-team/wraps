@@ -9,7 +9,8 @@ export type EmailStatus =
   | "rejected"
   | "rendering_failure"
   | "delivery_delay"
-  | "suppressed";
+  | "suppressed"
+  | "skipped";
 
 export type EmailEvent = {
   type: EmailStatus;

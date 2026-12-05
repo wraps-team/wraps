@@ -20,6 +20,8 @@ import {
   findSegment,
   findTemplateForValidation,
   getBroadcastClickBreakdown,
+  getBroadcastSendOutcomes,
+  getBroadcastSendOutcomesForBatches,
   listBroadcastRecipients,
   listBroadcasts,
   markBroadcastNotScheduled,
@@ -122,6 +124,11 @@ const createBatchSchema = t.Object({
   totalRecipients: t.Optional(
     t.Number({ description: "Pre-counted recipient count" })
   ),
+});
+
+const skippedCountSchema = t.Number({
+  description:
+    "Recipients skipped because the template's required variables were missing for them. Derived from per-recipient rows; 0 for broadcasts that predate them.",
 });
 
 // Batch send response schema
@@ -684,6 +691,13 @@ export const batchRoutes = createAuthenticatedRoutes("/v1/batch")
         }
       );
 
+      // `skipped` is derived from per-recipient rows (no batch_send counter);
+      // `sent` and `failed` stay on the counters.
+      const outcomesByBatch = await getBroadcastSendOutcomesForBatches(
+        batches.map((b) => b.id),
+        authContext.organizationId
+      );
+
       return {
         data: batches.map((batch) => ({
           id: batch.id,
@@ -701,6 +715,7 @@ export const batchRoutes = createAuthenticatedRoutes("/v1/batch")
           complained: batch.complained,
           suppressed: batch.suppressed,
           failed: batch.failed,
+          skipped: outcomesByBatch.get(batch.id)?.skipped ?? 0,
           scheduledFor: batch.scheduledFor?.toISOString() ?? null,
           startedAt: batch.startedAt?.toISOString() ?? null,
           completedAt: batch.completedAt?.toISOString() ?? null,
@@ -760,6 +775,7 @@ export const batchRoutes = createAuthenticatedRoutes("/v1/batch")
               complained: t.Number(),
               suppressed: t.Number(),
               failed: t.Number(),
+              skipped: skippedCountSchema,
               scheduledFor: t.Union([t.String(), t.Null()]),
               startedAt: t.Union([t.String(), t.Null()]),
               completedAt: t.Union([t.String(), t.Null()]),
@@ -804,6 +820,11 @@ export const batchRoutes = createAuthenticatedRoutes("/v1/batch")
         throw new Error("Batch not found");
       }
 
+      const { skipped } = await getBroadcastSendOutcomes(
+        params.id,
+        authContext.organizationId
+      );
+
       return {
         id: batch.id,
         status: batch.status,
@@ -814,6 +835,7 @@ export const batchRoutes = createAuthenticatedRoutes("/v1/batch")
         sent: batch.sent,
         delivered: batch.delivered,
         failed: batch.failed,
+        skipped,
         opened: batch.opened,
         clicked: batch.clicked,
         bounced: batch.bounced,
@@ -839,6 +861,7 @@ export const batchRoutes = createAuthenticatedRoutes("/v1/batch")
           sent: t.Number(),
           delivered: t.Number(),
           failed: t.Number(),
+          skipped: skippedCountSchema,
           opened: t.Number(),
           clicked: t.Number(),
           bounced: t.Number(),
@@ -914,6 +937,7 @@ export const batchRoutes = createAuthenticatedRoutes("/v1/batch")
             t.Literal("suppressed"),
             t.Literal("failed"),
             t.Literal("opted_out"),
+            t.Literal("skipped"),
           ])
         ),
         limit: t.Optional(t.Number({ default: 50, minimum: 1, maximum: 1000 })),

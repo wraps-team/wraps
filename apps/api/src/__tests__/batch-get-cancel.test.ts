@@ -10,15 +10,21 @@ import { Elysia } from "elysia";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { FULL_ACCESS_PERMISSIONS } from "../services/api-keys";
 
-const { mockFindBroadcast, mockCancelBroadcast, mockDeleteBroadcastSchedule } =
-  vi.hoisted(() => ({
-    mockFindBroadcast: vi.fn(),
-    mockCancelBroadcast: vi.fn(async (_id: string, _orgId: string) => {}),
-    mockDeleteBroadcastSchedule: vi.fn(async (_id: string) => {}),
-  }));
+const {
+  mockFindBroadcast,
+  mockCancelBroadcast,
+  mockDeleteBroadcastSchedule,
+  mockGetBroadcastSendOutcomes,
+} = vi.hoisted(() => ({
+  mockFindBroadcast: vi.fn(),
+  mockGetBroadcastSendOutcomes: vi.fn(),
+  mockCancelBroadcast: vi.fn(async (_id: string, _orgId: string) => {}),
+  mockDeleteBroadcastSchedule: vi.fn(async (_id: string) => {}),
+}));
 
 vi.mock("@wraps/db", () => ({
   findBroadcast: mockFindBroadcast,
+  getBroadcastSendOutcomes: mockGetBroadcastSendOutcomes,
   cancelBroadcast: mockCancelBroadcast,
   findAwsAccountForOrg: vi.fn(),
   countBroadcastRecipients: vi.fn(),
@@ -113,6 +119,13 @@ describe("GET /v1/batch/:id", () => {
     mockFindBroadcast.mockReset();
     mockCancelBroadcast.mockReset();
     mockDeleteBroadcastSchedule.mockReset();
+    mockGetBroadcastSendOutcomes.mockReset();
+    mockGetBroadcastSendOutcomes.mockResolvedValue({
+      total: 0,
+      accepted: 0,
+      failed: 0,
+      skipped: 0,
+    });
   });
 
   it("returns batch status fields for an org-owned batch", async () => {
@@ -125,6 +138,12 @@ describe("GET /v1/batch/:id", () => {
       startedAt: new Date("2026-04-23T01:00:00.000Z"),
     };
     mockFindBroadcast.mockResolvedValueOnce(processingBatch);
+    mockGetBroadcastSendOutcomes.mockResolvedValueOnce({
+      total: 40,
+      accepted: 33,
+      failed: 2,
+      skipped: 5,
+    });
 
     const app = createApp();
     const response = await app.handle(
@@ -140,6 +159,12 @@ describe("GET /v1/batch/:id", () => {
     expect(body.processedRecipients).toBe(40);
     expect(body.sent).toBe(38);
     expect(body.failed).toBe(2);
+    // `skipped` comes from per-recipient rows; sent/failed stay on the counters.
+    expect(body.skipped).toBe(5);
+    expect(mockGetBroadcastSendOutcomes).toHaveBeenCalledWith(
+      processingBatch.id,
+      "org-123"
+    );
     expect(body.startedAt).toBe("2026-04-23T01:00:00.000Z");
     expect(body.completedAt).toBeNull();
 

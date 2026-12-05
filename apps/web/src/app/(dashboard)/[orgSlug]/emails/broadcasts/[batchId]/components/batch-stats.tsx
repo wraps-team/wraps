@@ -20,6 +20,9 @@ type BatchStatsProps = {
     bounced: number;
     complained: number;
     failed: number;
+    /** Recipients excluded before send (a required template variable was
+     *  missing). Shown only when non-zero. */
+    skipped?: number;
     hardBounced: number;
     softBounced: number;
     pausedReason?: string | null;
@@ -44,6 +47,7 @@ export function BatchStats({
   const hasData = batch.sent > 0;
   // No fate recorded for any message: rates here are unknown, not zero.
   const eventsMissing = batch.sent > 0 && !hasDeliveryEvents(batch);
+  const skipped = batch.skipped ?? 0;
   const isDraft = batch.status === "draft";
   const isTerminal =
     batch.status === "completed" ||
@@ -81,6 +85,14 @@ export function BatchStats({
               </span>{" "}
               <span className="text-muted-foreground text-sm">Failed</span>
             </div>
+            {skipped > 0 && (
+              <div>
+                <span className="font-semibold text-lg">
+                  {skipped.toLocaleString("en-US")}
+                </span>{" "}
+                <span className="text-muted-foreground text-sm">Skipped</span>
+              </div>
+            )}
             <div>
               <span className="font-semibold text-lg">
                 {notSent.toLocaleString("en-US")}

@@ -7,7 +7,7 @@ import {
   isNotNull,
   lt,
   lte,
-  ne,
+  notInArray,
   sql,
 } from "drizzle-orm";
 import { BOT_UA_KEYWORDS } from "../email-bot-detection";
@@ -130,7 +130,9 @@ const isNotBotOpen = sql`(
 // replacing) — these are the numbers the dashboard already reports, and they
 // must not move.
 const AGGREGATE_FIELDS = {
-  sent: sql<number>`count(*) filter (where ${messageSend.status} != 'failed')::int`,
+  // 'skipped' rows never get sentAt, so the sentAt-windowed callers already
+  // exclude them; the explicit exclusion is defence in depth.
+  sent: sql<number>`count(*) filter (where ${messageSend.status} not in ('failed', 'skipped'))::int`,
   delivered: sql<number>`count(*) filter (where ${messageSend.deliveredAt} is not null)::int`,
   bounced: sql<number>`count(*) filter (where ${messageSend.bouncedAt} is not null)::int`,
   bouncedPermanent: sql<number>`count(*) filter (where ${messageSend.bounceType} = 'Permanent')::int`,
@@ -433,7 +435,9 @@ export async function queryBillableCells(
 
   const conditions = [
     ...buildWhereConditions(query),
-    ne(messageSend.status, "failed"),
+    // A 'skipped' row has no sentAt and is excluded by the window; the status
+    // exclusion is defence in depth.
+    notInArray(messageSend.status, ["failed", "skipped"]),
   ];
   const { columns, groupBy, needsAccountJoin } = buildDimensionSelect(
     dimensions,
@@ -514,7 +518,9 @@ export async function queryAccountMonthVolumes(
     eq(messageSend.organizationId, query.organizationId),
     eq(messageSend.channel, "email"),
     isNotNull(messageSend.sentAt),
-    ne(messageSend.status, "failed"),
+    // 'skipped' rows have no sentAt (so the line above already excludes them);
+    // the status exclusion is defence in depth.
+    notInArray(messageSend.status, ["failed", "skipped"]),
     gte(messageSend.sentAt, rangeStart),
     lt(messageSend.sentAt, rangeEnd),
     isNotNull(messageSend.awsAccountId),

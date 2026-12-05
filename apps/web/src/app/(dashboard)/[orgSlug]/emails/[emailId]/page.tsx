@@ -15,6 +15,7 @@ import { getCurrentSession } from "@/lib/current-session";
 import { isOpenEventBot } from "@/lib/email-bot-detection";
 import { logger } from "@/lib/logger";
 import { getOrganizationWithMembership } from "@/lib/organization";
+import { pgStatusToEmailStatus } from "../lib/pg-status";
 import { getEmailStatusConfig } from "../lib/status-config";
 import { formatFullTimestamp } from "../lib/timestamps";
 import type { Email, EmailStatus } from "../types";
@@ -80,18 +81,6 @@ function mapEventTypeToStatus(eventType: string): EmailStatus {
     Suppressed: "suppressed",
   };
   return (mapping[eventType] as EmailStatus) || "sent";
-}
-
-function pgStatusToEmailStatus(status: string | null | undefined): EmailStatus {
-  switch (status) {
-    case "pending":
-    case "queued":
-      return "sent";
-    case "opted_out":
-      return "suppressed";
-    default:
-      return (status as EmailStatus) ?? "sent";
-  }
 }
 
 function buildEmailFromEvents(
