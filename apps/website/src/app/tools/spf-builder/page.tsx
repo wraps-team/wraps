@@ -9,7 +9,7 @@ import { pageMetadata } from "@/lib/page-metadata";
 import SPFBuilderWidget from "./page-content";
 
 const description =
-  "Pick your email providers and IPs, get a valid SPF record with a live count of DNS lookups against the 10 limit, or look up your domain's current record.";
+  "Select your email providers, add IPs, get an SPF record with a live count of DNS lookups against the 10-lookup limit, or look up your domain's current record.";
 
 export const metadata: Metadata = pageMetadata({
   title: "SPF Record Builder",
@@ -37,17 +37,17 @@ const sections = [
     },
   },
   {
-    heading: "Adding IPs, and what to do over 10",
+    heading: "Other providers, IPs, and what to do over 10",
     paragraphs: [
       "If a service is not in the list, type its include domain into the Other Provider box, for example _spf.example.com. The tool adds it to the record and shows the lookup count it found next to it. Dedicated sending IPs go in the IP box. It accepts IPv4 (with an optional /prefix) or IPv6, and writes ip6: when the address contains a colon and ip4: otherwise.",
       "IP mechanisms do not count toward the limit, so they are the cheapest way to authorize a server you control. The trade-off is upkeep: if the address changes, the record has to change with it. The same is true of flattening, which swaps an include for the IPs it resolves to. It saves lookups, but you then have to keep those IPs current as the provider changes them.",
-      "Start by removing includes for services you no longer send from. Old marketing tools are the usual culprit. Then look at the heavy ones: if a provider costs five lookups and you send one email a month through it, it may belong on a subdomain with its own SPF record instead. A subdomain gets its own budget of 10, which is how most teams split transactional mail from marketing mail.",
+      "Start by removing includes for services you no longer send from. Old marketing tools are the usual culprit. Then look at the heavy ones: if a provider costs five lookups and you send one email a month through it, it may belong on a subdomain with its own SPF record instead. A subdomain gets its own budget of 10, which is a common way to split transactional mail from marketing mail.",
     ],
   },
   {
     heading: "Check your record and pick the catch-all",
     paragraphs: [
-      "Enter your domain at the top and the tool fetches the current SPF record, counts its lookups and shows the result out of 10. It warns about a +all or ?all catch-all, a missing -all or ~all, the deprecated ptr mechanism, a and mx mechanisms that cost lookups, duplicate includes, a redirect that an all mechanism overrides, and a record longer than 255 characters. It then fills the builder with the providers, IPs and catch-all it recognizes, so you can adjust the record instead of retyping it.",
+      "Enter your domain at the top and the tool fetches the current SPF record, counts its lookups and shows the result out of 10. It warns when the record uses above 7 lookups, or over 10, uses a +all or ?all catch-all, lacks -all or ~all, uses the deprecated ptr mechanism, uses a or mx (each costs a lookup), repeats an include, has a redirect that an all mechanism overrides, has nothing but the catch-all, has 8 or more includes, or is longer than 255 characters. It then fills the builder from that record: built-in providers it recognizes, other includes as custom includes, IPs and the -all, ~all or ?all catch-all. The builder has no control for a, mx, ptr, exists or redirect, so those are left out, and if the record names no built-in provider or no IPs, the providers and IPs already selected (AWS SES at the start) stay selected. Compare the generated record with your current one before you publish it.",
       "Three options are offered. ~all (soft fail) marks mail from unlisted sources and lets DMARC decide what to do with it, which suits a domain that sends mail. -all (hard fail) tells receivers to reject it, and fits a parked domain that never sends. ?all (neutral) makes no assertion, so use it for testing only.",
     ],
   },
@@ -55,7 +55,7 @@ const sections = [
     heading: "Publishing it, and what the tool leaves to you",
     paragraphs: [
       "Add the generated value as a TXT record at the root of your domain, which most DNS hosts show as @. If you already have an SPF record, edit that one instead of adding a second. A TXT value longer than 255 characters is stored as several quoted strings that receivers join back together. Most DNS hosts do this for you, but some need you to split it by hand. DNS changes can take a while to reach every resolver, so check the record again after publishing.",
-      "The tool builds text. It does not publish anything to your DNS. It does not flatten records or count void lookups, which RFC 7208 caps at 2 for names that return nothing. A valid SPF record is one input to deliverability, next to DKIM, DMARC, reputation and content. It does not guarantee inbox placement.",
+      "The tool builds text. It does not publish anything to your DNS. It does not flatten records or count void lookups, which RFC 7208 says receivers should limit to 2 for names that return nothing. A valid SPF record is one input to deliverability, next to DKIM, DMARC, reputation and content. It does not guarantee inbox placement.",
     ],
   },
 ];
@@ -69,12 +69,12 @@ const faqs = [
   {
     question: "Can I have more than one SPF record?",
     answer:
-      "No. A domain must have exactly one SPF TXT record. If a receiver finds two, it returns a permerror. Merge the includes from both into a single v=spf1 value.",
+      "No. A domain can publish only one SPF record, the TXT value that starts v=spf1. If a receiver finds two, it returns a permerror. Merge the includes from both into a single v=spf1 value.",
   },
   {
     question: "Should I end with ~all or -all?",
     answer:
-      "Use ~all on a domain that sends mail and let DMARC enforce the result. Use -all on a domain that never sends. Both fail unlisted sources, but a hard fail can reject mail from a sender you forgot, and some forwarding breaks SPF whatever you choose.",
+      "Use ~all on a domain that sends mail and let DMARC enforce the result. Use -all on a domain that never sends. Under either, mail from an unlisted source doesn't pass SPF for DMARC, but a hard fail can get mail from a sender you forgot rejected outright, and some forwarding breaks SPF whatever you choose.",
   },
   {
     question: "Why does the tool warn about ptr?",
@@ -105,7 +105,7 @@ const webAppSchema = {
     "Real-time DNS lookup counter",
     "Pre-configured email provider includes",
     "Custom IP address support",
-    "Lookup and check an existing SPF record",
+    "Look up and check an existing SPF record",
     "Copy-to-clipboard functionality",
   ],
 };
