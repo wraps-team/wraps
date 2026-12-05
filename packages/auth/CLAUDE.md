@@ -136,6 +136,39 @@ so `apps/api` can use it.
   any gate that calls `requireRecentAuth` merges. The column is additive and
   nullable, so applying it first is harmless to current code.
 
+**The better-auth gate** is one top-level `hooks.before` (`stepUpGate` in
+`index.ts`) that runs for every endpoint and matches `ctx.path`, the route
+template, against `STEP_UP_GATED_PATHS`: `/device/approve`,
+`/passkey/generate-register-options`, `/passkey/verify-registration`,
+`/two-factor/enable`, `/two-factor/disable`, `/two-factor/get-totp-uri`,
+`/two-factor/generate-backup-codes`, `/change-email`, `/link-social`,
+`/unlink-account`, `/delete-user`, `/sso/register`, `/list-sessions`. `/list-sessions`
+is gated because it returns every active session's token: a stale session could
+borrow a fresh sibling's token and pass the step-up checks that read `verified_at`
+by session id (`POST /v1/api-keys`, the dashboard actions). On those paths:
+
+- An `Authorization` header gets 403 `BEARER_NOT_ACCEPTED`. The hook runs
+  before `bearer()` turns the header into a session cookie, so it cannot see a
+  bearer session. The dashboard sends cookies; the CLI calls none of these.
+- No session: 401 `UNAUTHORIZED` from the hook. `getSessionFromCtx` turns a failed
+  read into null, so returning would let the endpoint re-read and run unchecked.
+- A session that is not fresh gets 403 `REAUTH_REQUIRED`.
+- Hooks run on `auth.api.*` server calls too, so actions that call these
+  endpoints are covered.
+
+`session.freshAge: 0` turns off better-auth's createdAt-based freshness check,
+which would refuse passkey register after a step-up on any session over a day
+old. The gate covers what it guarded (passkey register, `/unlink-account`,
+`/delete-user` without a password, `/list-sessions`).
+
+`disabledPaths` 404s `/organization/invite-member`, `/sso/update-provider` and
+`/verify-password` over HTTP; the hook repeats that for HTTP requests only.
+Invites go through `apps/web/src/actions/members.ts` and SSO through
+`auth.api.registerSSOProvider`, which `disabledPaths` does not affect.
+`/verify-password` is `scope: "server"`, but better-call routes it over HTTP
+anyway (its router skips only `SERVER_ONLY`), which would make it an
+unthrottled password oracle for any session cookie. Nothing in the app calls it.
+
 ### Step-up re-verify (`stepUp()` plugin, `src/step-up/plugin.ts`)
 
 Moves `verified_at` forward for the calling session only. better-auth's
@@ -172,38 +205,6 @@ session, so neither works for this.
   (`second-factor.ts`, which cites the source lines); re-check them on a
   better-auth bump. `passkeyConfig` in `index.ts` feeds both `passkey()` and
   `stepUp()`, so both verify against the same rpID and origin.
-**The better-auth gate** is one top-level `hooks.before` (`stepUpGate` in
-`index.ts`) that runs for every endpoint and matches `ctx.path`, the route
-template, against `STEP_UP_GATED_PATHS`: `/device/approve`,
-`/passkey/generate-register-options`, `/passkey/verify-registration`,
-`/two-factor/enable`, `/two-factor/disable`, `/two-factor/get-totp-uri`,
-`/two-factor/generate-backup-codes`, `/change-email`, `/link-social`,
-`/unlink-account`, `/delete-user`, `/sso/register`, `/list-sessions`. `/list-sessions`
-is gated because it returns every active session's token: a stale session could
-borrow a fresh sibling's token and pass the step-up checks that read `verified_at`
-by session id (`POST /v1/api-keys`, the dashboard actions). On those paths:
-
-- An `Authorization` header gets 403 `BEARER_NOT_ACCEPTED`. The hook runs
-  before `bearer()` turns the header into a session cookie, so it cannot see a
-  bearer session. The dashboard sends cookies; the CLI calls none of these.
-- No session: 401 `UNAUTHORIZED` from the hook. `getSessionFromCtx` turns a failed
-  read into null, so returning would let the endpoint re-read and run unchecked.
-- A session that is not fresh gets 403 `REAUTH_REQUIRED`.
-- Hooks run on `auth.api.*` server calls too, so actions that call these
-  endpoints are covered.
-
-`session.freshAge: 0` turns off better-auth's createdAt-based freshness check,
-which would refuse passkey register after a step-up on any session over a day
-old. The gate covers what it guarded (passkey register, `/unlink-account`,
-`/delete-user` without a password, `/list-sessions`).
-
-`disabledPaths` 404s `/organization/invite-member`, `/sso/update-provider` and
-`/verify-password` over HTTP; the hook repeats that for HTTP requests only.
-Invites go through `apps/web/src/actions/members.ts` and SSO through
-`auth.api.registerSSOProvider`, which `disabledPaths` does not affect.
-`/verify-password` is `scope: "server"`, but better-call routes it over HTTP
-anyway (its router skips only `SERVER_ONLY`), which would make it an
-unthrottled password oracle for any session cookie. Nothing in the app calls it.
 
 ### Key Exports
 ```typescript
