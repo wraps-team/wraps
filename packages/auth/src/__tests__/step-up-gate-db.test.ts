@@ -117,7 +117,7 @@ describe("step-up gate on better-auth endpoints", () => {
   let sessionId: string;
 
   function call(
-    { method, path, body }: Gated,
+    { method, path, body }: Omit<Gated, "fresh">,
     headers: Record<string, string>
   ): Promise<Response> {
     return auth.handler(
@@ -290,7 +290,7 @@ describe("step-up gate on better-auth endpoints", () => {
     it("a stale session is refused and never sees the sibling's token", async () => {
       await setSession({ verifiedAt: new Date(Date.now() - 11 * MINUTE) });
       const res = await call(
-        { method: "GET", path: "/list-sessions" } as Gated,
+        { method: "GET", path: "/list-sessions" },
         cookie()
       );
       const text = await res.text();
@@ -302,7 +302,7 @@ describe("step-up gate on better-auth endpoints", () => {
     it("a fresh session still lists both sessions", async () => {
       await setSession({ verifiedAt: new Date() });
       const res = await call(
-        { method: "GET", path: "/list-sessions" } as Gated,
+        { method: "GET", path: "/list-sessions" },
         cookie()
       );
       expect(res.status).toBe(200);
