@@ -231,6 +231,7 @@ describe("api-keys commands", () => {
       error: "REAUTH_REQUIRED",
       message:
         "This action needs a sign-in from the last 10 minutes. Run wraps auth login, then retry.",
+      code: "FORBIDDEN",
     };
 
     it("a REAUTH_REQUIRED 403 on create maps to REAUTH_REQUIRED with the server message (--json)", async () => {
