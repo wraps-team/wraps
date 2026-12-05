@@ -197,6 +197,7 @@ async function fetchEmail(
         subject: messageSend.subject,
         status: messageSend.status,
         sentAt: messageSend.sentAt,
+        error: messageSend.error,
       })
       .from(messageSend)
       .where(
@@ -315,6 +316,14 @@ async function fetchEmail(
     }
 
     // Step 4: PG-only fallback - show whatever metadata we have
+    if (pgRecord.status === "skipped") {
+      return {
+        ok: false,
+        reason: "skipped",
+        recipient: pgRecord.recipient,
+        error: pgRecord.error,
+      };
+    }
     if (!pgRecord.sentAt) {
       return {
         ok: false,

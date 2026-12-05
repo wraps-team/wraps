@@ -17,6 +17,14 @@ export type EmailLookupFailure =
       recipient: string;
       status: EmailStatus;
     }
+  | {
+      // Left out before the send because a required template variable was
+      // missing (plan 099b). Final: it will never be sent.
+      reason: "skipped";
+      recipient: string;
+      /** The row's `error`, naming the missing variables. */
+      error: string | null;
+    }
   | { reason: "lookup-failed"; kind: EmailLookupErrorKind };
 
 /**
