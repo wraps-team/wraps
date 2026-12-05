@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act, createElement } from "react";
-import { createRoot } from "react-dom/client";
+import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const { trackEvent } = vi.hoisted(() => ({ trackEvent: vi.fn() }));
@@ -14,13 +14,15 @@ import { TrackedCtaPair } from "@/components/tracked-cta-pair";
 
 describe("TrackedCtaPair", () => {
   let container: HTMLDivElement;
+  let root: Root;
 
   beforeEach(() => {
     trackEvent.mockClear();
     container = document.createElement("div");
     document.body.appendChild(container);
     act(() => {
-      createRoot(container).render(
+      root = createRoot(container);
+      root.render(
         createElement(TrackedCtaPair, {
           location: "test_location",
           secondary: { label: "See plans", href: "/#pricing" },
@@ -29,7 +31,10 @@ describe("TrackedCtaPair", () => {
     });
   });
 
-  afterEach(() => container.remove());
+  afterEach(() => {
+    act(() => root.unmount());
+    container.remove();
+  });
 
   it("renders the signup link and the secondary link", () => {
     const links = [...container.querySelectorAll("a")];
