@@ -194,6 +194,9 @@ beforeAll(async () => {
   keys.outside = await insertKey(ids.otherOrg, "outside", [
     ...FULL_ACCESS_PERMISSIONS,
   ]);
+  keys.outsideReadonly = await insertKey(ids.otherOrg, "outside-ro", [
+    ...READ_ONLY_PERMISSIONS,
+  ]);
   vi.stubEnv("WRAPS_ROLLOUT_TEMPLATE_EDITOR_ORGS", ids.org);
   resetRolloutCacheForTests();
 });
@@ -256,6 +259,40 @@ describe("an org outside the rollout", () => {
     expect(
       await db.select().from(templateOp).where(eq(templateOp.templateId, id))
     ).toEqual([]);
+  });
+
+  it("a refused org's read-only key gets the unknown-route 404 on mutating routes, not 403 (rollout runs before permission)", async () => {
+    const id = await seedTemplate();
+    const mutating: Array<[string, string, unknown?]> = [
+      [
+        "POST",
+        `/v1/templates/${id}/ops`,
+        {
+          bundleHash: "abc",
+          ops: [{ op: "replaceSource", path: "x", text: "" }],
+        },
+      ],
+      ["POST", `/v1/templates/${id}/drafts/turn-1/keep`, {}],
+      ["POST", `/v1/templates/${id}/drafts/turn-1/undo`, { seq: 1 }],
+      ["DELETE", `/v1/templates/${id}/drafts/turn-1`],
+    ];
+    for (const [method, path, body] of mutating) {
+      const unknown = await snapshot(
+        await call(method, "/v1/no-such-route-xyz", {
+          key: keys.outsideReadonly,
+          body,
+        })
+      );
+      const gated = await snapshot(
+        await call(method, path, { key: keys.outsideReadonly, body })
+      );
+      expect(unknown.status).toBe(404);
+      expect({ method, path, ...gated }).toEqual({
+        method,
+        path,
+        ...unknown,
+      });
+    }
   });
 
   it("malformed JSON is a 400 before the handler, where an unknown path is 404 (documented caveat)", async () => {
@@ -336,6 +373,18 @@ describe("permissions", () => {
       .from(templateOp)
       .where(eq(templateOp.templateId, id));
     expect(ops.map((o) => o.status)).toEqual(["staged"]);
+  });
+
+  it("an in-rollout read-only key with an invalid body gets 403, not 422 (permission runs before validation)", async () => {
+    const id = await seedTemplate();
+    for (const [path, body] of [
+      [`/v1/templates/${id}/ops`, { ops: "not-an-array", extra: 1 }],
+      [`/v1/templates/${id}/drafts/turn-1/undo`, { seq: "x" }],
+      [`/v1/templates/${id}/drafts/turn-1/keep`, { through: "x" }],
+    ] as Array<[string, unknown]>) {
+      const res = await json("POST", path, { key: keys.readonly, body });
+      expect({ path, status: res.status }).toEqual({ path, status: 403 });
+    }
   });
 });
 
@@ -443,6 +492,34 @@ describe("the ops flow", () => {
       metadata: { via: "ops", source: "api", turnId, opCount: 1 },
     });
     expect(audit[0]?.actorEmail).toBeTruthy();
+  });
+
+  it("refuses to keep a draft whose changes are all undone, with no audit row", async () => {
+    const id = await seedTemplate();
+    const t = await tree(id);
+    await json("POST", `/v1/templates/${id}/ops`, {
+      body: {
+        bundleHash: t.bundleHash,
+        ops: [{ op: "setText", id: textId(t, "First line"), text: "Gone" }],
+        turnId: "turn-empty",
+      },
+    });
+    await json("POST", `/v1/templates/${id}/drafts/turn-empty/undo`, {
+      body: { seq: 1 },
+    });
+    const keep = await json(
+      "POST",
+      `/v1/templates/${id}/drafts/turn-empty/keep`
+    );
+    expect(keep.status).toBe(422);
+    expect(keep.body).toMatchObject({
+      error: "invalid_op",
+      message: "draft has no staged changes; discard it instead",
+      opIndex: null,
+    });
+    expect(await auditRows(id)).toHaveLength(0);
+    const [row] = await db.select().from(template).where(eq(template.id, id));
+    expect(row?.source).toBe(TWO_LINES);
   });
 
   it("a direct commit writes the template and one audit row", async () => {
