@@ -470,6 +470,63 @@ describe("Workflow send skips a contact missing a required variable (real DB)", 
     });
   });
 
+  it("still returns the skip, and leaves the row queued, when the skip write keeps failing", async () => {
+    await makeTemplateCheckable();
+    const execution = await getExecution();
+    const contactRecord = { ...(await getContact()), firstName: null };
+
+    // A transient connection error on every attempt of the skip UPDATE.
+    const realUpdate = db.update.bind(db);
+    let skipAttempts = 0;
+    const spy = vi.spyOn(db, "update").mockImplementation(((table: unknown) => {
+      // biome-ignore lint/suspicious/noExplicitAny: drizzle builder
+      const builder: any = realUpdate(table as any);
+      const realSet = builder.set.bind(builder);
+      // biome-ignore lint/suspicious/noExplicitAny: drizzle builder
+      builder.set = (values: any) => {
+        if (values?.status === "skipped") {
+          skipAttempts++;
+          const error = Object.assign(new Error("connection terminated"), {
+            code: "08006",
+          });
+          return { where: () => Promise.reject(error) };
+        }
+        return realSet(values);
+      };
+      return builder;
+      // biome-ignore lint/suspicious/noExplicitAny: spy signature
+    }) as any);
+
+    let result: Awaited<ReturnType<typeof handleSendEmail>>;
+    try {
+      result = await handleSendEmail(
+        emailStepConfig,
+        execution,
+        contactRecord,
+        ids.org,
+        STEP_ID
+      );
+    } finally {
+      spy.mockRestore();
+    }
+
+    expect(skipAttempts).toBe(3);
+    expect(sesSendCount).toBe(0);
+    expect(result.action).toBe("next");
+    expect(result.data).toMatchObject({
+      skipped: true,
+      reason: "missing_required_variables",
+      missing: ["firstName"],
+    });
+    const rows = await getMessageSendRows();
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      status: "queued",
+      messageId: null,
+      sentAt: null,
+    });
+  });
+
   it("replays a skipped step as the same skip, without sending", async () => {
     await makeTemplateCheckable();
     const execution = await getExecution();

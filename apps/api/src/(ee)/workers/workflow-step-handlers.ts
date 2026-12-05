@@ -605,19 +605,42 @@ export async function handleSendEmail(
     const missing = required ? missingFrom(required, replacementData) : [];
     if (missing.length > 0) {
       // Same key as the "sent" UPDATE below, and only the pre-send claim:
-      // never sentAt or messageId.
-      await db
-        .update(messageSend)
-        .set({ status: "skipped", error: missingVariablesError(missing) })
-        .where(
-          and(
-            eq(messageSend.workflowExecutionId, execution.id),
-            eq(messageSend.stepId, stepId),
-            eq(messageSend.organizationId, organizationId),
-            eq(messageSend.status, "queued"),
-            isNull(messageSend.messageId)
-          )
-        );
+      // never sentAt or messageId. Same transient retries too. If the write
+      // still fails, the row stays 'queued' and the run moves on anyway: one
+      // DB blip must not fail the execution over a send that won't happen.
+      for (let attempt = 0; attempt < 3; attempt++) {
+        try {
+          await db
+            .update(messageSend)
+            .set({ status: "skipped", error: missingVariablesError(missing) })
+            .where(
+              and(
+                eq(messageSend.workflowExecutionId, execution.id),
+                eq(messageSend.stepId, stepId),
+                eq(messageSend.organizationId, organizationId),
+                eq(messageSend.status, "queued"),
+                isNull(messageSend.messageId)
+              )
+            );
+          break;
+        } catch (dbError) {
+          if (attempt < 2 && isTransientDbError(dbError)) {
+            await sleep(100 * 2 ** attempt);
+            continue;
+          }
+          log.error(
+            "Workflow: failed to mark messageSend skipped; row remains queued",
+            dbError,
+            {
+              executionId: execution.id,
+              stepId,
+              channel: "email",
+              attempt: attempt + 1,
+            }
+          );
+          break;
+        }
+      }
       log.info("workflow.send_skipped", {
         executionId: execution.id,
         stepId,
