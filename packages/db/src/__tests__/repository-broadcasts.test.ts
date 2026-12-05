@@ -5,6 +5,7 @@ import {
   cancelBroadcast,
   checkSegmentUsable,
   countBroadcastRecipients,
+  countBroadcastSkipped,
   getBroadcastClickBreakdown,
   getBroadcastSendOutcomes,
   getBroadcastSendOutcomesForBatches,
@@ -1194,6 +1195,17 @@ describe("Repository: broadcast send outcomes count skipped rows", () => {
       failed: 0,
       skipped: 0,
     });
+  });
+
+  it("countBroadcastSkipped counts only skipped rows per batch, org-scoped", async () => {
+    const byBatch = await countBroadcastSkipped(
+      [batchWithSkips, batchClean],
+      outOrgId
+    );
+
+    expect(byBatch.get(batchWithSkips)).toBe(2);
+    expect(byBatch.has(batchClean)).toBe(false);
+    expect((await countBroadcastSkipped([], outOrgId)).size).toBe(0);
   });
 
   it("listBroadcastRecipients filters to skipped rows and returns their error", async () => {

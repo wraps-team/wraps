@@ -241,6 +241,45 @@ export async function getBroadcastSendOutcomesForBatches(
   return byBatch;
 }
 
+/**
+ * Skipped recipients per broadcast, for callers that need only that count
+ * (the API's batch routes, the finished notification). Filtering on the
+ * status keeps the read inside the (batch_send_id, 'skipped') range of
+ * message_send_status_idx instead of aggregating every row of the batch.
+ * A broadcast with no skipped rows is absent from the map.
+ */
+export async function countBroadcastSkipped(
+  batchIds: string[],
+  organizationId: string,
+  dbClient: DbClient = db
+): Promise<Map<string, number>> {
+  if (batchIds.length === 0) {
+    return new Map();
+  }
+  const rows = await dbClient
+    .select({
+      batchSendId: messageSend.batchSendId,
+      skipped: sql<number>`count(*)::int`,
+    })
+    .from(messageSend)
+    .where(
+      and(
+        inArray(messageSend.batchSendId, batchIds),
+        eq(messageSend.organizationId, organizationId),
+        eq(messageSend.status, "skipped")
+      )
+    )
+    .groupBy(messageSend.batchSendId);
+
+  const byBatch = new Map<string, number>();
+  for (const row of rows) {
+    if (row.batchSendId) {
+      byBatch.set(row.batchSendId, row.skipped);
+    }
+  }
+  return byBatch;
+}
+
 export const MAX_RECIPIENT_EXPORT_ROWS = 50_000;
 
 export type BroadcastRecipientRow = {
