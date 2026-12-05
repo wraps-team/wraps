@@ -60,6 +60,7 @@ const STATUS_KEYS = [
   "sent",
   "delivered",
   "failed",
+  "skipped",
   "opened",
   "clicked",
   "bounced",
@@ -572,6 +573,7 @@ describe("wraps broadcasts", () => {
           sent: 10,
           delivered: 9,
           failed: 1,
+          skipped: 2,
           opened: 4,
           clicked: 2,
           bounced: 1,
@@ -599,6 +601,7 @@ describe("wraps broadcasts", () => {
       );
       expect(env.data?.id).toBe("bc_1");
       expect(env.data?.delivered).toBe(9);
+      expect(env.data?.skipped).toBe(2);
       expect(process.exitCode).toBeUndefined();
     });
 
