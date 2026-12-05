@@ -691,9 +691,15 @@ const STEP_UP_GATED_PATHS: ReadonlySet<string> = new Set([
 /**
  * Nothing in the app calls these over HTTP. `disabledPaths` 404s them in the
  * router; the hook repeats that for HTTP requests. Server-side `auth.api`
- * calls stay allowed.
+ * calls stay allowed. `/verify-password` is `scope: "server"` but better-call
+ * still routes it over HTTP, where it is an unthrottled password oracle for
+ * any session cookie, stale or not.
  */
-const DISABLED_PATHS = ["/organization/invite-member", "/sso/update-provider"];
+const DISABLED_PATHS = [
+  "/organization/invite-member",
+  "/sso/update-provider",
+  "/verify-password",
+];
 
 /**
  * One `hooks.before` middleware runs for every endpoint. It runs before

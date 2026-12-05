@@ -197,10 +197,13 @@ which would refuse passkey register after a step-up on any session over a day
 old. The gate covers what it guarded (passkey register, `/unlink-account`,
 `/delete-user` without a password, `/list-sessions`).
 
-`disabledPaths` 404s `/organization/invite-member` and `/sso/update-provider`
-over HTTP; the hook repeats that for HTTP requests only. Invites go through
-`apps/web/src/actions/members.ts` and SSO through `auth.api.registerSSOProvider`,
-which `disabledPaths` does not affect.
+`disabledPaths` 404s `/organization/invite-member`, `/sso/update-provider` and
+`/verify-password` over HTTP; the hook repeats that for HTTP requests only.
+Invites go through `apps/web/src/actions/members.ts` and SSO through
+`auth.api.registerSSOProvider`, which `disabledPaths` does not affect.
+`/verify-password` is `scope: "server"`, but better-call routes it over HTTP
+anyway (its router skips only `SERVER_ONLY`), which would make it an
+unthrottled password oracle for any session cookie. Nothing in the app calls it.
 
 ### Key Exports
 ```typescript

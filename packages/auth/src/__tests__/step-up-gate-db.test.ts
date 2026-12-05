@@ -313,20 +313,21 @@ describe("step-up gate on better-auth endpoints", () => {
   });
 
   describe("disabled endpoints", () => {
-    it.each(["/organization/invite-member", "/sso/update-provider"])(
-      "POST %s → 404 even with a fresh session",
-      async (path) => {
-        await setSession({ verifiedAt: new Date() });
-        const res = await call(
-          {
-            method: "POST",
-            path,
-            body: { email: "x@example.com", role: "member" },
-          },
-          cookie()
-        );
-        expect(res.status).toBe(404);
-      }
-    );
+    it.each([
+      "/organization/invite-member",
+      "/sso/update-provider",
+      "/verify-password",
+    ])("POST %s → 404 even with a fresh session", async (path) => {
+      await setSession({ verifiedAt: new Date() });
+      const res = await call(
+        {
+          method: "POST",
+          path,
+          body: { email: "x@example.com", role: "member", password },
+        },
+        cookie()
+      );
+      expect(res.status).toBe(404);
+    });
   });
 });
