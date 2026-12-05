@@ -189,44 +189,6 @@ export function TwoFactorAuth() {
     }
   };
 
-  const _handleGenerateBackupCodes = async () => {
-    setPasswordAction("enable"); // Use enable action to get password
-    setShowPasswordPrompt(true);
-
-    // After password is provided, generate codes
-    if (!password) {
-      return;
-    }
-
-    setIsLoading(true);
-    try {
-      const result = await runStepUp(() =>
-        authClient.twoFactor.generateBackupCodes({
-          password,
-        })
-      );
-
-      // The user closed the verify dialog: they cancelled, so say nothing.
-      if (isReauthRequired(result)) {
-        return;
-      }
-
-      if (result.error) {
-        toast.error(result.error.message || "Failed to generate backup codes");
-        return;
-      }
-
-      setBackupCodes(result.data?.backupCodes || []);
-      setShowBackupCodes(true);
-      toast.success("New backup codes generated");
-    } catch (error) {
-      console.error("Failed to generate backup codes:", error);
-      toast.error("Failed to generate backup codes");
-    } finally {
-      setIsLoading(false);
-    }
-  };
-
   const copyBackupCodes = () => {
     navigator.clipboard.writeText(backupCodes.join("\n"));
     toast.success("Backup codes copied to clipboard");

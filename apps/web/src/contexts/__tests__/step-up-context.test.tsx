@@ -23,19 +23,26 @@ import {
   renderWithStepUp,
   verifyWithPassword,
 } from "@/__tests__/helpers/step-up";
+import type { RunOptions } from "@/contexts/step-up-context";
 import { useStepUp } from "@/hooks/use-step-up";
 import { authClient } from "@/lib/auth-client";
 
 const REAUTH = { success: false, error: "REAUTH_REQUIRED" } as const;
 
 /** A button that runs `fn` through `run` and prints what `run` returned. */
-function Harness({ fn }: { fn: () => Promise<unknown> }) {
+function Harness({
+  fn,
+  options,
+}: {
+  fn: () => Promise<unknown>;
+  options?: RunOptions;
+}) {
   const { run } = useStepUp();
   return (
     <>
       <button
         onClick={async () => {
-          const result = await run(fn);
+          const result = await run(fn, options);
           document.body.dataset.result = JSON.stringify(result);
         }}
         type="button"
@@ -90,6 +97,38 @@ describe("useStepUp().run", () => {
     });
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     expect(toast.error).not.toHaveBeenCalled();
+  });
+
+  it("with verifiedMessage: verifies, toasts it, and does not call the action again", async () => {
+    const fn = vi.fn().mockResolvedValue(REAUTH);
+    renderWithStepUp(
+      <Harness
+        fn={fn}
+        options={{ verifiedMessage: "Verified. Click again." }}
+      />
+    );
+    await userEvent.setup().click(screen.getByText("go"));
+    await verifyWithPassword();
+    await waitFor(() =>
+      expect(toast.success).toHaveBeenCalledWith("Verified. Click again.")
+    );
+    await waitFor(() => expect(result()).toBe(JSON.stringify(REAUTH)));
+    expect(fn).toHaveBeenCalledTimes(1);
+    expect(toast.error).not.toHaveBeenCalled();
+  });
+
+  it("with verifiedMessage: a cancelled dialog toasts nothing", async () => {
+    const fn = vi.fn().mockResolvedValue(REAUTH);
+    renderWithStepUp(
+      <Harness
+        fn={fn}
+        options={{ verifiedMessage: "Verified. Click again." }}
+      />
+    );
+    await userEvent.setup().click(screen.getByText("go"));
+    await cancelVerify();
+    await waitFor(() => expect(result()).toBeDefined());
+    expect(toast.success).not.toHaveBeenCalled();
   });
 
   it("treats a better-auth client error with code REAUTH_REQUIRED the same way", async () => {

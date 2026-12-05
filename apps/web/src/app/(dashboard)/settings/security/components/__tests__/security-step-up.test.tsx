@@ -10,6 +10,8 @@ import { cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+const session = vi.hoisted(() => ({ twoFactorEnabled: false }));
+
 const client = vi.hoisted(() => ({
   passkey: {
     addPasskey: vi.fn(),
@@ -36,7 +38,7 @@ vi.mock("@/lib/auth-client", async () => {
     authClient: { ...stepUpAuthClient(), ...client },
     useSession: () => ({
       data: {
-        user: { twoFactorEnabled: false },
+        user: { twoFactorEnabled: session.twoFactorEnabled },
         session: { id: "s_current" },
       },
     }),
@@ -58,6 +60,7 @@ import { TwoFactorAuth } from "../two-factor-auth";
 
 describe("security settings with a stale session", () => {
   beforeEach(() => {
+    session.twoFactorEnabled = false;
     client.useListPasskeys.mockReturnValue({ data: [], isPending: false });
   });
   afterEach(() => {
@@ -80,7 +83,7 @@ describe("security settings with a stale session", () => {
       );
     }
 
-    it("verifies, then adds the passkey", async () => {
+    it("verifies, then asks the user to click again instead of retrying on its own", async () => {
       client.passkey.addPasskey
         .mockResolvedValueOnce(clientReauth)
         .mockResolvedValueOnce({ data: { id: "p1" }, error: null });
@@ -88,11 +91,26 @@ describe("security settings with a stale session", () => {
       await verifyWithPassword();
       await waitFor(() =>
         expect(toast.success).toHaveBeenCalledWith(
+          "Verified. Select Add passkey again."
+        )
+      );
+      // Safari can drop the user gesture before the WebAuthn prompt.
+      expect(client.passkey.addPasskey).toHaveBeenCalledTimes(1);
+      expect(toast.error).not.toHaveBeenCalled();
+      // The Add Passkey dialog stays open with the name, and the next click works.
+      const dialog = screen.getByRole("dialog", { name: "Add Passkey" });
+      expect(
+        within(dialog).getByPlaceholderText("e.g., MacBook Pro, iPhone")
+      ).toHaveValue("laptop");
+      await userEvent
+        .setup()
+        .click(within(dialog).getByRole("button", { name: "Add Passkey" }));
+      await waitFor(() =>
+        expect(toast.success).toHaveBeenCalledWith(
           "Passkey added successfully. You can now use it to sign in."
         )
       );
       expect(client.passkey.addPasskey).toHaveBeenCalledTimes(2);
-      expect(toast.error).not.toHaveBeenCalled();
     });
 
     it("says nothing when the user closes the verify dialog", async () => {
@@ -144,6 +162,50 @@ describe("security settings with a stale session", () => {
       expect(client.twoFactor.enable).toHaveBeenCalledTimes(1);
       expect(client.twoFactor.getTotpUri).not.toHaveBeenCalled();
       expect(toast.error).not.toHaveBeenCalled();
+    });
+
+    describe("turning 2FA off", () => {
+      async function disable() {
+        session.twoFactorEnabled = true;
+        renderWithStepUp(<TwoFactorAuth />);
+        const user = userEvent.setup();
+        await user.click(screen.getByRole("button", { name: "Disable" }));
+        await user.type(
+          await screen.findByPlaceholderText("Enter your password"),
+          "account-password"
+        );
+        await user.click(screen.getByRole("button", { name: "Confirm" }));
+      }
+
+      it("verifies, then disables, and sends the same account password on the retry", async () => {
+        client.twoFactor.disable
+          .mockResolvedValueOnce(clientReauth)
+          .mockResolvedValueOnce({ data: { status: true }, error: null });
+        await disable();
+        await verifyWithPassword("login-password");
+        await waitFor(() =>
+          expect(toast.success).toHaveBeenCalledWith(
+            "Two-factor authentication disabled"
+          )
+        );
+        expect(client.twoFactor.disable).toHaveBeenCalledTimes(2);
+        expect(client.twoFactor.disable).toHaveBeenNthCalledWith(1, {
+          password: "account-password",
+        });
+        expect(client.twoFactor.disable).toHaveBeenNthCalledWith(2, {
+          password: "account-password",
+        });
+        expect(toast.error).not.toHaveBeenCalled();
+      });
+
+      it("says nothing when the user closes the verify dialog", async () => {
+        client.twoFactor.disable.mockResolvedValue(clientReauth);
+        await disable();
+        await cancelVerify();
+        expect(client.twoFactor.disable).toHaveBeenCalledTimes(1);
+        expect(toast.error).not.toHaveBeenCalled();
+        expect(toast.success).not.toHaveBeenCalled();
+      });
     });
 
     it("also covers getTotpUri, the second gated call after enable", async () => {

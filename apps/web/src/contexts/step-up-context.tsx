@@ -19,7 +19,17 @@ export type StepUpContextType = {
    * returns the original failure: check it with `isReauthRequired` and show
    * nothing, because the user cancelled.
    */
-  run: <T>(fn: () => Promise<T>) => Promise<T>;
+  run: <T>(fn: () => Promise<T>, options?: RunOptions) => Promise<T>;
+};
+
+export type RunOptions = {
+  /**
+   * For a call that needs a fresh user gesture (WebAuthn registration: Safari
+   * can drop the click across the verify round trips). After a successful
+   * verify, don't call `fn` again: toast this message and return the original
+   * failure, so the caller shows nothing and the user clicks again.
+   */
+  verifiedMessage?: string;
 };
 
 export const StepUpContext = createContext<StepUpContextType | undefined>(
@@ -55,12 +65,16 @@ export function StepUpProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const run = useCallback(
-    async <T,>(fn: () => Promise<T>): Promise<T> => {
+    async <T,>(fn: () => Promise<T>, options?: RunOptions): Promise<T> => {
       const first = await fn();
       if (!isReauthRequired(first)) {
         return first;
       }
       if (!(await requestVerification())) {
+        return first;
+      }
+      if (options?.verifiedMessage) {
+        toast.success(options.verifiedMessage);
         return first;
       }
       const second = await fn();

@@ -152,6 +152,62 @@ describe("VerifyIdentityDialog", () => {
     );
   });
 
+  it("enables Verify only for a complete code: 6 digits, or a non-empty backup code", async () => {
+    withMethods({ twoFactor: true });
+    const { user } = renderDialog();
+    const verify = () => screen.getByRole("button", { name: "Verify" });
+    await user.type(await screen.findByLabelText("Password"), "s3cret-pass");
+    expect(verify()).toBeDisabled();
+    await user.type(screen.getByLabelText("Authenticator code"), "12345");
+    expect(verify()).toBeDisabled();
+    await user.type(screen.getByLabelText("Authenticator code"), "6");
+    expect(verify()).toBeEnabled();
+    await user.click(screen.getByRole("button", { name: "Use a backup code" }));
+    expect(verify()).toBeDisabled();
+    await user.type(screen.getByLabelText("Backup code"), "   ");
+    expect(verify()).toBeDisabled();
+    await user.type(screen.getByLabelText("Backup code"), "abcd-efgh");
+    expect(verify()).toBeEnabled();
+  });
+
+  it("does not cancel on Escape while a check is in flight, and does once it settles", async () => {
+    let finish: (value: typeof ok) => void = () => {};
+    client.stepUp.password.mockReturnValue(
+      new Promise<typeof ok>((resolve) => {
+        finish = resolve;
+      })
+    );
+    const { user, onCancel, onVerified } = renderDialog();
+    await user.type(await screen.findByLabelText("Password"), "s3cret-pass");
+    await user.click(screen.getByRole("button", { name: "Verify" }));
+    await waitFor(() => expect(client.stepUp.password).toHaveBeenCalled());
+    await user.keyboard("{Escape}");
+    await user.click(screen.getByRole("button", { name: "Close" }));
+    expect(onCancel).not.toHaveBeenCalled();
+    finish(ok);
+    await waitFor(() => expect(onVerified).toHaveBeenCalledTimes(1));
+    expect(onCancel).not.toHaveBeenCalled();
+  });
+
+  it("cancels on Escape when nothing is in flight", async () => {
+    const { user, onCancel } = renderDialog();
+    await screen.findByLabelText("Password");
+    await user.keyboard("{Escape}");
+    expect(onCancel).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not claim nothing is set up when the account has a passkey this browser can't use", async () => {
+    vi.unstubAllGlobals();
+    withMethods({ passkey: true, password: false });
+    renderDialog();
+    expect(
+      await screen.findByText(
+        "This browser can't use your passkey. Sign out and sign in again to continue."
+      )
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/No way to verify/)).not.toBeInTheDocument();
+  });
+
   it("says so inline when the password is wrong, and lets the user retry", async () => {
     client.stepUp.password.mockResolvedValueOnce(fail("STEP_UP_FAILED"));
     const { user, onVerified } = renderDialog();

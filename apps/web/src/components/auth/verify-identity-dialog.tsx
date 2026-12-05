@@ -65,10 +65,17 @@ type Props = {
 };
 
 export function VerifyIdentityDialog({ open, onVerified, onCancel }: Props) {
+  const [busy, setBusy] = useState(false);
   return (
-    <Dialog onOpenChange={(next) => !next && onCancel()} open={open}>
+    // Escape, the X button and an outside click all arrive here: while a
+    // check is in flight they must not cancel, like the disabled Cancel button.
+    <Dialog onOpenChange={(next) => !(next || busy) && onCancel()} open={open}>
       <DialogContent>
-        <VerifyIdentityBody onCancel={onCancel} onVerified={onVerified} />
+        <VerifyIdentityBody
+          onBusyChange={setBusy}
+          onCancel={onCancel}
+          onVerified={onVerified}
+        />
       </DialogContent>
     </Dialog>
   );
@@ -77,7 +84,10 @@ export function VerifyIdentityDialog({ open, onVerified, onCancel }: Props) {
 function VerifyIdentityBody({
   onVerified,
   onCancel,
-}: Pick<Props, "onVerified" | "onCancel">) {
+  onBusyChange,
+}: Pick<Props, "onVerified" | "onCancel"> & {
+  onBusyChange: (busy: boolean) => void;
+}) {
   const [methods, setMethods] = useState<StepUpMethods | null>(null);
   const [loadError, setLoadError] = useState(false);
   const [loadAttempt, setLoadAttempt] = useState(0);
@@ -87,6 +97,11 @@ function VerifyIdentityBody({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [locked, setLocked] = useState(false);
+
+  useEffect(() => {
+    onBusyChange(busy);
+    return () => onBusyChange(false);
+  }, [busy, onBusyChange]);
 
   // loadAttempt re-runs the effect for "Try again".
   // biome-ignore lint/correctness/useExhaustiveDependencies: see above
@@ -332,7 +347,12 @@ function VerifyIdentityBody({
               )}
               <Button
                 className="w-full"
-                disabled={busy || !password || (methods.twoFactor && !code)}
+                disabled={
+                  busy ||
+                  !password ||
+                  (methods.twoFactor &&
+                    (useBackupCode ? !code.trim() : code.length !== 6))
+                }
                 loading={busy}
                 type="submit"
               >
@@ -360,8 +380,9 @@ function VerifyIdentityBody({
 
           {nothingOffered && (
             <p className="text-muted-foreground text-sm">
-              No way to verify is set up for this account. Sign out and sign in
-              again to continue.
+              {methods.passkey && !supportsPasskeys()
+                ? "This browser can't use your passkey. Sign out and sign in again to continue."
+                : "No way to verify is set up for this account. Sign out and sign in again to continue."}
             </p>
           )}
 
