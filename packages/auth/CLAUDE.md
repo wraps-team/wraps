@@ -164,6 +164,10 @@ session, so neither works for this.
   `rateLimit` rule is best-effort only (in-memory, production only).
 - **Audit** (`audit.ts`): `auth.step_up.verified|failed|locked` rows go to the
   session's active org only while the user is still a member; never throws.
+  `locked` is written once per 15-minute window: a single
+  `INSERT ... WHERE NOT EXISTS` on (org, user, action, created_at), riding
+  `audit_log_org_created_idx`. Two truly overlapping requests can both write;
+  a user who switches active org mid-window gets a row in each.
 - TOTP and backup-code checks are copied from better-auth
   (`second-factor.ts`, which cites the source lines); re-check them on a
   better-auth bump. `passkeyConfig` in `index.ts` feeds both `passkey()` and

@@ -35,7 +35,11 @@ import {
 } from "better-auth/cookies";
 import { generateRandomString } from "better-auth/crypto";
 import * as z from "zod";
-import { beginStepUpAttempt, clearStepUpAttempts } from "./attempts";
+import {
+  beginStepUpAttempt,
+  clearStepUpAttempts,
+  STEP_UP_ATTEMPT_WINDOW_MS,
+} from "./attempts";
 import {
   isMember,
   type StepUpAuditAction,
@@ -105,9 +109,11 @@ function audit(
   ctx: GenericEndpointContext,
   signedIn: SignedIn,
   action: StepUpAuditAction,
-  method: StepUpMethod
+  method: StepUpMethod,
+  options: { onceWithinMs?: number } = {}
 ): Promise<void> {
   return writeStepUpAudit({
+    ...options,
     action,
     method,
     userId: signedIn.user.id,
@@ -130,7 +136,10 @@ async function runAttempt(
 ) {
   const { locked } = await beginStepUpAttempt(signedIn.user.id);
   if (locked) {
-    await audit(ctx, signedIn, "auth.step_up.locked", method);
+    // One locked row per lock window, not one per refused request.
+    await audit(ctx, signedIn, "auth.step_up.locked", method, {
+      onceWithinMs: STEP_UP_ATTEMPT_WINDOW_MS,
+    });
     throw APIError.from(
       "TOO_MANY_REQUESTS",
       STEP_UP_ERROR_CODES.STEP_UP_LOCKED

@@ -286,6 +286,89 @@ describe("POST /step-up/password", () => {
     expect(JSON.stringify(rows)).not.toContain(wrong);
   });
 
+  /** A signed-in user whose session's active org is a fresh org they belong to. */
+  async function memberWithActiveOrg() {
+    const email = f.email();
+    const { userId } = await signUp(auth, email, password);
+    await f.addMember(await f.createOrg(), userId);
+    const jar = new CookieJar().absorb(
+      (
+        await auth.api.signInEmail({
+          body: { email, password },
+          returnHeaders: true,
+        })
+      ).headers
+    );
+    return { jar, userId };
+  }
+
+  async function lockedRows(userId: string): Promise<number> {
+    const rows = await db
+      .select({ action: auditLog.action })
+      .from(auditLog)
+      .where(
+        and(
+          eq(auditLog.userId, userId),
+          eq(auditLog.action, "auth.step_up.locked")
+        )
+      );
+    return rows.length;
+  }
+
+  function wrongPasswordBurst(jar: CookieJar, size: number) {
+    return Promise.all(
+      Array.from({ length: size }, () =>
+        rejection(
+          api.stepUpPassword({
+            body: { password: wrong },
+            headers: jar.headers(),
+          })
+        )
+      )
+    );
+  }
+
+  it("audits a lock once for seven sequential wrong attempts", async () => {
+    const { jar, userId } = await memberWithActiveOrg();
+    const codes: (string | undefined)[] = [];
+
+    for (let i = 0; i < 7; i++) {
+      codes.push(
+        (
+          await rejection(
+            api.stepUpPassword({
+              body: { password: wrong },
+              headers: jar.headers(),
+            })
+          )
+        ).code
+      );
+    }
+
+    expect(codes).toEqual([
+      ...Array(5).fill("STEP_UP_FAILED"),
+      "STEP_UP_LOCKED",
+      "STEP_UP_LOCKED",
+    ]);
+    expect(await lockedRows(userId)).toBe(1);
+  });
+
+  it("audits one or two locks for a concurrent burst, and none for a second burst", async () => {
+    const { jar, userId } = await memberWithActiveOrg();
+
+    const first = await wrongPasswordBurst(jar, 20);
+    const afterFirst = await lockedRows(userId);
+    const second = await wrongPasswordBurst(jar, 20);
+
+    // Every refused request got 429 and was a candidate to write the row.
+    expect(first.some((r) => r.code === "STEP_UP_LOCKED")).toBe(true);
+    expect(second.some((r) => r.code === "STEP_UP_LOCKED")).toBe(true);
+    // Two overlapping statements can both see no row: at most two, never zero.
+    expect(afterFirst).toBeGreaterThanOrEqual(1);
+    expect(afterFirst).toBeLessThanOrEqual(2);
+    expect(await lockedRows(userId)).toBe(afterFirst);
+  });
+
   describe("with two-factor on", () => {
     it("re-verifies with the password and a TOTP code", async () => {
       const { jar } = await signUp(auth, f.email(), password);
