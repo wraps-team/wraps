@@ -1,5 +1,5 @@
 import { aiUsageLog, aiUsageMonthly, db } from "@wraps/db";
-import { eq } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import {
   afterAll,
   afterEach,
@@ -461,8 +461,10 @@ describe("AI Usage Functions", () => {
 afterAll(async () => {
   await db
     .delete(aiUsageMonthly)
-    .where(eq(aiUsageMonthly.periodKey, "2024-01"));
-  await db
-    .delete(aiUsageMonthly)
-    .where(eq(aiUsageMonthly.periodKey, "2024-06"));
+    .where(
+      and(
+        eq(aiUsageMonthly.organizationId, testOrganization.id),
+        inArray(aiUsageMonthly.periodKey, ["2024-01", "2024-06"])
+      )
+    );
 });

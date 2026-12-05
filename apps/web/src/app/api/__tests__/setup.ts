@@ -8,10 +8,15 @@ import {
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll } from "vitest";
 
+// Vitest evaluates this module once per importing test file, so the suffix is
+// unique per file and per run. A fixed id let a concurrent importer's `afterAll`
+// delete rows another file was still using.
+const prefix = `test-onboarding-${crypto.randomUUID().slice(0, 8)}`;
+
 // Test users
 export const testUser = {
-  id: "test-onboarding-user-1",
-  email: "onboarding-test@example.com",
+  id: `${prefix}-user-1`,
+  email: `${prefix}-1@example.com`,
   name: "Onboarding Test User",
   emailVerified: true,
   createdAt: new Date(),
@@ -22,8 +27,8 @@ export const testUser = {
 };
 
 export const testUserNoAccess = {
-  id: "test-onboarding-user-2",
-  email: "no-access@example.com",
+  id: `${prefix}-user-2`,
+  email: `${prefix}-2@example.com`,
   name: "No Access User",
   emailVerified: true,
   createdAt: new Date(),
@@ -35,9 +40,9 @@ export const testUserNoAccess = {
 
 // Test organization
 export const testOrganization = {
-  id: "test-onboarding-org-1",
+  id: `${prefix}-org-1`,
   name: "Onboarding Test Org",
-  slug: "onboarding-test-org",
+  slug: `${prefix}-org`,
   createdAt: new Date(),
   logo: null,
   metadata: null,
@@ -45,7 +50,7 @@ export const testOrganization = {
 
 // Test organization extension
 export const testOrganizationExtension = {
-  organizationId: "test-onboarding-org-1",
+  organizationId: testOrganization.id,
   plan: "free",
   stripeCustomerId: null,
   stripeSubscriptionId: null,
@@ -58,9 +63,9 @@ export const testOrganizationExtension = {
 
 // Test member (owner)
 export const testMemberOwner = {
-  id: "test-onboarding-member-1",
-  organizationId: "test-onboarding-org-1",
-  userId: "test-onboarding-user-1",
+  id: `${prefix}-member-1`,
+  organizationId: testOrganization.id,
+  userId: testUser.id,
   role: "owner" as const,
   createdAt: new Date(),
 };

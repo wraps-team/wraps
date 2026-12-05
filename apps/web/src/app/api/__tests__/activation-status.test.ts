@@ -62,7 +62,7 @@ describe("Activation API - GET /api/[orgSlug]/activation/status", () => {
     const { GET } = await import("../[orgSlug]/activation/status/route");
 
     const request = new Request(
-      "http://localhost/api/onboarding-test-org/activation/status"
+      `http://localhost/api/${testOrganization.slug}/activation/status`
     );
     const context = {
       params: Promise.resolve({ orgSlug: testOrganization.slug }),
@@ -92,7 +92,7 @@ describe("Activation API - GET /api/[orgSlug]/activation/status", () => {
     const { GET } = await import("../[orgSlug]/activation/status/route");
 
     const request = new Request(
-      "http://localhost/api/onboarding-test-org/activation/status"
+      `http://localhost/api/${testOrganization.slug}/activation/status`
     );
     const context = {
       params: Promise.resolve({ orgSlug: testOrganization.slug }),
@@ -111,7 +111,7 @@ describe("Activation API - GET /api/[orgSlug]/activation/status", () => {
     const { GET } = await import("../[orgSlug]/activation/status/route");
 
     const request = new Request(
-      "http://localhost/api/onboarding-test-org/activation/status"
+      `http://localhost/api/${testOrganization.slug}/activation/status`
     );
     const context = {
       params: Promise.resolve({ orgSlug: testOrganization.slug }),

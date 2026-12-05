@@ -95,7 +95,9 @@ vi.mock("@aws-sdk/client-sesv2", () => ({
 
 const ATTACKER_ACCOUNT_ID = "999988887777";
 const ATTACKER_ROLE_ARN = `arn:aws:iam::${ATTACKER_ACCOUNT_ID}:role/wraps-console-access-role`;
-const ATTACKER_EXTERNAL_ID = "wraps_deadbeefdeadbeefdeadbeefdeadbeef";
+// `aws_account.external_id` is unique table-wide, so it cannot be a constant
+// shared with another test file running in parallel.
+const ATTACKER_EXTERNAL_ID = `wraps_${crypto.randomUUID().replaceAll("-", "")}`;
 
 const ROUTES = [
   {
@@ -123,11 +125,14 @@ const ROUTES = [
 ] as const;
 
 function buildRequest(body: unknown) {
-  return new Request("http://localhost/api/onboarding-test-org/aws/validate", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(body),
-  });
+  return new Request(
+    `http://localhost/api/${testOrganization.slug}/aws/validate`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }
+  );
 }
 
 const context = {
