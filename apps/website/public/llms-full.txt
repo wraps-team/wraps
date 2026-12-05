@@ -247,7 +247,7 @@ These commands read and change data in your Wraps organization (contacts, topics
 
 - With `--json`, stdout is one envelope per call: `{"success":true,"command":"contacts.list","data":{...}}` on success, or `{"success":false,"command":"contacts.delete","error":{"code":"CONFIRMATION_REQUIRED","message":"...","suggestion":"..."}}` on failure. Command names are dotted (`contacts.list`, `email.agent.approvals.approve`).
 - Every error sets exit code 1. In JSON mode the error envelope is printed to stdout, so read `error.code` and `error.suggestion`.
-- Error codes the commands emit include: `NOT_AUTHENTICATED`, `FORBIDDEN`, `NOT_FOUND`, `CONFLICT`, `RATE_LIMITED`, `VALIDATION_FAILED`, `API_ERROR`, `SERVER_ERROR`, `CONFIRMATION_REQUIRED`, `MISSING_REQUIRED_FLAG`, `INVALID_FLAG_USAGE`, `INVALID_FLAG_VALUE`, `PLAN_REQUIRED`, `NOT_DRAFT`, `RESUME_DISABLED`, `WORKFLOW_REJECTED`, `SESSION_REQUIRED`, `NOT_CANCELLABLE`, `WRITE_FAILED`.
+- Error codes the commands emit include: `NOT_AUTHENTICATED`, `FORBIDDEN`, `NOT_FOUND`, `CONFLICT`, `RATE_LIMITED`, `VALIDATION_FAILED`, `API_ERROR`, `SERVER_ERROR`, `CONFIRMATION_REQUIRED`, `MISSING_REQUIRED_FLAG`, `INVALID_FLAG_USAGE`, `INVALID_FLAG_VALUE`, `PLAN_REQUIRED`, `NOT_DRAFT`, `RESUME_DISABLED`, `WORKFLOW_REJECTED`, `SESSION_REQUIRED`, `REAUTH_REQUIRED`, `NOT_CANCELLABLE`, `WRITE_FAILED`.
 - Workflow routes can return HTTP 200 with `success: false`. The CLI turns that into an error envelope and exit code 1, so check the exit code or `success`, not only the HTTP status.
 
 ### The `--yes` rule
@@ -410,7 +410,7 @@ Read-only. Events are the contact events recorded for the organization.
 An API key cannot manage API keys. Sign in with `wraps auth login` first. `--token` and `WRAPS_API_KEY` are refused with `SESSION_REQUIRED` before any request is made. `--org <id>` picks the organization when your login belongs to more than one.
 
 - `wraps api-keys list`. Lists the organization's keys. Returns metadata only, and is not paginated. Data: `apiKeys`.
-- `wraps api-keys create --name <name> [--type live|test|restricted] [--permissions full|readonly|<list>] [--expires-in-days <1-3650>]`. The `--permissions` list is comma-separated from `contacts:read`, `contacts:write`, `topics:read`, `topics:write`, `segments:read`, `segments:write`, `campaigns:read`, `campaigns:write`, `workflows:read`, `workflows:write`, `analytics:read` and `send:email`. The secret is shown once, in `secretKey`. It cannot be shown again, so store it when the command returns. Data: `apiKey`, `secretKey`.
+- `wraps api-keys create --name <name> [--type live|test|restricted] [--permissions full|readonly|<list>] [--expires-in-days <1-3650>]`. The `--permissions` list is comma-separated from `contacts:read`, `contacts:write`, `topics:read`, `topics:write`, `segments:read`, `segments:write`, `campaigns:read`, `campaigns:write`, `workflows:read`, `workflows:write`, `analytics:read` and `send:email`. The secret is shown once, in `secretKey`. It cannot be shown again, so store it when the command returns. Data: `apiKey`, `secretKey`. Creating a key needs a sign-in from the last 10 minutes. If your session is older, the command fails with `REAUTH_REQUIRED` and the message "This action needs a sign-in from the last 10 minutes. Run wraps auth login, then retry." Run `wraps auth login`, then run the command again within 10 minutes. If your browser sign-in is also older than 10 minutes, the browser asks you to verify it's you before it approves the login. Verifying in the dashboard does not refresh the CLI's session; only `wraps auth login` does. `list` and `revoke` don't have this rule.
 - `wraps api-keys revoke <id> --yes [--dry-run]`. Revokes the key permanently. Any agent using it stops working at once. Data: `id`, `revoked`, `dryRun`.
 
 ### Audit log (owners and admins)
@@ -516,7 +516,7 @@ Skipped recipients: a broadcast, or a workflow send step, that sends through the
 These routes refuse API keys: a request authenticated with a `wraps_` key gets 403. Use a dashboard or device-login session. `X-Organization-Id` picks the organization when the session belongs to more than one.
 
 - `GET /v1/api-keys`: list keys. Metadata only; the secret and its hash are never returned.
-- `POST /v1/api-keys`: create a key. Returns the full secret once, in `secretKey`. Only the hash is stored.
+- `POST /v1/api-keys`: create a key. Returns the full secret once, in `secretKey`. Only the hash is stored. Needs a session that signed in within the last 10 minutes. The check is per session. An older session gets 403 with `{ "error": "REAUTH_REQUIRED", "message": "This action needs a sign-in from the last 10 minutes. Run wraps auth login, then retry.", "code": "FORBIDDEN" }`. Every 403 from these routes has `"code": "FORBIDDEN"`, so key on `error`. Run `wraps auth login` and retry with the new session within 10 minutes. Verifying it's you in the dashboard refreshes only the browser's own session. The other `/v1/api-keys` routes are not gated.
 - `DELETE /v1/api-keys/{id}?confirm=true`: revoke a key. Requests that use it fail immediately.
 
 ### Audit log (owners and admins)

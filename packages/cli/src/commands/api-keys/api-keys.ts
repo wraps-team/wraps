@@ -121,6 +121,9 @@ const EXPIRY_MAX_DAYS = 3650;
 /** The API's session-only refusal (routes/api-keys.ts). */
 const SESSION_DENIAL = /cannot manage API keys|needs? a .*session/i;
 
+/** The API's step-up refusal: a fresh sign-in is needed (routes/api-keys.ts). */
+const REAUTH_REQUIRED = "REAUTH_REQUIRED";
+
 const SESSION_SUGGESTION =
   "Run: wraps auth login (browser sign-in), then re-run without --token / unset WRAPS_API_KEY";
 
@@ -231,7 +234,19 @@ function parseType(raw: string | undefined): Parsed<string | undefined> {
   return { ok: true, value: raw };
 }
 
-function apiErrorSpec(status: number, text: string): ErrorSpec {
+function apiErrorSpec(
+  status: number,
+  text: string,
+  errorCode?: string
+): ErrorSpec {
+  // POST /v1/api-keys: the session is older than the step-up window.
+  if (status === 403 && errorCode === REAUTH_REQUIRED) {
+    return {
+      code: REAUTH_REQUIRED,
+      message: text,
+      suggestion: "Run: wraps auth login, then retry within 10 minutes.",
+    };
+  }
   if (status === 401) {
     return {
       code: "NOT_AUTHENTICATED",
@@ -291,9 +306,17 @@ function apiErrorSpec(status: number, text: string): ErrorSpec {
   };
 }
 
-// Error bodies from the route are `{ error }`. Never read a success body here:
-// a create response carries the secret.
+// Error bodies from the route are `{ error }`, or `{ error, message }` for
+// REAUTH_REQUIRED, where `error` is a code and `message` is the text. Never
+// read a success body here: a create response carries the secret.
 function errorText(body: Record<string, unknown>, status: number): string {
+  if (
+    body.error === REAUTH_REQUIRED &&
+    typeof body.message === "string" &&
+    body.message.length > 0
+  ) {
+    return body.message;
+  }
   if (typeof body.error === "string" && body.error.length > 0) {
     return body.error;
   }
@@ -405,7 +428,11 @@ async function callApi(request: ApiRequest): Promise<ApiOutcome> {
         : {};
     emitError(
       command,
-      apiErrorSpec(resp.status, errorText(errBody, resp.status))
+      apiErrorSpec(
+        resp.status,
+        errorText(errBody, resp.status),
+        typeof errBody.error === "string" ? errBody.error : undefined
+      )
     );
     return { ok: false };
   }
