@@ -29,7 +29,10 @@ export type RolloutGate = { ok: true } | { ok: false; body: ApiErrorBody };
  *   route, where an unknown path gets 404;
  * - on a route group that uses `rateLimitMiddleware`, a refused 404 carries
  *   the `x-ratelimit-*` headers whenever the DynamoDB limiter answers; an
- *   unknown path has none.
+ *   unknown path has none;
+ * - the same middleware answers 429 (`middleware/rate-limit.ts`, the minute
+ *   and daily checks) to a refused org over its plan limit, before the
+ *   handler runs, where an unknown path is still 404.
  */
 export function requireRollout(ctx: unknown, rollout: Rollout): RolloutGate {
   if (orgInRollout(getAuth(ctx).organizationId, rollout)) {
