@@ -72,6 +72,7 @@ const countSpfLookups = (domain: string) =>
   countLookupsIn(domain, fetchSpfRecord);
 
 const PTR_TERM = /^[+\-~?]?ptr/i;
+const ALL_PART = /^[+\-~?]?all$/i;
 
 // Resolve what adding include:domain costs: 1 for the include plus its contents.
 async function resolveInclude(
@@ -260,6 +261,17 @@ export default function SPFBuilderWidget() {
       if (hasRedirect && hasAll) {
         warnings.push(
           'Record has both "redirect=" and an "all" mechanism — the redirect will be ignored'
+        );
+      }
+      // Mechanisms after the first all are never tested (RFC 7208 5.1).
+      // Modifiers such as exp= may legally follow it.
+      const firstAll = parts.findIndex((p) => ALL_PART.test(p));
+      if (
+        firstAll !== -1 &&
+        parts.slice(firstAll + 1).some((p) => p !== "" && !p.includes("="))
+      ) {
+        warnings.push(
+          `Has mechanisms after "${parts[firstAll]}" — receivers never test them, and the builder leaves them out`
         );
       }
       // Check for no mechanisms (only v=spf1 and all)

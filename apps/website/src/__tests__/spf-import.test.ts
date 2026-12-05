@@ -145,6 +145,21 @@ describe("parseSpfRecord", () => {
     );
   });
 
+  it("leaves out everything after the first all", () => {
+    const parsed = parseSpfRecord(
+      "v=spf1 include:_spf.google.com ~all include:sendgrid.net"
+    );
+    expect(parsed.providers).toEqual(["google"]);
+    expect(parsed.qualifier).toBe("~all");
+  });
+
+  it("uses the first all when there are several", () => {
+    expect(parseSpfRecord("v=spf1 +all -all").plusAll).toBe(true);
+    const parsed = parseSpfRecord("v=spf1 -all +all");
+    expect(parsed.qualifier).toBe("-all");
+    expect(parsed.plusAll).toBe(false);
+  });
+
   it("keeps a repeated kept term once", () => {
     expect(parseSpfRecord("v=spf1 a a mx ~all").kept).toEqual(["a", "mx"]);
   });
@@ -291,6 +306,14 @@ describe("countIncludeLookups", () => {
       "i.example.com": "v=spf1 A -all",
     });
     expect(await countSpfLookups("d.example.com", f)).toBe(3);
+  });
+
+  it("does not count mechanisms after the first all", async () => {
+    const f = fetcher({
+      "d.example.com": "v=spf1 mx -all a include:x.example.com",
+      "x.example.com": "v=spf1 a a -all",
+    });
+    expect(await countSpfLookups("d.example.com", f)).toBe(1);
   });
 
   it("does not count a redirect= that the record's all overrides", async () => {

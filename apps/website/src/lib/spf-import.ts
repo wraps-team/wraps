@@ -101,10 +101,14 @@ export function parseSpfRecord(record: string): ParsedSpfRecord {
   for (const token of record.trim().split(WHITESPACE)) {
     const term = classifyTerm(token);
     if (term.kind === "all") {
+      // Receivers never test anything after the first all (RFC 7208
+      // section 5.1), so the builder leaves it out.
       hasAll = true;
       plusAll = term.catchAll === null;
       qualifier = term.catchAll ?? qualifier;
-    } else if (term.kind === "provider") {
+      break;
+    }
+    if (term.kind === "provider") {
       providers.push(term.key);
     } else if (term.kind === "custom") {
       customIncludes.push(term.domain);
@@ -214,6 +218,9 @@ async function countInside(
   let found = true;
   for (const part of parts) {
     const mechanism = part.replace(QUALIFIER_PREFIX, "");
+    if (ALL_TERM.test(mechanism)) {
+      break; // nothing after the first all is evaluated (RFC 7208 5.1)
+    }
     const target = MECHANISM_NAME.exec(mechanism)?.[1];
     if (target) {
       if (hasAll && isRedirect(mechanism)) {
