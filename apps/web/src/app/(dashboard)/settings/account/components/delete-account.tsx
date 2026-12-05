@@ -16,15 +16,22 @@ import { Separator } from "@wraps/ui/components/ui/separator";
 import { useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
+import { isReauthRequired, useStepUp } from "@/hooks/use-step-up";
 import { authClient } from "@/lib/auth-client";
 
 export function DeleteAccount() {
+  const { run: runStepUp } = useStepUp();
   const [isDeleting, setIsDeleting] = useState(false);
 
   async function handleDeleteAccount() {
     setIsDeleting(true);
     try {
-      const { error } = await authClient.deleteUser();
+      const result = await runStepUp(() => authClient.deleteUser());
+      // The user closed the verify dialog: they cancelled, so say nothing.
+      if (isReauthRequired(result)) {
+        return;
+      }
+      const { error } = result;
       if (error) {
         toast.error(error.message || "Failed to delete account");
         return;

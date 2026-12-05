@@ -33,9 +33,11 @@ import { useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { isReauthRequired, useStepUp } from "@/hooks/use-step-up";
 import { authClient } from "@/lib/auth-client";
 
 export function PasskeyManagement() {
+  const { run: runStepUp } = useStepUp();
   // Use Better Auth's built-in hook for passkeys
   const { data: passkeys, isPending } = authClient.useListPasskeys();
   const [isAddingPasskey, setIsAddingPasskey] = useState(false);
@@ -53,10 +55,20 @@ export function PasskeyManagement() {
       return;
     }
     setIsLoading(true);
-    const res = await authClient.passkey.addPasskey({
-      name: passkeyName,
-    });
+    // No auto-retry after a verify: Safari can drop the click before the
+    // WebAuthn prompt, so the user clicks Add Passkey again.
+    const res = await runStepUp(
+      () =>
+        authClient.passkey.addPasskey({
+          name: passkeyName,
+        }),
+      { verifiedMessage: "Verified. Select Add Passkey again." }
+    );
     setIsLoading(false);
+    // Cancelled, or verified and told to click again: nothing more to say.
+    if (isReauthRequired(res)) {
+      return;
+    }
     if (res?.error) {
       toast.error(res.error.message || "Failed to add passkey");
     } else {

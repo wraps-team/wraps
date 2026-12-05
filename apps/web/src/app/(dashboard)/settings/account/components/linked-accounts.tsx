@@ -4,6 +4,7 @@ import { Panel, PanelTitle } from "@wraps/ui/components/ui/panel";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
+import { isReauthRequired, useStepUp } from "@/hooks/use-step-up";
 import { authClient } from "@/lib/auth-client";
 
 type LinkedAccount = {
@@ -17,6 +18,7 @@ type LinkedAccount = {
 };
 
 export function LinkedAccounts() {
+  const { run: runStepUp } = useStepUp();
   const [accounts, setAccounts] = useState<LinkedAccount[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [isLinkingGoogle, setIsLinkingGoogle] = useState(false);
@@ -54,10 +56,19 @@ export function LinkedAccounts() {
   const handleLinkGoogle = async () => {
     setIsLinkingGoogle(true);
     try {
-      await authClient.linkSocial({
-        provider: "google",
-        callbackURL: "/settings/account",
-      });
+      const result = await runStepUp(() =>
+        authClient.linkSocial({
+          provider: "google",
+          callbackURL: "/settings/account",
+        })
+      );
+      // The user closed the verify dialog: they cancelled, so say nothing.
+      if (isReauthRequired(result)) {
+        setIsLinkingGoogle(false);
+      } else if (result.error) {
+        toast.error(result.error.message || "Failed to link Google account");
+        setIsLinkingGoogle(false);
+      }
     } catch (error: any) {
       console.error("Failed to link Google account:", error);
       toast.error(error.message || "Failed to link Google account");
@@ -85,9 +96,16 @@ export function LinkedAccounts() {
         toast.error("No linked Google account found");
         return;
       }
-      const result = await authClient.unlinkAccount({
-        accountId: googleAccount.id,
-      });
+      const result = await runStepUp(() =>
+        authClient.unlinkAccount({
+          accountId: googleAccount.id,
+        })
+      );
+
+      // The user closed the verify dialog: they cancelled, so say nothing.
+      if (isReauthRequired(result)) {
+        return;
+      }
 
       if (result.error) {
         toast.error(result.error.message || "Failed to unlink Google account");
@@ -110,10 +128,19 @@ export function LinkedAccounts() {
   const handleLinkGitHub = async () => {
     setIsLinkingGitHub(true);
     try {
-      await authClient.linkSocial({
-        provider: "github",
-        callbackURL: "/settings/account",
-      });
+      const result = await runStepUp(() =>
+        authClient.linkSocial({
+          provider: "github",
+          callbackURL: "/settings/account",
+        })
+      );
+      // The user closed the verify dialog: they cancelled, so say nothing.
+      if (isReauthRequired(result)) {
+        setIsLinkingGitHub(false);
+      } else if (result.error) {
+        toast.error(result.error.message || "Failed to link GitHub account");
+        setIsLinkingGitHub(false);
+      }
     } catch (error: any) {
       console.error("Failed to link GitHub account:", error);
       toast.error(error.message || "Failed to link GitHub account");
@@ -141,9 +168,16 @@ export function LinkedAccounts() {
         toast.error("No linked GitHub account found");
         return;
       }
-      const result = await authClient.unlinkAccount({
-        accountId: githubAccount.id,
-      });
+      const result = await runStepUp(() =>
+        authClient.unlinkAccount({
+          accountId: githubAccount.id,
+        })
+      );
+
+      // The user closed the verify dialog: they cancelled, so say nothing.
+      if (isReauthRequired(result)) {
+        return;
+      }
 
       if (result.error) {
         toast.error(result.error.message || "Failed to unlink GitHub account");

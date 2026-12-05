@@ -102,6 +102,7 @@ days: typecheck, tests and CI were green, and better-auth swallowed the error.
 - `lastLoginMethod()` - Track last auth method
 - `passkey()` - WebAuthn/passkey support
 - `twoFactor()` - TOTP 2FA
+- `stepUp()` - Step-up re-verify (`src/step-up/plugin.ts`, below)
 - `organization()` - Multi-org support
 - `bearer()` - Bearer token auth (API clients)
 - `deviceAuthorization()` - Device flow for CLI (restricted to `wraps-cli` client)
@@ -134,6 +135,76 @@ so `apps/api` can use it.
   production before the PR adding the column merges or deploys, not only before
   any gate that calls `requireRecentAuth` merges. The column is additive and
   nullable, so applying it first is harmless to current code.
+
+**The better-auth gate** is one top-level `hooks.before` (`stepUpGate` in
+`index.ts`) that runs for every endpoint and matches `ctx.path`, the route
+template, against `STEP_UP_GATED_PATHS`: `/device/approve`,
+`/passkey/generate-register-options`, `/passkey/verify-registration`,
+`/two-factor/enable`, `/two-factor/disable`, `/two-factor/get-totp-uri`,
+`/two-factor/generate-backup-codes`, `/change-email`, `/link-social`,
+`/unlink-account`, `/delete-user`, `/sso/register`, `/list-sessions`. `/list-sessions`
+is gated because it returns every active session's token: a stale session could
+borrow a fresh sibling's token and pass the step-up checks that read `verified_at`
+by session id (`POST /v1/api-keys`, the dashboard actions). On those paths:
+
+- An `Authorization` header gets 403 `BEARER_NOT_ACCEPTED`. The hook runs
+  before `bearer()` turns the header into a session cookie, so it cannot see a
+  bearer session. The dashboard sends cookies; the CLI calls none of these.
+- No session: 401 `UNAUTHORIZED` from the hook. `getSessionFromCtx` turns a failed
+  read into null, so returning would let the endpoint re-read and run unchecked.
+- A session that is not fresh gets 403 `REAUTH_REQUIRED`.
+- Hooks run on `auth.api.*` server calls too, so actions that call these
+  endpoints are covered.
+
+`session.freshAge: 0` turns off better-auth's createdAt-based freshness check,
+which would refuse passkey register after a step-up on any session over a day
+old. The gate covers what it guarded (passkey register, `/unlink-account`,
+`/delete-user` without a password, `/list-sessions`).
+
+`disabledPaths` 404s `/organization/invite-member`, `/sso/update-provider` and
+`/verify-password` over HTTP; the hook repeats that for HTTP requests only.
+Invites go through `apps/web/src/actions/members.ts` and SSO through
+`auth.api.registerSSOProvider`, which `disabledPaths` does not affect.
+`/verify-password` is `scope: "server"`, but better-call routes it over HTTP
+anyway (its router skips only `SERVER_ONLY`), which would make it an
+unthrottled password oracle for any session cookie. Nothing in the app calls it.
+
+### Step-up re-verify (`stepUp()` plugin, `src/step-up/plugin.ts`)
+
+Moves `verified_at` forward for the calling session only. better-auth's
+`/verify-password` writes nothing and `/passkey/verify-authentication` creates a
+session, so neither works for this.
+
+| Endpoint (`/api/auth`) | Does |
+|---|---|
+| `GET /step-up/methods` | `{ password, passkey, social, ssoProviderId, twoFactor, verifiedAt }` for this user |
+| `POST /step-up/password` | `{ password, code?, backupCode? }`. With 2FA on, exactly one of `code`/`backupCode` (else 400 `STEP_UP_SECOND_FACTOR_REQUIRED`, not counted) |
+| `POST /step-up/passkey` | `{ response }` answering a challenge from `generate-authenticate-options` with this session. The passkey and the challenge must belong to the user; user verification is required; no session is created |
+| `POST /step-up/redirect/start` | `{ provider: "google" \| "github" \| "sso", returnTo }`. Stores the round trip in a `step-up-redirect:<token>` verification row and a signed `step_up` cookie; returns `callbackURL` for `signIn.social`/`signIn.sso` |
+| `GET /step-up/complete` | After the round trip: a different account deletes both sessions and redirects to `/auth?mode=signin&error=step_up_different_account`; the same account gets its active org back (membership checked) and the old session is deleted. No new session means nothing changes |
+
+- Error codes (`STEP_UP_ERROR_CODES`): `STEP_UP_FAILED` (400) for every failed
+  check, whatever the cause; `STEP_UP_LOCKED` (429); `STEP_UP_NOT_AVAILABLE` and
+  `STEP_UP_INVALID_RETURN` (400, redirect start); `STEP_UP_SECOND_FACTOR_REQUIRED`
+  (400) when 2FA is on and not exactly one of `code`/`backupCode` was sent, which
+  is not counted as an attempt. A backup code is spent only when the password
+  also passed, with better-auth's compare-and-swap.
+- **Attempt lock** (`attempts.ts`): password and passkey attempts insert a
+  `step-up-attempt:<userId>` verification row *before* checking, then count the
+  live ones. More than 5 in 15 minutes returns 429 `STEP_UP_LOCKED`; a success
+  clears them. Keep the insert-then-count order and keep it out of a
+  transaction: that is what holds the limit under concurrency. The plugin
+  `rateLimit` rule is best-effort only (in-memory, production only).
+- **Audit** (`audit.ts`): `auth.step_up.verified|failed|locked` rows go to the
+  session's active org only while the user is still a member; never throws.
+  `locked` is written once per 15-minute window: a single
+  `INSERT ... WHERE NOT EXISTS` on (org, user, action, created_at), riding
+  `audit_log_org_created_idx`. Two truly overlapping requests can both write;
+  a user who switches active org mid-window gets a row in each.
+- TOTP and backup-code checks are copied from better-auth
+  (`second-factor.ts`, which cites the source lines); re-check them on a
+  better-auth bump. `passkeyConfig` in `index.ts` feeds both `passkey()` and
+  `stepUp()`, so both verify against the same rpID and origin.
 
 ### Key Exports
 ```typescript

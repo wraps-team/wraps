@@ -62,6 +62,7 @@ import {
 } from "@/actions/members";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { isReauthRequired, useStepUp } from "@/hooks/use-step-up";
 import { PRESET_ROLES } from "@/lib/preset-roles";
 
 type OrganizationSettingsMembersProps = {
@@ -141,6 +142,7 @@ export function OrganizationSettingsMembers({
   initialInvitations,
 }: OrganizationSettingsMembersProps) {
   const [isPending, startTransition] = useTransition();
+  const { run: runStepUp } = useStepUp();
   const [inviteDialogOpen, setInviteDialogOpen] = useState(false);
   const [inviteEmail, setInviteEmail] = useState("");
   const [inviteRole, setInviteRole] = useState<string>("member");
@@ -238,25 +240,30 @@ export function OrganizationSettingsMembers({
     setInviteSubmitting(true);
     const email = inviteEmail;
 
-    const promise = inviteMember(email, inviteRole, organization.id)
-      .then((result) => {
-        if (!result.success) {
-          throw new Error(result.error);
-        }
-        setInviteDialogOpen(false);
-        setInviteEmail("");
-        setInviteRole("member");
-        return result;
-      })
-      .finally(() => {
-        setInviteSubmitting(false);
-      });
-
-    toast.promise(promise, {
-      loading: `Sending invitation to ${email}...`,
-      success: `Invitation sent to ${email}`,
-      error: (err) => err.message,
-    });
+    // Not toast.promise: its loading toast would hang over the verify dialog,
+    // and the button already says "Sending...".
+    try {
+      const result = await runStepUp(() =>
+        inviteMember(email, inviteRole, organization.id)
+      );
+      if (isReauthRequired(result)) {
+        return;
+      }
+      if (!result.success) {
+        toast.error(result.error);
+        return;
+      }
+      toast.success(`Invitation sent to ${email}`);
+      setInviteDialogOpen(false);
+      setInviteEmail("");
+      setInviteRole("member");
+    } catch (error) {
+      toast.error(
+        error instanceof Error ? error.message : "Failed to send invitation"
+      );
+    } finally {
+      setInviteSubmitting(false);
+    }
   }
 
   async function handleRemoveMember(memberId: string) {

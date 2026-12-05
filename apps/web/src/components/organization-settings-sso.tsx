@@ -21,6 +21,7 @@ import {
 } from "@/actions/sso";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { isReauthRequired, useStepUp } from "@/hooks/use-step-up";
 
 type Props = {
   organization: { id: string; name: string; slug: string };
@@ -60,6 +61,7 @@ export function OrganizationSettingsSso({
 }: Props) {
   const canEdit = ["owner", "admin"].includes(userRole);
   const [isPending, startTransition] = useTransition();
+  const { run: runStepUp } = useStepUp();
 
   const [issuer, setIssuer] = useState(existingProvider?.issuer ?? "");
   const [domain, setDomain] = useState(existingProvider?.domain ?? "");
@@ -86,22 +88,30 @@ export function OrganizationSettingsSso({
   }
 
   function handleSave() {
-    startTransition(() => {
-      const promise = saveSsoProvider(organization.id, {
-        domain,
-        issuer,
-        clientId,
-        clientSecret,
-      }).then((result) => {
-        if (!result.success) throw new Error(result.error);
-        return result;
-      });
-
-      toast.promise(promise, {
-        loading: "Saving SSO configuration...",
-        success: "SSO provider saved",
-        error: (err) => err.message,
-      });
+    // Not toast.promise: its loading toast would hang over the verify dialog.
+    startTransition(async () => {
+      try {
+        const result = await runStepUp(() =>
+          saveSsoProvider(organization.id, {
+            domain,
+            issuer,
+            clientId,
+            clientSecret,
+          })
+        );
+        if (isReauthRequired(result)) {
+          return;
+        }
+        if (result.success) {
+          toast.success("SSO provider saved");
+        } else {
+          toast.error(result.error);
+        }
+      } catch (error) {
+        toast.error(
+          error instanceof Error ? error.message : "Failed to save provider"
+        );
+      }
     });
   }
 
@@ -197,21 +207,28 @@ export function OrganizationSettingsSso({
   function handleGenerateScimToken() {
     if (!existingProvider) return;
 
-    startTransition(() => {
-      const promise = generateScimToken(
-        organization.id,
-        existingProvider.providerId
-      ).then((result) => {
-        if (!result.success) throw new Error(result.error);
-        setScimToken(result.token);
-        return result;
-      });
-
-      toast.promise(promise, {
-        loading: "Generating SCIM token...",
-        success: "SCIM token generated — copy it now, it won't be shown again",
-        error: (err) => err.message,
-      });
+    const providerId = existingProvider.providerId;
+    startTransition(async () => {
+      try {
+        const result = await runStepUp(() =>
+          generateScimToken(organization.id, providerId)
+        );
+        if (isReauthRequired(result)) {
+          return;
+        }
+        if (result.success) {
+          setScimToken(result.token);
+          toast.success(
+            "SCIM token generated — copy it now, it won't be shown again"
+          );
+        } else {
+          toast.error(result.error);
+        }
+      } catch (error) {
+        toast.error(
+          error instanceof Error ? error.message : "Failed to generate token"
+        );
+      }
     });
   }
 
