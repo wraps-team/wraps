@@ -25,13 +25,19 @@ let api: ReturnType<typeof stepUpApi>;
 let baseURL: string;
 
 beforeAll(async () => {
+  // Pin the base URL: `auth.api` calls have no request to infer it from, so
+  // without BETTER_AUTH_URL (CI has none) `ctx.context.baseURL` is "".
+  vi.stubEnv("BETTER_AUTH_URL", "https://app.wraps.test");
   ({ auth } = await import("../index"));
   api = stepUpApi(auth);
   baseURL = (await auth.$context).baseURL;
   await f.cleanup();
 }, 60_000);
 
-afterAll(() => f.cleanup());
+afterAll(async () => {
+  vi.unstubAllEnvs();
+  await f.cleanup();
+});
 
 async function linkGoogle(userId: string) {
   const now = new Date();
