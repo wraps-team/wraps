@@ -56,7 +56,8 @@ function post(token: string, name: string) {
 
 async function keysNamed(name: string) {
   return db.query.apiKey.findMany({
-    where: (k, { eq: eqOp }) => eqOp(k.name, name),
+    where: (k, { and, eq: eqOp }) =>
+      and(eqOp(k.organizationId, base.ids.org), eqOp(k.name, name)),
   });
 }
 
