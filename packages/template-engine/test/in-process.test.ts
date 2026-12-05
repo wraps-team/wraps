@@ -62,24 +62,25 @@ const ms: ModuleSet = {
 const SAMPLES = 9;
 
 /**
- * Times `run` on the input at full size and at a quarter, interleaved
- * (quarter, full, quarter, ...), with a collection before each sample, and
+ * Times `run` on the input at full size and at an eighth, interleaved
+ * (eighth, full, eighth, ...), with a collection before each sample, and
  * keeps the fastest of each: load only adds time, so the minimum is the best
  * estimate on a busy CI runner, and interleaving keeps a burst of load from
  * landing on one size only. Requires the full run's wall-clock time under
  * BOUND_MS, and its CPU time (user + system: it counts GC and helper threads
  * but not the time a busy machine spends on other processes) under `ratio` x
- * the quarter's, plus 100 ms of noise. Linear work grows about 4x and a
- * quadratic step about 16x. Returns the last full run's result.
+ * the eighth's, plus 100 ms of noise. On 8x the input, linear work grows about
+ * 8x and a quadratic step about 64x; the limit of 24 sits between them with
+ * room for the cache bump of big inputs. Returns the last full run's result.
  */
 function scales<I, R>(
   prepare: (scale: number) => I,
   run: (input: I) => R,
-  ratio = 8
+  ratio = 24
 ): R {
-  const small = prepare(0.25);
+  const small = prepare(0.125);
   const big = prepare(1);
-  let quarter = Number.POSITIVE_INFINITY;
+  let eighth = Number.POSITIVE_INFINITY;
   let full = Number.POSITIVE_INFINITY;
   let wallFull = Number.POSITIVE_INFINITY;
   let result: R | undefined;
@@ -99,13 +100,13 @@ function scales<I, R>(
       wallFull = Math.min(wallFull, wallMs);
       result = r;
     } else {
-      quarter = Math.min(quarter, cpuMs);
+      eighth = Math.min(eighth, cpuMs);
     }
   }
   // biome-ignore lint/suspicious/noMisplacedAssertion: only called inside tests
   expect(wallFull, "scales: wall bound").toBeLessThan(BOUND_MS);
   // biome-ignore lint/suspicious/noMisplacedAssertion: only called inside tests
-  expect(full, "scales: cpu ratio").toBeLessThan(ratio * quarter + 100);
+  expect(full, "scales: cpu ratio").toBeLessThan(ratio * eighth + 100);
   return result as R;
 }
 
@@ -149,14 +150,14 @@ describe("scales tells quadratic work from linear", () => {
   };
 
   it("fails a nested loop over the input length", () => {
-    expect(() => scales((f) => Math.round(60_000 * f), quadratic)).toThrow(
+    expect(() => scales((f) => Math.round(80_000 * f), quadratic)).toThrow(
       CPU_RATIO_FAILURE
     );
   }, 90_000);
 
   it("passes a single loop over the input length", () => {
-    expect(scales((f) => Math.round(600_000_000 * f), linear)).toBe(
-      300_000_000
+    expect(scales((f) => Math.round(800_000_000 * f), linear)).toBe(
+      400_000_000
     );
   }, 90_000);
 });
@@ -333,7 +334,7 @@ describe("in-process calls are bounded at the size caps (guarantee (c))", () => 
   const n = (count: number, scale: number) => Math.round(count * scale);
   it.each([
     // At the caps, accepted: the most work verifyHtml does on input it passes.
-    // Each is a builder of the input at a scale, and is timed at 1 and 0.25.
+    // Each is a builder of the input at a scale, and is timed at 1 and 0.125.
     [
       "at the size and node caps (24.9k <p> of 620 characters)",
       (f: number) => doc(`<p>${"x".repeat(620)}</p>`.repeat(n(24_900, f))),
@@ -365,11 +366,12 @@ describe("in-process calls are bounded at the size caps (guarantee (c))", () => 
     ],
     [
       // parse5 moves the children one splice(0, 1) at a time, so this one is
-      // quadratic, bounded by the node cap: its ratio allows that.
+      // quadratic, bounded by the node cap: its ratio allows that (64x on 8x
+      // the input).
       "with a furthest block of 24k children (the adoption agency moves them)",
       (f: number) => doc(`<b><div>${"<p></p>".repeat(n(24_000, f))}</b></div>`),
       null,
-      32,
+      128,
     ],
     [
       "of 3M {{a}} in one text run (the allowlist scan)",
@@ -601,7 +603,7 @@ describe("in-process calls are bounded at the size caps (guarantee (c))", () => 
           const error = scales(
             (f) => f,
             (f) => {
-              // The budget at this scale: a quarter does a quarter of the parses.
+              // The budget at this scale: an eighth does an eighth of the parses.
               LIMITS.applyParseBytes = budget * f;
               try {
                 apply(denseSet, ops, { bundleHash: hash });
