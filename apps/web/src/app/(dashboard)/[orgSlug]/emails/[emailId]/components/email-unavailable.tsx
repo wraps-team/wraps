@@ -1,4 +1,11 @@
-import { CircleAlert, Clock, CloudOff, KeyRound, ShieldX } from "lucide-react";
+import {
+  CircleAlert,
+  CircleMinus,
+  Clock,
+  CloudOff,
+  KeyRound,
+  ShieldX,
+} from "lucide-react";
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { Button } from "@/components/ui/button";
@@ -104,6 +111,20 @@ function describeFailure(
         ),
         icon: <Clock className="size-6" />,
         title: "This message hasn't been sent yet",
+      };
+    case "skipped":
+      // Never sent and never will be: retrying the page changes nothing.
+      return {
+        canRetry: false,
+        description: (
+          <>
+            Wraps left this message to {failure.recipient} out of the send
+            because the template needs a value this recipient doesn't have.
+            {failure.error ? <> {failure.error}.</> : null}
+          </>
+        ),
+        icon: <CircleMinus className="size-6" />,
+        title: "Skipped: a required template variable was missing",
       };
     default:
       return describeLookupError(failure.kind, orgSlug);

@@ -4,6 +4,8 @@ Parses, edits, renders and compiles React Email TSX templates without executing 
 
 Public API (`src/index.ts`): `parse`, `apply`, `render`, `compile`, `verifyHtml`, `bundleHash`, `bundleHashOf` (the same hash over a closure the caller already has), `sourceHash`, `opSchema`, `internalOpSchema`, `LIMITS`, `deriveVariableSchema` and its `VariableSchemaEntry` type (plan 099a: one entry per variable, `required` read from the compiled HTML only, never the subject; `compile` returns it as `variableSchema`, `[]` when the compile failed; `test/__snapshots__/corpus-variable-schema.json` pins the corpus's, regenerate with `vitest -u` only for a deliberate change), and `isSenderSupplied` / `SENDER_SUPPLIED_VARIABLES` (re-exported from `@wraps/template-render`, where the batch sender can import them without the engine).
 
+Subpath `./handlebars-rule` (`src/handlebars-rule.ts`, plan 099b): exposes `bareUnguardedNames` to the send workers without loading the engine. It must stay import-free; `test/handlebars-rule-subpath.test.ts` checks that.
+
 ## Threat model (design §5.13)
 
 Templates are untrusted code from any org. The guarantees are split three ways:
@@ -20,10 +22,11 @@ Templates are untrusted code from any org. The guarantees are split three ways:
   - Never assume a fresh realm per call. A changed built-in prototype exits the process (`intrinsicsDrift`). `LIMITS.timeMs` is restored after each call, but nothing else resets.
   - The engine's budgets (`LIMITS`) still stop the cases they can see.
   - Work inside React, Tailwind and Button happens after interpretation, and (b) is what bounds it.
-- **(c) What runs in-process** in the API and web must be bounded on its own: `parse`, `importClosure`, `bundleHash`, `sourceHash`, `apply`, and `verifyHtml` when a host re-runs it.
+- **(c) What runs in-process** in the API and web must be bounded on its own: `parse`, `importClosure`, `bundleHash`, `sourceHash`, `apply`, `verifyHtml` when a host re-runs it, and `bareUnguardedNames`, which the API's send workers run on each published template's `compiledHtml` (plan 099b).
   - The closure's sizes are checked before any parse: `LIMITS.sourceBytes` per file and `LIMITS.closureBytes` in total.
   - No template-controlled regex can backtrack: they are bounded or replaced with `indexOf` scans.
   - `sourceHash` is linear.
+  - `bareUnguardedNames` is a linear scan.
   - `verifyHtml` caps its input at 4 x `LIMITS.outputBytes`. It then counts what parse5 actually builds, through its tree adapter's hooks, and stops the parse the moment any cap is passed:
     - depth on parse5's own stack (`onItemPush`/`onItemPop`): 64;
     - nodes built: 50,000 (elements, comments, new text nodes, and foster-parented text);

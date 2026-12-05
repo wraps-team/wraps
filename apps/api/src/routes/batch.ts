@@ -11,6 +11,7 @@ import {
   batchSend,
   cancelBroadcast,
   countBroadcastRecipients,
+  countBroadcastSkipped,
   createBroadcast,
   db,
   eq,
@@ -20,8 +21,6 @@ import {
   findSegment,
   findTemplateForValidation,
   getBroadcastClickBreakdown,
-  getBroadcastSendOutcomes,
-  getBroadcastSendOutcomesForBatches,
   listBroadcastRecipients,
   listBroadcasts,
   markBroadcastNotScheduled,
@@ -692,8 +691,9 @@ export const batchRoutes = createAuthenticatedRoutes("/v1/batch")
       );
 
       // `skipped` is derived from per-recipient rows (no batch_send counter);
-      // `sent` and `failed` stay on the counters.
-      const outcomesByBatch = await getBroadcastSendOutcomesForBatches(
+      // `sent` and `failed` stay on the counters. countBroadcastSkipped reads
+      // only the skipped rows, not every row of each batch.
+      const skippedByBatch = await countBroadcastSkipped(
         batches.map((b) => b.id),
         authContext.organizationId
       );
@@ -715,7 +715,7 @@ export const batchRoutes = createAuthenticatedRoutes("/v1/batch")
           complained: batch.complained,
           suppressed: batch.suppressed,
           failed: batch.failed,
-          skipped: outcomesByBatch.get(batch.id)?.skipped ?? 0,
+          skipped: skippedByBatch.get(batch.id) ?? 0,
           scheduledFor: batch.scheduledFor?.toISOString() ?? null,
           startedAt: batch.startedAt?.toISOString() ?? null,
           completedAt: batch.completedAt?.toISOString() ?? null,
@@ -820,10 +820,10 @@ export const batchRoutes = createAuthenticatedRoutes("/v1/batch")
         throw new Error("Batch not found");
       }
 
-      const { skipped } = await getBroadcastSendOutcomes(
-        params.id,
-        authContext.organizationId
-      );
+      const skipped =
+        (
+          await countBroadcastSkipped([params.id], authContext.organizationId)
+        ).get(params.id) ?? 0;
 
       return {
         id: batch.id,

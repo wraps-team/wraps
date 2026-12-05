@@ -5,6 +5,7 @@ import {
   contact,
   contactEvent,
   db,
+  type MessageSendStatus,
   messageSend,
   workflow,
   workflowExecution,
@@ -47,6 +48,8 @@ export type TimelineEvent = {
   batchName?: string | null;
   messageId?: string | null;
   status?: MessageStatusTimestamps; // Consolidated status timestamps
+  /** The row's own status; `skipped` rows have no timestamps to show (plan 099b). */
+  sendStatus?: MessageSendStatus;
   // Workflow-specific
   workflowId?: string | null;
   workflowName?: string | null;
@@ -194,6 +197,7 @@ export const getContactTimeline = orgAction(
         batchId: msg.batchSendId,
         batchName: msg.batchName,
         messageId: msg.messageId,
+        sendStatus: msg.status,
         status: {
           sentAt: msg.sentAt,
           deliveredAt: msg.deliveredAt,
@@ -330,6 +334,13 @@ export const getContactTimeline = orgAction(
     const paginatedEvents = events.slice(offset, offset + limit);
     const hasMore = events.length > offset + limit || sourceTruncated;
 
+    // A skipped row (plan 099b) was never sent, so it can't stand in for the
+    // sends the counters record. A full page of skipped rows proves nothing
+    // about older history, so it doesn't claim either way.
+    const showableMessages = messages.filter(
+      (m) => m.status !== "skipped"
+    ).length;
+    const messagesUnknown = showableMessages === 0 && messages.length >= depth;
     const recordedEmailsSent = contactRecord.emailsSent ?? 0;
     const recordedSmsSent = contactRecord.smsSent ?? 0;
 
@@ -345,7 +356,8 @@ export const getContactTimeline = orgAction(
         hasUnshowableHistory:
           agedOutEvents > 0 ||
           ((recordedEmailsSent > 0 || recordedSmsSent > 0) &&
-            messages.length === 0),
+            showableMessages === 0 &&
+            !messagesUnknown),
         recordedEmailsSent,
         recordedSmsSent,
       },

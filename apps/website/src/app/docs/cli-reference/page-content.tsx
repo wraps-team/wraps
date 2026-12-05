@@ -272,7 +272,7 @@ const DATA_COMMAND_GROUPS: DataCommandGroup[] = [
       {
         command: "broadcasts status <id>",
         summary: "Show a broadcast's status and delivery counts.",
-        data: "id, name, channel, status, totalRecipients, processedRecipients, sent, delivered, failed, opened, clicked, bounced, complained, suppressed, startedAt, completedAt, createdAt",
+        data: "id, name, channel, status, totalRecipients, processedRecipients, sent, delivered, failed, skipped, opened, clicked, bounced, complained, suppressed, startedAt, completedAt, createdAt",
       },
       {
         command: "broadcasts recipients <id>",

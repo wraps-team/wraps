@@ -75,6 +75,13 @@ import type { PgUpdateSetSource } from "drizzle-orm/pg-core";
 import { trackFirstEmailSent } from "../lib/activation-tracking";
 import { awsDefaults } from "../lib/aws-defaults";
 import { flushLogger, log } from "../lib/logger";
+import {
+  MISSING_LIST_CAP,
+  missingFrom,
+  missingVariablesError,
+  requiredSesNames,
+  type SendTemplate,
+} from "../lib/required-variables";
 import { generateUnsubscribeToken } from "../lib/unsubscribe-token";
 import { getCredentials } from "../services/credentials";
 import type { BatchJob } from "../services/queue";
@@ -475,16 +482,37 @@ async function notifyBroadcastFinished(
         )
       );
     const realFailed = failedRow?.count ?? 0;
+    // Same org- and batch-scoped read, on status = 'skipped' (plan 099b).
+    const [skippedRow] = await db
+      .select({ count: sql<number>`count(*)::int` })
+      .from(messageSend)
+      .where(
+        and(
+          eq(messageSend.batchSendId, batchId),
+          eq(messageSend.organizationId, organizationId),
+          eq(messageSend.status, "skipped")
+        )
+      );
+    const skipped = skippedRow?.count ?? 0;
     const label = batch.name || batch.subject || "Broadcast";
+    const received = `${batch.sent} of ${batch.totalRecipients} recipients received the email.`;
+    const skippedRecipients = `${skipped} skipped ${skipped === 1 ? "recipient" : "recipients"}`;
+    const skippedWhy = `${skipped === 1 ? "1 was" : `${skipped} were`} skipped because the template needs a value they don't have.`;
 
     let title: string;
     let body: string | undefined;
     if (batch.status === "failed") {
       title = `Broadcast "${label}" failed`;
       body = batch.errorMessage ?? undefined;
+    } else if (realFailed > 0 && skipped > 0) {
+      title = `Broadcast "${label}" finished with ${realFailed} failed sends and ${skippedRecipients}`;
+      body = `${received} ${realFailed} sends failed. ${skippedWhy}`;
     } else if (realFailed > 0) {
       title = `Broadcast "${label}" finished with ${realFailed} failed sends`;
-      body = `${batch.sent} of ${batch.totalRecipients} recipients received the email. ${realFailed} sends failed.`;
+      body = `${received} ${realFailed} sends failed.`;
+    } else if (skipped > 0) {
+      title = `Broadcast "${label}" finished with ${skippedRecipients}`;
+      body = `${received} ${skippedWhy}`;
     } else {
       title = `Broadcast "${label}" sent`;
       body = `Delivered to SES for ${batch.sent} of ${batch.totalRecipients} recipients.`;
@@ -502,6 +530,7 @@ async function notifyBroadcastFinished(
         status: batch.status,
         sent: batch.sent,
         failed: realFailed,
+        skipped,
       },
     });
   } catch (error) {
@@ -1040,7 +1069,11 @@ async function releaseUnusedClaims(
         messageSend.contactId,
         contacts.map((c) => c.id)
       ),
-      eq(messageSend.status, "queued")
+      // 'skipped' too (plan 099b): `contacts` is this invocation's own
+      // claimed list, so the only skipped rows matched are ones it wrote
+      // this time. The redelivery re-evaluates and counts them. Kept, they
+      // would block its claim and drop out of processedRecipients.
+      inArray(messageSend.status, ["queued", "skipped"])
     )
   );
 }
@@ -1387,6 +1420,8 @@ async function processJob(
   let sesTemplateName: string | undefined;
   let templateHtml: string | undefined;
   let orgName: string | undefined;
+  // The required-variable gate's inputs (plan 099b); null leaves it off.
+  let sendTemplate: SendTemplate | null = null;
 
   if (batch.emailTemplateId) {
     const [[tmpl], [org]] = await Promise.all([
@@ -1394,6 +1429,9 @@ async function processJob(
         .select({
           sesTemplateName: template.sesTemplateName,
           compiledHtml: template.compiledHtml,
+          variableSchema: template.variableSchema,
+          bundleHash: template.bundleHash,
+          publishedBundleHash: template.publishedBundleHash,
         })
         .from(template)
         .where(
@@ -1412,11 +1450,22 @@ async function processJob(
     sesTemplateName = tmpl?.sesTemplateName ?? undefined;
     templateHtml = tmpl?.compiledHtml ?? undefined;
     orgName = org?.name ?? undefined;
+    sendTemplate = tmpl
+      ? {
+          variableSchema: tmpl.variableSchema ?? null,
+          bundleHash: tmpl.bundleHash ?? null,
+          publishedBundleHash: tmpl.publishedBundleHash ?? null,
+          compiledHtml: tmpl.compiledHtml ?? null,
+        }
+      : null;
   }
 
   // Send to contacts using SES
   let sent = 0;
   let failed = 0;
+  // Recipients left out before the send because a required template variable
+  // was missing (plan 099b). Counted in memory, never in sent or failed.
+  let skipped = 0;
   const sentContactIds: string[] = [];
 
   // Both throw when the deployment has not configured its own URLs. That is the
@@ -1607,6 +1656,11 @@ async function processJob(
       `${batch.subject ?? ""}\n${templateHtml ?? ""}`
     );
 
+    // The HTML's required variables, when the template is published and
+    // current (plan 099b). A recipient missing one is skipped, not padded.
+    // The subject is never checked: its variables keep the "" padding.
+    const requiredNames = sendTemplate ? requiredSesNames(sendTemplate) : null;
+
     // Process in batches of 50
     for (let i = 0; i < emailContacts.length; i += BULK_BATCH_SIZE) {
       const recipientBatch = emailContacts.slice(i, i + BULK_BATCH_SIZE);
@@ -1641,6 +1695,15 @@ async function processJob(
             batch.variableMappings ?? undefined,
             recipient
           );
+
+          // After the mappings, before the padding: a required variable with
+          // no value skips this recipient instead of rendering it empty.
+          const missing = requiredNames
+            ? missingFrom(requiredNames, finalData)
+            : [];
+          if (missing.length > 0) {
+            return { skip: true as const, missing };
+          }
 
           // Pad missing vars so SES never encounters an absent variable.
           // SES hard-fails rendering when a bare {{var}} is missing from
@@ -1678,12 +1741,93 @@ async function processJob(
           }
 
           return {
+            skip: false as const,
             entry,
             renderedSubject: renderSubjectForRecord(batch.subject, finalData),
           };
         })
       );
-      const bulkEntries: BulkEmailEntry[] = prepared.map((p) => p.entry);
+
+      // Split the sub-batch. From here on `sendable[k]`, `preparedSendable[k]`
+      // and `BulkEmailEntryResults[k]` share one index, and no sweep below
+      // touches a skipped recipient.
+      const sendable: typeof recipientBatch = [];
+      const preparedSendable: Array<{
+        entry: BulkEmailEntry;
+        renderedSubject: string | null;
+      }> = [];
+      const skippedByError = new Map<string, string[]>();
+      const skippedNames = new Set<string>();
+      for (const [k, recipient] of recipientBatch.entries()) {
+        const p = prepared[k];
+        if (p.skip) {
+          const error = missingVariablesError(p.missing);
+          skippedByError.set(error, [
+            ...(skippedByError.get(error) ?? []),
+            recipient.id,
+          ]);
+          for (const name of p.missing) {
+            skippedNames.add(name);
+          }
+        } else {
+          sendable.push(recipient);
+          preparedSendable.push(p);
+        }
+      }
+
+      const skippedHere = recipientBatch.length - sendable.length;
+      if (skippedHere > 0) {
+        // Record the skips BEFORE the SES call. Only this sub-batch's own
+        // pre-send rows: never a row SES accepted, and never sentAt or
+        // messageId. One UPDATE per distinct missing list (usually one).
+        // A throttle or quota exit below releases these rows with the unsent
+        // ones, so the redelivery re-evaluates and counts them.
+        try {
+          for (const [error, contactIds] of skippedByError) {
+            await withBookkeepingRetries(() =>
+              db
+                .update(messageSend)
+                .set({ status: "skipped", error })
+                .where(
+                  and(
+                    eq(messageSend.organizationId, organizationId),
+                    eq(messageSend.batchSendId, batchId),
+                    inArray(messageSend.contactId, contactIds),
+                    eq(messageSend.status, "queued"),
+                    isNull(messageSend.messageId)
+                  )
+                )
+            );
+          }
+        } catch (updateError) {
+          // The recipients are still left out of the send. Their rows stay
+          // claimed ('queued'); only a later run of this chunk (a redelivery,
+          // DLQ replay or resume) re-claims and re-evaluates them.
+          captureException(updateError, {
+            tags: { worker: "batch-sender", stage: "record-skipped" },
+            extra: { batchId, organizationId },
+          });
+          log.error(
+            "Failed to record skipped recipients; rows remain claimed",
+            updateError,
+            { batchId, organizationId, chunkIndex, count: skippedHere }
+          );
+        }
+        skipped += skippedHere;
+        log.info("broadcast.recipients_skipped", {
+          batchId,
+          organizationId,
+          chunkIndex,
+          skipped: skippedHere,
+          missing: [...skippedNames].sort().slice(0, MISSING_LIST_CAP),
+        });
+      }
+      if (sendable.length === 0) {
+        continue;
+      }
+      const bulkEntries: BulkEmailEntry[] = preparedSendable.map(
+        (p) => p.entry
+      );
 
       // Build default template data (required by SES as fallback)
       const defaultTemplateData: Record<string, string> = {
@@ -1818,7 +1962,7 @@ async function processJob(
             batchId,
             organizationId,
           });
-          if (recipientBatch.length > 0) {
+          if (sendable.length > 0) {
             await db
               .update(messageSend)
               .set({ status: "failed", error: permError })
@@ -1828,7 +1972,7 @@ async function processJob(
                   eq(messageSend.batchSendId, batchId),
                   inArray(
                     messageSend.contactId,
-                    recipientBatch.map((r) => r.id)
+                    sendable.map((r) => r.id)
                   ),
                   eq(messageSend.status, "queued")
                 )
@@ -1849,7 +1993,7 @@ async function processJob(
         });
         const errorMessage =
           error instanceof Error ? error.message : "Bulk send failed";
-        if (recipientBatch.length > 0) {
+        if (sendable.length > 0) {
           const marked = await db
             .update(messageSend)
             .set({ status: "failed", error: errorMessage })
@@ -1859,7 +2003,7 @@ async function processJob(
                 eq(messageSend.batchSendId, batchId),
                 inArray(
                   messageSend.contactId,
-                  recipientBatch.map((r) => r.id)
+                  sendable.map((r) => r.id)
                 ),
                 eq(messageSend.status, "queued")
               )
@@ -1877,12 +2021,12 @@ async function processJob(
       const ctx = { organizationId, batchId };
       const sentAt = new Date();
       await Promise.all(
-        recipientBatch.map(async (recipient, j) => {
+        sendable.map(async (recipient, j) => {
           const bulkResult = result.BulkEmailEntryResults?.[j];
           if (bulkResult?.Status === "SUCCESS") {
             await recordAcceptedSend(ctx, recipient, {
               messageId: bulkResult.MessageId || null,
-              subject: prepared[j].renderedSubject,
+              subject: preparedSendable[j].renderedSubject,
               sentAt,
             });
             sent++;
@@ -2075,10 +2219,12 @@ async function processJob(
   // POST /v1/batch/:id/resume once the cause is fixed. No error classifier is
   // exhaustive, so this — not the classifier above — is the real ceiling on
   // blast radius.
+  // Skipped recipients were never sent, so they neither prove the send works
+  // nor count against it: a chunk where every recipient was skipped is not a
+  // systemic failure. This holds because no failure sweep touches them.
+  const sendableCount = chunkProcessedRecipients - skipped;
   const chunkWhollyFailed =
-    chunkProcessedRecipients > 0 &&
-    sent === 0 &&
-    failed === chunkProcessedRecipients;
+    sendableCount > 0 && sent === 0 && failed === sendableCount;
 
   if (chunkWhollyFailed) {
     log.error("broadcast.chunk_wholly_failed", undefined, {
