@@ -1210,12 +1210,12 @@ wraps email check example.com`}
             />
 
             <p className="mt-4 mb-4 text-foreground/80 text-lg leading-relaxed">
-              Or skip the install entirely and use the{" "}
+              Or skip the install entirely and{" "}
               <a
                 className="text-brand-text underline underline-offset-4 hover:text-brand-text"
-                href="/tools"
+                href="/tools/dmarc-checker"
               >
-                checker on the site
+                check your DMARC record on the site
               </a>
               , where the DMARC panel now has a{" "}
               <span className="font-medium">Non-Existent Subdomains</span> tile

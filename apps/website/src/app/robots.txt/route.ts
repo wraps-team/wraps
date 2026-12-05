@@ -21,7 +21,6 @@ Allow: /api/mcp
 Allow: /api/md/
 Disallow: /api/
 Disallow: /ingest/
-Disallow: /_next/
 
 Sitemap: https://wraps.dev/sitemap.xml
 `;

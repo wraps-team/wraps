@@ -146,6 +146,12 @@ const topic: SesTopic = {
         "The other metric AWS enforces on, with a much smaller margin for error.",
     },
     {
+      href: "/tools/bounce-rate-calculator",
+      label: "Estimate your bounce rate",
+      blurb:
+        "Enter your sends and hard bounces for an estimate of where you sit against the review and pause lines. AWS's own number can differ.",
+    },
+    {
       href: "/docs/guides/bounce-handling",
       label: "Bounce and complaint handling",
       blurb:

@@ -557,7 +557,7 @@ export const SEARCH_INTENT: readonly SearchIntentEntry[] = [
     secondaryQueries: ["dmarc analyzer free", "spf validator free tool"],
     audience: "stranger-with-problem",
     rationale:
-      "The hub's own title names the exact free tools offered (SPF, DMARC, Amazon SES checks) — a tool-seeking query distinct from the educational blog posts on the same topics, and it is the entry point to two indexed sub-tools.",
+      "The hub's own title names the free scan it offers (an email deliverability checker covering SPF, DKIM and DMARC) — a tool-seeking query distinct from the educational blog posts on the same topics, and it is the entry point to every per-check tool, builder and calculator.",
   },
   {
     route: "/tools/ses-calculator",
