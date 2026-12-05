@@ -1,7 +1,7 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { renderInlineLinks } from "@/lib/inline-links";
+import { inlineLinkText, renderInlineLinks } from "@/lib/inline-links";
 
 const html = (text: string) =>
   renderToStaticMarkup(createElement("p", null, renderInlineLinks(text)));
@@ -39,9 +39,19 @@ describe("renderInlineLinks", () => {
     "[text](/missing-close",
     "An [external](https://example.com) link",
     "[](/empty)",
+    "[proto-relative](//example.com)",
+    "[backslash](/\\example.com)",
   ])("leaves malformed input as plain text: %s", (input) => {
     const out = html(input);
     expect(out).not.toContain("<a ");
     expect(out).toContain("(");
+  });
+});
+
+describe("inlineLinkText", () => {
+  it("reduces each link to its text", () => {
+    expect(inlineLinkText("Run the [DKIM checker](/tools/dkim-checker).")).toBe(
+      "Run the DKIM checker."
+    );
   });
 });

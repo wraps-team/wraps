@@ -6,7 +6,7 @@ import type { ReactNode } from "react";
  * `[link text](/internal/path)`. Internal paths only, nothing else from
  * markdown. Anything that is not a well-formed internal link stays plain text.
  */
-const LINK_PATTERN = /\[([^[\]\n]+)\]\((\/[^)\s]*)\)/g;
+const LINK_PATTERN = /\[([^[\]\n]+)\]\((\/(?![/\\])[^)\s]*)\)/g;
 
 /** Any bracket or `](` left over once the well-formed links are gone. */
 const LINK_FRAGMENT = /\]\(|\[/;
@@ -35,6 +35,11 @@ export function renderInlineLinks(text: string): ReactNode {
     nodes.push(text.slice(cursor));
   }
   return nodes;
+}
+
+/** `text` with each well-formed inline link reduced to its link text. */
+export function inlineLinkText(text: string): string {
+  return text.replace(LINK_PATTERN, "$1");
 }
 
 /** Hrefs of the well-formed inline links in `text`, in order. */

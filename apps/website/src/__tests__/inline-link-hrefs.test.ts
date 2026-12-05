@@ -17,13 +17,28 @@ const glossaryProse = GLOSSARY.flatMap((term) => [
 ]);
 
 // SES topics are module-private consts inside their page.tsx (a page may not
-// export extras), so check every double-quoted string literal in the source.
-const STRING_LITERAL = /"((?:[^"\\\n]|\\.)*)"/g;
-const sesSources = globSync("*/page.tsx", { cwd: sesDir }).flatMap((file) =>
-  [...readFileSync(resolve(sesDir, file), "utf8").matchAll(STRING_LITERAL)].map(
-    (match) => ({ where: `ses/${file}`, text: match[1] as string })
-  )
+// export extras), so check every string literal in the source. One alternation
+// scans left to right, so an apostrophe inside a double-quoted string never
+// opens a single-quoted match. Limit: the scan cannot tell fields apart, so
+// the fields that do not render links (FAQ answers, description, lede,
+// triage) are caught by the `UNRENDERED_FIELD` check below, which keys on the
+// property name. Moving topics into src/lib/ses-topics/*.ts would make this
+// exact.
+const STRING_LITERAL = /"((?:[^"\\\n]|\\.)*)"|'((?:[^'\\\n]|\\.)*)'/g;
+const sesFiles = globSync("*/page.tsx", { cwd: sesDir }).map((file) => ({
+  file,
+  source: readFileSync(resolve(sesDir, file), "utf8"),
+}));
+const sesSources = sesFiles.flatMap(({ file, source }) =>
+  [...source.matchAll(STRING_LITERAL)].map((match) => ({
+    where: `ses/${file}`,
+    text: (match[1] ?? match[2]) as string,
+  }))
 );
+
+/** Properties whose strings feed JSON-LD, meta, or render as plain text. */
+const UNRENDERED_FIELD =
+  /\b(?:answer|question|description|lede|symptom|meaning|blurb|sourceLabel|caption)\s*:\s*(?:"((?:[^"\\\n]|\\.)*)"|'((?:[^'\\\n]|\\.)*)')/g;
 
 const all = [...glossaryProse, ...sesSources];
 const routes = pageRoutes();
@@ -56,5 +71,38 @@ describe("inline links in glossary and SES topic text", () => {
     expect(malformedLinkFragment("see [text(/tools/x)")).not.toBeNull();
     expect(malformedLinkFragment("see [text](https://x.com)")).not.toBeNull();
     expect(malformedLinkFragment("see [text](/tools/x) ok")).toBeNull();
+  });
+
+  it("glossary fields that do not render links never carry the syntax", () => {
+    const leaks = GLOSSARY.flatMap((term) =>
+      [
+        { field: "shortDefinition", text: term.shortDefinition },
+        { field: "howToCheck", text: term.howToCheck ?? "" },
+        ...term.faqs.flatMap((faq, i) => [
+          { field: `faqs[${i}].question`, text: faq.question },
+          { field: `faqs[${i}].answer`, text: faq.answer },
+        ]),
+      ]
+        .filter(({ text }) => text.includes("]("))
+        .map(({ field }) => `glossary/${term.slug} ${field}`)
+    );
+    expect(leaks).toEqual([]);
+  });
+
+  it("SES fields that do not render links never carry the syntax", () => {
+    const leaks = sesFiles.flatMap(({ file, source }) =>
+      [...source.matchAll(UNRENDERED_FIELD)]
+        .filter((match) => (match[1] ?? match[2] ?? "").includes("]("))
+        .map((match) => `ses/${file}: ${match[0].slice(0, 60)}`)
+    );
+    expect(leaks).toEqual([]);
+  });
+
+  it("the SES field check does catch a link in an FAQ answer", () => {
+    const source = 'answer: "See [x](/tools/dkim-checker) now.",';
+    const hit = [...source.matchAll(UNRENDERED_FIELD)].some((match) =>
+      (match[1] ?? "").includes("](")
+    );
+    expect(hit).toBe(true);
   });
 });

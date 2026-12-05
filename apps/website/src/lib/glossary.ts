@@ -168,7 +168,7 @@ export const GLOSSARY: readonly GlossaryTerm[] = [
       {
         heading: "Key size is a real, checkable number",
         content:
-          "For RSA keys, Wraps' email-check package estimates bit length from the base64-decoded `p=` value and treats anything under 1024 bits as an outright error and anything under 2048 as a warning. 2048-bit RSA is the current baseline; some providers still publish 1024-bit keys from years-old setups, and those are the ones most likely to fail a modern deliverability audit even though they technically still validate. To see where a live record lands, [check a domain's DKIM record](/tools/dkim-checker): it reports key type, key size, and testing or revoked flags.",
+          "For RSA keys, Wraps' email-check package estimates bit length from the base64-decoded `p=` value and treats anything under 1024 bits as an outright error and anything under 2048 as a warning. 2048-bit RSA is the current baseline; some providers still publish 1024-bit keys from years-old setups, and those are the ones most likely to fail a modern deliverability audit even though they technically still validate. To see where a live record lands, [check a domain's DKIM record](/tools/dkim-checker): it shows each selector's key type and size, and flags a key under 2048 bits or a record in testing mode (`t=y`).",
       },
       {
         heading: "Providers don't all use predictable selectors",
@@ -219,7 +219,7 @@ export const GLOSSARY: readonly GlossaryTerm[] = [
       {
         heading: "The one required tag decides everything downstream",
         content:
-          'The record lives at `_dmarc.<domain>`, starts with `v=DMARC1`, and requires exactly one tag: `p=`, set to `none`, `quarantine`, or `reject`. `none` means monitor only — nothing is rejected because of this policy, which makes it the correct starting point while you confirm every legitimate sending source is authenticated, but it is not enforcement and should not be treated as "DMARC is set up." `quarantine` and `reject` are the two enforcing policies; only they change what a receiver actually does with a failing message. To get the record text with these tags set, [build a DMARC record](/tools/dmarc-builder): it warns about the combinations that break mail.',
+          'The record lives at `_dmarc.<domain>`, starts with `v=DMARC1`, and requires exactly one tag: `p=`, set to `none`, `quarantine`, or `reject`. `none` means monitor only — nothing is rejected because of this policy, which makes it the correct starting point while you confirm every legitimate sending source is authenticated, but it is not enforcement and should not be treated as "DMARC is set up." `quarantine` and `reject` are the two enforcing policies; only they change what a receiver actually does with a failing message. To get the record text with these tags set, [build a DMARC record](/tools/dmarc-builder): it warns when a policy would drop legitimate mail or leave spoofed mail unenforced.',
       },
       {
         heading: "np= closes a gap p= and sp= do not cover",
@@ -460,7 +460,7 @@ export const GLOSSARY: readonly GlossaryTerm[] = [
       {
         heading: "Discovery has to guess, because there is no fixed name",
         content:
-          "Since the selector is arbitrary, a tool that wants to find a domain's DKIM records without being told the selector has to guess from known conventions. Wraps' email-check package ships both a quick list (~25 common selectors) and a full list (~100), checked in batches of 10 in parallel, stopping at the first valid, non-revoked hit unless verbose output is requested. That is a scan against likely names, not an exhaustive proof that no DKIM record exists. [Check a domain's DKIM selectors](/tools/dkim-checker) runs the quick list of 25, or the one selector you enter.",
+          "Since the selector is arbitrary, a tool that wants to find a domain's DKIM records without being told the selector has to guess from known conventions. Wraps' email-check package ships both a quick list (~25 common selectors) and a full list (~100), checked in batches of 10 in parallel, stopping at the first valid, non-revoked hit unless verbose output is requested. That is a scan against likely names, not an exhaustive proof that no DKIM record exists. To run that scan on a domain, [check its DKIM selectors](/tools/dkim-checker): the tool tries the quick list of 25, or the selectors you enter.",
       },
       {
         heading: "Some providers make guessing pointless",
@@ -877,7 +877,7 @@ export const GLOSSARY: readonly GlossaryTerm[] = [
       {
         heading: "Not every blocklist carries equal weight",
         content:
-          "Spamhaus's ZEN, SBL, XBL, and DBL lists, along with Barracuda's list, are treated as high-priority because major mailbox providers actually consult them when making delivery decisions. Smaller or more niche blocklists exist by the dozens and being listed on one of those carries far less real-world consequence — a [blocklist check on a domain and its mail servers](/tools/blacklist-check) still reports them, but not every listing deserves the same urgency.",
+          "Spamhaus's ZEN, SBL, XBL, and DBL lists, along with Barracuda's list, are treated as high-priority because major mailbox providers actually consult them when making delivery decisions. Smaller or more niche blocklists exist by the dozens and being listed on one of those carries far less real-world consequence — a comprehensive check still reports them, but not every listing deserves the same urgency. To see where a domain stands, [check the domain and its MX hosts against DNS blocklists](/tools/blacklist-check): it queries 10 widely used lists, Spamhaus ZEN and DBL among them, and tags each listing critical, high or medium.",
       },
       {
         heading: "Domains get listed too, separately from IPs",
@@ -1343,7 +1343,7 @@ export const GLOSSARY: readonly GlossaryTerm[] = [
       {
         heading: "The exchange has to actually resolve, and shouldn't be an IP",
         content:
-          "An MX record names a hostname, which then needs its own A and/or AAAA records to actually resolve to an address — a common misconfiguration is an MX record whose hostname has no matching A record, meaning mail addressed to that domain has nowhere to actually be delivered even though the MX record itself looks fine. Pointing an MX record directly at a bare IP address instead of a hostname is technically invalid per the DNS specification and flagged as bad practice by any thorough checker. To see each host's priority and whether it resolves, [look up a domain's MX records](/tools/mx-lookup).",
+          "An MX record names a hostname, which then needs its own A and/or AAAA records to actually resolve to an address — a common misconfiguration is an MX record whose hostname has no matching A record, meaning mail addressed to that domain has nowhere to actually be delivered even though the MX record itself looks fine. Pointing an MX record directly at a bare IP address instead of a hostname is technically invalid per the DNS specification and flagged as bad practice by any thorough checker. To see each host and its priority, and whether any of them fails to resolve, [look up a domain's MX records](/tools/mx-lookup).",
       },
       {
         heading: "MX is what SPF's mx mechanism actually checks",
