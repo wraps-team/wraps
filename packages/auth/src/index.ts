@@ -1,3 +1,4 @@
+import type { GenericEndpointContext } from "@better-auth/core";
 import { passkey } from "@better-auth/passkey";
 import { type SCIMCanonicalUser, scim } from "@better-auth/scim";
 import { sso } from "@better-auth/sso";
@@ -15,6 +16,7 @@ import { createPlatformClient } from "@wraps.dev/client";
 import { type BetterAuthOptions, betterAuth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { APIError, isAPIError } from "better-auth/api";
+import { parseCookies } from "better-auth/cookies";
 import { nextCookies } from "better-auth/next-js";
 import {
   admin,
@@ -37,6 +39,11 @@ import { sendLoginAlertSms } from "./login-alert-sms";
 import { notificationsOptions } from "./notifications-config";
 import { notifyUser } from "./notify";
 import { findScimProviderByToken } from "./scim-token";
+import {
+  isSignInPath,
+  markSessionVerified,
+  type SignInCookies,
+} from "./step-up/session";
 import { onStripeEvent } from "./stripe-webhooks";
 
 // --- Attribution tracking ---
@@ -604,6 +611,51 @@ export function logAuthEvent(
   });
 }
 
+/**
+ * better-auth's base name for the signed cookie it sets between the password
+ * step and the second factor (`plugins/two-factor/constant.mjs`; not
+ * exported). Production adds a `__Secure-` prefix, so the full name always
+ * comes from `createAuthCookie`.
+ */
+const TWO_FACTOR_COOKIE = "two_factor";
+
+/** Which of better-auth's cookies the request that created a session carried. */
+function signInCookiesOf(
+  context: GenericEndpointContext | null | undefined
+): SignInCookies {
+  const cookieHeader = (context?.headers ?? context?.request?.headers)?.get(
+    "cookie"
+  );
+  if (!(context && cookieHeader)) {
+    return { twoFactor: false, sessionToken: false };
+  }
+  const cookies = parseCookies(cookieHeader);
+  return {
+    twoFactor: cookies.has(
+      context.context.createAuthCookie(TWO_FACTOR_COOKIE).name
+    ),
+    sessionToken: cookies.has(context.context.authCookies.sessionToken.name),
+  };
+}
+
+/**
+ * Step-up: a session created by a real sign-in starts verified. Rotations
+ * (change-password, 2FA enable) stay null = stale.
+ */
+async function stampSignInSession(
+  session: { id: string; createdAt: Date },
+  context: GenericEndpointContext | null | undefined
+): Promise<void> {
+  try {
+    if (isSignInPath(context?.path, signInCookiesOf(context))) {
+      await markSessionVerified(session.id, session.createdAt);
+    }
+  } catch (error) {
+    // The session is just stale; never fail the sign-in.
+    reportAuthSideEffectFailure("step-up-stamp", error);
+  }
+}
+
 /** A failed auth side effect (email, tracking, alert) — logged and reported. */
 export function reportAuthSideEffectFailure(
   operation: string,
@@ -985,7 +1037,9 @@ export const auth = betterAuth<BetterAuthOptions>({
 
           return { data: session };
         },
-        after: async (session) => {
+        after: async (session, context) => {
+          await stampSignInSession(session, context);
+
           // Send login alert SMS if new device/IP detected
           try {
             const user = await db.query.user.findFirst({

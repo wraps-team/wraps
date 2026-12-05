@@ -50,6 +50,12 @@ export const session = pgTable("session", {
   // Admin plugin field — required by its schema even though impersonation is
   // never exposed (adminRoles is empty; see packages/auth/src/index.ts).
   impersonatedBy: text("impersonated_by"),
+  // When this session last proved who the user is: set at sign-in and by
+  // step-up re-verify (@wraps/auth/step-up/session). Null means stale. Not
+  // declared to better-auth (it never writes it), but the Drizzle adapter
+  // selects and returns every column declared here, so migration 0103 must
+  // reach production before code that declares this column deploys.
+  verifiedAt: timestamp("verified_at"),
 });
 
 export const account = pgTable("account", {
