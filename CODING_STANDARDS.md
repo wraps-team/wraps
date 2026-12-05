@@ -28,6 +28,16 @@ Org scoping is an invariant in `AGENTS.md`. Alongside it:
 Log through the structured logger in production code paths: `src/lib/logger.ts` in
 `apps/web` (Pino) and `apps/api` (custom JSON).
 
+## Telemetry (PostHog, Sentry, logs shipped off-box)
+
+- Events carry an explicit allowlist: the route pattern (never the raw path or URL),
+  method, status, error class, org id, durations, tool or feature name. Never request
+  bodies, query strings, error messages, stack traces, tool arguments or results: they
+  carry customer emails, phone numbers, tokens and template content. Sentry is the one
+  sink that gets full error context.
+- Turning on a key or SDK in a new runtime turns on every existing capture there. Review
+  those call sites in the same change.
+
 ## Design system
 
 - Colour with semantic theme tokens (`bg-background`, `text-foreground`): brand orange is
