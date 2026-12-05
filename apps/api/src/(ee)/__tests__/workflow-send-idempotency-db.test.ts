@@ -393,3 +393,153 @@ describe("Workflow send idempotency (real DB)", () => {
     expect(rows[0].claimedAt?.getTime()).toBe(freshClaimedAt.getTime());
   });
 });
+
+// Plan 099b: a published, current template whose HTML needs a variable the
+// contact has no value for skips the send instead of padding it with "".
+describe("Workflow send skips a contact missing a required variable (real DB)", () => {
+  const requiredSchema = [
+    {
+      name: "firstName",
+      sesName: "firstName",
+      type: "string" as const,
+      required: true,
+    },
+  ];
+
+  async function makeTemplateCheckable(
+    fields: Partial<typeof templateTable.$inferInsert> = {}
+  ) {
+    await db
+      .update(templateTable)
+      .set({
+        bundleHash: "bundle-1",
+        variableSchema: requiredSchema,
+        ...fields,
+      })
+      .where(eq(templateTable.id, TEMPLATE_ID));
+  }
+
+  beforeAll(async () => {
+    await seedBaseOrg(TEST_PREFIX);
+  });
+
+  beforeEach(async () => {
+    vi.clearAllMocks();
+    sesSendCount = 0;
+    sesMessageIdCounter = 0;
+    await clearWorkflowState(ids.org);
+    await db.delete(templateTable).where(eq(templateTable.id, TEMPLATE_ID));
+    await seedWorkflowGraph();
+  });
+
+  afterAll(async () => {
+    await db.delete(templateTable).where(eq(templateTable.id, TEMPLATE_ID));
+    await cleanupBaseOrg(TEST_PREFIX);
+  });
+
+  it("records the step's row as skipped, sends nothing, and moves the execution on", async () => {
+    // No sesTemplateName: this call auto-publishes, so SES holds bundle-1.
+    await makeTemplateCheckable();
+    const execution = await getExecution();
+    const contactRecord = { ...(await getContact()), firstName: null };
+
+    const result = await handleSendEmail(
+      emailStepConfig,
+      execution,
+      contactRecord,
+      ids.org,
+      STEP_ID
+    );
+
+    expect(sesSendCount).toBe(0);
+    expect(result.action).toBe("next");
+    expect(result.data).toMatchObject({
+      skipped: true,
+      reason: "missing_required_variables",
+      missing: ["firstName"],
+      templateId: TEMPLATE_ID,
+    });
+
+    const rows = await getMessageSendRows();
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      status: "skipped",
+      error: "Missing required template variables: firstName",
+      messageId: null,
+      sentAt: null,
+    });
+  });
+
+  it("replays a skipped step as the same skip, without sending", async () => {
+    await makeTemplateCheckable();
+    const execution = await getExecution();
+    const contactRecord = { ...(await getContact()), firstName: null };
+
+    await handleSendEmail(
+      emailStepConfig,
+      execution,
+      contactRecord,
+      ids.org,
+      STEP_ID
+    );
+    const replay = await handleSendEmail(
+      emailStepConfig,
+      execution,
+      contactRecord,
+      ids.org,
+      STEP_ID
+    );
+
+    expect(sesSendCount).toBe(0);
+    expect(replay.data).toMatchObject({
+      skipped: true,
+      reason: "missing_required_variables",
+      missing: ["firstName"],
+    });
+    const rows = await getMessageSendRows();
+    expect(rows).toHaveLength(1);
+    expect(rows[0].status).toBe("skipped");
+  });
+
+  it("skips against an earlier publish of the same source", async () => {
+    await makeTemplateCheckable({
+      sesTemplateName: `${TEST_PREFIX}-ses`,
+      publishedBundleHash: "bundle-1",
+    });
+    const execution = await getExecution();
+    const contactRecord = { ...(await getContact()), firstName: "" };
+
+    const result = await handleSendEmail(
+      emailStepConfig,
+      execution,
+      contactRecord,
+      ids.org,
+      STEP_ID
+    );
+
+    expect(sesSendCount).toBe(0);
+    expect(result.data.reason).toBe("missing_required_variables");
+  });
+
+  it("sends with padding as before when SES holds a different publish", async () => {
+    await makeTemplateCheckable({
+      sesTemplateName: `${TEST_PREFIX}-ses`,
+      publishedBundleHash: "bundle-0",
+    });
+    const execution = await getExecution();
+    const contactRecord = { ...(await getContact()), firstName: null };
+
+    const result = await handleSendEmail(
+      emailStepConfig,
+      execution,
+      contactRecord,
+      ids.org,
+      STEP_ID
+    );
+
+    expect(sesSendCount).toBe(1);
+    expect(result.data.messageId).toBe("ses-msg-1");
+    const rows = await getMessageSendRows();
+    expect(rows[0].status).toBe("sent");
+  });
+});

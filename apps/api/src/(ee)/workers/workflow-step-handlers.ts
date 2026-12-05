@@ -50,6 +50,12 @@ import { and, isNull, sql } from "drizzle-orm";
 import { trackFirstEmailSent } from "../../lib/activation-tracking";
 import { awsDefaults } from "../../lib/aws-defaults";
 import { log } from "../../lib/logger";
+import {
+  missingFrom,
+  missingVariablesError,
+  parseMissingVariablesError,
+  requiredSesNames,
+} from "../../lib/required-variables";
 import { generateUnsubscribeToken } from "../../lib/unsubscribe-token";
 import { getCredentials } from "../../services/credentials";
 import {
@@ -111,6 +117,23 @@ function isTransientDbError(error: unknown): boolean {
 // reclaim horizon for the step itself, and this claim exists to survive the
 // same crash window. If one changes, change both.
 export const WORKFLOW_SEND_CLAIM_STALE_MINUTES = 15;
+
+/** The step result for a send skipped by the required-variable check. */
+function requiredVariablesSkip(
+  missing: string[],
+  templateId: string
+): { action: "next"; data: Record<string, unknown> } {
+  return {
+    action: "next",
+    data: {
+      skipped: true,
+      reason: "missing_required_variables",
+      missing,
+      templateId,
+      timestamp: new Date().toISOString(),
+    },
+  };
+}
 
 export async function handleSendEmail(
   config: Extract<WorkflowStepConfig, { type: "send_email" }>,
@@ -228,6 +251,7 @@ export async function handleSendEmail(
         subject: messageSend.subject,
         status: messageSend.status,
         claimedAt: messageSend.claimedAt,
+        error: messageSend.error,
       })
       .from(messageSend)
       .where(
@@ -261,6 +285,20 @@ export async function handleSendEmail(
           replay: true,
         },
       };
+    }
+
+    if (existing?.status === "skipped") {
+      // An earlier attempt skipped this step for a missing required variable
+      // (plan 099b). Skipped is final: return the same result, never send.
+      log.info("workflow.send_skipped_replay", {
+        executionId: execution.id,
+        stepId,
+        organizationId,
+      });
+      return requiredVariablesSkip(
+        parseMissingVariablesError(existing.error),
+        config.templateId
+      );
     }
 
     const isStaleQueuedClaim =
@@ -356,6 +394,8 @@ export async function handleSendEmail(
       subject: template.subject,
       compiledHtml: template.compiledHtml,
       bundleHash: template.bundleHash,
+      publishedBundleHash: template.publishedBundleHash,
+      variableSchema: template.variableSchema,
       emailType: template.emailType,
       sesTemplateName: template.sesTemplateName,
     })
@@ -530,6 +570,9 @@ export async function handleSendEmail(
 
   // Try to use SES template if available
   let sesTemplateName = tmpl.sesTemplateName;
+  // Whether this call published the template: then SES holds exactly the
+  // bundleHash read above, which autoPublishTemplate records.
+  let publishedHere = false;
 
   // Auto-publish if not published to SES (requires compiledHtml)
   if (!sesTemplateName && tmpl.compiledHtml) {
@@ -545,6 +588,44 @@ export async function handleSendEmail(
       account.region,
       organizationId
     );
+    publishedHere = sesTemplateName !== null;
+  }
+
+  // The required-variable check (plan 099b), only on the SES-template path:
+  // a step subject override sends raw HTML. Before the "" padding below.
+  if (sesTemplateName && !config.subject) {
+    const required = requiredSesNames({
+      variableSchema: tmpl.variableSchema,
+      bundleHash: tmpl.bundleHash,
+      publishedBundleHash: publishedHere
+        ? tmpl.bundleHash
+        : tmpl.publishedBundleHash,
+      compiledHtml: tmpl.compiledHtml,
+    });
+    const missing = required ? missingFrom(required, replacementData) : [];
+    if (missing.length > 0) {
+      // Same key as the "sent" UPDATE below, and only the pre-send claim:
+      // never sentAt or messageId.
+      await db
+        .update(messageSend)
+        .set({ status: "skipped", error: missingVariablesError(missing) })
+        .where(
+          and(
+            eq(messageSend.workflowExecutionId, execution.id),
+            eq(messageSend.stepId, stepId),
+            eq(messageSend.organizationId, organizationId),
+            eq(messageSend.status, "queued"),
+            isNull(messageSend.messageId)
+          )
+        );
+      log.info("workflow.send_skipped", {
+        executionId: execution.id,
+        stepId,
+        organizationId,
+        missing,
+      });
+      return requiredVariablesSkip(missing, config.templateId);
+    }
   }
 
   // Step-level subject override takes precedence over template subject
