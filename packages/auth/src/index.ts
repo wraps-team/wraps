@@ -433,6 +433,11 @@ export async function resolveScimUser(input: {
   });
 }
 
+/** The SCIM plugin connection an org's token resolves to. */
+function scimConnectionId(organizationId: string): string {
+  return `scim-${organizationId}`;
+}
+
 /**
  * better-auth 1.7's application-owned SCIM bearer verifier: resolves the
  * incoming token to its `scim_provider` row and reports the provisioning
@@ -453,7 +458,7 @@ export async function verifyScimBearerToken({ token }: { token: string }) {
   }
   return {
     connection: {
-      id: `scim-${row.organizationId}`,
+      id: scimConnectionId(row.organizationId),
       provisioningDomainId: row.organizationId,
     },
     credentialId: row.id,
@@ -534,6 +539,40 @@ export async function reconcileScimMembership(
     model: "member",
     where: [{ field: "id", value: row.id }],
   });
+}
+
+// `betterAuth<BetterAuthOptions>` erases plugin endpoint types from `auth.api`.
+type ScimServerApi = {
+  decommissionSCIMConnection(input: {
+    body: { connectionId: string; provisioningDomainId: string };
+  }): Promise<{ status: "reconciling" | "complete" }>;
+};
+
+/**
+ * Retire an org's SCIM connection when the org goes: its sources stop
+ * counting, the profiles it managed are released for other orgs, its member
+ * rows go (`reconcileScimMembership`) and users with no other active source
+ * are signed out. Permanent for the connection, so callers run it only once
+ * the org's deletion no longer depends on anything else (after the Stripe
+ * cancels). A connection another worker is still retiring is reported.
+ */
+async function retireScimConnection(organizationId: string): Promise<void> {
+  const result = await (
+    auth.api as unknown as ScimServerApi
+  ).decommissionSCIMConnection({
+    body: {
+      connectionId: scimConnectionId(organizationId),
+      provisioningDomainId: organizationId,
+    },
+  });
+  if (result.status !== "complete") {
+    reportAuthSideEffectFailure(
+      "scim-decommission",
+      new Error(
+        `SCIM connection for org ${organizationId} is still ${result.status}`
+      )
+    );
+  }
 }
 
 // Only initialize Stripe client if the secret key is available
@@ -783,6 +822,8 @@ const STEP_UP_GATED_PATHS: ReadonlySet<string> = new Set([
 const DISABLED_PATHS = [
   "/organization/invite-member",
   "/sso/update-provider",
+  // The dashboard action revokes the org's SCIM token with its last provider.
+  "/sso/delete-provider",
   "/verify-password",
 ];
 
@@ -962,7 +1003,11 @@ export const auth = betterAuth<BetterAuthOptions>({
     deleteUser: {
       enabled: true,
       beforeDelete: async (user) => {
-        await closeOrganizationsOwnedBy(stripeClient, user.id);
+        await closeOrganizationsOwnedBy(
+          stripeClient,
+          user.id,
+          retireScimConnection
+        );
       },
       afterDelete: async (user) => {
         await trackUserDeleted({
@@ -1136,8 +1181,10 @@ export const auth = betterAuth<BetterAuthOptions>({
       roles,
       organizationHooks: {
         // The subscription row cascades with the org; Stripe would keep billing.
+        // The SCIM connection is retired after the cancels: it is permanent.
         beforeDeleteOrganization: async ({ organization: org }) => {
           await cancelOrganizationSubscriptions(stripeClient, org.id);
+          await retireScimConnection(org.id);
         },
       },
     }),

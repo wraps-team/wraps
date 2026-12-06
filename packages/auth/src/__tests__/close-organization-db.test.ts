@@ -7,7 +7,7 @@
  * user solely owned behind with no members.
  */
 
-import { db } from "@wraps/db";
+import { db, scimConnectionBinding } from "@wraps/db";
 import {
   account,
   member,
@@ -120,6 +120,10 @@ async function signUp(name: string) {
 async function cleanup() {
   await db.delete(organization).where(like(organization.id, `${PREFIX}-%`));
   await db.delete(user).where(like(user.email, `${PREFIX}-%`));
+  // Retiring an org's SCIM connection leaves a binding row; no org FK.
+  await db
+    .delete(scimConnectionBinding)
+    .where(like(scimConnectionBinding.provisioningDomainId, `${PREFIX}-%`));
 }
 
 describe("cancelOrganizationSubscriptions", () => {
@@ -167,10 +171,17 @@ describe("closeOrganizationsOwnedBy", () => {
     await addMember(orgId, userId, "owner");
     await addSubscription(orgId, id("sub-solo"), "active");
     const { client, cancel } = fakeStripe({ [id("sub-solo")]: "active" });
+    const retired: string[] = [];
+    const retire = vi.fn(async (closing: string) => {
+      expect(cancel).toHaveBeenCalled();
+      expect(await orgExists(closing)).toBe(true);
+      retired.push(closing);
+    });
 
-    await closeOrganizationsOwnedBy(client, userId);
+    await closeOrganizationsOwnedBy(client, userId, retire);
 
     expect(cancel).toHaveBeenCalledWith(id("sub-solo"));
+    expect(retired).toEqual([orgId]);
     expect(await orgExists(orgId)).toBe(false);
   });
 
@@ -182,10 +193,12 @@ describe("closeOrganizationsOwnedBy", () => {
     await addMember(orgId, otherId, "admin,owner");
     await addSubscription(orgId, id("sub-co"), "active");
     const { client, cancel } = fakeStripe({ [id("sub-co")]: "active" });
+    const retire = vi.fn(async () => {});
 
-    await closeOrganizationsOwnedBy(client, userId);
+    await closeOrganizationsOwnedBy(client, userId, retire);
 
     expect(cancel).not.toHaveBeenCalled();
+    expect(retire).not.toHaveBeenCalled();
     expect(await orgExists(orgId)).toBe(true);
   });
 
@@ -197,7 +210,7 @@ describe("closeOrganizationsOwnedBy", () => {
     await addMember(orgId, userId, "member");
     const { client } = fakeStripe({});
 
-    await closeOrganizationsOwnedBy(client, userId);
+    await closeOrganizationsOwnedBy(client, userId, async () => {});
 
     expect(await orgExists(orgId)).toBe(true);
   });

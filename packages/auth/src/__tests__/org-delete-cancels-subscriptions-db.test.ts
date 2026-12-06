@@ -5,7 +5,7 @@
  * nothing and leave Stripe billing.
  */
 
-import { db } from "@wraps/db";
+import { db, scimConnectionBinding } from "@wraps/db";
 import {
   member,
   organization,
@@ -42,6 +42,10 @@ const orgId = `${PREFIX}-org-${stamp}`;
 async function cleanup() {
   await db.delete(organization).where(like(organization.id, `${PREFIX}-%`));
   await db.delete(user).where(like(user.email, `${PREFIX}-%`));
+  // Retiring an org's SCIM connection leaves a binding row; no org FK.
+  await db
+    .delete(scimConnectionBinding)
+    .where(like(scimConnectionBinding.provisioningDomainId, `${PREFIX}-%`));
 }
 
 describe("organization delete", () => {

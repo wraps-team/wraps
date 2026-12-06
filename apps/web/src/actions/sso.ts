@@ -220,13 +220,25 @@ export const deleteSsoProvider = orgAction(
     );
     if (!deleted.ok) return { success: false, error: deleted.error };
 
+    // The org's SCIM token rests on its SSO setup: with the last provider
+    // gone it is revoked, and the IdP has to be reconfigured.
     await ctx.audited(
-      async (_tx) => {},
-      () => ({
+      async (tx) => {
+        const remaining = await tx.query.ssoProvider.findFirst({
+          where: eq(ssoProvider.organizationId, orgId),
+          columns: { id: true },
+        });
+        if (remaining) return false;
+        await tx
+          .delete(scimProvider)
+          .where(eq(scimProvider.organizationId, orgId));
+        return true;
+      },
+      (scimTokenRevoked) => ({
         action: "sso.provider_deleted" as const,
         resource: "sso_provider",
         resourceId: providerId,
-        metadata: { providerId },
+        metadata: { providerId, scimTokenRevoked },
       })
     );
 
