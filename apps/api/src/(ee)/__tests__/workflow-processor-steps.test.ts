@@ -178,6 +178,8 @@ vi.stubGlobal("fetch", mockFetch);
 // unless the deployment configures its own URLs.
 process.env.API_BASE_URL = "https://api.test.local";
 
+const { topic } = await import("@wraps/db");
+
 const {
   handler,
   handleUpdateContact,
@@ -2233,6 +2235,17 @@ describe("Topic handlers", () => {
         ],
       },
     });
+    // The step looks the topic up in the org before subscribing.
+    const processStepSelect = mockDbSelect.getMockImplementation();
+    mockDbSelect.mockImplementation((fields?: { id?: unknown }) =>
+      fields?.id === topic.id
+        ? {
+            from: () => ({
+              where: () => ({ limit: async () => [{ id: "topic-1" }] }),
+            }),
+          }
+        : processStepSelect?.(fields)
+    );
     let insertCallCount = 0;
     mockDbInsert.mockImplementation(() => {
       insertCallCount++;

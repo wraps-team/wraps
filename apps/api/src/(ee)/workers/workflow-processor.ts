@@ -812,10 +812,14 @@ async function executeStep(
       );
 
     case "subscribe_topic":
-      return await handleSubscribeTopic(config, contactRecord);
+      return await handleSubscribeTopic(config, contactRecord, organizationId);
 
     case "unsubscribe_topic":
-      return await handleUnsubscribeTopic(config, contactRecord);
+      return await handleUnsubscribeTopic(
+        config,
+        contactRecord,
+        organizationId
+      );
 
     case "exit":
       return { action: "exit" };
