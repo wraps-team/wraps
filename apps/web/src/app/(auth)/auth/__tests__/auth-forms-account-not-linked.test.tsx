@@ -32,7 +32,7 @@ describe("/auth when a login can't be linked to an existing account", () => {
     vi.clearAllMocks();
   });
 
-  it("tells a Google or GitHub user to sign in with their password and verify their email", async () => {
+  it("tells the user to sign in with their password and verify their email", async () => {
     nav.search = "mode=signin&error=account_not_linked";
     render(<AuthForms />);
     await waitFor(() => expect(toast.error).toHaveBeenCalled());
