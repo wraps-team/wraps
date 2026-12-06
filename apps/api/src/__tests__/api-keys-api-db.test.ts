@@ -504,6 +504,9 @@ describe("POST /v1/api-keys", () => {
       "campaigns:read",
       "workflows:read",
       "analytics:read",
+      "connections:read",
+      "agents:read",
+      "inbound:read",
     ]);
     expect(roBody.apiKey.permissions).toEqual(READ_ONLY_PERMISSIONS);
 
@@ -530,6 +533,12 @@ describe("POST /v1/api-keys", () => {
       "workflows:write",
       "analytics:read",
       "send:email",
+      "connections:read",
+      "connections:write",
+      "agents:read",
+      "agents:write",
+      "inbound:read",
+      "events:write",
     ]);
   });
 
