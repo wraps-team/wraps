@@ -84,6 +84,7 @@ const mockAuth: AuthContext = {
   organizationId: "org-abc",
   userId: "user-1",
   planId: "starter",
+  apiKeyScopes: ["campaigns:read"],
 };
 
 beforeEach(() => {

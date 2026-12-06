@@ -69,6 +69,7 @@ const mockAuth: AuthContext = {
   organizationId: "events-timing-org",
   userId: null,
   planId: "starter",
+  apiKeyScopes: ["events:write"],
 };
 
 function createTestApp() {

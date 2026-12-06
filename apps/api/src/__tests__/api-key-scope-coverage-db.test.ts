@@ -65,6 +65,8 @@ vi.mock("@aws-sdk/client-cloudwatch", (load) => offline(load));
 
 vi.mock("../middleware/rate-limit", () => ({
   rateLimitMiddleware: new Elysia(),
+  incrementCounter: vi.fn(async () => 1),
+  formatMinuteKey: () => "minute",
 }));
 vi.mock("../services/queue", () => ({
   enqueueJob: vi.fn(async () => {}),

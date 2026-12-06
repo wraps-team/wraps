@@ -37,6 +37,7 @@ const mockAuthContext: AuthContext = {
   organizationId: "org-metrics-test",
   userId: "user-test",
   planId: "starter",
+  apiKeyScopes: ["analytics:read"],
 };
 
 vi.mock("../middleware/auth", () => ({
