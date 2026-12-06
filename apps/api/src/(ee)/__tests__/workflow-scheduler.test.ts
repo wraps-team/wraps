@@ -1,90 +1,157 @@
 /**
  * Workflow Scheduler Service Tests
  *
- * Tests for one-time EventBridge Schedule creation and deletion
- * for schedule-triggered workflows.
+ * One-time EventBridge Schedules for schedule-triggered workflows. Each
+ * workflow's schedule name carries its full workflow id, so no two workflows
+ * (in any org) share one. Schedules created under the earlier short name are
+ * retired only when their target names this workflow and this org.
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-// Create hoisted mocks for AWS SDK
-const mockSend = vi.hoisted(() => vi.fn());
+type Kind = "create" | "delete" | "get" | "update";
+type Params = Record<string, unknown> & { Name?: string };
 
-// Track constructor calls for assertions
-const createScheduleCalls: unknown[] = [];
-const deleteScheduleCalls: unknown[] = [];
-
-vi.mock("@aws-sdk/client-scheduler", () => ({
-  SchedulerClient: class MockSchedulerClient {
-    send = mockSend;
-  },
-  CreateScheduleCommand: class MockCreateScheduleCommand {
-    params: unknown;
-    constructor(params: unknown) {
-      this.params = params;
-      createScheduleCalls.push(params);
-    }
-  },
-  DeleteScheduleCommand: class MockDeleteScheduleCommand {
-    params: unknown;
-    constructor(params: unknown) {
-      this.params = params;
-      deleteScheduleCalls.push(params);
-    }
-  },
+// Every command constructed, in order, and an optional per-kind responder.
+// With no responder, Get answers NotFound and everything else succeeds.
+const { mockSend, sent, responders } = vi.hoisted(() => ({
+  mockSend: vi.fn(),
+  sent: [] as Array<{ kind: string; params: Record<string, unknown> }>,
+  responders: {} as Record<string, (params: Params) => unknown>,
 }));
+
+vi.mock("@aws-sdk/client-scheduler", () => {
+  const command = (kind: string) =>
+    class {
+      kind = kind;
+      params: Record<string, unknown>;
+      constructor(params: Record<string, unknown>) {
+        this.params = params;
+        sent.push({ kind, params });
+      }
+    };
+  return {
+    SchedulerClient: class MockSchedulerClient {
+      send = mockSend;
+    },
+    CreateScheduleCommand: command("create"),
+    DeleteScheduleCommand: command("delete"),
+    GetScheduleCommand: command("get"),
+    UpdateScheduleCommand: command("update"),
+  };
+});
+
+function notFound(message = "Schedule not found"): Error {
+  const error = new Error(message);
+  error.name = "ResourceNotFoundException";
+  return error;
+}
+
+function throttled(): Error {
+  const error = new Error("Rate exceeded");
+  error.name = "ThrottlingException";
+  return error;
+}
+
+async function defaultSend(cmd: { kind: Kind; params: Params }) {
+  const responder = responders[cmd.kind];
+  if (responder) {
+    return responder(cmd.params);
+  }
+  if (cmd.kind === "get") {
+    throw notFound();
+  }
+  return {};
+}
+
+const calls = (kind: Kind) =>
+  sent.filter((c) => c.kind === kind).map((c) => c.params as Params);
+const order = () => sent.map((c) => `${c.kind}:${c.params.Name}`);
+
+// Workflow ids are UUIDs. WF_1 and WF_2 share their first 8 characters.
+const WF_1 = "aaaaaaaa-0000-4000-8000-000000000001";
+const WF_2 = "aaaaaaaa-0000-4000-8000-000000000002";
+const ORG_X = "org-x";
+const ORG_Y = "org-y";
+const LEGACY_NAME = "wraps-wf-sched-aaaaaaaa";
+
+/** A Get responder: the legacy name exists and targets this workflow and org. */
+function legacyTargets(workflowId: string, organizationId: string) {
+  return (params: Params) => {
+    if (params.Name !== LEGACY_NAME) {
+      throw notFound();
+    }
+    return {
+      Name: LEGACY_NAME,
+      Target: {
+        Input: JSON.stringify({
+          type: "schedule-trigger",
+          workflowId,
+          organizationId,
+        }),
+      },
+    };
+  };
+}
+
+const originalEnv = process.env;
+
+function configure(configured: boolean, nodeEnv = "development") {
+  process.env.SCHEDULER_ROLE_ARN = configured
+    ? "arn:aws:iam::role/scheduler"
+    : "";
+  process.env.WORKFLOW_QUEUE_ARN = configured
+    ? "arn:aws:sqs:us-east-1:queue"
+    : "";
+  process.env.SCHEDULER_GROUP_NAME = "wraps-workflows";
+  process.env.NODE_ENV = nodeEnv;
+}
+
+function loadScheduler() {
+  return import("../services/workflow-scheduler");
+}
+
+beforeEach(() => {
+  vi.resetModules();
+  sent.length = 0;
+  for (const key of Object.keys(responders)) {
+    delete responders[key];
+  }
+  mockSend.mockReset().mockImplementation(defaultSend);
+  process.env = { ...originalEnv };
+});
+
+afterEach(() => {
+  process.env = originalEnv;
+});
 
 // =============================================================================
 // createNextWorkflowSchedule
 // =============================================================================
 
 describe("createNextWorkflowSchedule", () => {
-  const originalEnv = process.env;
-
-  beforeEach(() => {
-    vi.resetModules();
-    vi.clearAllMocks();
-    createScheduleCalls.length = 0;
-    deleteScheduleCalls.length = 0;
-    process.env = { ...originalEnv };
-  });
-
-  afterEach(() => {
-    process.env = originalEnv;
-  });
-
-  it("should return schedule name in dev when config is not set", async () => {
-    process.env.SCHEDULER_ROLE_ARN = "";
-    process.env.WORKFLOW_QUEUE_ARN = "";
-    process.env.NODE_ENV = "development";
-
-    const { createNextWorkflowSchedule } = await import(
-      "../services/workflow-scheduler"
-    );
+  it("returns the schedule name in dev when config is not set", async () => {
+    configure(false);
+    const { createNextWorkflowSchedule } = await loadScheduler();
 
     const result = await createNextWorkflowSchedule({
-      workflowId: "wf-12345678-abcd-efgh-ijkl",
-      organizationId: "org-123",
-      cronExpression: "0 9 * * 1", // Every Monday 9am
+      workflowId: WF_1,
+      organizationId: ORG_X,
+      cronExpression: "0 9 * * 1",
     });
 
-    expect(result).toBe("wraps-wf-sched-wf-12345");
+    expect(result).toBe(`wraps-wf-sched-${WF_1}`);
     expect(mockSend).not.toHaveBeenCalled();
   });
 
-  it("should throw in production when config is not set", async () => {
-    process.env.SCHEDULER_ROLE_ARN = "";
-    process.env.WORKFLOW_QUEUE_ARN = "";
-    process.env.NODE_ENV = "production";
-
-    const { createNextWorkflowSchedule } = await import(
-      "../services/workflow-scheduler"
-    );
+  it("throws in production when config is not set", async () => {
+    configure(false, "production");
+    const { createNextWorkflowSchedule } = await loadScheduler();
 
     await expect(
       createNextWorkflowSchedule({
-        workflowId: "wf-12345678",
-        organizationId: "org-123",
+        workflowId: WF_1,
+        organizationId: ORG_X,
         cronExpression: "0 9 * * 1",
       })
     ).rejects.toThrow(
@@ -92,157 +159,215 @@ describe("createNextWorkflowSchedule", () => {
     );
   });
 
-  it("should call CreateScheduleCommand with correct params when config is set", async () => {
-    process.env.SCHEDULER_ROLE_ARN = "arn:aws:iam::role/scheduler";
-    process.env.WORKFLOW_QUEUE_ARN = "arn:aws:sqs:us-east-1:queue";
-    process.env.SCHEDULER_GROUP_NAME = "wraps-workflows";
-    process.env.NODE_ENV = "development";
-
-    mockSend.mockResolvedValueOnce({});
-
-    const { createNextWorkflowSchedule } = await import(
-      "../services/workflow-scheduler"
-    );
-    const { CreateScheduleCommand } = await import("@aws-sdk/client-scheduler");
+  it("creates a one-time schedule targeting the workflow queue", async () => {
+    configure(true);
+    const { createNextWorkflowSchedule } = await loadScheduler();
 
     const result = await createNextWorkflowSchedule({
-      workflowId: "wf-abcdefgh-1234",
-      organizationId: "org-456",
-      cronExpression: "0 9 * * 1", // Every Monday 9am UTC
+      workflowId: WF_1,
+      organizationId: ORG_X,
+      cronExpression: "0 9 * * 1",
       timezone: "America/New_York",
     });
 
-    expect(result).toBe("wraps-wf-sched-wf-abcde");
-    expect(mockSend).toHaveBeenCalledTimes(1);
-
-    // Verify CreateScheduleCommand was called with correct structure
-    expect(createScheduleCalls).toHaveLength(1);
-    const cmdCall = createScheduleCalls[0] as Record<string, unknown>;
-    expect(cmdCall.Name).toBe("wraps-wf-sched-wf-abcde");
-    expect(cmdCall.GroupName).toBe("wraps-workflows");
-    expect(cmdCall.ScheduleExpressionTimezone).toBe("UTC");
-    expect(cmdCall.FlexibleTimeWindow).toEqual({ Mode: "OFF" });
-    expect(cmdCall.ActionAfterCompletion).toBe("DELETE");
-
-    const target = cmdCall.Target as Record<string, string>;
-    expect(target.Arn).toBe("arn:aws:sqs:us-east-1:queue");
-    expect(target.RoleArn).toBe("arn:aws:iam::role/scheduler");
-
-    // Verify the target payload
-    const payload = JSON.parse(target.Input ?? "{}");
-    expect(payload).toEqual({
-      type: "schedule-trigger",
-      workflowId: "wf-abcdefgh-1234",
-      organizationId: "org-456",
-    });
-
-    // Verify schedule expression is an at() expression
-    expect(cmdCall.ScheduleExpression).toMatch(
+    expect(result).toBe(`wraps-wf-sched-${WF_1}`);
+    const [create] = calls("create");
+    expect(calls("create")).toHaveLength(1);
+    expect(create.Name).toBe(`wraps-wf-sched-${WF_1}`);
+    expect(create.GroupName).toBe("wraps-workflows");
+    expect(create.ScheduleExpressionTimezone).toBe("UTC");
+    expect(create.FlexibleTimeWindow).toEqual({ Mode: "OFF" });
+    expect(create.ActionAfterCompletion).toBe("DELETE");
+    expect(create.ScheduleExpression).toMatch(
       /^at\(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\)$/
     );
+
+    const target = create.Target as Record<string, string>;
+    expect(target.Arn).toBe("arn:aws:sqs:us-east-1:queue");
+    expect(target.RoleArn).toBe("arn:aws:iam::role/scheduler");
+    expect(JSON.parse(target.Input ?? "{}")).toEqual({
+      type: "schedule-trigger",
+      workflowId: WF_1,
+      organizationId: ORG_X,
+    });
   });
 
-  it("should return null when cron has no future runs", async () => {
-    process.env.NODE_ENV = "development";
+  it("returns a name for a cron with future runs", async () => {
+    configure(false);
+    const { createNextWorkflowSchedule } = await loadScheduler();
 
-    const consoleSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
-
-    const { createNextWorkflowSchedule } = await import(
-      "../services/workflow-scheduler"
-    );
-
-    // Use a cron expression with a past date that cannot produce a next run
-    // A single-shot cron in the past has no next run
-    // croner returns null for nextRun when there are no future occurrences
-    // We can test this indirectly — for standard crons there's always a next run
-    // so we test the log warning path by mocking Cron
-
-    consoleSpy.mockRestore();
-
-    // Standard cron expressions always have a next run, so we verify valid behavior
     const result = await createNextWorkflowSchedule({
-      workflowId: "wf-test1234",
-      organizationId: "org-123",
-      cronExpression: "0 9 * * *", // Every day at 9am
+      workflowId: WF_1,
+      organizationId: ORG_X,
+      cronExpression: "0 9 * * *",
     });
 
     expect(result).not.toBeNull();
   });
 
-  it("should generate deterministic schedule name from workflowId", async () => {
-    process.env.SCHEDULER_ROLE_ARN = "";
-    process.env.WORKFLOW_QUEUE_ARN = "";
-    process.env.NODE_ENV = "development";
-
-    const { createNextWorkflowSchedule } = await import(
-      "../services/workflow-scheduler"
-    );
+  it("derives the same name for the same workflow", async () => {
+    configure(false);
+    const { createNextWorkflowSchedule } = await loadScheduler();
 
     const name1 = await createNextWorkflowSchedule({
-      workflowId: "wf-abcdefgh-1234",
-      organizationId: "org-1",
+      workflowId: WF_1,
+      organizationId: ORG_X,
       cronExpression: "0 9 * * 1",
     });
-
-    // Same workflowId should produce same schedule name
-    vi.resetModules();
-    const { createNextWorkflowSchedule: create2 } = await import(
-      "../services/workflow-scheduler"
-    );
-
-    const name2 = await create2({
-      workflowId: "wf-abcdefgh-1234",
-      organizationId: "org-1",
-      cronExpression: "0 10 * * 1", // Different cron
+    const name2 = await createNextWorkflowSchedule({
+      workflowId: WF_1,
+      organizationId: ORG_X,
+      cronExpression: "0 10 * * 1",
     });
 
     expect(name1).toBe(name2);
   });
 
-  it("should generate different schedule names for different workflows", async () => {
-    process.env.SCHEDULER_ROLE_ARN = "";
-    process.env.WORKFLOW_QUEUE_ARN = "";
-    process.env.NODE_ENV = "development";
+  it("gives two workflows sharing an 8-character id prefix different schedules", async () => {
+    configure(true);
+    const { createNextWorkflowSchedule } = await loadScheduler();
 
-    const { createNextWorkflowSchedule } = await import(
-      "../services/workflow-scheduler"
-    );
-
-    const name1 = await createNextWorkflowSchedule({
-      workflowId: "wf-aaaaaaaa-1111",
-      organizationId: "org-1",
+    await createNextWorkflowSchedule({
+      workflowId: WF_1,
+      organizationId: ORG_X,
+      cronExpression: "0 9 * * 1",
+    });
+    await createNextWorkflowSchedule({
+      workflowId: WF_2,
+      organizationId: ORG_Y,
       cronExpression: "0 9 * * 1",
     });
 
-    const name2 = await createNextWorkflowSchedule({
-      workflowId: "wf-bbbbbbbb-2222",
-      organizationId: "org-1",
+    const [first, second] = calls("create");
+    expect(first.Name).not.toBe(second.Name);
+  });
+});
+
+// =============================================================================
+// Legacy short-name schedules
+// =============================================================================
+
+describe("legacy schedule retirement", () => {
+  it("create retires a legacy schedule targeting this workflow before creating the new one", async () => {
+    configure(true);
+    responders.get = legacyTargets(WF_1, ORG_X);
+    const { createNextWorkflowSchedule } = await loadScheduler();
+
+    await createNextWorkflowSchedule({
+      workflowId: WF_1,
+      organizationId: ORG_X,
       cronExpression: "0 9 * * 1",
     });
 
-    expect(name1).not.toBe(name2);
+    expect(order()).toEqual([
+      `get:${LEGACY_NAME}`,
+      `delete:${LEGACY_NAME}`,
+      `create:wraps-wf-sched-${WF_1}`,
+    ]);
   });
 
-  it("should default to UTC timezone when not provided", async () => {
-    process.env.SCHEDULER_ROLE_ARN = "arn:aws:iam::role/scheduler";
-    process.env.WORKFLOW_QUEUE_ARN = "arn:aws:sqs:us-east-1:queue";
-    process.env.NODE_ENV = "development";
+  it("create leaves a legacy schedule whose target names another org's workflow", async () => {
+    configure(true);
+    responders.get = legacyTargets(WF_2, ORG_Y);
+    const { createNextWorkflowSchedule } = await loadScheduler();
 
-    mockSend.mockResolvedValueOnce({});
-
-    const { createNextWorkflowSchedule } = await import(
-      "../services/workflow-scheduler"
-    );
-
-    // No timezone provided — should use UTC for cron computation
     await createNextWorkflowSchedule({
-      workflowId: "wf-timezone1",
-      organizationId: "org-123",
-      cronExpression: "0 9 * * *",
-      // no timezone
+      workflowId: WF_1,
+      organizationId: ORG_X,
+      cronExpression: "0 9 * * 1",
     });
 
-    expect(mockSend).toHaveBeenCalledTimes(1);
+    expect(calls("delete")).toEqual([]);
+    expect(calls("create").map((c) => c.Name)).toEqual([
+      `wraps-wf-sched-${WF_1}`,
+    ]);
+  });
+
+  it("create leaves a legacy schedule naming this workflow under another org", async () => {
+    configure(true);
+    responders.get = legacyTargets(WF_1, ORG_Y);
+    const { createNextWorkflowSchedule } = await loadScheduler();
+
+    await createNextWorkflowSchedule({
+      workflowId: WF_1,
+      organizationId: ORG_X,
+      cronExpression: "0 9 * * 1",
+    });
+
+    expect(calls("delete")).toEqual([]);
+  });
+
+  it("create sends no Create when the legacy check fails", async () => {
+    configure(true);
+    responders.get = () => {
+      throw throttled();
+    };
+    const { createNextWorkflowSchedule } = await loadScheduler();
+
+    await expect(
+      createNextWorkflowSchedule({
+        workflowId: WF_1,
+        organizationId: ORG_X,
+        cronExpression: "0 9 * * 1",
+      })
+    ).rejects.toThrow("Rate exceeded");
+    expect(calls("create")).toEqual([]);
+  });
+
+  it("update retires a legacy schedule targeting this workflow before updating", async () => {
+    configure(true);
+    responders.get = legacyTargets(WF_1, ORG_X);
+    const { updateWorkflowSchedule } = await loadScheduler();
+
+    await updateWorkflowSchedule({
+      workflowId: WF_1,
+      organizationId: ORG_X,
+      cronExpression: "0 9 * * 1",
+    });
+
+    expect(order()).toEqual([
+      `get:${LEGACY_NAME}`,
+      `delete:${LEGACY_NAME}`,
+      `update:wraps-wf-sched-${WF_1}`,
+    ]);
+  });
+
+  it("update falls back to one Create when the new schedule does not exist yet", async () => {
+    configure(true);
+    responders.get = legacyTargets(WF_1, ORG_X);
+    responders.update = () => {
+      throw notFound();
+    };
+    const { updateWorkflowSchedule } = await loadScheduler();
+
+    await updateWorkflowSchedule({
+      workflowId: WF_1,
+      organizationId: ORG_X,
+      cronExpression: "0 9 * * 1",
+    });
+
+    expect(calls("delete").map((c) => c.Name)).toEqual([LEGACY_NAME]);
+    expect(calls("create").map((c) => c.Name)).toEqual([
+      `wraps-wf-sched-${WF_1}`,
+    ]);
+  });
+
+  it("update sends no Update or Create when the legacy check fails", async () => {
+    configure(true);
+    responders.get = () => {
+      throw throttled();
+    };
+    const { updateWorkflowSchedule } = await loadScheduler();
+
+    await expect(
+      updateWorkflowSchedule({
+        workflowId: WF_1,
+        organizationId: ORG_X,
+        cronExpression: "0 9 * * 1",
+      })
+    ).rejects.toThrow("Rate exceeded");
+    expect(calls("update")).toEqual([]);
+    expect(calls("create")).toEqual([]);
   });
 });
 
@@ -251,133 +376,105 @@ describe("createNextWorkflowSchedule", () => {
 // =============================================================================
 
 describe("deleteWorkflowSchedule", () => {
-  const originalEnv = process.env;
+  it("skips deletion when config is not set in dev", async () => {
+    configure(false);
+    const { deleteWorkflowSchedule } = await loadScheduler();
 
-  beforeEach(() => {
-    vi.resetModules();
-    vi.clearAllMocks();
-    createScheduleCalls.length = 0;
-    deleteScheduleCalls.length = 0;
-    process.env = { ...originalEnv };
-  });
-
-  afterEach(() => {
-    process.env = originalEnv;
-  });
-
-  it("should skip deletion when config is not set in dev", async () => {
-    process.env.SCHEDULER_ROLE_ARN = "";
-    process.env.NODE_ENV = "development";
-
-    const { deleteWorkflowSchedule } = await import(
-      "../services/workflow-scheduler"
-    );
-
-    await deleteWorkflowSchedule("wf-12345678");
+    await deleteWorkflowSchedule(WF_1, ORG_X);
 
     expect(mockSend).not.toHaveBeenCalled();
   });
 
-  it("should call DeleteScheduleCommand when config is set", async () => {
-    process.env.SCHEDULER_ROLE_ARN = "arn:aws:iam::role/scheduler";
-    process.env.SCHEDULER_GROUP_NAME = "wraps-workflows";
-    process.env.NODE_ENV = "development";
+  it("deletes the workflow's schedule and a legacy schedule targeting it", async () => {
+    configure(true);
+    responders.get = legacyTargets(WF_1, ORG_X);
+    const { deleteWorkflowSchedule } = await loadScheduler();
 
-    mockSend.mockResolvedValueOnce({});
+    await deleteWorkflowSchedule(WF_1, ORG_X);
 
-    const { deleteWorkflowSchedule } = await import(
-      "../services/workflow-scheduler"
-    );
-    const { DeleteScheduleCommand } = await import("@aws-sdk/client-scheduler");
-
-    await deleteWorkflowSchedule("wf-abcdefgh-1234");
-
-    expect(mockSend).toHaveBeenCalledTimes(1);
-
-    expect(deleteScheduleCalls).toHaveLength(1);
-    const cmdCall = deleteScheduleCalls[0] as Record<string, string>;
-    expect(cmdCall.Name).toBe("wraps-wf-sched-wf-abcde");
-    expect(cmdCall.GroupName).toBe("wraps-workflows");
+    expect(calls("delete").map((c) => c.Name)).toEqual([
+      LEGACY_NAME,
+      `wraps-wf-sched-${WF_1}`,
+    ]);
+    expect(
+      calls("delete").every((c) => c.GroupName === "wraps-workflows")
+    ).toBe(true);
   });
 
-  it("should handle ResourceNotFoundException gracefully", async () => {
-    process.env.SCHEDULER_ROLE_ARN = "arn:aws:iam::role/scheduler";
-    process.env.NODE_ENV = "development";
+  it("leaves a legacy schedule whose target names another org's workflow", async () => {
+    configure(true);
+    responders.get = legacyTargets(WF_2, ORG_Y);
+    const { deleteWorkflowSchedule } = await loadScheduler();
 
-    const notFoundError = new Error("Schedule not found");
-    notFoundError.name = "ResourceNotFoundException";
-    mockSend.mockRejectedValueOnce(notFoundError);
+    await deleteWorkflowSchedule(WF_1, ORG_X);
 
-    const { deleteWorkflowSchedule } = await import(
-      "../services/workflow-scheduler"
-    );
-
-    // Should not throw
-    await expect(
-      deleteWorkflowSchedule("wf-nonexistent")
-    ).resolves.toBeUndefined();
+    expect(calls("delete").map((c) => c.Name)).toEqual([
+      `wraps-wf-sched-${WF_1}`,
+    ]);
   });
 
-  it("should handle a ResourceNotFoundException whose name was flattened to Error", async () => {
-    process.env.SCHEDULER_ROLE_ARN = "arn:aws:iam::role/scheduler";
-    process.env.NODE_ENV = "development";
+  it("names a different schedule than another org's workflow sharing an 8-character id prefix", async () => {
+    configure(true);
+    const { deleteWorkflowSchedule, updateWorkflowSchedule } =
+      await loadScheduler();
 
+    await updateWorkflowSchedule({
+      workflowId: WF_1,
+      organizationId: ORG_X,
+      cronExpression: "0 9 * * 1",
+    });
+    await deleteWorkflowSchedule(WF_2, ORG_Y);
+
+    const [updated] = calls("update");
+    const deleted = calls("delete").map((c) => c.Name);
+    expect(deleted).not.toContain(updated.Name);
+  });
+
+  it("treats an already-deleted schedule as done", async () => {
+    configure(true);
+    responders.delete = () => {
+      throw notFound();
+    };
+    const { deleteWorkflowSchedule } = await loadScheduler();
+
+    await expect(deleteWorkflowSchedule(WF_1, ORG_X)).resolves.toBeUndefined();
+  });
+
+  it("treats a NotFound whose name was flattened to Error as done", async () => {
+    configure(true);
     // AWS SDK v3 sometimes returns name: "Error" with the real type only in message
-    const notFoundError = new Error(
-      "ResourceNotFoundException: Schedule not found"
-    );
-    mockSend.mockRejectedValueOnce(notFoundError);
+    responders.delete = () => {
+      throw new Error("ResourceNotFoundException: Schedule not found");
+    };
+    const { deleteWorkflowSchedule } = await loadScheduler();
 
-    const { deleteWorkflowSchedule } = await import(
-      "../services/workflow-scheduler"
-    );
-
-    await expect(
-      deleteWorkflowSchedule("wf-nonexistent")
-    ).resolves.toBeUndefined();
+    await expect(deleteWorkflowSchedule(WF_1, ORG_X)).resolves.toBeUndefined();
   });
 
-  it("should re-throw other errors", async () => {
-    process.env.SCHEDULER_ROLE_ARN = "arn:aws:iam::role/scheduler";
-    process.env.NODE_ENV = "development";
+  it("re-throws other delete errors", async () => {
+    configure(true);
+    responders.delete = () => {
+      const error = new Error("Access denied");
+      error.name = "AccessDeniedException";
+      throw error;
+    };
+    const { deleteWorkflowSchedule } = await loadScheduler();
 
-    const otherError = new Error("Access denied");
-    otherError.name = "AccessDeniedException";
-    mockSend.mockRejectedValueOnce(otherError);
-
-    const { deleteWorkflowSchedule } = await import(
-      "../services/workflow-scheduler"
-    );
-
-    await expect(deleteWorkflowSchedule("wf-error")).rejects.toThrow(
+    await expect(deleteWorkflowSchedule(WF_1, ORG_X)).rejects.toThrow(
       "Access denied"
     );
   });
 
-  it("should use deterministic name matching createNextWorkflowSchedule", async () => {
-    process.env.SCHEDULER_ROLE_ARN = "";
-    process.env.WORKFLOW_QUEUE_ARN = "";
-    process.env.NODE_ENV = "development";
+  it("re-throws a failed legacy check", async () => {
+    configure(true);
+    responders.get = () => {
+      throw throttled();
+    };
+    const { deleteWorkflowSchedule } = await loadScheduler();
 
-    // The schedule name should be deterministic based on workflowId
-    const { createNextWorkflowSchedule, deleteWorkflowSchedule } = await import(
-      "../services/workflow-scheduler"
+    await expect(deleteWorkflowSchedule(WF_1, ORG_X)).rejects.toThrow(
+      "Rate exceeded"
     );
-
-    const createName = await createNextWorkflowSchedule({
-      workflowId: "wf-matching1-test",
-      organizationId: "org-123",
-      cronExpression: "0 9 * * *",
-    });
-
-    // We can't directly test deleteWorkflowSchedule's internal name
-    // since it doesn't return it, but we verify by testing the pattern
-    expect(createName).toBe("wraps-wf-sched-wf-match");
-
-    // deleteWorkflowSchedule also derives "wraps-wf-sched-wf-match" internally
-    // It just won't call AWS since config isn't set
-    await deleteWorkflowSchedule("wf-matching1-test");
-    // No error = correct behavior
   });
 });
 
@@ -386,53 +483,18 @@ describe("deleteWorkflowSchedule", () => {
 // =============================================================================
 
 describe("Schedule name format", () => {
-  const originalEnv = process.env;
+  it("carries the full workflow id within EventBridge's 64-character limit", async () => {
+    configure(false);
+    const { createNextWorkflowSchedule } = await loadScheduler();
 
-  beforeEach(() => {
-    vi.resetModules();
-    process.env = { ...originalEnv };
-  });
-
-  afterEach(() => {
-    process.env = originalEnv;
-  });
-
-  it("should produce names under 64 character limit", async () => {
-    process.env.SCHEDULER_ROLE_ARN = "";
-    process.env.WORKFLOW_QUEUE_ARN = "";
-    process.env.NODE_ENV = "development";
-
-    const { createNextWorkflowSchedule } = await import(
-      "../services/workflow-scheduler"
-    );
-
-    const longId = "a".repeat(100);
     const name = await createNextWorkflowSchedule({
-      workflowId: longId,
-      organizationId: "org-123",
+      workflowId: WF_1,
+      organizationId: ORG_X,
       cronExpression: "0 9 * * *",
     });
 
-    expect(name).not.toBeNull();
-    expect(name?.length).toBeLessThanOrEqual(64);
-  });
-
-  it("should start with wraps-wf-sched prefix", async () => {
-    process.env.SCHEDULER_ROLE_ARN = "";
-    process.env.WORKFLOW_QUEUE_ARN = "";
-    process.env.NODE_ENV = "development";
-
-    const { createNextWorkflowSchedule } = await import(
-      "../services/workflow-scheduler"
-    );
-
-    const name = await createNextWorkflowSchedule({
-      workflowId: "wf-test1234-abcd",
-      organizationId: "org-123",
-      cronExpression: "0 9 * * *",
-    });
-
-    expect(name).toMatch(/^wraps-wf-sched-/);
+    expect(name).toBe(`wraps-wf-sched-${WF_1}`);
+    expect(name).toMatch(/^[0-9A-Za-z\-_.]{1,64}$/);
   });
 });
 
