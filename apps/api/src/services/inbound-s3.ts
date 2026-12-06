@@ -94,6 +94,8 @@ export type InboundAccount = {
   id: string;
   region: string;
   bucketName: string;
+  /** The connected AWS account number; every S3 call expects it to own the bucket. */
+  awsAccountNumber: string;
 };
 
 export type InboundAccountLookup =
@@ -258,6 +260,7 @@ export async function loadInboundAccounts(params: {
   const rows = await db
     .select({
       id: awsAccount.id,
+      accountId: awsAccount.accountId,
       region: awsAccount.region,
       features: awsAccount.features,
     })
@@ -279,7 +282,12 @@ export async function loadInboundAccounts(params: {
   for (const row of rows) {
     const bucketName = row.features?.email?.inboundBucketName;
     if (bucketName) {
-      accounts.push({ id: row.id, region: row.region, bucketName });
+      accounts.push({
+        id: row.id,
+        region: row.region,
+        bucketName,
+        awsAccountNumber: row.accountId,
+      });
     }
   }
   accounts.sort((a, b) => compareIds(a.id, b.id));
@@ -329,7 +337,11 @@ async function readSummary(
 ): Promise<InboundEmailSummary | null> {
   try {
     const response = await s3.send(
-      new GetObjectCommand({ Bucket: account.bucketName, Key: key })
+      new GetObjectCommand({
+        Bucket: account.bucketName,
+        Key: key,
+        ExpectedBucketOwner: account.awsAccountNumber,
+      })
     );
     const body = await response.Body?.transformToString();
     if (!body) {
@@ -360,6 +372,7 @@ async function listAccountPage(
   const listed = await s3.send(
     new ListObjectsV2Command({
       Bucket: account.bucketName,
+      ExpectedBucketOwner: account.awsAccountNumber,
       Prefix: PARSED_PREFIX,
       MaxKeys: maxKeys,
       ContinuationToken: token ?? undefined,
@@ -486,6 +499,7 @@ export async function findInboundEmail(params: {
         new GetObjectCommand({
           Bucket: account.bucketName,
           Key: `${PARSED_PREFIX}${emailId}.json`,
+          ExpectedBucketOwner: account.awsAccountNumber,
         })
       );
       const body = await response.Body?.transformToString();

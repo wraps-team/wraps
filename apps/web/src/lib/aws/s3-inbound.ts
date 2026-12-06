@@ -106,6 +106,7 @@ export async function listInboundEmails(params: {
     const listResponse = await s3.send(
       new ListObjectsV2Command({
         Bucket: bucketName,
+        ExpectedBucketOwner: account.accountId,
         Prefix: "parsed/",
         MaxKeys: limit,
         ContinuationToken: continuationToken,
@@ -124,6 +125,7 @@ export async function listInboundEmails(params: {
             new GetObjectCommand({
               Bucket: bucketName,
               Key: obj.Key!,
+              ExpectedBucketOwner: account.accountId,
             })
           );
           const body = await getResponse.Body?.transformToString();
@@ -216,6 +218,7 @@ export async function getInboundEmail(params: {
       new GetObjectCommand({
         Bucket: bucketName,
         Key: `parsed/${emailId}.json`,
+        ExpectedBucketOwner: account.accountId,
       })
     );
 
