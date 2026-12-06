@@ -736,6 +736,13 @@
       "when": 1796503556852,
       "tag": "0104_fantastic_zemo",
       "breakpoints": true
+    },
+    {
+      "idx": 105,
+      "version": "7",
+      "when": 1796590338630,
+      "tag": "0105_grant_api_key_scopes",
+      "breakpoints": true
     }
   ]
 }
