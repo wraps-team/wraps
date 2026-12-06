@@ -21,6 +21,20 @@ type OrgApi = {
     headers: Headers;
   }): Promise<unknown>;
 };
+type SsoApi = {
+  deleteSSOProvider(input: {
+    body: { providerId: string };
+    headers: Headers;
+  }): Promise<unknown>;
+};
+
+async function providerCount(orgId: string) {
+  const rows = await db
+    .select({ id: ssoProvider.id })
+    .from(ssoProvider)
+    .where(eq(ssoProvider.organizationId, orgId));
+  return rows.length;
+}
 
 const h = scimHarness("scim-org-lifecycle-test");
 
@@ -79,10 +93,19 @@ describe("an org's SCIM authority ends with the org", () => {
     );
 
     expect(res.status).toBe(404);
-    const rows = await db
-      .select({ id: ssoProvider.id })
-      .from(ssoProvider)
-      .where(eq(ssoProvider.organizationId, org.id));
-    expect(rows).toHaveLength(1);
+    expect(await providerCount(org.id)).toBe(1);
+  });
+
+  it("the server-side provider delete the dashboard uses still works", async () => {
+    const owner = await h.signUpOwner();
+    const org = await h.createOrg("sso-server", { verifiedDomain: true });
+    await h.addMember(org.id, owner.userId, "owner");
+
+    await (h.auth.api as unknown as SsoApi).deleteSSOProvider({
+      body: { providerId: `${org.id}-sso` },
+      headers: owner.headers,
+    });
+
+    expect(await providerCount(org.id)).toBe(0);
   });
 });
