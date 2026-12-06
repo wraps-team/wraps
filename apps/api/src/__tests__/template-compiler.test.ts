@@ -5,7 +5,13 @@
  */
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import { type CompileResult, compile, LIMITS } from "@wraps/template-engine";
+import {
+  type CompileResult,
+  compile,
+  LIMITS,
+  render,
+  verifyHtml,
+} from "@wraps/template-engine";
 import {
   afterEach,
   beforeAll,
@@ -69,6 +75,7 @@ vi.mock("../lib/logger", () => ({
 
 const {
   compileWithRenderer,
+  renderWithRenderer,
   RendererError,
   templateStoreContext,
   trimModuleSet,
@@ -292,6 +299,15 @@ describe("compileWithRenderer", () => {
       );
       expect(err.kind).toBe("malformed");
     });
+  });
+
+  it("sends compile with no mode key, so an old renderer still accepts it (plan 089b)", async () => {
+    await compileWithRenderer(ORG, SET, { timeoutMs: 5000 });
+    expect(Object.keys(payloadOf(sends[0] as SendInput)).sort()).toEqual([
+      "moduleSet",
+      "organizationId",
+      "timeoutMs",
+    ]);
   });
 
   it("sends no tenant id to a single-tenant (self-host) renderer", async () => {
@@ -593,6 +609,137 @@ describe("compileWithRenderer", () => {
   });
 });
 
+describe("renderWithRenderer (plan 089b)", () => {
+  // password-reset reads only privacyUrl as a prop.
+  const PROPS = { privacyUrl: "https://example.com/privacy-ada" };
+  let rendered: { html: string; text: string; issues: unknown[] };
+
+  beforeAll(async () => {
+    const r = await render(SET, { props: PROPS });
+    expect(r.issues).toEqual([]);
+    rendered = { html: r.html, text: r.text, issues: r.issues };
+  });
+
+  beforeEach(() => {
+    respond = async () => ({ Payload: encode(rendered) });
+  });
+
+  it("invokes the renderer in render mode with the props and returns its verified output", async () => {
+    const result = await renderWithRenderer(ORG, SET, PROPS, {
+      timeoutMs: 20_000,
+    });
+    expect(result).toEqual(rendered);
+    expect(result.html).toContain("https://example.com/privacy-ada");
+    expect(sends).toHaveLength(1);
+    expect(sends[0]).toMatchObject({
+      FunctionName: "wraps-renderer",
+      TenantId: ORG,
+    });
+    expect(payloadOf(sends[0] as SendInput)).toEqual({
+      mode: "render",
+      organizationId: ORG,
+      moduleSet: SET,
+      timeoutMs: 9000,
+      props: PROPS,
+    });
+  });
+
+  it("rejects an old renderer's refusal of the render input as refused", async () => {
+    respond = async () => ({
+      Payload: encode({ error: "invalid input: (root) unrecognized_keys" }),
+    });
+    const err = await failure(
+      renderWithRenderer(ORG, SET, PROPS, { timeoutMs: 5000 })
+    );
+    expect(err.kind).toBe("refused");
+  });
+
+  it("rejects compile-shaped or oversize output as malformed", async () => {
+    for (const payload of [
+      good,
+      { ...rendered, variables: ["name"] },
+      { ...rendered, html: "x".repeat(2_000_001) },
+    ]) {
+      respond = async () => ({ Payload: encode(payload) });
+      const err = await failure(
+        renderWithRenderer(ORG, SET, PROPS, { timeoutMs: 5000 })
+      );
+      expect(err.kind).toBe("malformed");
+    }
+  });
+
+  it("re-runs verifyHtml on the trusted side and rejects html that fails it", async () => {
+    respond = async () => ({
+      Payload: encode({
+        ...rendered,
+        html: rendered.html.replace(
+          "</body>",
+          "<script>alert(1)</script></body>"
+        ),
+      }),
+    });
+    const err = await failure(
+      renderWithRenderer(ORG, SET, PROPS, { timeoutMs: 5000 })
+    );
+    expect(err.kind).toBe("verification");
+    expect(err.message).toBe("renderer output failed verification");
+  });
+
+  it("checks the html at the source stage, not the compiled one", async () => {
+    // A fallback tag: render's html may hold one, the compiled stage refuses it.
+    const html = rendered.html.replace("Hi {{name}}", "Hi {{name|there}}");
+    expect(html).not.toBe(rendered.html);
+    expect(verifyHtml(html).length).toBeGreaterThan(0);
+    respond = async () => ({ Payload: encode({ ...rendered, html }) });
+    await expect(
+      renderWithRenderer(ORG, SET, PROPS, { timeoutMs: 5000 })
+    ).resolves.toMatchObject({ issues: [] });
+  });
+
+  it("passes a syntax error through as issues with empty html, not a verification failure", async () => {
+    const broken = {
+      entry: "templates/t.tsx",
+      files: { "templates/t.tsx": "export default function (" },
+    };
+    const engine = await render(broken, { props: {} });
+    expect(engine.html).toBe("");
+    respond = async () => ({
+      Payload: encode({ html: "", text: "", issues: engine.issues }),
+    });
+    const result = await renderWithRenderer(
+      ORG,
+      broken,
+      {},
+      {
+        timeoutMs: 5000,
+      }
+    );
+    expect(result).toEqual({ html: "", text: "", issues: engine.issues });
+    expect(result.issues.length).toBeGreaterThan(0);
+  });
+
+  it("rejects clean output for a set the trusted parse rejects", async () => {
+    const broken = {
+      entry: "templates/t.tsx",
+      files: { "templates/t.tsx": "export default function (" },
+    };
+    const err = await failure(
+      renderWithRenderer(ORG, broken, {}, { timeoutMs: 5000 })
+    );
+    expect(err.kind).toBe("parse_disagrees");
+  });
+
+  it("renders in process for local development, with no variables key", async () => {
+    vi.stubEnv("TEMPLATE_RENDERER_FUNCTION", "");
+    vi.stubEnv("NODE_ENV", "test");
+    vi.stubEnv("AWS_LAMBDA_FUNCTION_NAME", "");
+    await expect(
+      renderWithRenderer(ORG, SET, PROPS, { timeoutMs: 5000 })
+    ).resolves.toEqual(rendered);
+    expect(sends).toHaveLength(0);
+  });
+});
+
 describe("when TEMPLATE_RENDERER_FUNCTION is unset", () => {
   beforeEach(() => {
     vi.stubEnv("TEMPLATE_RENDERER_FUNCTION", "");
@@ -617,6 +764,15 @@ describe("when TEMPLATE_RENDERER_FUNCTION is unset", () => {
       compileWithRenderer(ORG, SET, { timeoutMs: 5000 })
     );
     expect(err.kind).toBe("not_configured");
+  });
+
+  it("rejects a render in production too (plan 089b)", async () => {
+    vi.stubEnv("NODE_ENV", "production");
+    const err = await failure(
+      renderWithRenderer(ORG, SET, {}, { timeoutMs: 5000 })
+    );
+    expect(err.kind).toBe("not_configured");
+    expect(sends).toHaveLength(0);
   });
 
   it("compiles in process for local development and tests", async () => {

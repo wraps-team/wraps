@@ -12,10 +12,11 @@
  *
  * Every failure rejects, which the store treats as "not compiled".
  *
- * The engine's `compile` is imported only by the in-process branch, for
- * local development and tests, and only when neither Lambda nor production
- * is detected. `POST /v1/templates/compile` (the web app's path to the
- * renderer) calls `compileWithRenderer` directly.
+ * The engine's `compile` and `render` are imported only by the in-process
+ * branches, for local development and tests, and only when neither Lambda nor
+ * production is detected. `POST /v1/templates/compile` (the web app's path to
+ * the renderer) calls `compileWithRenderer` directly; `POST
+ * /v1/templates/:id/render` calls `renderWithRenderer` (plan 089b).
  */
 import {
   InvokeCommand,
@@ -45,7 +46,10 @@ import {
   RENDERER_MAX_FILES,
   RENDERER_MAX_TIMEOUT_MS,
   type RendererInput,
+  type RendererRenderInput,
+  type RendererRenderResult,
   rendererOutputSchema,
+  rendererRenderOutputSchema,
 } from "./renderer-protocol";
 
 export type RendererFailure =
@@ -62,7 +66,7 @@ export type RendererFailure =
   | "verification"
   | "parse_disagrees";
 
-/** A compile that did not produce trusted output. The message is the log line. */
+/** A compile or render that did not produce trusted output. The message is the log line. */
 export class RendererError extends Error {
   readonly kind: RendererFailure;
   constructor(kind: RendererFailure, message: string) {
@@ -121,6 +125,16 @@ function inProcessAllowed(): boolean {
 async function compileInProcess(moduleSet: ModuleSet): Promise<CompileResult> {
   const { compile } = await import("@wraps/template-engine");
   return compile(moduleSet);
+}
+
+/** Projected like the renderer's answer, so local output has no `variables` either. */
+async function renderInProcess(
+  moduleSet: ModuleSet,
+  props: Record<string, unknown>
+): Promise<RendererRenderResult> {
+  const { render } = await import("@wraps/template-engine");
+  const r = await render(moduleSet, { props });
+  return { html: r.html, text: r.text, issues: r.issues };
 }
 
 let client: LambdaClient | undefined;
@@ -229,7 +243,7 @@ const MAX_ATTEMPTS = 2;
 
 async function invokeRenderer(
   functionName: string,
-  input: RendererInput,
+  input: RendererInput | RendererRenderInput,
   timeoutMs: number
 ): Promise<unknown> {
   const signal = AbortSignal.timeout(timeoutMs);
@@ -279,33 +293,35 @@ async function invokeRenderer(
 }
 
 /**
- * Compile `moduleSet` for `organizationId` in the renderer. Resolves only
- * with output that passed the strict schema and `verifyHtml`.
+ * The renderer's function name, or null when it is unset and the in-process
+ * branch may run. Unset anywhere else rejects with `not_configured`.
  */
-export async function compileWithRenderer(
-  organizationId: string,
-  moduleSet: ModuleSet,
-  opts: { timeoutMs: number }
-): Promise<CompilerResult> {
+function rendererFunction(): string | null {
   const functionName = process.env.TEMPLATE_RENDERER_FUNCTION;
-  if (!functionName) {
-    if (inProcessAllowed()) {
-      return compileInProcess(moduleSet);
-    }
-    const failure = new RendererError(
-      "not_configured",
-      "template renderer not configured"
-    );
-    if (!reportedNotConfigured) {
-      reportedNotConfigured = true;
-      logFailure(failure, {});
-    }
-    throw failure;
+  if (functionName) {
+    return functionName;
   }
+  if (inProcessAllowed()) {
+    return null;
+  }
+  const failure = new RendererError(
+    "not_configured",
+    "template renderer not configured"
+  );
+  if (!reportedNotConfigured) {
+    reportedNotConfigured = true;
+    logFailure(failure, {});
+  }
+  throw failure;
+}
 
+/** The set trimmed to the entry's closure, rejected over the renderer's caps. */
+function trimForRenderer(
+  moduleSet: ModuleSet,
+  data: Record<string, unknown>
+): ReturnType<typeof trimModuleSet> {
   const trimmed = trimModuleSet(moduleSet);
   const size = moduleSetSize(trimmed.moduleSet.files);
-  const data = { functionName, entry: moduleSet.entry };
   if (size.files > RENDERER_MAX_FILES || size.bytes > RENDERER_MAX_BYTES) {
     fail(
       "over_cap",
@@ -313,15 +329,20 @@ export async function compileWithRenderer(
       data
     );
   }
+  return trimmed;
+}
 
-  const timeoutMs = Math.min(opts.timeoutMs, RENDERER_MAX_TIMEOUT_MS);
-  const raw = await invokeRenderer(
-    functionName,
-    { organizationId, moduleSet: trimmed.moduleSet, timeoutMs },
-    timeoutMs
-  );
-
-  const parsed = rendererOutputSchema.safeParse(raw);
+/** The renderer's answer, or a rejection when it is malformed or a refusal. */
+function parsedOutput<T extends object>(
+  schema: {
+    safeParse(
+      input: unknown
+    ): { success: true; data: T | { error: string } } | { success: false };
+  },
+  raw: unknown,
+  data: Record<string, unknown>
+): T {
+  const parsed = schema.safeParse(raw);
   if (!parsed.success) {
     fail("malformed", "template renderer returned malformed output", data);
   }
@@ -332,7 +353,37 @@ export async function compileWithRenderer(
       data
     );
   }
-  const { variableSchema, ...rest } = parsed.data;
+  return parsed.data;
+}
+
+/**
+ * Compile `moduleSet` for `organizationId` in the renderer. Resolves only
+ * with output that passed the strict schema and `verifyHtml`.
+ */
+export async function compileWithRenderer(
+  organizationId: string,
+  moduleSet: ModuleSet,
+  opts: { timeoutMs: number }
+): Promise<CompilerResult> {
+  const functionName = rendererFunction();
+  if (functionName === null) {
+    return compileInProcess(moduleSet);
+  }
+
+  const data = { functionName, entry: moduleSet.entry };
+  const trimmed = trimForRenderer(moduleSet, data);
+  const timeoutMs = Math.min(opts.timeoutMs, RENDERER_MAX_TIMEOUT_MS);
+  const raw = await invokeRenderer(
+    functionName,
+    { organizationId, moduleSet: trimmed.moduleSet, timeoutMs },
+    timeoutMs
+  );
+
+  const { variableSchema, ...rest } = parsedOutput(
+    rendererOutputSchema,
+    raw,
+    data
+  );
   const result: CompilerResult = {
     ...rest,
     previewText: rest.previewText,
@@ -353,6 +404,54 @@ export async function compileWithRenderer(
     fail(
       "parse_disagrees",
       "renderer reported compiled for a template the trusted parse rejects",
+      data
+    );
+  }
+  return result;
+}
+
+/**
+ * Render `moduleSet` with `props` (test data) for `organizationId` in the
+ * renderer (plan 089b). Resolves only with output that passed the strict
+ * schema and `verifyHtml` at the "source" stage: `render`'s html has its
+ * values substituted, so it carries no Handlebars to check.
+ */
+export async function renderWithRenderer(
+  organizationId: string,
+  moduleSet: ModuleSet,
+  props: Record<string, unknown>,
+  opts: { timeoutMs: number }
+): Promise<RendererRenderResult> {
+  const functionName = rendererFunction();
+  if (functionName === null) {
+    return renderInProcess(moduleSet, props);
+  }
+
+  const data = { functionName, entry: moduleSet.entry, mode: "render" };
+  const trimmed = trimForRenderer(moduleSet, data);
+  const timeoutMs = Math.min(opts.timeoutMs, RENDERER_MAX_TIMEOUT_MS);
+  const raw = await invokeRenderer(
+    functionName,
+    {
+      mode: "render",
+      organizationId,
+      moduleSet: trimmed.moduleSet,
+      timeoutMs,
+      props,
+    },
+    timeoutMs
+  );
+
+  const result = parsedOutput(rendererRenderOutputSchema, raw, data);
+  if (verifyHtml(result.html, { stage: "source" }).length > 0) {
+    fail("verification", "renderer output failed verification", data);
+  }
+  // As for compile: the renderer got the entry alone, so clean output for a
+  // set the trusted parse rejects is not trusted.
+  if (!(trimmed.parsed || result.issues.length > 0)) {
+    fail(
+      "parse_disagrees",
+      "renderer rendered cleanly a template the trusted parse rejects",
       data
     );
   }
