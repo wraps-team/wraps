@@ -369,7 +369,7 @@ function templateDefinition() {
   };
 }
 
-/** Rows gated by this change: an API key needs the named scope. */
+/** Routes where an API key needs the named scope. */
 const SCOPED_ROWS: Record<string, string> = {
   "GET /v1/contacts/": "contacts:read",
   "GET /v1/contacts/:id": "contacts:read",
