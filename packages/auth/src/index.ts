@@ -904,10 +904,12 @@ const SCIM_RESPONSE_MARKER = "x-better-auth-scim-response";
  *
  * With deprovisioning removing membership, that covers this case: once org
  * A's IdP deactivates an off-domain user who belongs to another org, A's IdP
- * can't reactivate or delete them; an A admin re-invites them. A user on A's
- * verified domain, or in no other org, can still be reactivated through SCIM,
- * which restores the SCIM record but not the member row: that comes back with
- * their next SSO sign-in or an invite.
+ * can't reactivate or delete them through SCIM; they rejoin A through an
+ * invite, or an SSO sign-in with A's provider (the SSO plugin adds the org's
+ * member on every sign-in). A user on A's verified domain, or in no other
+ * org, can still be reactivated through SCIM, which restores the SCIM record
+ * but not the member row: that also comes back with an SSO sign-in or an
+ * invite.
  *
  * Runs in `hooks.before`, ahead of the plugin's authentication, so it
  * resolves the bearer token with the plugin's own verifier and falls through
