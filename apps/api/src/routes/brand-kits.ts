@@ -18,6 +18,7 @@
  */
 
 import { t } from "elysia";
+import { auditIp } from "../lib/audit-ip";
 import { requirePermission } from "../lib/require-permission";
 import { createAuthenticatedRoutes, getAuth } from "../middleware/auth";
 import {
@@ -128,10 +129,9 @@ function actorFrom(
   ctx: { request: Request },
   userId: string | null
 ): BrandKitActor {
-  const forwarded = ctx.request.headers.get("x-forwarded-for");
   return {
     userId,
-    ipAddress: forwarded ? forwarded.split(",")[0].trim() : null,
+    ipAddress: auditIp(ctx.request),
     userAgent: ctx.request.headers.get("user-agent"),
   };
 }

@@ -23,6 +23,7 @@ import {
   insertApiKey,
   listApiKeysForOrg,
 } from "@wraps/db";
+import { auditIp } from "../lib/audit-ip";
 
 export const API_KEY_PREFIXES = {
   live: "wraps_live_",
@@ -95,11 +96,9 @@ export type AuditRequestContext = {
   userAgent: string | null;
 };
 
-/** Same derivation as getAuditContext() in apps/web/src/lib/audit.ts. */
 export function auditContextFromRequest(request: Request): AuditRequestContext {
-  const forwarded = request.headers.get("x-forwarded-for");
   return {
-    ipAddress: forwarded ? forwarded.split(",")[0].trim() : null,
+    ipAddress: auditIp(request),
     userAgent: request.headers.get("user-agent"),
   };
 }

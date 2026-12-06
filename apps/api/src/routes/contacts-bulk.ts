@@ -1,5 +1,6 @@
 import { EMAIL_STATUSES } from "@wraps/db";
 import { t } from "elysia";
+import { auditIp } from "../lib/audit-ip";
 import { requirePermission } from "../lib/require-permission";
 import { createAuthenticatedRoutes, getAuth } from "../middleware/auth";
 import {
@@ -172,8 +173,7 @@ export const contactsBulkRoutes = createAuthenticatedRoutes("/v1/contacts")
         duplicateStrategy: body.duplicateStrategy ?? "skip",
         planId: getAuth(ctx).planId,
         sesValidation: body.sesValidation,
-        ipAddress:
-          request.headers.get("x-forwarded-for")?.split(",")[0].trim() ?? null,
+        ipAddress: auditIp(request),
         userAgent: request.headers.get("user-agent"),
       });
 
