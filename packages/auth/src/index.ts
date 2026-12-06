@@ -6,7 +6,12 @@ import {
   type SCIMTransactionContext,
   scim,
 } from "@better-auth/scim";
-import { sso } from "@better-auth/sso";
+import {
+  type SSOUserResolution,
+  type SSOUserResolutionContext,
+  type SSOUserResolutionInput,
+  sso,
+} from "@better-auth/sso";
 import { stripe } from "@better-auth/stripe";
 import { inbox } from "@byo-oss/notifications";
 import { captureException } from "@sentry/nextjs";
@@ -541,6 +546,60 @@ export async function reconcileScimMembership(
   });
 }
 
+/**
+ * Whether an address is on one of an SSO provider's domains: the provider's
+ * comma-separated list, each matching itself and its subdomains, as the SSO
+ * plugin's own trust check reads it.
+ */
+function isOnProviderDomain(email: string, domains: string): boolean {
+  const host = email.split("@")[1]?.trim().toLowerCase();
+  if (!host) {
+    return false;
+  }
+  return domains
+    .split(",")
+    .map((d) => d.trim().toLowerCase())
+    .filter(Boolean)
+    .some((d) => host === d || host.endsWith(`.${d}`));
+}
+
+/**
+ * SSO sign-in's link decision (`sso({ resolveUser })`, OIDC and SAML). A
+ * login whose address is on the provider's verified domain links onto the
+ * Wraps user with that email even when its email is unverified: SCIM creates
+ * users unverified, and the org proved it owns the domain. `preserve` keeps
+ * the local name and email. Every other login is left to better-auth's
+ * account-linking gate, which links only onto a verified local email.
+ *
+ * Reads through the SSO plugin's transaction handle. Exported for testing.
+ */
+export async function resolveSsoUser(
+  input: SSOUserResolutionInput,
+  { database }: SSOUserResolutionContext
+): Promise<SSOUserResolution> {
+  const provider = await database.findOne<{
+    domain: string;
+    domainVerified: boolean;
+  }>({
+    model: "ssoProvider",
+    where: [{ field: "providerId", value: input.providerId }],
+  });
+  const email = input.providerUser.email.toLowerCase();
+  if (
+    !(provider?.domainVerified && isOnProviderDomain(email, provider.domain))
+  ) {
+    return { action: "continue" };
+  }
+  const local = await database.findOne<{ id: string }>({
+    model: "user",
+    where: [{ field: "email", value: email }],
+  });
+  if (!local) {
+    return { action: "continue" };
+  }
+  return { action: "link", userId: local.id, profile: "preserve" };
+}
+
 // `betterAuth<BetterAuthOptions>` erases plugin endpoint types from `auth.api`.
 type ScimServerApi = {
   decommissionSCIMConnection(input: {
@@ -1017,27 +1076,6 @@ export const auth = betterAuth<BetterAuthOptions>({
       },
     },
   },
-  account: {
-    accountLinking: {
-      // SSO sign-in for a user that already exists locally goes through
-      // better-auth's implicit-linking gate, whose default
-      // `requireLocalEmailVerified: true` refuses any local user with
-      // `emailVerified: false`. That is every SCIM-provisioned user
-      // (@better-auth/scim creates them unverified) and every email/password
-      // signup (`requireEmailVerification` is false below), so a
-      // domain-verified IdP's entire directory got "account not linked" on
-      // first SSO login.
-      //
-      // Turning it off does not open linking to arbitrary providers: the gate
-      // still requires the provider be trusted, which for SSO means
-      // `domainVerified` plus the asserted email landing on that verified
-      // domain — the IdP is authoritative for the address being linked, a
-      // stronger claim than our own verification email. Accepted residual
-      // risk: a password account pre-registered on a victim's email before
-      // their first SSO login gets linked onto, with the password still valid.
-      requireLocalEmailVerified: false,
-    },
-  },
   // Land auth-flow error redirects on the sign-in page, which maps the codes
   // to human messages. Without this, the SSO callback falls back to
   // better-auth's `/api/auth/error`, whose sanitizer rejects codes containing
@@ -1208,6 +1246,9 @@ export const auth = betterAuth<BetterAuthOptions>({
     inbox(notificationsOptions),
     sso({
       domainVerification: { enabled: true },
+      // Links logins on the provider's verified domain onto unverified users;
+      // better-auth's default gate (verified local email) decides the rest.
+      resolveUser: resolveSsoUser,
       organizationProvisioning: { disabled: false, defaultRole: "member" },
       provisionUser: async ({ user, userInfo }) => {
         if (userInfo.given_name || userInfo.family_name) {
