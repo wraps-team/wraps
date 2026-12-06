@@ -76,6 +76,29 @@ const event = (moduleSet: unknown, organizationId = ORG) => ({
   timeoutMs: 5000,
 });
 
+/** Plan 089b: the render mode's input. */
+const renderEvent = (
+  moduleSet: unknown,
+  props: Record<string, unknown>,
+  organizationId = ORG
+) => ({ mode: "render", ...event(moduleSet, organizationId), props });
+
+/** A template that prints one prop. */
+const GREETING = {
+  entry: "templates/g.tsx",
+  files: {
+    "templates/g.tsx": `import { Html, Text } from "@react-email/components";
+export default function G({ name }) {
+  return (
+    <Html>
+      <Text>Hello {name}</Text>
+    </Html>
+  );
+}
+`,
+  },
+};
+
 let bundle: RendererBundle;
 
 beforeAll(async () => {
@@ -223,4 +246,63 @@ describe("TemplateRenderer handler", () => {
     expect(run.code).toBe(75);
     expect(run.stderr).toContain("recycling the environment");
   }, 60_000);
+
+  describe("render mode (plan 089b)", () => {
+    it("renders with the props and returns html, text and issues only", async () => {
+      const run = await runRenderer(bundle, [
+        { event: renderEvent(GREETING, { name: "Ada" }), tenantId: ORG },
+        // The same environment still compiles an input with no mode key.
+        { event: event(GREETING), tenantId: ORG },
+      ]);
+      expect(run.code).toBe(0);
+      const rendered = run.results[0]?.result as Record<string, unknown>;
+      expect(Object.keys(rendered).sort()).toEqual(["html", "issues", "text"]);
+      expect(rendered.issues).toEqual([]);
+      expect(rendered.html).toContain("Hello <!-- -->Ada");
+      expect(rendered.text).toContain("Hello Ada");
+      expect(verifyHtml(rendered.html as string, { stage: "source" })).toEqual(
+        []
+      );
+      expect(run.results[1]?.result).toMatchObject({
+        codeOnly: false,
+        compiledHtml: expect.stringContaining("{{name}}"),
+      });
+    }, 60_000);
+
+    it("returns issues and no html for a hostile template, not a crash", async () => {
+      const run = await runRenderer(bundle, [
+        { event: renderEvent(HOSTILE, {}), tenantId: ORG },
+      ]);
+      expect(run.code).toBe(0);
+      const result = run.results[0]?.result as {
+        html: string;
+        issues: unknown[];
+      };
+      expect(result.issues.length).toBeGreaterThan(0);
+      expect(result.html).not.toContain("PWNED");
+    }, 60_000);
+
+    it("refuses a render without props, and one for another tenant", async () => {
+      const { props: _props, ...noProps } = renderEvent(GREETING, {});
+      const run = await runRenderer(bundle, [
+        { event: noProps, tenantId: ORG },
+        { event: renderEvent(GREETING, {}, "org_other"), tenantId: ORG },
+      ]);
+      expect(run.code).toBe(0);
+      expect(run.results.map((r) => r.result)).toEqual([
+        { error: "invalid input: props invalid_type" },
+        { error: "organizationId does not match the invocation's tenant" },
+      ]);
+    }, 60_000);
+
+    it("exits, returning nothing, when a built-in changed during a render", async () => {
+      const run = await runRenderer(bundle, [
+        { event: renderEvent(GREETING, {}), tenantId: ORG, pollute: true },
+        { event: renderEvent(GREETING, {}), tenantId: ORG },
+      ]);
+      expect(run.results).toHaveLength(0);
+      expect(run.code).toBe(1);
+      expect(run.stderr).toContain("Array.prototype changed during a render");
+    }, 60_000);
+  });
 });
