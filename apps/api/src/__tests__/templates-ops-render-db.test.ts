@@ -43,6 +43,8 @@ import {
 const renderer = vi.hoisted(() => ({
   /** When set, renderWithRenderer rejects with this RendererError kind. */
   failWith: null as string | null,
+  /** The rejection's message (the adapter's log line); a default otherwise. */
+  failMessage: null as string | null,
   calls: [] as Array<{ organizationId: string; props: unknown }>,
 }));
 
@@ -66,7 +68,8 @@ vi.mock("../lib/template-compiler", async (importOriginal) => {
           return Promise.reject(
             new actual.RendererError(
               renderer.failWith as never,
-              `renderer failed (${renderer.failWith})`
+              renderer.failMessage ??
+                `template renderer failed (${renderer.failWith}): internal detail`
             )
           );
         }
@@ -89,11 +92,28 @@ let ids: Awaited<ReturnType<typeof seedBaseOrg>>["ids"];
 const keys: Record<string, string> = {};
 const keyIds: string[] = [];
 
-let limiter: () => Promise<unknown> = () =>
+/** The DynamoDB counter command; `sk` tells the compile budget from the plan limiter. */
+type CounterCommand = { input?: { Key?: { sk?: { S?: string } } } };
+/** Each call answers the next DynamoDB counter read; a rejection is the limiter being down. */
+let limiter: (cmd: CounterCommand) => Promise<unknown> = () =>
   Promise.reject(new Error("limiter down"));
 const sendSpy = vi
   .spyOn(DynamoDBClient.prototype, "send")
-  .mockImplementation((() => limiter()) as never);
+  .mockImplementation(((cmd: CounterCommand) => limiter(cmd)) as never);
+
+/** Over the compile budget only: the plan's request limiter stays at 1. */
+function overBudget() {
+  limiter = (cmd) =>
+    Promise.resolve({
+      Attributes: {
+        count: {
+          N: cmd.input?.Key?.sk?.S?.startsWith("compile:")
+            ? String(COMPILE_PER_MINUTE + 1)
+            : "1",
+        },
+      },
+    });
+}
 
 const GREETING = `import { Html, Text } from "@react-email/components";
 export default function G({ name }) {
@@ -196,6 +216,9 @@ beforeAll(async () => {
   keys.readonly = await insertKey(ids.org, "readonly", [
     ...READ_ONLY_PERMISSIONS,
   ]);
+  keys.noTemplates = await insertKey(ids.org, "no-templates", [
+    "contacts:read",
+  ]);
   keys.outside = await insertKey(ids.otherOrg, "outside", [
     ...FULL_ACCESS_PERMISSIONS,
   ]);
@@ -220,6 +243,7 @@ afterAll(async () => {
 beforeEach(() => {
   limiter = () => Promise.reject(new Error("limiter down"));
   renderer.failWith = null;
+  renderer.failMessage = null;
   renderer.calls.length = 0;
 });
 
@@ -369,10 +393,7 @@ describe("POST /v1/templates/:id/render", () => {
 
   it("answers 429 over the compile budget, before rendering", async () => {
     const id = await seedTemplate();
-    limiter = () =>
-      Promise.resolve({
-        Attributes: { count: { N: String(COMPILE_PER_MINUTE + 1) } },
-      });
+    overBudget();
     const res = await json("POST", renderPath(id));
     expect(res.status).toBe(429);
     expect(renderer.calls).toEqual([]);
@@ -381,12 +402,27 @@ describe("POST /v1/templates/:id/render", () => {
   it("answers 503 render_unavailable when an old renderer refuses the render input", async () => {
     const id = await seedTemplate();
     renderer.failWith = "refused";
+    // The adapter's message for an old renderer's answer (template-compiler.ts).
+    renderer.failMessage =
+      "template renderer refused the input: invalid input: (root) unrecognized_keys";
     const res = await json("POST", renderPath(id));
     expect(res.status).toBe(503);
     expect(res.body.error).toBe("render_unavailable");
   });
 
-  it("maps every other renderer failure like the compile route", async () => {
+  it("maps any other refusal like the compile route, not to render_unavailable", async () => {
+    const id = await seedTemplate();
+    renderer.failWith = "refused";
+    renderer.failMessage =
+      "template renderer refused the input: invalid input: props custom";
+    const res = await json("POST", renderPath(id));
+    expect({ status: res.status, body: res.body }).toMatchObject({
+      status: 502,
+      body: { error: "render_failed", kind: "refused" },
+    });
+  });
+
+  it("maps every other renderer failure like the compile route, with a code, the kind and a fixed message", async () => {
     const id = await seedTemplate();
     for (const [kind, status] of [
       ["verification", 502],
@@ -394,15 +430,62 @@ describe("POST /v1/templates/:id/render", () => {
       ["throttled", 503],
       ["over_cap", 413],
       ["not_configured", 503],
+      ["crashed", 502],
     ] as const) {
       renderer.failWith = kind;
       const res = await json("POST", renderPath(id));
       expect({ kind, status: res.status, error: res.body.error }).toEqual({
         kind,
         status,
-        error: `renderer failed (${kind})`,
+        error: "render_failed",
       });
+      expect(res.body.kind).toBe(kind);
+      expect(typeof res.body.message).toBe("string");
+      expect(res.body.message.length).toBeGreaterThan(0);
+      // The adapter's log line, which can carry renderer-controlled text,
+      // never reaches the caller.
+      expect(JSON.stringify(res.body)).not.toContain("internal detail");
     }
+  });
+
+  it("is 422 invalid_request, without calling the renderer, for stored testData over the cap", async () => {
+    const id = await seedTemplate({
+      testData: { s: "x".repeat(6 * 256_000 + 1) },
+    });
+    const res = await json("POST", renderPath(id));
+    expect(res.status).toBe(422);
+    expect(res.body.error).toBe("invalid_request");
+    expect(res.body.message).not.toContain("xxxx");
+    expect(renderer.calls).toEqual([]);
+    // Body testData replaces it.
+    const ok = await json("POST", renderPath(id), {
+      body: { testData: { name: "Body" } },
+    });
+    expect(ok.status).toBe(200);
+  });
+});
+
+describe("gate order: rollout, permission, body, budget, load", () => {
+  it("a key without templates:read gets 403 even with an invalid body", async () => {
+    const id = await seedTemplate();
+    const res = await json("POST", renderPath(id), {
+      key: keys.noTemplates,
+      body: { testData: "x" },
+    });
+    expect(res.status).toBe(403);
+  });
+
+  it("an invalid body is 422 even over the compile budget", async () => {
+    const id = await seedTemplate();
+    overBudget();
+    const res = await json("POST", renderPath(id), { body: { testData: "x" } });
+    expect(res.status).toBe(422);
+  });
+
+  it("an unknown template is 429 over the compile budget, not 404", async () => {
+    overBudget();
+    const res = await json("POST", renderPath(`${PREFIX}-missing`));
+    expect(res.status).toBe(429);
   });
 
   it("writes no op, draft or audit row", async () => {

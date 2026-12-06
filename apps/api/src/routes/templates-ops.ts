@@ -38,6 +38,7 @@ import { requirePermission } from "../lib/require-permission";
 import { requireRollout } from "../lib/require-rollout";
 import {
   RendererError,
+  type RendererFailure,
   renderWithRenderer,
   templateStoreContext,
 } from "../lib/template-compiler";
@@ -87,6 +88,30 @@ const renderBody = z
   })
   .strict()
   .optional();
+
+/**
+ * What a render caller is told per renderer failure. Fixed text: the
+ * adapter's messages can carry renderer-controlled strings (a refusal's
+ * reason, a crash's error type) and infrastructure names.
+ */
+const RENDER_FAILURE_MESSAGE: Record<RendererFailure, string> = {
+  not_configured: "template rendering is not configured on this server",
+  over_cap:
+    "the template and the library files it imports are over the renderer's size cap",
+  throttled: "the renderer is busy; retry shortly",
+  function_missing: "the renderer is unavailable",
+  grant_missing: "the renderer is unavailable",
+  invoke_failed: "the renderer could not be reached",
+  timeout: "the render timed out",
+  crashed: "the renderer failed while rendering",
+  malformed: "the renderer returned output that failed validation",
+  refused: "the renderer refused the input",
+  verification: "the rendered HTML failed verification",
+  parse_disagrees: "the renderer's output disagrees with the template's parse",
+};
+
+/** A renderer from before plan 089b: its strict compile schema refuses the render input. */
+const OLD_RENDERER_REFUSAL = "invalid input: (root) unrecognized_keys";
 
 type Ctx = { set: { status?: number | string } };
 
@@ -154,6 +179,21 @@ function actorOf(ctx: { request: Request }): OpsActor {
     ipAddress: clientIp(ctx.request),
     userAgent: ctx.request.headers.get("user-agent"),
   };
+}
+
+/** A failed render; the adapter already logged it with the renderer's own reason. */
+function renderFailure(ctx: Ctx, err: RendererError) {
+  if (err.kind === "refused" && err.message.includes(OLD_RENDERER_REFUSAL)) {
+    return fail(ctx, 503, {
+      error: "render_unavailable",
+      message: "template rendering is not available yet; retry later",
+    });
+  }
+  return fail(ctx, RENDERER_FAILURE_STATUS[err.kind], {
+    error: "render_failed",
+    kind: err.kind,
+    message: RENDER_FAILURE_MESSAGE[err.kind],
+  });
 }
 
 type FlatNode = Omit<DocNode, "children"> & { childIds: string[] };
@@ -504,13 +544,26 @@ export const templatesOpsRoutes = createAuthenticatedRoutes("/v1/templates")
       if (loaded.kind === "unsupported") {
         return unsupported(ctx);
       }
+      // Body testData was checked by renderBody; a stored row's never was,
+      // and some writers don't cap it. Over the cap, the renderer would
+      // refuse it on every call.
+      const props = testDataSchema.safeParse(
+        body.data?.testData ?? loaded.row.testData ?? {}
+      );
+      if (!props.success) {
+        return fail(ctx, 422, {
+          error: "invalid_request",
+          message:
+            "the template's stored testData can't be rendered (over the size cap, or not an object); pass testData in the body",
+        });
+      }
       try {
         // An unparseable entry still renders: the engine reports the syntax
         // issue, with empty html, and there is no bundleHash to return.
         const r = await renderWithRenderer(
           auth.organizationId,
           loaded.moduleSet,
-          body.data?.testData ?? loaded.row.testData ?? {},
+          props.data,
           { timeoutMs: DEFAULT_COMPILE_TIMEOUT_MS }
         );
         return {
@@ -520,20 +573,10 @@ export const templatesOpsRoutes = createAuthenticatedRoutes("/v1/templates")
           bundleHash: loaded.kind === "ok" ? loaded.bundleHash : null,
         };
       } catch (err) {
-        if (!(err instanceof RendererError)) {
-          throw err;
+        if (err instanceof RendererError) {
+          return renderFailure(ctx, err);
         }
-        // Already logged by the adapter. A renderer from before plan 089b
-        // refuses the render input as unrecognized keys.
-        if (err.kind === "refused") {
-          return fail(ctx, 503, {
-            error: "render_unavailable",
-            message: "template rendering is not available yet; retry later",
-          });
-        }
-        return fail(ctx, RENDERER_FAILURE_STATUS[err.kind], {
-          error: err.message,
-        });
+        throw err;
       }
     },
     HIDDEN
