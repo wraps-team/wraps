@@ -7,8 +7,9 @@
  * `webhookSecret` in the `X-Wraps-Agent-Key` header, compared in constant time
  * against every registered account (secrets are unique, collisions impossible).
  *
- * The organization is resolved from the MATCHED awsAccount — never from the
- * request body — so a forged body cannot inject into another org.
+ * The organization is resolved from the MATCHED awsAccount, never from the
+ * request body. The agent must be ACTIVE, run on that same account, and the
+ * payload must come from the agent's own address.
  *
  * Pattern: apps/api/src/routes/webhooks.ts:199-227 (timingSafeEqual gate).
  */
@@ -58,6 +59,7 @@ export const agentsWebhookRoutes = new Elysia({ prefix: "/v1/agents" }).post(
     // biome-ignore lint/plugin: organizationId is not yet known — this query IS the identity resolution step; the timing-safe secret match below picks the org.
     const candidates = await db
       .select({
+        id: awsAccount.id,
         webhookSecret: awsAccount.webhookSecret,
         organizationId: awsAccount.organizationId,
       })
@@ -84,12 +86,26 @@ export const agentsWebhookRoutes = new Elysia({ prefix: "/v1/agents" }).post(
 
     const organizationId = matched.organizationId;
 
-    // The agent must belong to the matched (secret-proven) org. This also
-    // rejects a valid key paired with another org's agentId.
+    // The agent must belong to the matched (secret-proven) org and run on the
+    // matched AWS account: an enforcer holds only its own account's secret.
     const agentRow = await findAgentForOrg(body.agentId, organizationId);
-    if (!agentRow) {
+    if (!agentRow || agentRow.awsAccountId !== matched.id) {
       set.status = 404;
       return { error: "Agent not found" };
+    }
+
+    if (agentRow.status !== "ACTIVE") {
+      set.status = 403;
+      return { error: "Agent is not active" };
+    }
+
+    // The enforcer sends only as the agent's own address (case-insensitive,
+    // the same comparison it applies before calling here).
+    if (
+      body.payload.from.toLowerCase() !== agentRow.emailAddress.toLowerCase()
+    ) {
+      set.status = 400;
+      return { error: "from must be the agent's own address" };
     }
 
     if (body.event === "blocked") {
