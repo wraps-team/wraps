@@ -31,9 +31,12 @@ import {
   READ_ONLY_PERMISSIONS,
 } from "../services/api-keys";
 
-// index.ts starts a local server unless it thinks it runs on Lambda.
+// index.ts starts a local server unless it thinks it runs on Lambda; it
+// reads this once, at import. Cleared after, so the adapter's in-process
+// branch (off Lambda, outside production) compiles commits and keeps.
 vi.stubEnv("AWS_LAMBDA_FUNCTION_NAME", "templates-ops-db-test");
 const { app } = await import("../index");
+vi.stubEnv("AWS_LAMBDA_FUNCTION_NAME", "");
 
 // Short: it is part of template ids, which are route params.
 const PREFIX = `tops-${crypto.randomUUID().slice(0, 8)}`;
@@ -483,6 +486,9 @@ describe("the ops flow", () => {
     const [row] = await db.select().from(template).where(eq(template.id, id));
     expect(row?.source).toContain("<Text>Two</Text>");
     expect(row?.source).toContain("<Text>First line</Text>");
+    // Kept and compiled: a failed compile stores both as null.
+    expect(row?.compiledHtml).toContain("Two");
+    expect(row?.bundleHash).toBe(again.body.bundleHash);
     const audit = await auditRows(id);
     expect(audit).toHaveLength(1);
     expect(audit[0]).toMatchObject({
@@ -536,6 +542,10 @@ describe("the ops flow", () => {
     expect(res.status).toBe(200);
     expect(res.body).toMatchObject({ seq: 1, committed: true, turnId: null });
     expect((await tree(id)).bundleHash).toBe(res.body.bundleHash);
+    // Committed and compiled: a failed compile stores both as null.
+    const [row] = await db.select().from(template).where(eq(template.id, id));
+    expect(row?.compiledHtml).toContain("Now");
+    expect(row?.bundleHash).toBe(res.body.bundleHash);
     const audit = await auditRows(id);
     expect(audit).toHaveLength(1);
     expect(audit[0]?.metadata).toEqual({
