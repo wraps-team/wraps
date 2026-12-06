@@ -40,6 +40,7 @@ import { getInboundEmail, listInboundEmails } from "../s3-inbound";
 
 const MOCK_ACCOUNT = {
   id: "acc-1",
+  accountId: "123456789012",
   roleArn: "arn:aws:iam::123456789012:role/wraps",
   externalId: "ext-123",
   region: "us-east-1",
@@ -243,6 +244,26 @@ describe("s3-inbound", () => {
       expect(result.emails[1].envelopeRecipients).toBeUndefined();
     });
 
+    it("names the connected AWS account as the bucket owner on every S3 call", async () => {
+      mockFindFirst.mockResolvedValue(MOCK_ACCOUNT);
+      mockS3Send.mockResolvedValueOnce({
+        Contents: [{ Key: "parsed/email-001.json" }],
+      });
+      mockS3Send.mockResolvedValueOnce(mockS3Body(makeParsedEmailJson()));
+
+      const result = await listInboundEmails({
+        awsAccountId: "acc-1",
+        organizationId: "org-1",
+      });
+
+      expect(result.emails).toHaveLength(1);
+      const inputs = mockS3Send.mock.calls.map(([command]) => command.input);
+      expect(inputs).toHaveLength(2);
+      for (const input of inputs) {
+        expect(input.ExpectedBucketOwner).toBe("123456789012");
+      }
+    });
+
     it("should filter out non-JSON files from S3 listing", async () => {
       mockFindFirst.mockResolvedValue(MOCK_ACCOUNT);
 
@@ -402,6 +423,21 @@ describe("s3-inbound", () => {
       const getCommand = mockS3Send.mock.calls[0][0];
       expect(getCommand.input.Key).toBe("parsed/email-001.json");
       expect(getCommand.input.Bucket).toBe("my-inbound-bucket");
+    });
+
+    it("names the connected AWS account as the bucket owner", async () => {
+      mockFindFirst.mockResolvedValue(MOCK_ACCOUNT);
+      mockS3Send.mockResolvedValueOnce(mockS3Body(makeParsedEmailJson()));
+
+      await getInboundEmail({
+        awsAccountId: "acc-1",
+        organizationId: "org-1",
+        emailId: "email-001",
+      });
+
+      const inputs = mockS3Send.mock.calls.map(([command]) => command.input);
+      expect(inputs).toHaveLength(1);
+      expect(inputs[0].ExpectedBucketOwner).toBe("123456789012");
     });
 
     it("should return envelopeRecipients on the detail when stored", async () => {
