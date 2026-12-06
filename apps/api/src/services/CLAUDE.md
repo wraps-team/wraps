@@ -8,7 +8,7 @@ The workflow execution flow follows this chain:
 
 1. **`workflow-events.ts`** — Entry point. Matches incoming events (contact created, email opened, etc.) to enabled workflows by `organizationId` + trigger type. Filters by contact scoping rules.
 2. **`workflow-queue.ts`** — Enqueues matched workflows as SQS messages for async processing. Handles batch enqueueing for multiple contacts/workflows.
-3. **`workflow-scheduler.ts`** — Creates and chains EventBridge one-time schedules for delay steps and cron-triggered workflows. Schedule names must fit 64 chars: `wraps-wf-{execId8}-{stepId8}`. Uses `croner` for timezone-aware cron evaluation.
+3. **`workflow-scheduler.ts`** — Creates and chains EventBridge one-time schedules for delay steps and cron-triggered workflows. Every org shares one schedule group, so names carry full ids and fit 64 chars: steps are `wraps-wf[-to]-{executionId}-{sha256(stepId)[0:12]}` (`workflow-queue.ts`), workflows are `wraps-wf-sched-{workflowId}` (`(ee)/services/workflow-scheduler.ts`). Uses `croner` for timezone-aware cron evaluation.
 4. **`credentials.ts`** — STS assume-role with caching. Used when CLI or platform needs to act on a user's AWS account.
 5. **`queue.ts`** / **`scheduler.ts`** — Lower-level SQS and EventBridge utilities used by the workflow-specific services above.
 

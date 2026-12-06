@@ -4,6 +4,8 @@
  * Manages enqueueing workflow steps for processing and scheduling delays.
  */
 
+import { createHash } from "node:crypto";
+
 import {
   CreateScheduleCommand,
   DeleteScheduleCommand,
@@ -32,17 +34,22 @@ export function formatScheduleExpression(date: Date): string {
 }
 
 /**
- * Generate a short schedule name that fits within the 64-char limit.
- * Uses first 8 chars of each UUID to create unique but short names.
+ * Name of the EventBridge schedule for one step of one execution. Every org
+ * shares one schedule group, so the name carries the full execution id (a
+ * UUID). Step ids are DSL literals of any length, so the step is a 12-char
+ * sha256 prefix. Longest: `wraps-wf-to-<36>-<12>` = 61 of the 64 allowed.
+ * Names already stored on an execution are used as stored, never rebuilt.
  */
 export function generateScheduleName(
   prefix: string,
   executionId: string,
   stepId: string
 ): string {
-  const shortExecId = executionId.slice(0, 8);
-  const shortStepId = stepId.slice(0, 8);
-  return `${prefix}-${shortExecId}-${shortStepId}`;
+  const stepHash = createHash("sha256")
+    .update(stepId)
+    .digest("hex")
+    .slice(0, 12);
+  return `${prefix}-${executionId}-${stepHash}`;
 }
 
 const WORKFLOW_QUEUE_URL = process.env.WORKFLOW_QUEUE_URL;

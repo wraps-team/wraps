@@ -1006,7 +1006,7 @@ describe("applyPushedSchedule", () => {
       schedule: { action: "delete" } as const,
     };
     await applyPushedSchedule(authContext, input);
-    expect(mockDeleteWorkflowSchedule).toHaveBeenCalledWith("wf-1");
+    expect(mockDeleteWorkflowSchedule).toHaveBeenCalledWith("wf-1", "org-1");
 
     mockDeleteWorkflowSchedule.mockRejectedValue(new Error("aws down"));
     const result = await applyPushedSchedule(authContext, input);

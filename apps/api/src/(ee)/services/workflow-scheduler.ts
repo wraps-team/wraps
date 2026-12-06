@@ -33,25 +33,136 @@ const SCHEDULER_ROLE_ARN = process.env.SCHEDULER_ROLE_ARN;
 const IS_PRODUCTION = process.env.NODE_ENV === "production";
 
 /**
- * Generate a deterministic schedule name for a workflow.
- * Only one pending schedule per workflow at a time.
+ * The schedule name for a workflow. One pending schedule per workflow; every
+ * org shares one group, so the name carries the full workflow id (a UUID,
+ * 51 chars in all).
  */
 function getScheduleName(workflowId: string): string {
+  return `wraps-wf-sched-${workflowId}`;
+}
+
+/**
+ * The earlier name for a workflow's schedule: the first 8 characters of the id.
+ * Two workflows can share it, so only the retire path reads it, and it acts
+ * only on a schedule whose target names this workflow and org.
+ *
+ * Remove this, retireLegacySchedule and the reconcile legacy branch once no
+ * schedule in the group has a name of this shape (`wraps-wf-sched-` plus 8
+ * characters).
+ */
+function legacyWorkflowScheduleName(workflowId: string): string {
   return `wraps-wf-sched-${workflowId.slice(0, 8)}`;
 }
+
+function isNotFound(error: unknown): boolean {
+  return (
+    error instanceof Error &&
+    (error.name === "ResourceNotFoundException" ||
+      error.message.includes("ResourceNotFoundException"))
+  );
+}
+
+type LegacySchedule = "absent" | "other-target" | "this-workflow";
+
+/**
+ * Whether the legacy-named schedule exists and targets this workflow in this
+ * org. Throws on anything but NotFound, so callers never act on a guess.
+ */
+async function findLegacySchedule(
+  workflowId: string,
+  organizationId: string
+): Promise<LegacySchedule> {
+  let input: string | undefined;
+  try {
+    const schedule = await scheduler.send(
+      new GetScheduleCommand({
+        Name: legacyWorkflowScheduleName(workflowId),
+        GroupName: SCHEDULE_GROUP,
+      })
+    );
+    input = schedule.Target?.Input;
+  } catch (error) {
+    if (isNotFound(error)) {
+      return "absent";
+    }
+    throw error;
+  }
+
+  let target: Partial<Extract<WorkflowJob, { type: "schedule-trigger" }>>;
+  try {
+    target = JSON.parse(input ?? "");
+  } catch {
+    return "other-target";
+  }
+  return target?.workflowId === workflowId &&
+    target?.organizationId === organizationId
+    ? "this-workflow"
+    : "other-target";
+}
+
+/**
+ * Delete the legacy-named schedule if, and only if, its target names this
+ * workflow and org. Returns true when one was deleted. Throws on anything
+ * but NotFound: callers then create nothing, so the two names never both
+ * fire.
+ */
+async function retireLegacySchedule(
+  workflowId: string,
+  organizationId: string
+): Promise<boolean> {
+  const scheduleName = legacyWorkflowScheduleName(workflowId);
+  const legacy = await findLegacySchedule(workflowId, organizationId);
+  if (legacy === "other-target") {
+    log.info("Scheduler: legacy-named schedule targets another workflow", {
+      scheduleName,
+      workflowId,
+    });
+  }
+  if (legacy !== "this-workflow") {
+    return false;
+  }
+
+  try {
+    await scheduler.send(
+      new DeleteScheduleCommand({
+        Name: scheduleName,
+        GroupName: SCHEDULE_GROUP,
+      })
+    );
+  } catch (error) {
+    if (isNotFound(error)) {
+      return false;
+    }
+    throw error;
+  }
+  log.info("Scheduler: retired legacy schedule", { scheduleName, workflowId });
+  return true;
+}
+
+type ScheduleParams = {
+  workflowId: string;
+  organizationId: string;
+  cronExpression: string;
+  timezone?: string;
+};
 
 /**
  * Create the next one-time EventBridge Schedule for a schedule-triggered workflow.
  *
  * Uses croner to compute nextRun() from the cron expression + timezone,
- * then creates an at() schedule targeting the workflow SQS queue.
+ * retires a legacy-named schedule for this workflow, then creates an at()
+ * schedule targeting the workflow SQS queue.
  */
-export async function createNextWorkflowSchedule(params: {
-  workflowId: string;
-  organizationId: string;
-  cronExpression: string;
-  timezone?: string;
-}): Promise<string | null> {
+export function createNextWorkflowSchedule(
+  params: ScheduleParams
+): Promise<string | null> {
+  return createSchedule(params, { retireLegacy: true });
+}
+
+async function createSchedule(
+  params: ScheduleParams,
+  options: { retireLegacy: boolean }
+): Promise<string | null> {
   const { workflowId, organizationId, cronExpression, timezone } = params;
 
   // Compute next run time
@@ -82,6 +193,10 @@ export async function createNextWorkflowSchedule(params: {
       nextRun: nextRun.toISOString(),
     });
     return scheduleName;
+  }
+
+  if (options.retireLegacy) {
+    await retireLegacySchedule(workflowId, organizationId);
   }
 
   const scheduleExpression = formatScheduleExpression(nextRun);
@@ -116,11 +231,13 @@ export async function createNextWorkflowSchedule(params: {
 }
 
 /**
- * Delete the pending schedule for a workflow.
- * Handles ResourceNotFoundException gracefully (schedule may have already fired).
+ * Delete the pending schedule for a workflow, and a legacy-named one that
+ * targets it. Handles ResourceNotFoundException gracefully (schedule may have
+ * already fired).
  */
 export async function deleteWorkflowSchedule(
-  workflowId: string
+  workflowId: string,
+  organizationId: string
 ): Promise<void> {
   const scheduleName = getScheduleName(workflowId);
 
@@ -132,6 +249,8 @@ export async function deleteWorkflowSchedule(
     return;
   }
 
+  await retireLegacySchedule(workflowId, organizationId);
+
   try {
     await scheduler.send(
       new DeleteScheduleCommand({
@@ -141,11 +260,7 @@ export async function deleteWorkflowSchedule(
     );
     log.info("Scheduler: deleted schedule", { scheduleName, workflowId });
   } catch (error: unknown) {
-    if (
-      error instanceof Error &&
-      (error.name === "ResourceNotFoundException" ||
-        error.message.includes("ResourceNotFoundException"))
-    ) {
+    if (isNotFound(error)) {
       // Schedule already fired and auto-deleted, or never existed
       return;
     }
@@ -193,6 +308,8 @@ export async function updateWorkflowSchedule(params: {
     return scheduleName;
   }
 
+  await retireLegacySchedule(workflowId, organizationId);
+
   const scheduleExpression = formatScheduleExpression(nextRun);
 
   log.info("Scheduler: updating schedule", {
@@ -222,28 +339,79 @@ export async function updateWorkflowSchedule(params: {
       })
     );
   } catch (error) {
-    if (
-      error instanceof Error &&
-      (error.name === "ResourceNotFoundException" ||
-        error.message.includes("ResourceNotFoundException"))
-    ) {
+    if (isNotFound(error)) {
       // Schedule fired and self-deleted (ActionAfterCompletion=DELETE) before the
-      // update arrived. Fall back to creating the next schedule from scratch.
+      // update arrived. Fall back to creating the next schedule from scratch;
+      // the legacy name was retired above.
       log.warn("Scheduler: schedule not found for update, recreating", {
         scheduleName,
         workflowId,
       });
-      return createNextWorkflowSchedule({
-        workflowId,
-        organizationId,
-        cronExpression,
-        timezone,
-      });
+      return createSchedule(params, { retireLegacy: false });
     }
     throw error;
   }
 
   return scheduleName;
+}
+
+/**
+ * Check one workflow's chain and repair it if broken. Returns the action taken:
+ * - `healthy`: the schedule exists.
+ * - `legacy_retired`: the schedule exists, and a legacy-named schedule for the
+ *   same workflow was deleted so the two never both fire.
+ * - `legacy_pending`: only a legacy-named schedule for this workflow exists.
+ *   It fires once more and chains onto the new name, so nothing is created.
+ * - `repaired`: neither exists, so the next schedule was created.
+ * - `repair_failed`: creating it failed.
+ * Throws when a schedule can't be read (reported as `check_failed`).
+ */
+async function reconcileOne(
+  wf: { id: string; organizationId: string },
+  cronExpression: string,
+  timezone: string | undefined
+): Promise<{ action: string; error?: string }> {
+  try {
+    await scheduler.send(
+      new GetScheduleCommand({
+        Name: getScheduleName(wf.id),
+        GroupName: SCHEDULE_GROUP,
+      })
+    );
+    const retired = await retireLegacySchedule(wf.id, wf.organizationId);
+    return { action: retired ? "legacy_retired" : "healthy" };
+  } catch (error: unknown) {
+    if (!isNotFound(error)) {
+      throw error;
+    }
+  }
+
+  const legacy = await findLegacySchedule(wf.id, wf.organizationId);
+  if (legacy === "this-workflow") {
+    return { action: "legacy_pending" };
+  }
+
+  try {
+    await createSchedule(
+      {
+        workflowId: wf.id,
+        organizationId: wf.organizationId,
+        cronExpression,
+        timezone,
+      },
+      { retireLegacy: false }
+    );
+    log.info("Reconciliation: repaired broken chain", { workflowId: wf.id });
+    return { action: "repaired" };
+  } catch (repairError) {
+    return {
+      action: "repair_failed",
+      error:
+        repairError instanceof Error
+          ? repairError.message
+          : String(repairError),
+    };
+  }
 }
 
 /**
@@ -300,53 +468,20 @@ export async function reconcileScheduleChains(): Promise<{
       continue;
     }
 
-    const scheduleName = getScheduleName(wf.id);
-
+    let outcome: { action: string; error?: string };
     try {
-      await scheduler.send(
-        new GetScheduleCommand({
-          Name: scheduleName,
-          GroupName: SCHEDULE_GROUP,
-        })
-      );
-      details.push({ workflowId: wf.id, action: "healthy" });
+      outcome = await reconcileOne(wf, config.schedule, config.timezone);
     } catch (error: unknown) {
-      if (
-        error instanceof Error &&
-        (error.name === "ResourceNotFoundException" ||
-          error.message.includes("ResourceNotFoundException"))
-      ) {
-        try {
-          await createNextWorkflowSchedule({
-            workflowId: wf.id,
-            organizationId: wf.organizationId,
-            cronExpression: config.schedule,
-            timezone: config.timezone,
-          });
-          repaired++;
-          details.push({ workflowId: wf.id, action: "repaired" });
-          log.info("Reconciliation: repaired broken chain", {
-            workflowId: wf.id,
-          });
-        } catch (repairError) {
-          errors++;
-          details.push({
-            workflowId: wf.id,
-            action: "repair_failed",
-            error:
-              repairError instanceof Error
-                ? repairError.message
-                : String(repairError),
-          });
-        }
-      } else {
-        errors++;
-        details.push({
-          workflowId: wf.id,
-          action: "check_failed",
-          error: error instanceof Error ? error.message : String(error),
-        });
-      }
+      outcome = {
+        action: "check_failed",
+        error: error instanceof Error ? error.message : String(error),
+      };
+    }
+    details.push({ workflowId: wf.id, ...outcome });
+    if (outcome.action === "repaired") {
+      repaired++;
+    } else if (outcome.error !== undefined) {
+      errors++;
     }
   }
 
@@ -354,6 +489,7 @@ export async function reconcileScheduleChains(): Promise<{
     checked: workflows.length,
     repaired,
     errors,
+    legacy: details.filter((d) => d.action.startsWith("legacy_")).length,
   });
 
   return { checked: workflows.length, repaired, errors, details };

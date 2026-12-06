@@ -256,7 +256,10 @@ describe("Workflow schedule routes", () => {
     const body = await res.json();
     expect(body.success).toBe(true);
 
-    expect(deleteWorkflowSchedule).toHaveBeenCalledWith(testWorkflow.id);
+    expect(deleteWorkflowSchedule).toHaveBeenCalledWith(
+      testWorkflow.id,
+      testOrg.id
+    );
   });
 
   it("update atomically replaces the schedule via updateWorkflowSchedule", async () => {

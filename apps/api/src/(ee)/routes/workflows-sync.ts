@@ -723,7 +723,7 @@ export async function applyPushedSchedule(
 
   if (schedule.action === "delete") {
     try {
-      await deleteWorkflowSchedule(result.id);
+      await deleteWorkflowSchedule(result.id, authContext.organizationId);
     } catch (error) {
       // A leftover schedule fires once, sees the workflow is no longer an
       // enabled scheduled workflow, and stops (workflow-processor.ts).

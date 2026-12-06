@@ -143,7 +143,7 @@ export const workflowScheduleRoutes = createAuthenticatedRoutes(
       }
 
       try {
-        await deleteWorkflowSchedule(params.workflowId);
+        await deleteWorkflowSchedule(params.workflowId, auth.organizationId);
         return { success: true };
       } catch (error) {
         log.error("Failed to disable workflow schedule", error, {
