@@ -2,9 +2,9 @@
  * POST /v1/connections and DELETE /v1/connections/:id on the real route stack:
  * real DB, real permission gate.
  *
- * Sessions need awsAccounts write. API keys are deliberately not scope-checked
- * (`keyScopes: []`), because `wraps platform connect` / `disconnect` in CI
- * authenticate with WRAPS_API_KEY. The key tests below document that exception.
+ * Sessions need awsAccounts write. API keys need the connections:write scope,
+ * which full-access keys hold, so `wraps platform connect` / `disconnect` in CI
+ * can authenticate with WRAPS_API_KEY. A key without it is refused.
  *
  * File suffix `-db.test.ts` = real Neon test branch (no `@wraps/db` mocks).
  */

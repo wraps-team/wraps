@@ -577,6 +577,11 @@ beforeAll(async () => {
     FULL_ACCESS_PERMISSIONS.filter((scope) => !scope.startsWith("agents:")),
     ids.user
   );
+  tokens.memberAgentsKey = await insertKey(
+    "member-agents",
+    ["agents:read", "agents:write"],
+    MEMBER_USER
+  );
   tokens.orphanAgentsKey = await insertKey(
     "orphan-agents",
     [...new Set([...FULL_ACCESS_PERMISSIONS, "agents:read", "agents:write"])],
@@ -766,9 +771,24 @@ describe("agent routes check the key's scopes, not its creator's role", () => {
   );
 
   it.concurrent.each(rows(AGENT_WRITES))(
-    "a key whose creator is gone is refused even with agents:write: %s",
+    "a key a plain member created, holding agents:write, reaches the handler: %s",
     async (_key, route) => {
-      expect((await run(route, "orphanAgentsKey")).status).toBe(403);
+      const result = await run(route, "memberAgentsKey");
+      expect(result.status, JSON.stringify(result)).not.toBe(403);
+      expect(missedTheHandler(result), JSON.stringify(result)).toBe(false);
+    }
+  );
+
+  it.concurrent.each(rows(AGENT_WRITES))(
+    "a key with no creator on record is refused even with agents:write: %s",
+    async (_key, route) => {
+      expect(await run(route, "orphanAgentsKey")).toEqual({
+        status: 403,
+        body: {
+          error:
+            "This API key has no creator on record, so it cannot change agents. Create a new key with the agents:write scope.",
+        },
+      });
     }
   );
 });
