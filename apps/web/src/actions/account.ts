@@ -306,6 +306,8 @@ export async function changePasswordAction(
       body: {
         currentPassword: validatedData.currentPassword,
         newPassword: validatedData.newPassword,
+        // Signs out every other session, CLI included; this one gets a new token.
+        revokeOtherSessions: true,
       },
       headers: await import("next/headers").then((mod) => mod.headers()),
     });
@@ -319,7 +321,8 @@ export async function changePasswordAction(
 
     return {
       success: true,
-      message: "Password changed successfully",
+      message:
+        "Password changed. Your other sessions, including the CLI, were signed out.",
     };
   } catch (error) {
     // If it's a ServerValidateError, re-throw it
