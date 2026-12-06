@@ -231,6 +231,13 @@ async function recordAcceptedSend(
   }
 }
 
+// The unique indexes on message_send.message_id: the global one, and the
+// per-org (organization_id, message_id) one that replaces it.
+const MESSAGE_ID_UNIQUE_INDEXES = [
+  "message_send_message_id_idx",
+  "message_send_org_message_id_idx",
+];
+
 // Walks err -> err.cause (node-postgres/drizzle nest the real pg error there)
 // looking for the specific unique-index violation this collision produces.
 // Matching the constraint name (not error class identity) because AWS/pg
@@ -241,7 +248,8 @@ function isMessageIdUniqueViolation(err: unknown): boolean {
   const seen = new Set<unknown>();
   while (current instanceof Error && !seen.has(current)) {
     seen.add(current);
-    if (current.message.includes("message_send_message_id_idx")) {
+    const { message } = current;
+    if (MESSAGE_ID_UNIQUE_INDEXES.some((name) => message.includes(name))) {
       return true;
     }
     current = (current as Error & { cause?: unknown }).cause;

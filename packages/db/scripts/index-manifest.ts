@@ -126,6 +126,12 @@ export const CONCURRENT_INDEXES: ConcurrentIndex[] = [
     ddl: 'CREATE INDEX CONCURRENTLY IF NOT EXISTS "message_send_org_problem_sent_at_idx" ON "message_send" ("organization_id", "sent_at") WHERE "channel" = \'email\' AND ("bounced_at" IS NOT NULL OR "complained_at" IS NOT NULL OR "suppressed_at" IS NOT NULL)',
   },
   {
+    name: "message_send_org_message_id_idx",
+    purpose:
+      "A provider message id is unique per org: UNIQUE on (organization_id, message_id), replacing the global message_send_message_id_idx so one org's message id never blocks another's. Not yet declared in schema/batch.ts: the migration that declares it also drops the global index, and only after this one is built and valid everywhere. Rows are globally unique today, so the build cannot fail on data.",
+    ddl: 'CREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS "message_send_org_message_id_idx" ON "message_send" ("organization_id", "message_id")',
+  },
+  {
     name: "audit_log_org_resource_idx",
     purpose:
       "Contact creation record lookup: the audit row for one contact (organization_id, resource_id). Without it every contact detail scans the org's audit log.",
