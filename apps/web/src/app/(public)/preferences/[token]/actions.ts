@@ -24,55 +24,82 @@ type ActionResult = {
   pendingTopics?: string[]; // Topic IDs that are now pending confirmation
 };
 
-type TopicChange = {
-  topicId: string;
-  topicName?: string;
-  action: "subscribed" | "unsubscribed";
-};
+/** How long the preference center waits for the API's topic update. */
+const UPDATE_TOPICS_TIMEOUT_MS = 10_000;
 
 /**
- * Emit workflow events for topic subscription changes via the API.
- * Fire-and-forget: failures are logged but never block the preference update.
+ * Ask the API to write the topic subscriptions. It is the writer: it applies
+ * double opt-in, sends the confirmation email and emits the topic workflow
+ * events for the rows it changed. Returns the topics now pending confirmation,
+ * or null when the API did not confirm (the caller shows the error state and
+ * writes nothing). Never throws.
  *
  * No default API URL: a self-hosted deployment must never send its
  * contacts' tokens to the Wraps platform, so an unset NEXT_PUBLIC_API_URL
- * logs and skips the call.
+ * is a failure here, not a local write.
  */
-async function emitPreferenceEvents(
+async function updateTopicsViaApi(
   token: string,
   contactId: string,
   organizationId: string,
-  changes: TopicChange[]
-): Promise<void> {
-  if (changes.length === 0) {
-    return;
-  }
-
+  subscriptions: Record<string, boolean>
+): Promise<string[] | null> {
+  const context = {
+    flow: "preferences",
+    op: "update-topics-api",
+    contactId,
+    organizationId,
+  };
   const apiUrl = process.env.NEXT_PUBLIC_API_URL;
   if (!apiUrl) {
     logger.warn(
-      {
-        flow: "preferences",
-        op: "emit-workflow-events",
-        failure: "unconfigured",
-        contactId,
-        organizationId,
-      },
-      "NEXT_PUBLIC_API_URL is not set; topic workflow events not emitted"
+      { ...context, failure: "unconfigured" },
+      "NEXT_PUBLIC_API_URL is not set; topic subscriptions not updated"
     );
-    return;
+    return null;
   }
 
-  await fetch(`${apiUrl}/v1/preference-events`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ token, contactId, organizationId, changes }),
-  }).catch((err) => {
+  let response: Response;
+  try {
+    response = await fetch(`${apiUrl}/v1/preference-events/update`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ token, subscriptions }),
+      signal: AbortSignal.timeout(UPDATE_TOPICS_TIMEOUT_MS),
+    });
+  } catch (err) {
+    const timedOut = err instanceof Error && err.name === "TimeoutError";
     logger.error(
-      { err, flow: "preferences", op: "emit-workflow-events" },
-      "Failed to emit workflow events"
+      { ...context, failure: timedOut ? "timeout" : "network", err },
+      "Topic update API call failed"
     );
-  });
+    return null;
+  }
+
+  if (!response.ok) {
+    logger.error(
+      { ...context, failure: "status", status: response.status },
+      "Topic update API call was rejected"
+    );
+    return null;
+  }
+
+  let body: { success?: unknown; pendingTopics?: unknown } | null;
+  try {
+    body = await response.json();
+  } catch {
+    body = null;
+  }
+  if (body?.success !== true || !Array.isArray(body.pendingTopics)) {
+    logger.error(
+      { ...context, failure: "body", status: response.status },
+      "Topic update API call answered without success"
+    );
+    return null;
+  }
+  return body.pendingTopics.filter(
+    (id): id is string => typeof id === "string"
+  );
 }
 
 /**
@@ -104,11 +131,9 @@ export async function updatePreferences(
 
   try {
     const now = new Date();
-    const pendingTopics: string[] = [];
-    const topicChanges: TopicChange[] = [];
 
-    // Contact email for confirmation emails; phone and SMS state for the
-    // consent branch below.
+    // Phone and SMS state for the consent branch below; the email is the
+    // address the audit rows name.
     const [contactRecord] = await db
       .select({
         email: contact.email,
@@ -128,132 +153,20 @@ export async function updatePreferences(
       return { success: false, error: "Contact email not found" };
     }
 
-    // Get all topic info for the subscriptions we're updating
-    const _topicIds = Object.keys(subscriptions);
-    const topics = await db
-      .select({
-        id: topic.id,
-        name: topic.name,
-        description: topic.description,
-        doubleOptIn: topic.doubleOptIn,
-      })
-      .from(topic)
-      .where(
-        and(
-          eq(topic.organizationId, organizationId)
-          // Filter to only requested topics
-          // Note: drizzle doesn't have an easy "in" for dynamic arrays in select,
-          // so we'll filter in JS for now
-        )
-      );
-
-    const topicMap = new Map(topics.map((t) => [t.id, t]));
-
-    for (const [topicId, subscribed] of Object.entries(subscriptions)) {
-      const topicInfo = topicMap.get(topicId);
-      if (!topicInfo) {
-        continue; // Skip unknown topics
-      }
-
-      // Check if subscription exists
-      const [existing] = await db
-        .select({
-          status: contactTopic.status,
-          confirmedAt: contactTopic.confirmedAt,
-        })
-        .from(contactTopic)
-        .where(
-          and(
-            eq(contactTopic.contactId, contactId),
-            eq(contactTopic.topicId, topicId)
-          )
-        )
-        .limit(1);
-
-      if (subscribed) {
-        // Determine if we need double opt-in
-        const result = await determineSubscriptionStatus({
-          contactId,
-          contactEmail: contactRecord.email,
-          topicId,
-          topicName: topicInfo.name,
-          topicDescription: topicInfo.description,
-          topicDoubleOptIn: topicInfo.doubleOptIn,
-          organizationId,
-          existingSubscription: existing ?? null,
-        });
-
-        const newStatus = result.status;
-
-        if (result.status === "pending") {
-          pendingTopics.push(topicId);
-        }
-
-        if (existing) {
-          // Update existing subscription
-          if (existing.status !== newStatus) {
-            await db
-              .update(contactTopic)
-              .set({
-                status: newStatus,
-                subscribedAt: newStatus === "subscribed" ? now : undefined,
-                unsubscribedAt: null,
-                // Set confirmedAt only if directly confirmed (not pending)
-                confirmedAt: newStatus === "subscribed" ? now : undefined,
-              })
-              .where(
-                and(
-                  eq(contactTopic.contactId, contactId),
-                  eq(contactTopic.topicId, topicId)
-                )
-              );
-            // Track subscription change for workflow events (non-pending only)
-            if (newStatus === "subscribed") {
-              topicChanges.push({
-                topicId,
-                topicName: topicInfo.name,
-                action: "subscribed",
-              });
-            }
-          }
-        } else {
-          // Create new subscription
-          await db.insert(contactTopic).values({
+    // The API writes the topics, before any channel or SMS write: if it does
+    // not confirm, nothing here has changed. A save that names no topic has
+    // nothing for the API to write.
+    const pendingTopics =
+      Object.keys(subscriptions).length > 0
+        ? await updateTopicsViaApi(
+            token,
             contactId,
-            topicId,
-            status: newStatus,
-            subscribedAt: newStatus === "subscribed" ? now : null,
-            confirmedAt: newStatus === "subscribed" ? now : null,
-          });
-          // Track new subscription for workflow events (non-pending only)
-          if (newStatus === "subscribed") {
-            topicChanges.push({
-              topicId,
-              topicName: topicInfo.name,
-              action: "subscribed",
-            });
-          }
-        }
-      } else if (existing && existing.status !== "unsubscribed") {
-        // Unsubscribe (from subscribed or pending)
-        await db
-          .update(contactTopic)
-          .set({
-            status: "unsubscribed",
-            unsubscribedAt: now,
-          })
-          .where(
-            and(
-              eq(contactTopic.contactId, contactId),
-              eq(contactTopic.topicId, topicId)
-            )
-          );
-        topicChanges.push({
-          topicId,
-          topicName: topicInfo.name,
-          action: "unsubscribed",
-        });
-      }
+            organizationId,
+            subscriptions
+          )
+        : [];
+    if (!pendingTopics) {
+      return { success: false, error: "Failed to update preferences" };
     }
 
     // Update preferred channel if provided
@@ -351,9 +264,6 @@ export async function updatePreferences(
         );
       }
     }
-
-    // Emit workflow events for topic changes (fire-and-forget)
-    await emitPreferenceEvents(token, contactId, organizationId, topicChanges);
 
     revalidatePath(`/preferences/${token}`);
     return {
@@ -467,9 +377,9 @@ async function unsubscribeAllViaApi(
 /**
  * Unsubscribe contact from all emails globally.
  *
- * The API does the write and emits contact_updated. If it cannot be reached
- * or does not confirm, the unsubscribe is written here instead, so it is
- * never lost; that path emits topic events but no contact_updated.
+ * The API does the write and emits the workflow events. If it cannot be
+ * reached or does not confirm, the unsubscribe is written here instead, so it
+ * is never lost; that path emits no workflow events.
  */
 export async function unsubscribeGlobally(
   token: string,
@@ -520,27 +430,7 @@ export async function unsubscribeGlobally(
           )
         );
 
-      // Topic events come only from rows this write moved, so a fallback
-      // after an API call that did complete emits nothing twice.
-      const unsubscribedTopics = await db
-        .update(contactTopic)
-        .set({
-          status: "unsubscribed",
-          unsubscribedAt: now,
-        })
-        .from(topic)
-        .where(
-          and(
-            eq(contactTopic.contactId, contactId),
-            eq(contactTopic.status, "subscribed"),
-            eq(topic.id, contactTopic.topicId),
-            eq(topic.organizationId, organizationId)
-          )
-        )
-        .returning({ topicId: contactTopic.topicId, topicName: topic.name });
-
-      // Then every remaining subscription to the org's topics (pending ones
-      // too). contact_topic has no org column, so the org comes through the
+      // Every subscription to the org's topics (pending ones too). contact_topic has no org column, so the org comes through the
       // topic, on top of the contact lookup above.
       await db
         .update(contactTopic)
@@ -554,13 +444,6 @@ export async function unsubscribeGlobally(
             sql`${contactTopic.topicId} IN (SELECT ${topic.id} FROM ${topic} WHERE ${topic.organizationId} = ${organizationId})`
           )
         );
-
-      const changes: TopicChange[] = unsubscribedTopics.map((t) => ({
-        topicId: t.topicId,
-        topicName: t.topicName,
-        action: "unsubscribed" as const,
-      }));
-      await emitPreferenceEvents(token, contactId, organizationId, changes);
     }
 
     revalidatePath(`/preferences/${token}`);

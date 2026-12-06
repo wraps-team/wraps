@@ -57,7 +57,12 @@ beforeAll(() => {
       if (urlStr.includes("/v1/preference-events")) {
         return Promise.resolve(
           new Response(
-            JSON.stringify({ success: true, subscribed: 0, unsubscribed: 0 }),
+            JSON.stringify({
+              success: true,
+              pendingTopics: [],
+              subscribed: 0,
+              unsubscribed: 0,
+            }),
             {
               status: 200,
               headers: { "Content-Type": "application/json" },
@@ -258,192 +263,325 @@ afterAll(async () => {
   await db.delete(user).where(eq(user.id, testUser.id));
 });
 
-describe("updatePreferences with double opt-in", () => {
-  it("should subscribe to regular topic immediately", async () => {
-    const token = await generateUnsubscribeToken(
-      testContact.id,
-      testOrganization.id
+// The API writes the topic rows, applies double opt-in and emits the topic
+// workflow events (apps/api: preference-events-update-db.test.ts). These
+// tests pin what the web sends, what it does with the answer, and that a
+// failed API call leaves everything else untouched.
+describe("updatePreferences — topic saves go through the API", () => {
+  const API_URL = "http://api.test";
+  const originalFetch = globalThis.fetch;
+  type Call = { url: string; options: RequestInit };
+  const calls: Call[] = [];
+
+  function urlOf(url: string | URL | Request): string {
+    if (typeof url === "string") {
+      return url;
+    }
+    return url instanceof URL ? url.toString() : url.url;
+  }
+
+  /** `update` answers the topic-update call; every other API path answers 418. */
+  function stubApi(update: (options: RequestInit) => Promise<Response>): void {
+    vi.stubGlobal(
+      "fetch",
+      (url: string | URL | Request, options: RequestInit = {}) => {
+        const urlStr = urlOf(url);
+        const { origin, pathname } = new URL(urlStr);
+        if (origin === API_URL) {
+          calls.push({ url: urlStr, options });
+          return pathname === "/v1/preference-events/update"
+            ? update(options)
+            : Promise.resolve(new Response("unexpected", { status: 418 }));
+        }
+        return originalFetch(url as RequestInfo, options);
+      }
     );
+  }
+
+  const ok = (pendingTopics: string[] = []) =>
+    Promise.resolve(
+      Response.json({
+        success: true,
+        pendingTopics,
+        subscribed: 0,
+        unsubscribed: 0,
+      })
+    );
+
+  async function tokenFor() {
+    return generateUnsubscribeToken(testContact.id, testOrganization.id);
+  }
+
+  async function topicRows() {
+    return db
+      .select({ topicId: contactTopic.topicId, status: contactTopic.status })
+      .from(contactTopic)
+      .where(eq(contactTopic.contactId, testContact.id));
+  }
+
+  async function preferredChannelOf() {
+    const [row] = await db
+      .select({ preferredChannel: contact.preferredChannel })
+      .from(contact)
+      .where(eq(contact.id, testContact.id));
+    return row?.preferredChannel ?? null;
+  }
+
+  beforeEach(async () => {
+    calls.length = 0;
+    vi.stubEnv("NEXT_PUBLIC_API_URL", API_URL);
+    vi.spyOn(logger, "warn");
+    vi.spyOn(logger, "error");
+    await db
+      .update(contact)
+      .set({ preferredChannel: null })
+      .where(eq(contact.id, testContact.id));
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.restoreAllMocks();
+  });
+
+  afterAll(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("sends only the token and the requested subscriptions to the topic update endpoint", async () => {
+    stubApi(() => ok());
+    const token = await tokenFor();
+    const subscriptions = {
+      [testRegularTopic.id]: true,
+      [testDoubleOptInTopic.id]: false,
+    };
 
     const result = await updatePreferences(
       token,
+      testContact.id,
+      testOrganization.id,
+      subscriptions
+    );
+
+    expect(result).toEqual({ success: true, pendingTopics: undefined });
+    expect(calls).toHaveLength(1);
+    expect(calls[0].url).toBe(`${API_URL}/v1/preference-events/update`);
+    expect(calls[0].options.method).toBe("POST");
+    expect(JSON.parse(calls[0].options.body as string)).toEqual({
+      token,
+      subscriptions,
+    });
+  });
+
+  it("writes no topic rows itself", async () => {
+    stubApi(() => ok());
+    await db.insert(contactTopic).values({
+      contactId: testContact.id,
+      topicId: testRegularTopic.id,
+      status: "subscribed",
+    });
+    const token = await tokenFor();
+
+    const result = await updatePreferences(
+      token,
+      testContact.id,
+      testOrganization.id,
+      { [testRegularTopic.id]: false, [testDoubleOptInTopic.id]: true }
+    );
+
+    expect(result.success).toBe(true);
+    expect(await topicRows()).toEqual([
+      { topicId: testRegularTopic.id, status: "subscribed" },
+    ]);
+  });
+
+  it("reports the topics the API left pending", async () => {
+    stubApi(() => ok([testDoubleOptInTopic.id]));
+    const token = await tokenFor();
+
+    const result = await updatePreferences(
+      token,
+      testContact.id,
+      testOrganization.id,
+      { [testDoubleOptInTopic.id]: true }
+    );
+
+    expect(result).toEqual({
+      success: true,
+      pendingTopics: [testDoubleOptInTopic.id],
+    });
+  });
+
+  it("writes the preferred channel after the API confirmed the topics", async () => {
+    stubApi(() => ok());
+    const token = await tokenFor();
+
+    const result = await updatePreferences(
+      token,
+      testContact.id,
+      testOrganization.id,
+      { [testRegularTopic.id]: true },
+      "sms"
+    );
+
+    expect(result.success).toBe(true);
+    expect(await preferredChannelOf()).toBe("sms");
+  });
+
+  it("a request with no topics does not call the API", async () => {
+    stubApi(() => ok());
+    const token = await tokenFor();
+
+    const result = await updatePreferences(
+      token,
+      testContact.id,
+      testOrganization.id,
+      {},
+      "email"
+    );
+
+    expect(result.success).toBe(true);
+    expect(calls).toHaveLength(0);
+    expect(await preferredChannelOf()).toBe("email");
+  });
+
+  const timeoutError = () =>
+    new DOMException(
+      "The operation was aborted due to timeout",
+      "TimeoutError"
+    );
+
+  const failures: { name: string; failure: string; setup: () => void }[] = [
+    {
+      name: "a 500",
+      failure: "status",
+      setup: () =>
+        stubApi(() => Promise.resolve(new Response("boom", { status: 500 }))),
+    },
+    {
+      name: "a 404",
+      failure: "status",
+      setup: () =>
+        stubApi(() =>
+          Promise.resolve(
+            Response.json({ error: "Contact not found" }, { status: 404 })
+          )
+        ),
+    },
+    {
+      name: "a timeout",
+      failure: "timeout",
+      setup: () => {
+        vi.spyOn(AbortSignal, "timeout").mockReturnValueOnce(
+          AbortSignal.abort(timeoutError())
+        );
+        stubApi((options) =>
+          options.signal?.aborted ? Promise.reject(options.signal.reason) : ok()
+        );
+      },
+    },
+    {
+      name: "a network error",
+      failure: "network",
+      setup: () => stubApi(() => Promise.reject(new TypeError("fetch failed"))),
+    },
+    {
+      name: "a 2xx without success: true",
+      failure: "body",
+      setup: () => stubApi(() => Promise.resolve(Response.json({ ok: true }))),
+    },
+  ];
+
+  it.each(failures)(
+    "$name: shows the error state, writes no channel and no topics, and logs the failure",
+    async ({ failure, setup }) => {
+      setup();
+      const token = await tokenFor();
+
+      const result = await updatePreferences(
+        token,
+        testContact.id,
+        testOrganization.id,
+        { [testRegularTopic.id]: true },
+        "sms"
+      );
+
+      expect(result).toEqual({
+        success: false,
+        error: "Failed to update preferences",
+      });
+      expect(await preferredChannelOf()).toBeNull();
+      expect(await topicRows()).toEqual([]);
+      const failed = [
+        ...vi.mocked(logger.warn).mock.calls,
+        ...vi.mocked(logger.error).mock.calls,
+      ]
+        .map(([obj]) => obj as { op?: unknown; failure?: unknown } | undefined)
+        .filter((obj) => obj?.op === "update-topics-api")
+        .map((obj) => obj?.failure);
+      expect(failed).toEqual([failure]);
+    }
+  );
+
+  it("NEXT_PUBLIC_API_URL unset: shows the error state, calls no API and writes nothing (no default URL)", async () => {
+    vi.stubEnv("NEXT_PUBLIC_API_URL", "");
+    stubApi(() => ok());
+    const token = await tokenFor();
+
+    const result = await updatePreferences(
+      token,
+      testContact.id,
+      testOrganization.id,
+      { [testRegularTopic.id]: true },
+      "sms"
+    );
+
+    expect(result).toEqual({
+      success: false,
+      error: "Failed to update preferences",
+    });
+    expect(calls).toHaveLength(0);
+    expect(await preferredChannelOf()).toBeNull();
+    expect(await topicRows()).toEqual([]);
+  });
+
+  it("a failed API call also leaves SMS consent unwritten", async () => {
+    stubApi(() => Promise.resolve(new Response("boom", { status: 500 })));
+    await db
+      .update(contact)
+      .set({ phone: "+15551234567", smsStatus: "pending_consent" })
+      .where(eq(contact.id, testContact.id));
+    const token = await tokenFor();
+
+    const result = await updatePreferences(
+      token,
+      testContact.id,
+      testOrganization.id,
+      { [testRegularTopic.id]: true },
+      undefined,
+      true
+    );
+
+    expect(result.success).toBe(false);
+    const [row] = await db
+      .select({ smsStatus: contact.smsStatus })
+      .from(contact)
+      .where(eq(contact.id, testContact.id));
+    expect(row.smsStatus).toBe("pending_consent");
+    await resetSms({ phone: null, smsStatus: null });
+  });
+
+  it("a refused token never reaches the API", async () => {
+    stubApi(() => ok());
+
+    const result = await updatePreferences(
+      "invalid-token",
       testContact.id,
       testOrganization.id,
       { [testRegularTopic.id]: true }
     );
 
-    expect(result.success).toBe(true);
-    expect(result.pendingTopics).toBeUndefined();
-
-    // Verify subscription is active
-    const [subscription] = await db
-      .select()
-      .from(contactTopic)
-      .where(
-        and(
-          eq(contactTopic.contactId, testContact.id),
-          eq(contactTopic.topicId, testRegularTopic.id)
-        )
-      )
-      .limit(1);
-
-    expect(subscription.status).toBe("subscribed");
-  });
-
-  it("should set pending status for double opt-in topic", async () => {
-    const token = await generateUnsubscribeToken(
-      testContact.id,
-      testOrganization.id
-    );
-
-    const result = await updatePreferences(
-      token,
-      testContact.id,
-      testOrganization.id,
-      { [testDoubleOptInTopic.id]: true }
-    );
-
-    expect(result.success).toBe(true);
-    expect(result.pendingTopics).toContain(testDoubleOptInTopic.id);
-
-    // Verify subscription is pending
-    const [subscription] = await db
-      .select()
-      .from(contactTopic)
-      .where(
-        and(
-          eq(contactTopic.contactId, testContact.id),
-          eq(contactTopic.topicId, testDoubleOptInTopic.id)
-        )
-      )
-      .limit(1);
-
-    expect(subscription.status).toBe("pending");
-  });
-
-  it("should auto-confirm re-subscription if previously confirmed", async () => {
-    const confirmedAt = new Date(Date.now() - 86_400_000); // 1 day ago
-
-    // Create previously confirmed but now unsubscribed subscription
-    await db.insert(contactTopic).values({
-      contactId: testContact.id,
-      topicId: testDoubleOptInTopic.id,
-      status: "unsubscribed",
-      subscribedAt: confirmedAt,
-      confirmedAt,
-      unsubscribedAt: new Date(),
-    });
-
-    const token = await generateUnsubscribeToken(
-      testContact.id,
-      testOrganization.id
-    );
-
-    // Re-import to get the unmocked version for this specific test
-    const { determineSubscriptionStatus } = await import("@wraps/email");
-    vi.mocked(determineSubscriptionStatus).mockResolvedValueOnce({
-      status: "subscribed", // Auto-confirmed because previously confirmed
-    });
-
-    const result = await updatePreferences(
-      token,
-      testContact.id,
-      testOrganization.id,
-      { [testDoubleOptInTopic.id]: true }
-    );
-
-    expect(result.success).toBe(true);
-    // Should NOT be in pending since previously confirmed
-    expect(result.pendingTopics).toBeUndefined();
-  });
-
-  it("should unsubscribe from pending topic", async () => {
-    // Create pending subscription
-    await db.insert(contactTopic).values({
-      contactId: testContact.id,
-      topicId: testDoubleOptInTopic.id,
-      status: "pending",
-      subscribedAt: null,
-      confirmedAt: null,
-    });
-
-    const token = await generateUnsubscribeToken(
-      testContact.id,
-      testOrganization.id
-    );
-
-    const result = await updatePreferences(
-      token,
-      testContact.id,
-      testOrganization.id,
-      { [testDoubleOptInTopic.id]: false }
-    );
-
-    expect(result.success).toBe(true);
-
-    // Verify subscription is unsubscribed
-    const [subscription] = await db
-      .select()
-      .from(contactTopic)
-      .where(
-        and(
-          eq(contactTopic.contactId, testContact.id),
-          eq(contactTopic.topicId, testDoubleOptInTopic.id)
-        )
-      )
-      .limit(1);
-
-    expect(subscription.status).toBe("unsubscribed");
-    expect(subscription.unsubscribedAt).not.toBeNull();
-  });
-
-  it("should handle mixed regular and double opt-in topics", async () => {
-    const token = await generateUnsubscribeToken(
-      testContact.id,
-      testOrganization.id
-    );
-
-    const result = await updatePreferences(
-      token,
-      testContact.id,
-      testOrganization.id,
-      {
-        [testRegularTopic.id]: true,
-        [testDoubleOptInTopic.id]: true,
-      }
-    );
-
-    expect(result.success).toBe(true);
-    expect(result.pendingTopics).toHaveLength(1);
-    expect(result.pendingTopics).toContain(testDoubleOptInTopic.id);
-
-    // Verify regular topic is subscribed
-    const [regularSub] = await db
-      .select()
-      .from(contactTopic)
-      .where(
-        and(
-          eq(contactTopic.contactId, testContact.id),
-          eq(contactTopic.topicId, testRegularTopic.id)
-        )
-      )
-      .limit(1);
-
-    expect(regularSub.status).toBe("subscribed");
-
-    // Verify double opt-in topic is pending
-    const [doiSub] = await db
-      .select()
-      .from(contactTopic)
-      .where(
-        and(
-          eq(contactTopic.contactId, testContact.id),
-          eq(contactTopic.topicId, testDoubleOptInTopic.id)
-        )
-      )
-      .limit(1);
-
-    expect(doiSub.status).toBe("pending");
+    expect(result.success).toBe(false);
+    expect(calls).toHaveLength(0);
   });
 
   it("should fail with invalid token", async () => {
@@ -664,38 +802,6 @@ describe("Organization isolation", () => {
       .where(eq(organization.id, otherOrganization.id));
   });
 
-  it("should not allow subscribing to topics from another organization", async () => {
-    const token = await generateUnsubscribeToken(
-      testContact.id,
-      testOrganization.id
-    );
-
-    // Try to subscribe to a topic from the other organization
-    const result = await updatePreferences(
-      token,
-      testContact.id,
-      testOrganization.id,
-      { [otherOrgTopic.id]: true }
-    );
-
-    // The action should succeed but should not create a subscription
-    // because the topic doesn't belong to the token's organization
-    expect(result.success).toBe(true);
-
-    // Verify no subscription was created to the other org's topic
-    const subscriptions = await db
-      .select()
-      .from(contactTopic)
-      .where(
-        and(
-          eq(contactTopic.contactId, testContact.id),
-          eq(contactTopic.topicId, otherOrgTopic.id)
-        )
-      );
-
-    expect(subscriptions).toHaveLength(0);
-  });
-
   it("should not allow token from one org to modify contact in another org", async () => {
     // Generate token for testContact in testOrganization
     const token = await generateUnsubscribeToken(
@@ -751,180 +857,17 @@ describe("Organization isolation", () => {
     expect(result.success).toBe(false);
     expect(result.error).toContain("Topic not found");
   });
-
-  it("should isolate subscriptions between organizations", async () => {
-    // Subscribe testContact to testRegularTopic
-    const token1 = await generateUnsubscribeToken(
-      testContact.id,
-      testOrganization.id
-    );
-    await updatePreferences(token1, testContact.id, testOrganization.id, {
-      [testRegularTopic.id]: true,
-    });
-
-    // Subscribe otherOrgContact to otherOrgTopic
-    const token2 = await generateUnsubscribeToken(
-      otherOrgContact.id,
-      otherOrganization.id
-    );
-    await updatePreferences(token2, otherOrgContact.id, otherOrganization.id, {
-      [otherOrgTopic.id]: true,
-    });
-
-    // Verify testContact's subscriptions don't include other org's topics
-    const testContactSubs = await db
-      .select()
-      .from(contactTopic)
-      .where(eq(contactTopic.contactId, testContact.id));
-
-    const testContactTopicIds = testContactSubs.map((s) => s.topicId);
-    expect(testContactTopicIds).not.toContain(otherOrgTopic.id);
-
-    // Verify otherOrgContact's subscriptions don't include test org's topics
-    const otherContactSubs = await db
-      .select()
-      .from(contactTopic)
-      .where(eq(contactTopic.contactId, otherOrgContact.id));
-
-    const otherContactTopicIds = otherContactSubs.map((s) => s.topicId);
-    expect(otherContactTopicIds).not.toContain(testRegularTopic.id);
-    expect(otherContactTopicIds).not.toContain(testDoubleOptInTopic.id);
-  });
 });
 
-describe("Workflow event emission from preference center", () => {
-  const apiCalls: Array<{ url: string; options: RequestInit }> = [];
+// The topic workflow events come from the API, for the rows it changed. No
+// action posts to the bare /v1/preference-events path (the old emit route),
+// whichever way it runs.
+describe("no action calls the old preference-events route", () => {
+  const API_URL = "http://api.test";
   const originalFetch = globalThis.fetch;
+  const paths: string[] = [];
 
-  beforeEach(async () => {
-    apiCalls.length = 0;
-    // Plan 023b: emitPreferenceEvents has no default API URL any more, so
-    // these tests set one instead of relying on the developer's env.
-    vi.stubEnv("NEXT_PUBLIC_API_URL", "http://api.test");
-
-    // Intercept only API calls to preference-events, pass everything else through
-    vi.stubGlobal(
-      "fetch",
-      (url: string | URL | Request, options?: RequestInit) => {
-        const urlStr =
-          typeof url === "string"
-            ? url
-            : url instanceof URL
-              ? url.toString()
-              : url.url;
-        if (urlStr.includes("/v1/preference-events")) {
-          apiCalls.push({ url: urlStr, options: options || {} });
-          return Promise.resolve(
-            new Response(
-              JSON.stringify({ success: true, subscribed: 0, unsubscribed: 0 }),
-              {
-                status: 200,
-                headers: { "Content-Type": "application/json" },
-              }
-            )
-          );
-        }
-        return originalFetch(url as RequestInfo, options);
-      }
-    );
-
-    // Clean up contact topics
-    await db
-      .delete(contactTopic)
-      .where(eq(contactTopic.contactId, testContact.id));
-  });
-
-  afterAll(() => {
-    vi.unstubAllGlobals();
-    vi.unstubAllEnvs();
-  });
-
-  it("should call API to emit topic_unsubscribed when a topic is unsubscribed", async () => {
-    // First subscribe to a topic
-    await db.insert(contactTopic).values({
-      contactId: testContact.id,
-      topicId: testRegularTopic.id,
-      status: "subscribed",
-      subscribedAt: new Date(),
-      confirmedAt: new Date(),
-    });
-
-    const token = await generateUnsubscribeToken(
-      testContact.id,
-      testOrganization.id
-    );
-
-    await updatePreferences(token, testContact.id, testOrganization.id, {
-      [testRegularTopic.id]: false,
-    });
-
-    // Verify API was called with unsubscribe event
-    expect(apiCalls.length).toBeGreaterThanOrEqual(1);
-    const body = JSON.parse(apiCalls[0].options.body as string);
-    expect(body.token).toBe(token);
-    expect(body.contactId).toBe(testContact.id);
-    expect(body.organizationId).toBe(testOrganization.id);
-    expect(body.changes).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          topicId: testRegularTopic.id,
-          topicName: testRegularTopic.name,
-          action: "unsubscribed",
-        }),
-      ])
-    );
-  });
-
-  it("should call API to emit topic_subscribed for non-pending subscriptions", async () => {
-    const token = await generateUnsubscribeToken(
-      testContact.id,
-      testOrganization.id
-    );
-
-    await updatePreferences(token, testContact.id, testOrganization.id, {
-      [testRegularTopic.id]: true,
-    });
-
-    expect(apiCalls.length).toBeGreaterThanOrEqual(1);
-    const body = JSON.parse(apiCalls[0].options.body as string);
-    expect(body.changes).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          topicId: testRegularTopic.id,
-          topicName: testRegularTopic.name,
-          action: "subscribed",
-        }),
-      ])
-    );
-  });
-
-  it("should NOT emit topic_subscribed for pending (double opt-in) subscriptions", async () => {
-    const token = await generateUnsubscribeToken(
-      testContact.id,
-      testOrganization.id
-    );
-
-    await updatePreferences(token, testContact.id, testOrganization.id, {
-      [testDoubleOptInTopic.id]: true,
-    });
-
-    // If API was called, verify no "subscribed" action for the double opt-in topic
-    if (apiCalls.length > 0) {
-      const body = JSON.parse(apiCalls[0].options.body as string);
-      const subscribedChanges = body.changes.filter(
-        (c: { action: string; topicId: string }) =>
-          c.action === "subscribed" && c.topicId === testDoubleOptInTopic.id
-      );
-      expect(subscribedChanges).toHaveLength(0);
-    }
-  });
-
-  // Rewritten by plan 023b: on success the API now does the global write and
-  // emits, so the web reports topic events only when it falls back to its own
-  // write. The API answers 500 here; only calls to the root
-  // /v1/preference-events path are recorded.
-  it("should call API to emit topic_unsubscribed for all topics when global unsubscribe falls back", async () => {
-    vi.stubEnv("NEXT_PUBLIC_API_URL", "http://api.test");
+  function stubApi(unsubscribeAll: () => Promise<Response>): void {
     vi.stubGlobal(
       "fetch",
       (url: string | URL | Request, options?: RequestInit) => {
@@ -935,124 +878,93 @@ describe("Workflow event emission from preference center", () => {
               ? url.toString()
               : url.url;
         const { origin, pathname } = new URL(urlStr);
-        if (
-          origin === "http://api.test" &&
-          pathname === "/v1/preference-events/unsubscribe-all"
-        ) {
-          return Promise.resolve(new Response("boom", { status: 500 }));
+        if (origin !== API_URL) {
+          return originalFetch(url as RequestInfo, options);
         }
-        if (
-          origin === "http://api.test" &&
-          pathname === "/v1/preference-events"
-        ) {
-          apiCalls.push({ url: urlStr, options: options || {} });
-          return Promise.resolve(
-            new Response(
-              JSON.stringify({ success: true, subscribed: 0, unsubscribed: 0 }),
-              {
-                status: 200,
-                headers: { "Content-Type": "application/json" },
-              }
-            )
-          );
+        paths.push(pathname);
+        if (pathname === "/v1/preference-events/unsubscribe-all") {
+          return unsubscribeAll();
         }
-        return originalFetch(url as RequestInfo, options);
+        return Promise.resolve(
+          Response.json({
+            success: true,
+            pendingTopics: [],
+            subscribed: 0,
+            unsubscribed: 0,
+          })
+        );
       }
     );
+  }
 
-    // Subscribe to multiple topics first
-    await db.insert(contactTopic).values([
-      {
-        contactId: testContact.id,
-        topicId: testRegularTopic.id,
-        status: "subscribed",
-        subscribedAt: new Date(),
-        confirmedAt: new Date(),
-      },
-      {
-        contactId: testContact.id,
-        topicId: testDoubleOptInTopic.id,
-        status: "subscribed",
-        subscribedAt: new Date(),
-        confirmedAt: new Date(),
-      },
-    ]);
-
-    const token = await generateUnsubscribeToken(
-      testContact.id,
-      testOrganization.id
-    );
-
-    try {
-      await unsubscribeGlobally(token, testContact.id, testOrganization.id);
-    } finally {
-      vi.unstubAllEnvs();
-    }
-
-    expect(apiCalls.length).toBeGreaterThanOrEqual(1);
-    const body = JSON.parse(apiCalls[0].options.body as string);
-    expect(body.changes.length).toBeGreaterThanOrEqual(2);
-
-    const unsubChanges = body.changes.filter(
-      (c: { action: string }) => c.action === "unsubscribed"
-    );
-    expect(unsubChanges.length).toBeGreaterThanOrEqual(2);
-  });
-
-  it("should not fail preference update when event emission fails", async () => {
-    // Override fetch to fail for API calls
-    vi.stubGlobal(
-      "fetch",
-      (url: string | URL | Request, options?: RequestInit) => {
-        const urlStr =
-          typeof url === "string"
-            ? url
-            : url instanceof URL
-              ? url.toString()
-              : url.url;
-        if (urlStr.includes("/v1/preference-events")) {
-          return Promise.reject(new Error("Network error"));
-        }
-        return originalFetch(url as RequestInfo, options);
-      }
-    );
-
+  beforeEach(async () => {
+    paths.length = 0;
+    vi.stubEnv("NEXT_PUBLIC_API_URL", API_URL);
+    await db
+      .delete(contactTopic)
+      .where(eq(contactTopic.contactId, testContact.id));
     await db.insert(contactTopic).values({
       contactId: testContact.id,
       topicId: testRegularTopic.id,
       status: "subscribed",
-      subscribedAt: new Date(),
-      confirmedAt: new Date(),
     });
+  });
 
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
+  });
+
+  it("a topic save posts to the update path only", async () => {
+    stubApi(() => Promise.resolve(Response.json({ success: true })));
     const token = await generateUnsubscribeToken(
       testContact.id,
       testOrganization.id
     );
 
-    // The action should still succeed even if event emission fails
-    const result = await updatePreferences(
-      token,
+    await updatePreferences(token, testContact.id, testOrganization.id, {
+      [testRegularTopic.id]: false,
+    });
+
+    expect(paths).toEqual(["/v1/preference-events/update"]);
+  });
+
+  it("an unsubscribe-all the API completed posts to the unsubscribe-all path only", async () => {
+    stubApi(() => Promise.resolve(Response.json({ success: true })));
+    const token = await generateUnsubscribeToken(
       testContact.id,
-      testOrganization.id,
-      { [testRegularTopic.id]: false }
+      testOrganization.id
     );
 
-    expect(result.success).toBe(true);
+    await unsubscribeGlobally(token, testContact.id, testOrganization.id);
 
-    // Verify the DB change still happened
-    const [subscription] = await db
-      .select()
+    expect(paths).toEqual(["/v1/preference-events/unsubscribe-all"]);
+  });
+
+  it("the fallback writes the unsubscribe itself and emits nothing", async () => {
+    stubApi(() => Promise.resolve(new Response("boom", { status: 500 })));
+    const token = await generateUnsubscribeToken(
+      testContact.id,
+      testOrganization.id
+    );
+
+    const result = await unsubscribeGlobally(
+      token,
+      testContact.id,
+      testOrganization.id
+    );
+
+    expect(result).toEqual({ success: true });
+    expect(paths).toEqual(["/v1/preference-events/unsubscribe-all"]);
+    const rows = await db
+      .select({ status: contactTopic.status })
       .from(contactTopic)
-      .where(
-        and(
-          eq(contactTopic.contactId, testContact.id),
-          eq(contactTopic.topicId, testRegularTopic.id)
-        )
-      )
-      .limit(1);
-
-    expect(subscription.status).toBe("unsubscribed");
+      .where(eq(contactTopic.contactId, testContact.id));
+    expect(rows).toEqual([{ status: "unsubscribed" }]);
+    await db
+      .update(contact)
+      .set({ emailStatus: "active", emailUnsubscribedAt: null })
+      .where(eq(contact.id, testContact.id));
   });
 });
 
@@ -1113,6 +1025,8 @@ describe("unsubscribeGlobally — API first, local fallback", () => {
           unsubscribeAllCalls.push({ url: urlStr, options });
           return unsubscribeAll(options);
         }
+        // The old emit route: no action calls it any more, so any call here
+        // fails the `eventCalls` assertions below.
         if (origin === API_URL && pathname === "/v1/preference-events") {
           eventCalls.push({ url: urlStr, options });
           return Promise.resolve(
@@ -1273,7 +1187,6 @@ describe("unsubscribeGlobally — API first, local fallback", () => {
       [testDoubleOptInTopic.id]: "pending",
     });
     expect(loggedFailures()).toEqual([]);
-    expect(loggedFailures("emit-workflow-events")).toEqual([]);
   });
 
   const timeoutError = () =>
@@ -1337,7 +1250,7 @@ describe("unsubscribeGlobally — API first, local fallback", () => {
   ];
 
   it.each(failures)(
-    "$name: writes locally, reports only the topics it moved, and logs the failure",
+    "$name: writes locally, emits nothing, and logs the failure",
     async ({ failure, attempts, setup }) => {
       setup();
       const token = await generateUnsubscribeToken(
@@ -1360,25 +1273,11 @@ describe("unsubscribeGlobally — API first, local fallback", () => {
         [testRegularTopic.id]: "unsubscribed",
         [testDoubleOptInTopic.id]: "unsubscribed",
       });
-      // Exactly the subscribed topic the fallback moved; the pending one was
-      // never subscribed, so it fires nothing. No other API call is made, so
-      // nothing can emit contact_updated.
-      expect(eventCalls).toHaveLength(1);
-      expect(JSON.parse(eventCalls[0].options.body as string)).toEqual({
-        token,
-        contactId: testContact.id,
-        organizationId: testOrganization.id,
-        changes: [
-          {
-            topicId: testRegularTopic.id,
-            topicName: testRegularTopic.name,
-            action: "unsubscribed",
-          },
-        ],
-      });
+      // The fallback emits nothing: the one API call it made is the one that
+      // failed, and no other call is made.
+      expect(eventCalls).toHaveLength(0);
       expect(otherApiCalls).toHaveLength(0);
       expect(loggedFailures()).toEqual([failure]);
-      expect(loggedFailures("emit-workflow-events")).toEqual([]);
     }
   );
 
@@ -1404,13 +1303,12 @@ describe("unsubscribeGlobally — API first, local fallback", () => {
       [testRegularTopic.id]: "unsubscribed",
       [testDoubleOptInTopic.id]: "unsubscribed",
     });
-    // Neither the unsubscribe-all call nor the topic events go anywhere:
-    // a self-hosted deployment never sends the token to the Wraps platform.
+    // No call goes anywhere: a self-hosted deployment never sends the token
+    // to the Wraps platform.
     expect(unsubscribeAllCalls).toHaveLength(0);
     expect(eventCalls).toHaveLength(0);
     expect(otherApiCalls).toHaveLength(0);
     expect(loggedFailures()).toEqual(["unconfigured"]);
-    expect(loggedFailures("emit-workflow-events")).toEqual(["unconfigured"]);
   });
 
   it("the timeout is 10 seconds", async () => {
@@ -1433,7 +1331,7 @@ describe("unsubscribeGlobally — API first, local fallback", () => {
     expect(unsubscribeAllCalls[0].options.signal?.aborted).toBe(true);
   });
 
-  it("a fallback after the API already unsubscribed everything emits no topic events and keeps emailUnsubscribedAt", async () => {
+  it("a fallback after the API already unsubscribed everything emits nothing and keeps emailUnsubscribedAt", async () => {
     const firstUnsubscribedAt = new Date("2026-10-01T12:00:00.000Z");
     await seed({
       emailStatus: "unsubscribed",
@@ -1462,7 +1360,7 @@ describe("unsubscribeGlobally — API first, local fallback", () => {
     );
   });
 
-  it("a fallback leaves a subscription to another org's topic alone and does not report it", async () => {
+  it("a fallback leaves a subscription to another org's topic alone", async () => {
     // Bad data on purpose: contact_topic has no org column, so nothing stops
     // a row for this org's contact pointing at another org's topic.
     await db.insert(contactTopic).values({
@@ -1489,14 +1387,7 @@ describe("unsubscribeGlobally — API first, local fallback", () => {
       [testDoubleOptInTopic.id]: "unsubscribed",
       [foreignTopic.id]: "subscribed",
     });
-    expect(eventCalls).toHaveLength(1);
-    expect(JSON.parse(eventCalls[0].options.body as string).changes).toEqual([
-      {
-        topicId: testRegularTopic.id,
-        topicName: testRegularTopic.name,
-        action: "unsubscribed",
-      },
-    ]);
+    expect(eventCalls).toHaveLength(0);
   });
 
   it("a fallback for a token pairing this contact with another org touches none of its rows", async () => {
