@@ -38,7 +38,7 @@ import {
   twoFactor,
 } from "better-auth/plugins";
 import { userAc } from "better-auth/plugins/admin/access";
-import { desc } from "drizzle-orm";
+import { desc, ne } from "drizzle-orm";
 import Stripe from "stripe";
 import { ac, roles } from "./access";
 import {
@@ -786,12 +786,108 @@ const DISABLED_PATHS = [
   "/verify-password",
 ];
 
+const SCIM_USER_PATH = "/scim/v2/Users/:userId";
+const SCIM_USER_WRITES = new Set(["PATCH", "PUT", "DELETE"]);
+const BEARER_TOKEN = /^Bearer\s+(.+)$/i;
+/**
+ * The SCIM plugin's `onResponse` gives a response carrying this header the
+ * SCIM media type. A before-hook throw skips the plugin's after-hook that
+ * normally sets it, so the guard's 404 sets it itself.
+ */
+const SCIM_RESPONSE_MARKER = "x-better-auth-scim-response";
+
+/**
+ * An org's SCIM directory can't act on a linked user who is no longer a
+ * member of the org, isn't on one of its verified SSO domains, and belongs to
+ * another org: PATCH, PUT and DELETE on `/Users/:userId` answer the plugin's
+ * SCIM 404 and change nothing.
+ *
+ * With deprovisioning removing membership, that covers this case: once org
+ * A's IdP deactivates an off-domain user who belongs to another org, A's IdP
+ * can't reactivate or delete them; an A admin re-invites them. A user on A's
+ * verified domain, or in no other org, can still be reactivated through SCIM,
+ * which restores the SCIM record but not the member row: that comes back with
+ * their next SSO sign-in or an invite.
+ *
+ * Runs in `hooks.before`, ahead of the plugin's authentication, so it
+ * resolves the bearer token with the plugin's own verifier and falls through
+ * on an unknown token for the plugin to answer 401. `:userId` is the
+ * `scim_user` id within the org's connection.
+ */
+async function refuseScimWriteToDepartedUser(
+  ctx: GenericEndpointContext
+): Promise<void> {
+  const request = ctx.request;
+  if (
+    !request ||
+    ctx.path !== SCIM_USER_PATH ||
+    !SCIM_USER_WRITES.has(request.method)
+  ) {
+    return;
+  }
+  const token = request.headers.get("authorization")?.match(BEARER_TOKEN)?.[1];
+  const scimUserId = ctx.params?.userId;
+  if (!(token && typeof scimUserId === "string")) {
+    return;
+  }
+  const verified = await verifyScimBearerToken({ token });
+  if (!verified) {
+    return;
+  }
+  const { id: connectionId, provisioningDomainId: organizationId } =
+    verified.connection;
+  const linked = await db.query.scimUser.findFirst({
+    where: and(
+      eq(scimSchema.scimUser.id, scimUserId),
+      eq(scimSchema.scimUser.connectionId, connectionId)
+    ),
+    columns: { userId: true },
+  });
+  const target = linked
+    ? await db.query.user.findFirst({
+        where: eq(schema.user.id, linked.userId),
+        columns: { id: true, email: true },
+      })
+    : undefined;
+  if (!target) {
+    return;
+  }
+  const basis = await shouldLinkScimUser({
+    user: { id: target.id },
+    email: target.email,
+    provider: { organizationId },
+  });
+  if (basis) {
+    return;
+  }
+  const elsewhere = await db.query.member.findFirst({
+    where: and(
+      eq(member.userId, target.id),
+      ne(member.organizationId, organizationId)
+    ),
+    columns: { id: true },
+  });
+  if (!elsewhere) {
+    return;
+  }
+  throw new APIError(
+    "NOT_FOUND",
+    {
+      schemas: ["urn:ietf:params:scim:api:messages:2.0:Error"],
+      status: "404",
+      detail: "SCIM User not found",
+    },
+    { [SCIM_RESPONSE_MARKER]: "1" }
+  );
+}
+
 /**
  * One `hooks.before` middleware runs for every endpoint. It runs before
  * `bearer()` turns an `Authorization` header into a session cookie, so it
  * cannot see a bearer session: gated paths refuse the header outright.
  */
 const stepUpGate = createAuthMiddleware(async (ctx) => {
+  await refuseScimWriteToDepartedUser(ctx);
   if (ctx.request && DISABLED_PATHS.includes(ctx.path)) {
     throw new APIError("NOT_FOUND");
   }
