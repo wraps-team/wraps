@@ -65,7 +65,7 @@ export const PAGE_DATES: Record<string, string> = {
   "/contact": "2026-11-22T11:03:47-07:00",
   "/docs": "2026-11-25T11:15:34-07:00",
   "/docs/cdk-reference": "2026-11-22T11:03:47-07:00",
-  "/docs/cli-reference": "2026-12-05T14:09:30-07:00",
+  "/docs/cli-reference": "2026-12-06T14:23:20-07:00",
   "/docs/cli-reference/auth": "2026-11-22T11:03:47-07:00",
   "/docs/cli-reference/aws": "2026-11-22T11:03:47-07:00",
   "/docs/cli-reference/cdn": "2026-11-22T11:03:47-07:00",
