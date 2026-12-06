@@ -1,0 +1,807 @@
+/**
+ * Plan 089a: the ops path against the real DB (the worktree's wt-* branch):
+ * apply against a bundleHash, commit or stage into a draft, keep, undo,
+ * discard, and the op log reads.
+ */
+import {
+  and,
+  db,
+  eq,
+  template,
+  templateDraft,
+  templateLibraryFile,
+  templateOp,
+  templateVersion,
+} from "@wraps/db";
+import {
+  bundleHash,
+  type ModuleSet,
+  parse,
+  sourceHash,
+} from "@wraps/template-engine";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import {
+  applyTemplateOps,
+  createTemplate,
+  discardDraft,
+  keepDraft,
+  listOpenDrafts,
+  listTemplateOps,
+  loadTemplateModuleSet,
+  MAX_OPEN_DRAFTS,
+  undoDraftChange,
+} from "../index";
+import {
+  addLibraryFile,
+  cleanup,
+  ctxFor,
+  FOOTER,
+  FOOTER_PATH,
+  fixtureIds,
+  resetOrg,
+  SYNTAX_ERROR,
+  seed,
+  WITH_FOOTER,
+} from "./fixtures";
+
+const ids = fixtureIds("tops");
+const ctx = () => ctxFor(ids, "api");
+const otherCtx = () => ({ ...ctx(), organizationId: ids.otherOrg });
+
+const TWO_LINES = `import { Html, Text } from "@react-email/components";
+export default function T() {
+  return (
+    <Html>
+      <Text>First line</Text>
+      <Text>Second line</Text>
+    </Html>
+  );
+}
+`;
+
+async function create(
+  source: string | null,
+  channel: "email" | "sms" = "email"
+) {
+  return createTemplate(ctx(), {
+    name: "T",
+    slug: `t-${crypto.randomUUID().slice(0, 8)}`,
+    content: {},
+    source,
+    channel,
+  });
+}
+
+/** The module set and hash the template (or its open draft) is at now. */
+async function state(id: string, turnId?: string) {
+  let loaded = await loadTemplateModuleSet(ctx(), id, { turnId });
+  if (loaded.kind === "not_found" && turnId !== undefined) {
+    // No open draft for this turn yet: the first stage applies to the template.
+    loaded = await loadTemplateModuleSet(ctx(), id);
+  }
+  if (loaded.kind !== "ok") {
+    throw new Error(`load: ${loaded.kind}`);
+  }
+  return loaded;
+}
+
+function textId(ms: ModuleSet, value: string): string {
+  for (const node of parse(ms).nodes.values()) {
+    if (node.kind === "text" && node.value.trim() === value) {
+      return node.id;
+    }
+  }
+  throw new Error(`no text node "${value}"`);
+}
+
+async function setText(
+  id: string,
+  from: string,
+  to: string,
+  extra: { turnId?: string; commit?: boolean } = {}
+) {
+  const at = await state(id, extra.turnId);
+  return applyTemplateOps(ctx(), {
+    id,
+    ops: [{ op: "setText", id: textId(at.moduleSet, from), text: to }],
+    bundleHash: at.bundleHash,
+    turnId: extra.turnId,
+    commit: extra.commit ?? false,
+    source: "api",
+    client: "test-client",
+  });
+}
+
+/** Stage a setText as `c` (another org's context, say) on its own template. */
+async function stageAs(
+  c: ReturnType<typeof ctx>,
+  id: string,
+  from: string,
+  to: string,
+  turnId: string
+) {
+  const at = await loadTemplateModuleSet(c, id);
+  if (at.kind !== "ok") {
+    throw new Error(`load: ${at.kind}`);
+  }
+  return applyTemplateOps(c, {
+    id,
+    ops: [{ op: "setText", id: textId(at.moduleSet, from), text: to }],
+    bundleHash: at.bundleHash,
+    turnId,
+    commit: false,
+    source: "api",
+  });
+}
+
+async function rowOf(id: string) {
+  const [row] = await db
+    .select()
+    .from(template)
+    .where(and(eq(template.id, id), eq(template.organizationId, ids.org)));
+  if (!row) {
+    throw new Error(`no template ${id}`);
+  }
+  return row;
+}
+
+async function draftOf(templateId: string, turnId: string) {
+  const [row] = await db
+    .select()
+    .from(templateDraft)
+    .where(
+      and(
+        eq(templateDraft.templateId, templateId),
+        eq(templateDraft.turnId, turnId)
+      )
+    );
+  return row;
+}
+
+async function opsOf(templateId: string) {
+  return db
+    .select()
+    .from(templateOp)
+    .where(eq(templateOp.templateId, templateId))
+    .orderBy(templateOp.seq);
+}
+
+beforeAll(async () => {
+  await seed(ids);
+});
+
+afterAll(async () => {
+  await cleanup(ids);
+});
+
+beforeEach(async () => {
+  await resetOrg(ids);
+});
+
+describe("applyTemplateOps: commit", () => {
+  it("writes the entry, a version row and a committed op row", async () => {
+    const t = await create(TWO_LINES);
+    const r = await setText(t.id, "First line", "First edited", {
+      commit: true,
+    });
+    expect(r).toMatchObject({
+      kind: "ok",
+      seq: 1,
+      turnId: null,
+      committed: true,
+      stale: false,
+    });
+    const row = await rowOf(t.id);
+    expect(row.source).toContain("First edited");
+    expect(row.lastEditedFrom).toBe("api");
+    if (r.kind === "ok") {
+      expect(r.bundleHash).toBe((await state(t.id)).bundleHash);
+      expect(r.diffs.map((d) => d.path)).toEqual([`templates/${t.slug}.tsx`]);
+    }
+    const ops = await opsOf(t.id);
+    expect(ops).toHaveLength(1);
+    expect(ops[0]).toMatchObject({
+      seq: 1,
+      status: "committed",
+      draftId: null,
+      source: "api",
+      client: "test-client",
+      userId: ids.user,
+    });
+    const versions = await db
+      .select()
+      .from(templateVersion)
+      .where(eq(templateVersion.templateId, t.id));
+    expect(versions.map((v) => v.source)).toEqual([row.source]);
+  });
+
+  it("refuses a stale bundleHash with the current one, and writes nothing", async () => {
+    const t = await create(TWO_LINES);
+    const at = await state(t.id);
+    await setText(t.id, "First line", "Moved on", { commit: true });
+    const r = await applyTemplateOps(ctx(), {
+      id: t.id,
+      ops: [
+        { op: "setText", id: textId(at.moduleSet, "Second line"), text: "x" },
+      ],
+      bundleHash: at.bundleHash,
+      commit: true,
+      source: "api",
+    });
+    expect(r).toEqual({
+      kind: "conflict",
+      reason: "bundleHash",
+      opIndex: null,
+      currentBundleHash: (await state(t.id)).bundleHash,
+    });
+    expect((await rowOf(t.id)).source).not.toContain("x</Text>");
+    expect(await opsOf(t.id)).toHaveLength(1);
+  });
+
+  it("lets exactly one of two concurrent commits on the same hash win", async () => {
+    const t = await create(TWO_LINES);
+    const at = await state(t.id);
+    const id = textId(at.moduleSet, "First line");
+    const send = (text: string) =>
+      applyTemplateOps(ctx(), {
+        id: t.id,
+        ops: [{ op: "setText", id, text }],
+        bundleHash: at.bundleHash,
+        commit: true,
+        source: "api",
+      });
+    const results = await Promise.all([send("From A"), send("From B")]);
+    const kinds = results.map((r) => r.kind).sort();
+    expect(kinds).toEqual(["conflict", "ok"]);
+    const lost = results.find((r) => r.kind === "conflict");
+    expect(lost).toMatchObject({ reason: "bundleHash" });
+    const ops = await opsOf(t.id);
+    expect(ops.map((o) => o.seq)).toEqual([1]);
+    const winner = results.find((r) => r.kind === "ok");
+    expect(winner).toBeDefined();
+    const source = (await rowOf(t.id)).source as string;
+    expect(source.includes("From A") !== source.includes("From B")).toBe(true);
+  });
+
+  it("refuses commit: true for a turnId that names an open draft", async () => {
+    const t = await create(TWO_LINES);
+    await setText(t.id, "First line", "Staged", { turnId: "turn-a" });
+    const r = await setText(t.id, "Second line", "Direct", {
+      turnId: "turn-a",
+      commit: true,
+    });
+    expect(r).toEqual({ kind: "draft_open", turnId: "turn-a" });
+  });
+
+  it("commits a template whose bundle_hash column is null", async () => {
+    const t = await create(TWO_LINES);
+    await db
+      .update(template)
+      .set({ bundleHash: null })
+      .where(eq(template.id, t.id));
+    const r = await setText(t.id, "First line", "Edited", { commit: true });
+    expect(r.kind).toBe("ok");
+  });
+});
+
+describe("applyTemplateOps: stage, keep, undo, discard", () => {
+  it("stages into a new draft without touching the template", async () => {
+    const t = await create(TWO_LINES);
+    const before = await rowOf(t.id);
+    const r = await setText(t.id, "First line", "Staged");
+    expect(r).toMatchObject({ kind: "ok", committed: false, stale: false });
+    if (r.kind !== "ok") {
+      return;
+    }
+    // No turnId sent: the server makes one.
+    expect(r.turnId).toMatch(/^[A-Za-z0-9_-]{1,64}$/);
+    const after = await rowOf(t.id);
+    expect(after.source).toBe(before.source);
+    const draft = await draftOf(t.id, r.turnId as string);
+    expect(draft).toMatchObject({
+      status: "open",
+      baseEntry: before.source,
+      baseBundleHash: (await state(t.id)).bundleHash,
+      source: "api",
+      client: "test-client",
+      createdBy: ids.user,
+    });
+    expect(draft?.entry).toContain("Staged");
+    expect(draft?.bundleHash).toBe(r.bundleHash);
+    expect((await opsOf(t.id))[0]).toMatchObject({
+      status: "staged",
+      draftId: draft?.id,
+    });
+  });
+
+  it("orders two concurrent stages on one turnId, and the loser sees the first's draft", async () => {
+    const t = await create(TWO_LINES);
+    const at = await state(t.id);
+    const send = (from: string, text: string) =>
+      applyTemplateOps(ctx(), {
+        id: t.id,
+        ops: [{ op: "setText", id: textId(at.moduleSet, from), text }],
+        bundleHash: at.bundleHash,
+        turnId: "turn-c",
+        commit: false,
+        source: "api",
+      });
+    const results = await Promise.all([
+      send("First line", "A"),
+      send("Second line", "B"),
+    ]);
+    // Both sent the template's hash; whichever ran second found the draft
+    // the first opened, at a different hash.
+    expect(results.map((r) => r.kind).sort()).toEqual(["conflict", "ok"]);
+    const lost = results.find((r) => r.kind === "conflict");
+    const draft = await draftOf(t.id, "turn-c");
+    expect(lost).toMatchObject({
+      reason: "bundleHash",
+      currentBundleHash: draft?.bundleHash,
+    });
+    // Retried at the draft's hash, it lands with the next seq.
+    const lostIndex = results.indexOf(lost as (typeof results)[number]);
+    const [from, text] =
+      lostIndex === 0 ? ["First line", "A"] : ["Second line", "B"];
+    const retry = await setText(t.id, from, text, { turnId: "turn-c" });
+    const third = await setText(t.id, text, `${text}2`, { turnId: "turn-c" });
+    expect(retry).toMatchObject({ kind: "ok", seq: 2 });
+    expect(third).toMatchObject({ kind: "ok", seq: 3 });
+    expect((await opsOf(t.id)).map((o) => o.seq)).toEqual([1, 2, 3]);
+  });
+
+  it("stage then keep writes the draft entry and marks everything kept", async () => {
+    const t = await create(TWO_LINES);
+    await setText(t.id, "First line", "Kept one", { turnId: "turn-k" });
+    await setText(t.id, "Second line", "Kept two", { turnId: "turn-k" });
+    const draft = await draftOf(t.id, "turn-k");
+    const r = await keepDraft(ctx(), { id: t.id, turnId: "turn-k" });
+    expect(r).toMatchObject({
+      kind: "ok",
+      turnId: "turn-k",
+      keptSeqs: [1, 2],
+      opCount: 2,
+    });
+    expect((await rowOf(t.id)).source).toBe(draft?.entry);
+    expect((await draftOf(t.id, "turn-k"))?.status).toBe("kept");
+    expect((await opsOf(t.id)).map((o) => o.status)).toEqual(["kept", "kept"]);
+    if (r.kind === "ok") {
+      expect(r.bundleHash).toBe((await state(t.id)).bundleHash);
+    }
+    // The turnId is free again: the next stage opens a fresh draft.
+    const again = await setText(t.id, "Kept one", "Next", {
+      turnId: "turn-k",
+    });
+    expect(again).toMatchObject({ kind: "ok", seq: 3, stale: false });
+    const drafts = await db
+      .select()
+      .from(templateDraft)
+      .where(eq(templateDraft.templateId, t.id));
+    expect(drafts.map((d) => d.status).sort()).toEqual(["kept", "open"]);
+  });
+
+  it("stages and keeps a template whose bundle_hash column is null", async () => {
+    const t = await create(TWO_LINES);
+    await db
+      .update(template)
+      .set({ bundleHash: null })
+      .where(eq(template.id, t.id));
+    expect(
+      (await setText(t.id, "First line", "Null hash", { turnId: "turn-n" }))
+        .kind
+    ).toBe("ok");
+    expect((await keepDraft(ctx(), { id: t.id, turnId: "turn-n" })).kind).toBe(
+      "ok"
+    );
+    expect((await rowOf(t.id)).source).toContain("Null hash");
+  });
+
+  it("refuses to keep a stale draft, and reports stale on the next stage", async () => {
+    const t = await create(TWO_LINES);
+    await setText(t.id, "First line", "Staged", { turnId: "turn-s" });
+    await setText(t.id, "Second line", "Someone else", { commit: true });
+    const staged = await setText(t.id, "Staged", "Staged again", {
+      turnId: "turn-s",
+    });
+    expect(staged).toMatchObject({ kind: "ok", stale: true });
+    const before = (await rowOf(t.id)).source;
+    const r = await keepDraft(ctx(), { id: t.id, turnId: "turn-s" });
+    expect(r).toEqual({
+      kind: "conflict",
+      reason: "bundleHash",
+      opIndex: null,
+      currentBundleHash: (await state(t.id)).bundleHash,
+    });
+    expect((await rowOf(t.id)).source).toBe(before);
+    expect((await draftOf(t.id, "turn-s"))?.status).toBe("open");
+  });
+
+  it("refuses keep's reserved through", async () => {
+    const t = await create(TWO_LINES);
+    await setText(t.id, "First line", "Staged", { turnId: "turn-t" });
+    const r = await keepDraft(ctx(), {
+      id: t.id,
+      turnId: "turn-t",
+      through: 1,
+    });
+    expect(r.kind).toBe("invalid");
+    expect((await draftOf(t.id, "turn-t"))?.status).toBe("open");
+  });
+
+  it("refuses to keep a draft whose changes are all undone, writing nothing", async () => {
+    const t = await create(TWO_LINES);
+    await setText(t.id, "First line", "Undone", { turnId: "turn-e" });
+    await undoDraftChange(ctx(), { id: t.id, turnId: "turn-e", seq: 1 });
+    const before = await rowOf(t.id);
+    const r = await keepDraft(ctx(), { id: t.id, turnId: "turn-e" });
+    expect(r).toEqual({
+      kind: "invalid",
+      message: "draft has no staged changes; discard it instead",
+      opIndex: null,
+    });
+    const after = await rowOf(t.id);
+    expect(after.updatedAt).toEqual(before.updatedAt);
+    expect(after.source).toBe(before.source);
+    expect((await draftOf(t.id, "turn-e"))?.status).toBe("open");
+    expect((await opsOf(t.id)).map((o) => o.status)).toEqual(["undone"]);
+  });
+
+  it("undoes the newest change, then the one before, back to the base bytes", async () => {
+    const t = await create(TWO_LINES);
+    await setText(t.id, "First line", "One", { turnId: "turn-u" });
+    const afterFirst = (await draftOf(t.id, "turn-u"))?.entry;
+    await setText(t.id, "Second line", "Two", { turnId: "turn-u" });
+
+    const second = await undoDraftChange(ctx(), {
+      id: t.id,
+      turnId: "turn-u",
+      seq: 2,
+    });
+    expect(second).toMatchObject({ kind: "ok", seq: 2, lastSeq: 1 });
+    const d1 = await draftOf(t.id, "turn-u");
+    expect(d1?.entry).toBe(afterFirst);
+    expect(second.kind === "ok" && second.bundleHash).toBe(d1?.bundleHash);
+
+    const first = await undoDraftChange(ctx(), {
+      id: t.id,
+      turnId: "turn-u",
+      seq: 1,
+    });
+    expect(first).toMatchObject({ kind: "ok", seq: 1, lastSeq: null });
+    const d0 = await draftOf(t.id, "turn-u");
+    expect(d0?.entry).toBe(TWO_LINES);
+    expect(d0?.bundleHash).toBe(d0?.baseBundleHash);
+    expect((await opsOf(t.id)).map((o) => o.status)).toEqual([
+      "undone",
+      "undone",
+    ]);
+  });
+
+  it("refuses to undo a change that is not the newest", async () => {
+    const t = await create(TWO_LINES);
+    await setText(t.id, "First line", "One", { turnId: "turn-o" });
+    await setText(t.id, "Second line", "Two", { turnId: "turn-o" });
+    const entry = (await draftOf(t.id, "turn-o"))?.entry;
+    const r = await undoDraftChange(ctx(), {
+      id: t.id,
+      turnId: "turn-o",
+      seq: 1,
+    });
+    expect(r).toEqual({ kind: "not_last", lastSeq: 2 });
+    expect((await draftOf(t.id, "turn-o"))?.entry).toBe(entry);
+    expect(
+      await undoDraftChange(ctx(), { id: t.id, turnId: "turn-o", seq: 99 })
+    ).toEqual({ kind: "not_found" });
+  });
+
+  it("discards a draft and its staged changes, leaving the template", async () => {
+    const t = await create(TWO_LINES);
+    await setText(t.id, "First line", "Gone", { turnId: "turn-d" });
+    const r = await discardDraft(ctx(), { id: t.id, turnId: "turn-d" });
+    expect(r).toEqual({ kind: "ok", turnId: "turn-d" });
+    expect((await draftOf(t.id, "turn-d"))?.status).toBe("discarded");
+    expect((await opsOf(t.id)).map((o) => o.status)).toEqual(["discarded"]);
+    expect((await rowOf(t.id)).source).toBe(TWO_LINES);
+    expect(await discardDraft(ctx(), { id: t.id, turnId: "turn-d" })).toEqual({
+      kind: "not_found",
+    });
+  });
+
+  it("caps open drafts per template", async () => {
+    const t = await create(TWO_LINES);
+    await db.insert(templateDraft).values(
+      Array.from({ length: MAX_OPEN_DRAFTS }, (_, i) => ({
+        organizationId: ids.org,
+        templateId: t.id,
+        turnId: `full-${i}`,
+        source: "api",
+        baseBundleHash: "x",
+        baseEntry: TWO_LINES,
+        entry: TWO_LINES,
+        bundleHash: "x",
+        status: "open" as const,
+      }))
+    );
+    const r = await setText(t.id, "First line", "One more");
+    expect(r.kind).toBe("draft_limit");
+    expect(await opsOf(t.id)).toHaveLength(0);
+  });
+});
+
+describe("refusals", () => {
+  it("refuses a replaceSource of a library file and writes nothing", async () => {
+    await addLibraryFile(ids.org, FOOTER_PATH, FOOTER);
+    const t = await create(WITH_FOOTER);
+    const at = await state(t.id);
+    const r = await applyTemplateOps(ctx(), {
+      id: t.id,
+      ops: [
+        {
+          op: "replaceSource",
+          path: FOOTER_PATH,
+          text: FOOTER.replace("Acme", "Evil"),
+        },
+      ],
+      bundleHash: at.bundleHash,
+      commit: true,
+      source: "api",
+    });
+    expect(r).toEqual({
+      kind: "library_edit_unsupported",
+      paths: [FOOTER_PATH],
+    });
+    expect(await opsOf(t.id)).toHaveLength(0);
+    const [lib] = await db
+      .select()
+      .from(templateLibraryFile)
+      .where(eq(templateLibraryFile.organizationId, ids.org));
+    expect(lib?.source).toBe(FOOTER);
+  });
+
+  it("answers an unparseable entry as invalid, an SMS template as unsupported", async () => {
+    const broken = await create(SYNTAX_ERROR);
+    const r = await applyTemplateOps(ctx(), {
+      id: broken.id,
+      ops: [{ op: "replaceSource", path: "x", text: "y" }],
+      bundleHash: "whatever",
+      commit: false,
+      source: "api",
+    });
+    expect(r).toMatchObject({ kind: "invalid", opIndex: null });
+    expect((await loadTemplateModuleSet(ctx(), broken.id)).kind).toBe(
+      "unparseable"
+    );
+
+    const sms = await create("Hi {{name}}", "sms");
+    expect(
+      await applyTemplateOps(ctx(), {
+        id: sms.id,
+        ops: [{ op: "replaceSource", path: "x", text: "y" }],
+        bundleHash: "whatever",
+        commit: true,
+        source: "api",
+      })
+    ).toEqual({ kind: "unsupported" });
+    expect(await listTemplateOps(ctx(), { id: sms.id })).toEqual({
+      kind: "unsupported",
+    });
+  });
+
+  it("a node id that isn't in the tree is an id conflict with its index", async () => {
+    const t = await create(TWO_LINES);
+    const at = await state(t.id);
+    const r = await applyTemplateOps(ctx(), {
+      id: t.id,
+      ops: [{ op: "setText", id: "9.9#000000", text: "x" }],
+      bundleHash: at.bundleHash,
+      commit: true,
+      source: "api",
+    });
+    // The engine reports a missing node id as stale (StaleOpError "id"),
+    // never as OpError: a client re-reads the tree.
+    expect(r).toEqual({
+      kind: "conflict",
+      reason: "id",
+      opIndex: 0,
+      currentBundleHash: at.bundleHash,
+    });
+    expect(await opsOf(t.id)).toHaveLength(0);
+  });
+});
+
+describe("reads", () => {
+  it("lists the op log without inverse, with replaceSource as its size", async () => {
+    const t = await create(TWO_LINES);
+    await setText(t.id, "First line", "One", { commit: true });
+    const at = await state(t.id);
+    const text = (at.moduleSet.files[at.entryPath] as string).replace(
+      "Second line",
+      "Rewritten"
+    );
+    await applyTemplateOps(ctx(), {
+      id: t.id,
+      ops: [{ op: "replaceSource", path: at.entryPath, text }],
+      bundleHash: at.bundleHash,
+      turnId: "turn-r",
+      commit: false,
+      source: "dashboard",
+    });
+    const r = await listTemplateOps(ctx(), { id: t.id });
+    expect(r.kind).toBe("ok");
+    if (r.kind !== "ok") {
+      return;
+    }
+    expect(r.lastSeq).toBe(2);
+    expect(r.currentBundleHash).toBe(at.bundleHash);
+    expect(r.ops.map((o) => [o.seq, o.status, o.source])).toEqual([
+      [1, "committed", "api"],
+      [2, "staged", "dashboard"],
+    ]);
+    expect(r.ops[1]?.ops).toEqual([
+      { op: "replaceSource", path: at.entryPath, chars: text.length },
+    ]);
+    expect(JSON.stringify(r)).not.toContain("inverse");
+    expect(r.drafts).toEqual([
+      expect.objectContaining({ turnId: "turn-r", status: "open" }),
+    ]);
+
+    const page = await listTemplateOps(ctx(), { id: t.id, after: 1, limit: 1 });
+    expect(page.kind === "ok" && page.ops.map((o) => o.seq)).toEqual([2]);
+  });
+
+  it("lists open drafts with their changes, staleness and diff", async () => {
+    const t = await create(TWO_LINES);
+    await setText(t.id, "First line", "Draft text", { turnId: "turn-l" });
+    const r = await listOpenDrafts(ctx(), { id: t.id });
+    expect(r.kind).toBe("ok");
+    if (r.kind !== "ok") {
+      return;
+    }
+    expect(r.drafts).toHaveLength(1);
+    const [d] = r.drafts;
+    expect(d).toMatchObject({ turnId: "turn-l", stale: false });
+    expect(d?.changes.map((c) => [c.seq, c.status])).toEqual([[1, "staged"]]);
+    expect(d?.diffs?.[0]?.patch).toContain("+      <Text>Draft text</Text>");
+    expect(JSON.stringify(r)).not.toContain("inverse");
+  });
+
+  it("survives an unparseable library file: no 500, null hash, stale drafts", async () => {
+    await addLibraryFile(ids.org, FOOTER_PATH, FOOTER);
+    const t = await create(WITH_FOOTER);
+    const at = await state(t.id);
+    const r = await applyTemplateOps(ctx(), {
+      id: t.id,
+      ops: [
+        {
+          op: "replaceSource",
+          path: at.entryPath,
+          text: WITH_FOOTER.replace("Hi", "Hello"),
+        },
+      ],
+      bundleHash: at.bundleHash,
+      turnId: "turn-b",
+      commit: false,
+      source: "api",
+    });
+    expect(r.kind).toBe("ok");
+    await db
+      .update(templateLibraryFile)
+      .set({ source: SYNTAX_ERROR, sourceHash: sourceHash(SYNTAX_ERROR) })
+      .where(eq(templateLibraryFile.organizationId, ids.org));
+
+    const ops = await listTemplateOps(ctx(), { id: t.id });
+    expect(ops).toMatchObject({ kind: "ok", currentBundleHash: null });
+    const drafts = await listOpenDrafts(ctx(), { id: t.id });
+    expect(drafts.kind).toBe("ok");
+    expect(drafts.kind === "ok" && drafts.drafts[0]?.stale).toBe(true);
+    expect(
+      (await loadTemplateModuleSet(ctx(), t.id, { turnId: "turn-b" })).kind
+    ).toBe("unparseable");
+    expect((await keepDraft(ctx(), { id: t.id, turnId: "turn-b" })).kind).toBe(
+      "invalid"
+    );
+  });
+
+  it("computes the current bundleHash rather than reading the column", async () => {
+    const t = await create(TWO_LINES);
+    await db
+      .update(template)
+      .set({ bundleHash: null })
+      .where(eq(template.id, t.id));
+    const at = await state(t.id);
+    expect(at.bundleHash).toBe(bundleHash(at.moduleSet));
+  });
+});
+
+describe("org scope", () => {
+  it("answers not_found for another org's template, draft and seq", async () => {
+    const t = await create(TWO_LINES);
+    await setText(t.id, "First line", "Mine", { turnId: "turn-x" });
+    const at = await state(t.id, "turn-x");
+    const other = otherCtx();
+
+    expect(
+      await applyTemplateOps(other, {
+        id: t.id,
+        ops: [{ op: "setText", id: textId(at.moduleSet, "Mine"), text: "x" }],
+        bundleHash: at.bundleHash,
+        turnId: "turn-x",
+        commit: false,
+        source: "api",
+      })
+    ).toEqual({ kind: "not_found" });
+    expect(await keepDraft(other, { id: t.id, turnId: "turn-x" })).toEqual({
+      kind: "not_found",
+    });
+    expect(
+      await undoDraftChange(other, { id: t.id, turnId: "turn-x", seq: 1 })
+    ).toEqual({ kind: "not_found" });
+    expect(await discardDraft(other, { id: t.id, turnId: "turn-x" })).toEqual({
+      kind: "not_found",
+    });
+    expect(await listTemplateOps(other, { id: t.id })).toEqual({
+      kind: "not_found",
+    });
+    expect(await listOpenDrafts(other, { id: t.id })).toEqual({
+      kind: "not_found",
+    });
+    expect(
+      (await loadTemplateModuleSet(other, t.id, { turnId: "turn-x" })).kind
+    ).toBe("not_found");
+
+    // A template of the other org, with its own open draft under the same
+    // turnId: this org's calls can't reach it either.
+    const theirs = await createTemplate(other, {
+      name: "Theirs",
+      slug: "theirs",
+      content: {},
+      source: TWO_LINES,
+    });
+    expect(
+      await stageAs(other, theirs.id, "First line", "Theirs", "turn-x")
+    ).toMatchObject({ kind: "ok", turnId: "turn-x", seq: 1 });
+    const theirDraft = await draftOf(theirs.id, "turn-x");
+    expect(theirDraft?.organizationId).toBe(ids.otherOrg);
+    expect(await keepDraft(ctx(), { id: theirs.id, turnId: "turn-x" })).toEqual(
+      { kind: "not_found" }
+    );
+    expect(
+      await undoDraftChange(ctx(), { id: theirs.id, turnId: "turn-x", seq: 1 })
+    ).toEqual({ kind: "not_found" });
+    expect(
+      await discardDraft(ctx(), { id: theirs.id, turnId: "turn-x" })
+    ).toEqual({ kind: "not_found" });
+    const theirsAfter = await draftOf(theirs.id, "turn-x");
+    expect(theirsAfter?.status).toBe("open");
+    expect(theirsAfter?.entry).toBe(theirDraft?.entry);
+    expect((await opsOf(theirs.id)).map((o) => o.status)).toEqual(["staged"]);
+    // Nothing changed for this org.
+    expect((await draftOf(t.id, "turn-x"))?.status).toBe("open");
+    expect((await opsOf(t.id)).map((o) => o.status)).toEqual(["staged"]);
+  });
+
+  it("answers not_found for a turnId that belongs to another template of the org", async () => {
+    const a = await create(TWO_LINES);
+    const b = await create(TWO_LINES);
+    await setText(a.id, "First line", "On A", { turnId: "turn-y" });
+    const draftA = await draftOf(a.id, "turn-y");
+
+    expect(await keepDraft(ctx(), { id: b.id, turnId: "turn-y" })).toEqual({
+      kind: "not_found",
+    });
+    expect(
+      await undoDraftChange(ctx(), { id: b.id, turnId: "turn-y", seq: 1 })
+    ).toEqual({ kind: "not_found" });
+    expect(await discardDraft(ctx(), { id: b.id, turnId: "turn-y" })).toEqual({
+      kind: "not_found",
+    });
+    expect(
+      (await loadTemplateModuleSet(ctx(), b.id, { turnId: "turn-y" })).kind
+    ).toBe("not_found");
+    // B is untouched, and A's draft is still open with its entry.
+    expect((await rowOf(b.id)).source).toBe(TWO_LINES);
+    const after = await draftOf(a.id, "turn-y");
+    expect(after?.status).toBe("open");
+    expect(after?.entry).toBe(draftA?.entry);
+  });
+});
