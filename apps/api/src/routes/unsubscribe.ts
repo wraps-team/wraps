@@ -8,7 +8,7 @@
  */
 
 import { contact, contactTopic, db, eq, topic } from "@wraps/db";
-import { and } from "drizzle-orm";
+import { and, ne } from "drizzle-orm";
 import { Elysia, t } from "elysia";
 import { log } from "../lib/logger";
 import { verifyUnsubscribeToken } from "../lib/unsubscribe-token";
@@ -89,31 +89,40 @@ export const unsubscribeRoutes = new Elysia({ prefix: "/unsubscribe" })
           )
           .limit(1);
 
-        await db
-          .update(contactTopic)
-          .set({
-            status: "unsubscribed",
-            unsubscribedAt: now,
-          })
-          .where(
-            and(
-              eq(contactTopic.contactId, contactId),
-              eq(contactTopic.topicId, topicId)
-            )
-          );
+        // Only the token's own topic, and only a row that is not already
+        // unsubscribed: a repeat of the link, or a topic of another org,
+        // writes nothing and fires nothing. `.returning()` because a
+        // same-value update still counts as affected.
+        const moved = topicRecord
+          ? await db
+              .update(contactTopic)
+              .set({
+                status: "unsubscribed",
+                unsubscribedAt: now,
+              })
+              .where(
+                and(
+                  eq(contactTopic.contactId, contactId),
+                  eq(contactTopic.topicId, topicId),
+                  ne(contactTopic.status, "unsubscribed")
+                )
+              )
+              .returning({ topicId: contactTopic.topicId })
+          : [];
 
-        // Emit topic_unsubscribed event to trigger workflows
-        await emitTopicUnsubscribed({
-          contactId,
-          organizationId,
-          topicId,
-          topicName: topicRecord?.name,
-        }).catch((err) => {
-          log.error("Failed to emit topic_unsubscribed event", err, {
+        if (moved.length > 0) {
+          await emitTopicUnsubscribed({
             contactId,
+            organizationId,
             topicId,
+            topicName: topicRecord?.name,
+          }).catch((err) => {
+            log.error("Failed to emit topic_unsubscribed event", err, {
+              contactId,
+              topicId,
+            });
           });
-        });
+        }
 
         log.info("Unsubscribe: topic unsubscribed", { contactId, topicId });
       } else {

@@ -51,7 +51,10 @@ vi.mock("@wraps/db", () => ({
     }),
     update: vi.fn(() => ({
       set: vi.fn(() => ({
-        where: mockUpdateWhere,
+        where: (...args: unknown[]) => {
+          mockUpdateWhere(...args);
+          return { returning: async () => [{ topicId: "topic-456" }] };
+        },
       })),
     })),
   },
@@ -77,6 +80,7 @@ vi.mock("@wraps/db", () => ({
 
 vi.mock("drizzle-orm", () => ({
   and: mockAnd,
+  ne: vi.fn((a: string, b: string) => ({ ne: [a, b] })),
 }));
 
 vi.mock("../services/workflow-events", () => ({

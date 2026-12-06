@@ -8,16 +8,23 @@
  *                                               web wrote topic changes
  * POST /v1/preference-events/unsubscribe-all - "Unsubscribe from all": the
  *                                               API does the write and emits
+ * POST /v1/preference-events/update          - Topic save: the API does the
+ *                                               writes and emits for the rows
+ *                                               it changed
  */
 
 import { Elysia, t } from "elysia";
 import { log } from "../lib/logger";
 import { verifyUnsubscribeToken } from "../lib/unsubscribe-token";
+import { updateTopicSubscriptions } from "../services/preference-subscriptions";
 import { unsubscribeContactGlobally } from "../services/unsubscribe";
 import {
   emitTopicSubscribed,
   emitTopicUnsubscribed,
 } from "../services/workflow-events";
+
+/** The preference center sends every public topic of an org on each save. */
+const MAX_TOPICS_PER_UPDATE = 500;
 
 export const preferenceEventsRoutes = new Elysia({
   prefix: "/v1/preference-events",
@@ -161,6 +168,68 @@ export const preferenceEventsRoutes = new Elysia({
         hide: true,
         tags: ["unsubscribe"],
         summary: "Unsubscribe from all emails from the preference center",
+      },
+    }
+  )
+  /**
+   * POST /v1/preference-events/update
+   *
+   * The preference center's topic save. The token is the only credential and
+   * decides the contact and the org; the body names topics to subscribe
+   * (true) or unsubscribe (false). Same trust model as unsubscribe-all: the
+   * caller is the web server, so there is no rate limit here.
+   */
+  .post(
+    "/update",
+    async ({ body, set }) => {
+      const payload = await verifyUnsubscribeToken(body.token);
+      if (!payload) {
+        set.status = 401;
+        return { error: "Invalid or expired token" };
+      }
+
+      const result = await updateTopicSubscriptions({
+        organizationId: payload.oid,
+        contactId: payload.cid,
+        subscriptions: body.subscriptions,
+      });
+      if (!result.found) {
+        set.status = 404;
+        return { error: "Contact not found" };
+      }
+
+      return {
+        success: true as const,
+        pendingTopics: result.pendingTopics,
+        subscribed: result.subscribed,
+        unsubscribed: result.unsubscribed,
+      };
+    },
+    {
+      body: t.Object({
+        token: t.String({ maxLength: 2000 }),
+        subscriptions: t.Record(t.String({ maxLength: 200 }), t.Boolean(), {
+          maxProperties: MAX_TOPICS_PER_UPDATE,
+        }),
+      }),
+      response: {
+        200: t.Object({
+          success: t.Boolean(),
+          pendingTopics: t.Array(t.String()),
+          subscribed: t.Number(),
+          unsubscribed: t.Number(),
+        }),
+        401: t.Object({
+          error: t.String(),
+        }),
+        404: t.Object({
+          error: t.String(),
+        }),
+      },
+      detail: {
+        hide: true,
+        tags: ["unsubscribe"],
+        summary: "Update topic subscriptions from the preference center",
       },
     }
   );

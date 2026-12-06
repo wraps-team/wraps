@@ -71,8 +71,9 @@ const TEST_PREFIX = "pref-update-db";
 const PLAIN = `${TEST_PREFIX}-plain`;
 const PLAIN_B = `${TEST_PREFIX}-plain-b`;
 const DOUBLE = `${TEST_PREFIX}-double`;
+const DOUBLE_B = `${TEST_PREFIX}-double-b`;
 const OTHER_ORG_TOPIC = `${TEST_PREFIX}-other`;
-const ALL_TOPICS = [PLAIN, PLAIN_B, DOUBLE, OTHER_ORG_TOPIC];
+const ALL_TOPICS = [PLAIN, PLAIN_B, DOUBLE, DOUBLE_B, OTHER_ORG_TOPIC];
 
 const mockedSubscribed = vi.mocked(emitTopicSubscribed);
 const mockedUnsubscribed = vi.mocked(emitTopicUnsubscribed);
@@ -163,6 +164,13 @@ describe("POST /v1/preference-events/update (real DB)", () => {
           doubleOptIn: true,
         },
         {
+          id: DOUBLE_B,
+          organizationId: ids.org,
+          name: "Billing notices",
+          slug: `${TEST_PREFIX}-double-b`,
+          doubleOptIn: true,
+        },
+        {
           id: OTHER_ORG_TOPIC,
           organizationId: ids.otherOrg,
           name: "Other org topic",
@@ -214,6 +222,44 @@ describe("POST /v1/preference-events/update (real DB)", () => {
       );
       expect(mockedSubscribed).not.toHaveBeenCalled();
       expect(mockedUnsubscribed).not.toHaveBeenCalled();
+    });
+
+    it("several topics going pending in one save each get their email, without waiting on one another", async () => {
+      const { ids } = fixture;
+      // Each send finishes only once both have started, so the two emails
+      // must be in flight together; a send that waits more than 2 s fails.
+      let started = 0;
+      let release: () => void = () => undefined;
+      const bothStarted = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const delivered: string[] = [];
+      const send = async ({ topicId }: { topicId: string }) => {
+        started += 1;
+        if (started === 2) {
+          release();
+        }
+        await Promise.race([
+          bothStarted,
+          new Promise((_, reject) =>
+            setTimeout(() => reject(new Error("send waited on another")), 2000)
+          ),
+        ]);
+        delivered.push(topicId);
+        return true;
+      };
+      mockedEmail.mockImplementationOnce(send).mockImplementationOnce(send);
+
+      const res = await save({ [DOUBLE]: true, [DOUBLE_B]: true });
+
+      expect(res.status).toBe(200);
+      expect((await res.json()).pendingTopics.sort()).toEqual(
+        [DOUBLE, DOUBLE_B].sort()
+      );
+      expect((await rowOf(ids.contact, DOUBLE))?.status).toBe("pending");
+      expect((await rowOf(ids.contact, DOUBLE_B))?.status).toBe("pending");
+      expect(delivered.sort()).toEqual([DOUBLE, DOUBLE_B].sort());
+      expect(mockedSubscribed).not.toHaveBeenCalled();
     });
 
     it("repeating the request on a pending row sends no second email, fires nothing and still reports it pending", async () => {
@@ -311,6 +357,47 @@ describe("POST /v1/preference-events/update (real DB)", () => {
       expect(mockedEmail).toHaveBeenCalledTimes(1);
       expect(mockedSubscribed).not.toHaveBeenCalled();
     });
+
+    it.each([
+      [
+        "a pending row on a topic that no longer needs confirmation",
+        PLAIN,
+        "Newsletter",
+        null,
+      ],
+      [
+        "a pending row the contact already confirmed once",
+        DOUBLE,
+        "Security notices",
+        new Date("2026-01-01T00:00:00Z"),
+      ],
+    ] as const)(
+      "%s becomes subscribed, sends no email and fires one topic_subscribed",
+      async (_case, topicId, topicName, confirmedAt) => {
+        const { ids } = fixture;
+        await seedRow(topicId, { status: "pending", confirmedAt });
+
+        const res = await save({ [topicId]: true });
+
+        expect(res.status).toBe(200);
+        expect(await res.json()).toMatchObject({
+          pendingTopics: [],
+          subscribed: 1,
+        });
+        const row = await rowOf(ids.contact, topicId);
+        expect(row?.status).toBe("subscribed");
+        expect(row?.subscribedAt).not.toBeNull();
+        expect(mockedEmail).not.toHaveBeenCalled();
+        expect(mockedSubscribed).toHaveBeenCalledTimes(1);
+        expect(mockedSubscribed).toHaveBeenCalledWith(
+          expect.objectContaining({
+            contactId: ids.contact,
+            topicId,
+            topicName,
+          })
+        );
+      }
+    );
 
     it("two identical requests at once fire one topic_subscribed", async () => {
       const { ids } = fixture;
