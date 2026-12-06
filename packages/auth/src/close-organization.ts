@@ -6,7 +6,8 @@ import type Stripe from "stripe";
 
 const ENDED_STATUSES = new Set(["canceled", "incomplete_expired"]);
 
-const isOwner = (role: string) => role.split(",").includes("owner");
+/** Roles are comma-separated (`"admin,owner"`). */
+export const isOwner = (role: string) => role.split(",").includes("owner");
 
 /**
  * Cancel every live Stripe subscription billed to an organization, now, with

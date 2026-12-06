@@ -1,6 +1,11 @@
 import type { GenericEndpointContext } from "@better-auth/core";
 import { passkey } from "@better-auth/passkey";
-import { type SCIMCanonicalUser, scim } from "@better-auth/scim";
+import {
+  type SCIMCanonicalUser,
+  type SCIMProjectedUserState,
+  type SCIMTransactionContext,
+  scim,
+} from "@better-auth/scim";
 import { sso } from "@better-auth/sso";
 import { stripe } from "@better-auth/stripe";
 import { inbox } from "@byo-oss/notifications";
@@ -39,6 +44,7 @@ import { ac, roles } from "./access";
 import {
   cancelOrganizationSubscriptions,
   closeOrganizationsOwnedBy,
+  isOwner,
 } from "./close-organization";
 import { sendLoginAlertSms } from "./login-alert-sms";
 import { notificationsOptions } from "./notifications-config";
@@ -449,6 +455,76 @@ export async function verifyScimBearerToken({ token }: { token: string }) {
       "scim.groups.write",
     ] as const,
   };
+}
+
+/**
+ * The SCIM projection: an org's directory decides who stays in that org.
+ * When a user has no active source left in the org (`active: false` after a
+ * deactivate, or after a DELETE), their member row in that org is deleted
+ * through the SCIM transaction, so it rolls back with the SCIM write. Rows in
+ * other orgs are never touched, and an active source grants nothing: users
+ * join an org through invites and SSO sign-in.
+ *
+ * The org's last owner is kept and the kept row is reported. The check is per
+ * request, so a single deactivation never removes the last owner; two
+ * owners deactivated concurrently are not serialized against each other.
+ * While the org's connection is being retired (org close or delete) the owner
+ * is kept silently: the org row is about to go.
+ *
+ * Exported for testing; wired in as `scim({ projection: { reconcileUser } })`.
+ */
+export async function reconcileScimMembership(
+  input: SCIMProjectedUserState,
+  { database }: SCIMTransactionContext
+): Promise<void> {
+  if (input.active) {
+    return;
+  }
+  const organizationId = input.provisioningDomainId;
+  const row = await database.findOne<{ id: string; role: string }>({
+    model: "member",
+    where: [
+      { field: "organizationId", value: organizationId },
+      { field: "userId", value: input.userId },
+    ],
+  });
+  if (!row) {
+    return;
+  }
+  if (isOwner(row.role)) {
+    const owners = await database.findMany<{ userId: string; role: string }>({
+      model: "member",
+      where: [
+        { field: "organizationId", value: organizationId },
+        { field: "role", value: "owner", operator: "contains" },
+      ],
+    });
+    const otherOwner = owners.some(
+      (m) => m.userId !== input.userId && isOwner(m.role)
+    );
+    if (!otherOwner) {
+      const retiring = await database.findOne({
+        model: "scimConnectionBinding",
+        where: [
+          { field: "provisioningDomainId", value: organizationId },
+          { field: "decommissionStatus", value: "active", operator: "ne" },
+        ],
+      });
+      if (!retiring) {
+        reportAuthSideEffectFailure(
+          "scim-last-owner",
+          new Error(
+            `SCIM deprovisioning kept the last owner: org ${organizationId}, user ${input.userId}`
+          )
+        );
+      }
+      return;
+    }
+  }
+  await database.delete({
+    model: "member",
+    where: [{ field: "id", value: row.id }],
+  });
 }
 
 // Only initialize Stripe client if the secret key is available
@@ -960,11 +1036,9 @@ export const auth = betterAuth<BetterAuthOptions>({
         },
       },
     }),
-    // Carried only for SCIM deprovisioning. `banned` is the sole enforced
-    // disabled-user state in better-auth, and @better-auth/scim maps SCIM
-    // `active: false` onto it — without this plugin the SCIM plugin rejects
-    // every IdP deactivate push with 400, and reports every user as active
-    // because it reads `active` back from `!user.banned`.
+    // Not used for SCIM: @better-auth/scim never writes `banned`, and SCIM
+    // deprovisioning removes org membership instead (`reconcileScimMembership`).
+    // Its columns are in the schema; dropping the plugin is a separate change.
     //
     // Keeping it from becoming a platform-admin surface takes `roles`, not
     // `adminRoles`. `adminRoles` only decides whether a *target* account is
@@ -1003,6 +1077,7 @@ export const auth = betterAuth<BetterAuthOptions>({
       connections: [],
       authentication: { verifyBearerToken: verifyScimBearerToken },
       identity: { resolveUser: resolveScimUser },
+      projection: { reconcileUser: reconcileScimMembership },
     }),
     bearer(),
     deviceAuthorization({
@@ -1094,20 +1169,6 @@ export const auth = betterAuth<BetterAuthOptions>({
             );
           } catch (error) {
             reportAuthSideEffectFailure("user-create-hook", error);
-          }
-        },
-      },
-      update: {
-        // SCIM deactivation. The IdP sends `active: false`, but nothing ever
-        // lands on the user row under that name — @better-auth/scim maps it
-        // onto the admin plugin's `banned` column before writing. Keyed off
-        // `active` this hook never fired once, so a deactivated employee kept
-        // every live session until it expired on its own.
-        after: async (user) => {
-          if ((user as { banned?: boolean | null }).banned === true) {
-            await db
-              .delete(schema.session)
-              .where(eq(schema.session.userId, user.id));
           }
         },
       },
