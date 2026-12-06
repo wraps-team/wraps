@@ -4,7 +4,6 @@
  * Called by the public preference center (apps/web), authenticated only by
  * the unsubscribe JWT token.
  *
- * POST /v1/preference-events                 - Retired: answers 200, emits nothing
  * POST /v1/preference-events/unsubscribe-all - "Unsubscribe from all": the
  *                                               API does the write and emits
  * POST /v1/preference-events/update          - Topic save: the API does the
@@ -24,40 +23,6 @@ const MAX_TOPICS_PER_UPDATE = 500;
 export const preferenceEventsRoutes = new Elysia({
   prefix: "/v1/preference-events",
 })
-  /**
-   * POST /v1/preference-events
-   *
-   * Retired. The preference center's topic events now come from
-   * /update, for the rows the API itself changed, so a request here carries
-   * nothing to emit. It answers 200 for any body and does nothing, so a
-   * deployment still calling it keeps working; each call is logged with a
-   * counter field so the last caller can be seen going quiet.
-   */
-  .post(
-    "/",
-    () => {
-      log.warn("Retired preference-events route called; nothing emitted", {
-        metric: "preference_events_retired_route_calls",
-      });
-      return { success: true, subscribed: 0, unsubscribed: 0 };
-    },
-    {
-      body: t.Unknown(),
-      response: {
-        200: t.Object({
-          success: t.Boolean(),
-          subscribed: t.Number(),
-          unsubscribed: t.Number(),
-        }),
-      },
-      detail: {
-        hide: true,
-        deprecated: true,
-        tags: ["unsubscribe"],
-        summary: "Retired: emits nothing",
-      },
-    }
-  )
   /**
    * POST /v1/preference-events/unsubscribe-all
    *

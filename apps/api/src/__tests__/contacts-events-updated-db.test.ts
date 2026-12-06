@@ -313,7 +313,6 @@ describe("POST /v1/contacts/events/updated (real DB)", () => {
     const paths = Object.keys(spec.paths);
     // The spec is real: the routes around the new ones are listed.
     expect(paths).toContain("/v1/contacts/");
-    expect(paths).toContain("/v1/preference-events/");
     expect(paths).not.toContain("/v1/contacts/events/updated");
     expect(paths).not.toContain("/v1/preference-events/unsubscribe-all");
   });
