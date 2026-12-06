@@ -2,7 +2,7 @@
 
 The one write path for `template` rows. Every writer in `apps/web` and `apps/api` (dashboard save, create, duplicate, version restore and snapshot, API create/PATCH/duplicate, CLI push, publish and unpublish) calls this package, so compile-on-write, hashes, `ifMatch` and version rows are implemented once. Design: template-editor design §1.2-1.5 and §5; plan 088.
 
-Public API (`src/index.ts`): `createTemplate`, `saveTemplateSource`, `patchTemplate`, `duplicateTemplate`, `restoreTemplateVersion`, `snapshotTemplateVersion`, `prepareCliPushes`, `upsertTemplateFromCli`, `markPublished`, `markUnpublished`.
+Public API (`src/index.ts`): `createTemplate`, `saveTemplateSource`, `patchTemplate`, `duplicateTemplate`, `restoreTemplateVersion`, `snapshotTemplateVersion`, `prepareCliPushes`, `upsertTemplateFromCli`, `markPublished`, `markUnpublished`, and the ops path (`src/ops.ts`, plan 089a): `loadTemplateModuleSet`, `applyTemplateOps`, `keepDraft`, `undoDraftChange`, `discardDraft`, `listTemplateOps`, `listOpenDrafts`.
 
 `@wraps/template-store/publish` (`src/publish.ts`) serves `markPublished` and `markUnpublished` alone, taking a `PublishContext` (`{ db, organizationId }`). The workflow worker Lambda imports it, so `src/publish.ts` must import only `@wraps/db` and `drizzle-orm`: nothing relative, nothing that reaches the engine (`src/__tests__/publish-subpath.test.ts` checks).
 
@@ -33,6 +33,17 @@ Never pre-check it with a SELECT. Zero rows updated while the row exists is a co
 ### 6. Store only `compiledHtml` from a compile that compiled
 
 The engine's rule 2 and 3 (`packages/template-engine/CLAUDE.md`): only `compiledHtml` may reach a Handlebars or SES path, and only when `codeOnly === false` and `issues` is empty. The store never imports `render` and never stores `render`'s `html`; a compile with issues leaves the writer's fallback in place, never its partial output.
+
+### 7. The ops path: lock first, compute the hash, keep `inverse` private
+
+`src/ops.ts` applies the engine's JSON ops (plan 089a, design §3.1). One apply call is one `template_op` row: `commit` saves the entry through `saveTemplateSource`; otherwise it stages into the open `template_draft` for its `turnId` (opening one when the turn has none).
+
+- **Lock.** `applyTemplateOps`, `keepDraft`, `undoDraftChange` and `discardDraft` start their transaction with `SELECT ... FROM template ... FOR UPDATE`, and only then read the draft and assign `seq` (`coalesce(max(seq),0)+1` per template). `saveTemplateSource` joins that transaction (pass `{ ...ctx, db: tx }`, never the outer `db`, or its UPDATE waits on your own lock). A commit or keep holds the lock across one compile, so at most the compile timeout (5 s default). Every query inside uses `tx`: the pool holds two connections.
+- **Current bundleHash is computed, never read.** It is `bundleHash` over the org library plus the entry (or the draft's entry), inside a `try`: a `TemplateParseError` there is "unparseable". `template.bundle_hash` can be null or lag a library edit, so the ops path never reads it.
+- **Drafts store the entry only.** v1 refuses any apply whose diffs touch a file other than the entry (`library_edit_unsupported`), so a draft's module set is always the current library plus `entry`. A draft whose `base_bundle_hash` is no longer the template's current hash is stale: keep refuses it as a `bundleHash` conflict.
+- **Undo is last in, first out.** Only the draft's newest `staged` change undoes, by applying its stored `inverse` with `allowInternal: true`, and only while the draft's hash equals the row's `result_bundle_hash`.
+- **`inverse` never leaves the server.** The list functions select columns without it and show a `replaceSource` op as `{ op, path, chars }`.
+- **Bounds.** 20 open drafts per template, 100 changes per draft (`draft_limit`). Rows are never pruned yet (retention is an open item).
 
 ## Commands
 

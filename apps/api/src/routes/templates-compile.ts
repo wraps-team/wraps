@@ -12,8 +12,7 @@
  */
 import { DEFAULT_COMPILE_TIMEOUT_MS } from "@wraps/template-store";
 import { z } from "zod";
-import { isSelfHosted } from "../(ee)/lib/license";
-import { log } from "../lib/logger";
+import { COMPILE_PER_MINUTE, overCompileBudget } from "../lib/compile-budget";
 import {
   moduleSetSchema,
   RENDERER_MAX_TIMEOUT_MS,
@@ -25,14 +24,7 @@ import {
   type RendererFailure,
 } from "../lib/template-compiler";
 import { createAuthenticatedRoutes, getAuth } from "../middleware/auth";
-import {
-  formatMinuteKey,
-  incrementCounter,
-  rateLimitMiddleware,
-} from "../middleware/rate-limit";
-
-/** Per org, on top of the plan's request limit: each call is a renderer invoke. */
-export const COMPILE_PER_MINUTE = 60;
+import { rateLimitMiddleware } from "../middleware/rate-limit";
 
 const bodySchema = z
   .object({
@@ -45,6 +37,9 @@ const bodySchema = z
       .optional(),
   })
   .strict();
+
+// Re-exported for templates-compile.test.ts, which predates the move.
+export { COMPILE_PER_MINUTE } from "../lib/compile-budget";
 
 const STATUS: Record<RendererFailure, number> = {
   not_configured: 503,
@@ -60,24 +55,6 @@ const STATUS: Record<RendererFailure, number> = {
   verification: 502,
   parse_disagrees: 502,
 };
-
-/** True when the org is over its compile budget this minute. Fails open, like the plan limiter. */
-async function overCompileBudget(organizationId: string): Promise<boolean> {
-  if (isSelfHosted()) {
-    return false;
-  }
-  try {
-    const count = await incrementCounter(
-      organizationId,
-      `compile:${formatMinuteKey(new Date())}`,
-      60
-    );
-    return count > COMPILE_PER_MINUTE;
-  } catch (error) {
-    log.error("Compile rate limiter failing open", error, { organizationId });
-    return false;
-  }
-}
 
 export const templatesCompileRoutes = createAuthenticatedRoutes("/v1/templates")
   .use(rateLimitMiddleware)

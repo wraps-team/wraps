@@ -2,7 +2,8 @@
  * The published OpenAPI document, from the real app (src/index.ts), leaves
  * out the routes that must have no SDK counterpart in wraps-js or wraps-py.
  * Plan 097: POST /v1/templates/compile is the dashboard's private path to
- * the template renderer.
+ * the template renderer. Plan 089a: the template ops routes are hidden until
+ * the editor reaches GA.
  */
 import { describe, expect, it, vi } from "vitest";
 
@@ -21,5 +22,30 @@ describe("the real OpenAPI document", () => {
     ).toBe(true);
     expect(spec.paths["/v1/templates/compile"]).toBeUndefined();
     expect(JSON.stringify(spec)).not.toContain("/v1/templates/compile");
+  });
+
+  it("leaves out every template ops route (plan 089a)", async () => {
+    // Prove the ops routes are mounted, so their absence below means hidden.
+    const mounted = await app.handle(
+      new Request("http://localhost/v1/templates/x/tree")
+    );
+    expect(mounted.status).toBe(401);
+
+    const res = await app.handle(new Request("http://localhost/swagger/json"));
+    const spec = (await res.json()) as { paths: Record<string, unknown> };
+    for (const path of [
+      "/v1/templates/{id}/tree",
+      "/v1/templates/{id}/ops",
+      "/v1/templates/{id}/drafts",
+      "/v1/templates/{id}/drafts/{turnId}",
+      "/v1/templates/{id}/drafts/{turnId}/keep",
+      "/v1/templates/{id}/drafts/{turnId}/undo",
+    ]) {
+      expect(spec.paths[path]).toBeUndefined();
+    }
+    // Any spelling of the params (`{id}`, `:id`); /v1/batch/drafts is unrelated.
+    expect(JSON.stringify(spec)).not.toMatch(
+      /\/v1\/templates\/[^"]*\/(tree|ops|drafts)/
+    );
   });
 });
