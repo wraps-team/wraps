@@ -374,16 +374,15 @@ describe("email agent approvals commands", () => {
       expectError("INVALID_RESPONSE", APPROVE_COMMAND);
     });
 
-    it("403 (key creator is not owner or admin) is FORBIDDEN_ROLE with an owner/admin suggestion", async () => {
+    it("403 (key without agents:write) is FORBIDDEN_ROLE and names the agents:write scope", async () => {
       respondOnce(403, {
-        error: "This action requires an organization owner or admin",
-        code: "FORBIDDEN",
+        error: "You don't have permission to perform this action",
       });
 
       await agentApprovalsApprove({ id: "apr_1", yes: true });
 
       const env = expectError("FORBIDDEN_ROLE", APPROVE_COMMAND);
-      expect(env.error?.suggestion).toContain("owner or admin");
+      expect(env.error?.suggestion).toContain("agents:write");
     });
 
     it("404 is NOT_FOUND", async () => {
