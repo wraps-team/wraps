@@ -18,6 +18,7 @@ vi.mock("../middleware/auth", () => ({
 import {
   keyAllows,
   keyScopesFor,
+  requireKeyScope,
   requirePermission,
   roleAllows,
 } from "../lib/require-permission";
@@ -133,6 +134,11 @@ describe("keyAllows", () => {
     expect(keyAllows(undefined, ["contacts:read"])).toBe(false);
     expect(keyAllows([], ["contacts:read"])).toBe(false);
   });
+
+  it("allows nothing when nothing is needed: every route names a scope", () => {
+    expect(keyAllows(["contacts:read"], [])).toBe(false);
+    expect(keyAllows([], [])).toBe(false);
+  });
 });
 
 describe("requirePermission with an API key", () => {
@@ -181,8 +187,48 @@ describe("requirePermission with an API key", () => {
     expect(result.ok).toBe(true);
   });
 
+  it("refuses every key when a route's scope list is empty", async () => {
+    const ctx = ctxForKey(["contacts:write"], "creator-1");
+    const result = await requirePermission(ctx, "awsAccounts", ["write"], {
+      // @ts-expect-error a route always names at least one key scope
+      keyScopes: [],
+    });
+    expect(result.ok).toBe(false);
+    expect(ctx.set.status).toBe(403);
+  });
+
   it("refuses a key with no scopes recorded", async () => {
     const ctx = ctxForKey(undefined, "creator-1");
     expect((await requirePermission(ctx, "contacts", ["read"])).ok).toBe(false);
+  });
+});
+
+describe("requireKeyScope", () => {
+  it("lets any member's session through without reading a role", () => {
+    selectedRows.length = 0;
+    const ctx = ctxFor("user-1");
+    expect(requireKeyScope(ctx, ["inbound:read"])).toEqual({
+      ok: true,
+      userId: "user-1",
+      role: null,
+    });
+    expect(ctx.set.status).toBe(200);
+  });
+
+  it("lets a key through when it holds every scope", () => {
+    const ctx = ctxForKey(["inbound:read", "agents:read"], null);
+    expect(requireKeyScope(ctx, ["inbound:read"]).ok).toBe(true);
+  });
+
+  it("refuses a key without the scope, or with none, with 403", () => {
+    for (const scopes of [["analytics:read"], [], undefined]) {
+      const ctx = ctxForKey(scopes, "creator-1");
+      const result = requireKeyScope(ctx, ["inbound:read"]);
+      expect(result).toEqual({
+        ok: false,
+        body: { error: "You don't have permission to perform this action" },
+      });
+      expect(ctx.set.status).toBe(403);
+    }
   });
 });

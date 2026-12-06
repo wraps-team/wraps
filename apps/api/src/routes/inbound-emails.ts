@@ -8,8 +8,8 @@
  * Logic lifted from apps/web/src/lib/aws/s3-inbound.ts and the dashboard pages
  * apps/web/src/app/(dashboard)/[orgSlug]/emails/inbound/. See
  * services/inbound-s3.ts for what differs. The dashboard checks membership
- * only for these reads, so the routes check authentication and org scope and
- * no role permission.
+ * only for these reads, so a session needs no role permission; an API key
+ * needs the inbound:read scope.
  *
  * Every AWS account id from the client is checked against the caller's org
  * before any credential or S3 call. An account from another org is a 404, the
@@ -18,6 +18,7 @@
 
 import { t } from "elysia";
 import { INVALID_CURSOR_MESSAGE } from "../lib/cursor";
+import { requireKeyScope } from "../lib/require-permission";
 import { createAuthenticatedRoutes, getAuth } from "../middleware/auth";
 import {
   decodeInboundCursor,
@@ -96,6 +97,10 @@ export const inboundEmailsRoutes = createAuthenticatedRoutes(
   .get(
     "",
     async (ctx) => {
+      const gate = requireKeyScope(ctx, ["inbound:read"]);
+      if (!gate.ok) {
+        return gate.body;
+      }
       const { query, set } = ctx;
       const authContext = getAuth(ctx);
       const organizationId = authContext.organizationId;
@@ -153,6 +158,10 @@ export const inboundEmailsRoutes = createAuthenticatedRoutes(
   .get(
     "/:emailId",
     async (ctx) => {
+      const gate = requireKeyScope(ctx, ["inbound:read"]);
+      if (!gate.ok) {
+        return gate.body;
+      }
       const { params, query, set } = ctx;
       const authContext = getAuth(ctx);
       const organizationId = authContext.organizationId;

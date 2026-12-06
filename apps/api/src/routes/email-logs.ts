@@ -1,6 +1,7 @@
 import { getEmailLogByMessageId, listEmailLogs } from "@wraps/db";
 import { t } from "elysia";
 import { parseCursorParam } from "../lib/cursor";
+import { requireKeyScope } from "../lib/require-permission";
 import { createAuthenticatedRoutes, getAuth } from "../middleware/auth";
 
 export const emailLogsRoutes = createAuthenticatedRoutes("/v1/email/logs")
@@ -8,6 +9,10 @@ export const emailLogsRoutes = createAuthenticatedRoutes("/v1/email/logs")
   .get(
     "/",
     async (ctx) => {
+      const gate = requireKeyScope(ctx, ["analytics:read"]);
+      if (!gate.ok) {
+        return gate.body;
+      }
       const authContext = getAuth(ctx);
       const { status, limit, cursor } = ctx.query;
       // Reject a malformed cursor here; listEmailLogs would silently list page one.
@@ -54,6 +59,10 @@ export const emailLogsRoutes = createAuthenticatedRoutes("/v1/email/logs")
   .get(
     "/:messageId",
     async (ctx) => {
+      const gate = requireKeyScope(ctx, ["analytics:read"]);
+      if (!gate.ok) {
+        return gate.body;
+      }
       const authContext = getAuth(ctx);
       const { messageId } = ctx.params;
 

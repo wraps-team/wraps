@@ -104,12 +104,18 @@ export function keyScopesFor(
   return [...needed];
 }
 
-/** True when `granted` holds every scope in `needed`. */
+/** One or more scopes: a route names at least one, so none can mean "any key". */
+export type KeyScopes = readonly [ApiKeyPermission, ...ApiKeyPermission[]];
+
+/**
+ * True when `granted` holds every scope in `needed`. Needing nothing allows
+ * nothing: every authenticated route names a scope.
+ */
 export function keyAllows(
   granted: readonly string[] | null | undefined,
   needed: readonly ApiKeyPermission[] | null
 ): boolean {
-  if (!(needed && granted)) {
+  if (!(needed && granted) || needed.length === 0) {
     return false;
   }
   return needed.every((scope) => granted.includes(scope));
@@ -120,7 +126,10 @@ export type PermissionGate =
       ok: true;
       /** The member behind a session, or the key's creator (null if gone). */
       userId: string | null;
-      /** The member's org role; null for an API key, which has scopes instead. */
+      /**
+       * The member's org role; null for an API key, which has scopes instead,
+       * and from `requireKeyScope`, which reads no role.
+       */
       role: string | null;
     }
   | { ok: false; body: { error: string } };
@@ -135,7 +144,7 @@ export type PermissionGate =
  *   (`api_key.permissions`, set in the dashboard's key form) must cover the
  *   action. The creator's role is not consulted, so a key keeps working after
  *   its creator leaves. `options.keyScopes` overrides the default mapping for
- *   a resource that has no scope of its own.
+ *   a resource that has no scope of its own; it holds at least one scope.
  *
  * On denial this sets 403 on `ctx.set` and returns `{ ok: false, body }`; the
  * caller returns `body`. Mutating routes call it before touching any row.
@@ -144,24 +153,20 @@ export async function requirePermission(
   ctx: unknown,
   resource: ResourceName,
   actions: string[],
-  options: { keyScopes?: ApiKeyPermission[] } = {}
+  options: { keyScopes?: KeyScopes } = {}
 ): Promise<PermissionGate> {
   const auth = getAuth(ctx);
-  const deny = () => {
-    (ctx as { set: { status: number } }).set.status = 403;
-    return { ok: false as const, body: DENIED_BODY };
-  };
 
   if (auth.apiKeyId) {
     const needed = options.keyScopes ?? keyScopesFor(resource, actions);
     if (!keyAllows(auth.apiKeyScopes, needed)) {
-      return deny();
+      return deny(ctx);
     }
     return { ok: true, userId: auth.userId, role: null };
   }
 
   if (!auth.userId) {
-    return deny();
+    return deny(ctx);
   }
 
   const [row] = await db
@@ -176,8 +181,33 @@ export async function requirePermission(
     .limit(1);
 
   if (!(row && roleAllows(row.role, resource, actions))) {
-    return deny();
+    return deny(ctx);
   }
 
   return { ok: true, userId: auth.userId, role: row.role };
+}
+
+/**
+ * Gate a route any member may call, on the key's scopes alone.
+ *
+ * - A session passes: the auth middleware already required a `member` row
+ *   for the org, and these routes ask for no role.
+ * - An API key must hold every scope in `scopes`.
+ *
+ * For a route whose sessions need a role, use `requirePermission` instead.
+ */
+export function requireKeyScope(
+  ctx: unknown,
+  scopes: KeyScopes
+): PermissionGate {
+  const auth = getAuth(ctx);
+  if (auth.apiKeyId && !keyAllows(auth.apiKeyScopes, scopes)) {
+    return deny(ctx);
+  }
+  return { ok: true, userId: auth.userId, role: null };
+}
+
+function deny(ctx: unknown): { ok: false; body: { error: string } } {
+  (ctx as { set: { status: number } }).set.status = 403;
+  return { ok: false, body: DENIED_BODY };
 }

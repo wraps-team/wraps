@@ -142,6 +142,10 @@ export const brandKitsRoutes = createAuthenticatedRoutes("/v1/brand-kits")
   .get(
     "/",
     async (ctx) => {
+      const gate = await requirePermission(ctx, PERMISSION_RESOURCE, ["read"]);
+      if (!gate.ok) {
+        return gate.body;
+      }
       const authContext = getAuth(ctx);
       const rows = await listBrandKitsForOrg(authContext.organizationId);
       const brandKits = rows.map(toBrandKitResponse);
@@ -149,6 +153,7 @@ export const brandKitsRoutes = createAuthenticatedRoutes("/v1/brand-kits")
     },
     {
       response: {
+        403: errorResponse,
         200: t.Object({
           brandKits: t.Array(brandKitSchema),
           count: t.Number({
@@ -168,6 +173,10 @@ export const brandKitsRoutes = createAuthenticatedRoutes("/v1/brand-kits")
   .get(
     "/:id",
     async (ctx) => {
+      const gate = await requirePermission(ctx, PERMISSION_RESOURCE, ["read"]);
+      if (!gate.ok) {
+        return gate.body;
+      }
       const { params, set } = ctx;
       const authContext = getAuth(ctx);
 

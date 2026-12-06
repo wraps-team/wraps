@@ -676,6 +676,10 @@ export const batchRoutes = createAuthenticatedRoutes("/v1/batch")
   .get(
     "/",
     async (ctx) => {
+      const gate = await requirePermission(ctx, "broadcasts", ["read"]);
+      if (!gate.ok) {
+        return gate.body;
+      }
       const { query } = ctx;
       const authContext = getAuth(ctx);
 
@@ -757,6 +761,7 @@ export const batchRoutes = createAuthenticatedRoutes("/v1/batch")
         search: t.Optional(t.String({ maxLength: 200 })),
       }),
       response: {
+        403: errorResponseSchema,
         200: t.Object({
           data: t.Array(
             t.Object({
@@ -810,6 +815,10 @@ export const batchRoutes = createAuthenticatedRoutes("/v1/batch")
   .get(
     "/:id",
     async (ctx) => {
+      const gate = await requirePermission(ctx, "broadcasts", ["read"]);
+      if (!gate.ok) {
+        return gate.body;
+      }
       const { params, set } = ctx;
       const authContext = getAuth(ctx);
 
@@ -851,6 +860,7 @@ export const batchRoutes = createAuthenticatedRoutes("/v1/batch")
         id: t.String({ description: "Batch ID", maxLength: 36 }),
       }),
       response: {
+        403: errorResponseSchema,
         200: t.Object({
           id: t.String(),
           status: t.String(),
@@ -883,6 +893,10 @@ export const batchRoutes = createAuthenticatedRoutes("/v1/batch")
   .get(
     "/:id/recipients",
     async (ctx) => {
+      const gate = await requirePermission(ctx, "broadcasts", ["read"]);
+      if (!gate.ok) {
+        return gate.body;
+      }
       const { params, query, set } = ctx;
       const authContext = getAuth(ctx);
 
@@ -944,6 +958,7 @@ export const batchRoutes = createAuthenticatedRoutes("/v1/batch")
         offset: t.Optional(t.Number({ default: 0, minimum: 0 })),
       }),
       response: {
+        403: errorResponseSchema,
         200: t.Object({
           data: t.Array(
             t.Object({
@@ -973,6 +988,10 @@ export const batchRoutes = createAuthenticatedRoutes("/v1/batch")
   .get(
     "/:id/clicks",
     async (ctx) => {
+      const gate = await requirePermission(ctx, "broadcasts", ["read"]);
+      if (!gate.ok) {
+        return gate.body;
+      }
       const { params, set } = ctx;
       const authContext = getAuth(ctx);
 
@@ -1000,6 +1019,7 @@ export const batchRoutes = createAuthenticatedRoutes("/v1/batch")
         id: t.String({ description: "Batch ID", maxLength: 36 }),
       }),
       response: {
+        403: errorResponseSchema,
         200: t.Object({
           data: t.Array(
             t.Object({

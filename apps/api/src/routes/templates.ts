@@ -367,6 +367,10 @@ export const templatesRoutes = createAuthenticatedRoutes("/v1/templates")
   .get(
     "/",
     async (ctx) => {
+      const gate = await requirePermission(ctx, "templates", ["read"]);
+      if (!gate.ok) {
+        return gate.body;
+      }
       const authContext = getAuth(ctx);
       const { cursor, status, channel, search } = ctx.query;
       const limit = ctx.query.limit ?? 20;
@@ -441,6 +445,7 @@ export const templatesRoutes = createAuthenticatedRoutes("/v1/templates")
         search: t.Optional(t.String({ maxLength: 200 })),
       }),
       response: {
+        403: errorResponse,
         200: t.Object({
           data: t.Array(LIST_ITEM),
           nextCursor: t.Union([t.String(), t.Null()]),
@@ -457,6 +462,10 @@ export const templatesRoutes = createAuthenticatedRoutes("/v1/templates")
   .get(
     "/:id",
     async (ctx) => {
+      const gate = await requirePermission(ctx, "templates", ["read"]);
+      if (!gate.ok) {
+        return gate.body;
+      }
       const authContext = getAuth(ctx);
       const { params, query, set } = ctx;
 
@@ -478,7 +487,7 @@ export const templatesRoutes = createAuthenticatedRoutes("/v1/templates")
       query: t.Object({
         source: t.Optional(t.Boolean({ default: true })),
       }),
-      response: { 200: DETAIL_ITEM },
+      response: { 200: DETAIL_ITEM, 403: errorResponse },
       detail: {
         tags: ["templates"],
         summary: "Get a template",
