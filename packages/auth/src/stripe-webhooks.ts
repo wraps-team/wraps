@@ -4,6 +4,7 @@ import { db, eq } from "@wraps/db";
 import * as schema from "@wraps/db/schema/auth";
 import { getWrapsClient } from "@wraps/email";
 import { createPlatformClient } from "@wraps.dev/client";
+import { and, desc, inArray } from "drizzle-orm";
 import type Stripe from "stripe";
 import { stripeClient } from "./index";
 import { notifyOrg } from "./notify";
@@ -93,6 +94,56 @@ export async function emitSubscriptionEvent(
   }
 }
 
+/** Statuses that mean the org is (still) being billed on this customer. */
+const LIVE_SUBSCRIPTION_STATUSES = ["active", "trialing", "past_due"];
+
+/**
+ * Resolve the subscription row a Stripe event is about.
+ *
+ * The subscription id belongs to exactly one org, so it wins. One Stripe
+ * customer can pay for several orgs, so the customer id is used only when no
+ * row matches the subscription id and the customer's live subscriptions all
+ * belong to one org. Otherwise nothing is resolved and the caller skips.
+ */
+async function resolveSubscription(query: {
+  stripeCustomerId?: string;
+  stripeSubscriptionId?: string;
+}): Promise<typeof schema.subscription.$inferSelect | null> {
+  if (query.stripeSubscriptionId) {
+    const bySubscription = await db.query.subscription.findFirst({
+      where: eq(
+        schema.subscription.stripeSubscriptionId,
+        query.stripeSubscriptionId
+      ),
+    });
+    if (bySubscription) {
+      return bySubscription;
+    }
+  }
+
+  if (!query.stripeCustomerId) {
+    return null;
+  }
+
+  const live = await db.query.subscription.findMany({
+    where: and(
+      eq(schema.subscription.stripeCustomerId, query.stripeCustomerId),
+      inArray(schema.subscription.status, LIVE_SUBSCRIPTION_STATUSES)
+    ),
+    orderBy: [desc(schema.subscription.createdAt)],
+  });
+  const orgCount = new Set(live.map((row) => row.referenceId)).size;
+  if (orgCount !== 1) {
+    structuredLog("Stripe customer does not identify one organization", {
+      stripeCustomerId: query.stripeCustomerId,
+      stripeSubscriptionId: query.stripeSubscriptionId,
+      organizationCount: orgCount,
+    });
+    return null;
+  }
+  return live[0] ?? null;
+}
+
 /**
  * Get organization admins for a subscription.
  * Returns the organization and list of admin/owner members.
@@ -108,26 +159,7 @@ export async function getSubscriptionOrgAdmins(subscriptionQuery: {
     role: string;
   }>;
 }> {
-  // Find subscription
-  let sub: typeof schema.subscription.$inferSelect | null = null;
-
-  if (subscriptionQuery.stripeCustomerId) {
-    sub =
-      (await db.query.subscription.findFirst({
-        where: eq(
-          schema.subscription.stripeCustomerId,
-          subscriptionQuery.stripeCustomerId
-        ),
-      })) ?? null;
-  } else if (subscriptionQuery.stripeSubscriptionId) {
-    sub =
-      (await db.query.subscription.findFirst({
-        where: eq(
-          schema.subscription.stripeSubscriptionId,
-          subscriptionQuery.stripeSubscriptionId
-        ),
-      })) ?? null;
-  }
+  const sub = await resolveSubscription(subscriptionQuery);
 
   if (!sub) {
     return { subscription: null, organization: null, admins: [] };
@@ -158,6 +190,21 @@ export async function getSubscriptionOrgAdmins(subscriptionQuery: {
 }
 
 /**
+ * The subscription an invoice bills. Current API versions put it under
+ * `parent.subscription_details`; older webhook endpoint versions send a
+ * top-level `subscription`.
+ */
+function invoiceSubscriptionId(invoice: Stripe.Invoice): string | undefined {
+  const legacy = (
+    invoice as Stripe.Invoice & {
+      subscription?: string | Stripe.Subscription | null;
+    }
+  ).subscription;
+  const ref = invoice.parent?.subscription_details?.subscription ?? legacy;
+  return typeof ref === "string" ? ref : ref?.id;
+}
+
+/**
  * Handle invoice.payment_failed webhook event.
  * Sends payment failure emails to organization admins.
  */
@@ -178,7 +225,10 @@ export async function handlePaymentFailed(
     subscription: sub,
     organization: org,
     admins,
-  } = await getSubscriptionOrgAdmins({ stripeCustomerId: customerId });
+  } = await getSubscriptionOrgAdmins({
+    stripeSubscriptionId: invoiceSubscriptionId(invoice),
+    stripeCustomerId: customerId,
+  });
 
   if (!sub) {
     structuredError("Payment failed webhook: no subscription", undefined, {
@@ -298,11 +348,19 @@ export async function handleCheckoutCompleted(
     return { success: false, eventsEmitted: 0 };
   }
 
+  const stripeSubscriptionId =
+    typeof session.subscription === "string"
+      ? session.subscription
+      : session.subscription?.id;
+
   const {
     subscription: sub,
     organization: org,
     admins,
-  } = await getSubscriptionOrgAdmins({ stripeCustomerId: customerId });
+  } = await getSubscriptionOrgAdmins({
+    stripeSubscriptionId,
+    stripeCustomerId: customerId,
+  });
 
   if (!sub) {
     structuredError(
@@ -325,11 +383,6 @@ export async function handleCheckoutCompleted(
   // Determine annual billing from the Stripe subscription interval
   // This is more reliable than metadata since better-auth doesn't set metadata
   let isAnnual = false;
-
-  const stripeSubscriptionId =
-    typeof session.subscription === "string"
-      ? session.subscription
-      : session.subscription?.id;
 
   if (stripeSubscriptionId && stripeClient) {
     try {

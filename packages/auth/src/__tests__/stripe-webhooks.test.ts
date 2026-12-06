@@ -15,6 +15,7 @@ vi.mock("@wraps/db", () => {
       query: {
         subscription: {
           findFirst: vi.fn(),
+          findMany: vi.fn(() => Promise.resolve([])),
         },
         organization: {
           findFirst: vi.fn(),
@@ -211,10 +212,11 @@ describe("getSubscriptionOrgAdmins", () => {
     },
   ];
 
-  it("should find subscription by stripeCustomerId", async () => {
-    vi.mocked(db.query.subscription.findFirst).mockResolvedValue(
-      mockSubscription as any
-    );
+  it("should find subscription by stripeCustomerId when its live subscriptions are one org's", async () => {
+    vi.mocked(db.query.subscription.findMany).mockResolvedValue([
+      mockSubscription,
+      { ...mockSubscription, id: "sub_124" },
+    ] as any);
     vi.mocked(db.query.organization.findFirst).mockResolvedValue(
       mockOrganization as any
     );
@@ -246,7 +248,7 @@ describe("getSubscriptionOrgAdmins", () => {
   });
 
   it("should return null subscription when not found", async () => {
-    vi.mocked(db.query.subscription.findFirst).mockResolvedValue(undefined);
+    vi.mocked(db.query.subscription.findMany).mockResolvedValue([]);
 
     const result = await getSubscriptionOrgAdmins({
       stripeCustomerId: "cus_unknown",
@@ -257,6 +259,20 @@ describe("getSubscriptionOrgAdmins", () => {
     expect(result.admins).toEqual([]);
   });
 
+  it("should return null subscription when the customer pays for several orgs", async () => {
+    vi.mocked(db.query.subscription.findMany).mockResolvedValue([
+      mockSubscription,
+      { ...mockSubscription, id: "sub_124", referenceId: "org_456" },
+    ] as any);
+
+    const result = await getSubscriptionOrgAdmins({
+      stripeCustomerId: "cus_123",
+    });
+
+    expect(result.subscription).toBeNull();
+    expect(result.organization).toBeNull();
+  });
+
   it("should return null organization when not found", async () => {
     vi.mocked(db.query.subscription.findFirst).mockResolvedValue(
       mockSubscription as any
@@ -264,7 +280,7 @@ describe("getSubscriptionOrgAdmins", () => {
     vi.mocked(db.query.organization.findFirst).mockResolvedValue(undefined);
 
     const result = await getSubscriptionOrgAdmins({
-      stripeCustomerId: "cus_123",
+      stripeSubscriptionId: "sub_stripe_123",
     });
 
     expect(result.subscription).toEqual(mockSubscription);
@@ -282,7 +298,7 @@ describe("getSubscriptionOrgAdmins", () => {
     vi.mocked(db.query.member.findMany).mockResolvedValue(mockMembers as any);
 
     const result = await getSubscriptionOrgAdmins({
-      stripeCustomerId: "cus_123",
+      stripeSubscriptionId: "sub_stripe_123",
     });
 
     expect(result.admins.map((a) => a.role)).toEqual(["owner", "admin"]);
@@ -298,6 +314,9 @@ describe("handlePaymentFailed", () => {
 
   const mockInvoice: Partial<Stripe.Invoice> = {
     customer: "cus_123",
+    parent: {
+      subscription_details: { subscription: "sub_stripe_123" },
+    } as Stripe.Invoice["parent"],
     amount_due: 2900,
     currency: "usd",
     hosted_invoice_url: "https://stripe.com/invoice/123",
@@ -353,6 +372,7 @@ describe("handlePaymentFailed", () => {
 
   it("should return failure when subscription is not found", async () => {
     vi.mocked(db.query.subscription.findFirst).mockResolvedValue(undefined);
+    vi.mocked(db.query.subscription.findMany).mockResolvedValue([]);
 
     const result = await handlePaymentFailed(mockInvoice as Stripe.Invoice);
 
@@ -982,7 +1002,10 @@ describe("handleStripeWebhook", () => {
     const event: Partial<Stripe.Event> = {
       type: "invoice.payment_failed",
       data: {
-        object: { customer: "cus_123" } as Stripe.Invoice,
+        object: {
+          customer: "cus_123",
+          parent: { subscription_details: { subscription: "sub_123" } },
+        } as Stripe.Invoice,
       } as any,
     };
 
@@ -1000,6 +1023,7 @@ describe("handleStripeWebhook", () => {
         object: {
           mode: "subscription",
           customer: "cus_123",
+          subscription: "sub_123",
         } as Stripe.Checkout.Session,
       } as any,
     };
