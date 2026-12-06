@@ -412,11 +412,11 @@ describe("POST /mcp tool calls run as the key's org", () => {
 });
 
 describe("POST /mcp telemetry", () => {
-  it("one tools/call produces one mcp_tool_called for the key's org", async () => {
+  it("one tools/call produces one hosted_mcp_tool_called for the key's org", async () => {
     await callTool(keys.readonly, "list_contacts");
     const events = mockCapture.mock.calls
       .map(([arg]) => arg)
-      .filter((e) => e.event === "mcp_tool_called");
+      .filter((e) => e.event === "hosted_mcp_tool_called");
     expect(events).toHaveLength(1);
     expect(events[0].distinctId).toBe(ids.org);
     expect(events[0].properties).toMatchObject({
@@ -434,7 +434,7 @@ describe("POST /mcp telemetry", () => {
     expect(result.isError).toBe(true);
     const events = mockCapture.mock.calls
       .map(([arg]) => arg)
-      .filter((e) => e.event === "mcp_tool_called");
+      .filter((e) => e.event === "hosted_mcp_tool_called");
     expect(events).toHaveLength(1);
     expect(events[0].properties).toMatchObject({
       tool: "create_topic",

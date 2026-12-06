@@ -1,7 +1,7 @@
 /**
  * Hosted MCP telemetry.
  *
- * Sends `mcp_tool_called` and `mcp_initialized` to PostHog around a hosted MCP
+ * Sends `hosted_mcp_tool_called` and `hosted_mcp_initialized` to PostHog around a hosted MCP
  * request. Never throws: telemetry failures are logged and swallowed.
  *
  * Privacy: sends only the tool name, outcome, duration and client info. Never
@@ -107,7 +107,7 @@ export async function captureMcpRequest({
 
   const send = (outcome: McpOutcome, startedAt: number) => {
     if (method === "tools/call" && hasId) {
-      capture("mcp_tool_called", organizationId, {
+      capture("hosted_mcp_tool_called", organizationId, {
         api_key_id: apiKeyId,
         tool: cut(params.name) ?? "unknown",
         outcome,
@@ -134,7 +134,7 @@ export async function captureMcpRequest({
     (await readOutcome(response)) === "ok"
   ) {
     const clientInfo = isObject(params.clientInfo) ? params.clientInfo : {};
-    capture("mcp_initialized", organizationId, {
+    capture("hosted_mcp_initialized", organizationId, {
       api_key_id: apiKeyId,
       client_name: cut(clientInfo.name),
       client_version: cut(clientInfo.version),

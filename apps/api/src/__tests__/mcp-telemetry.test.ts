@@ -54,7 +54,7 @@ beforeEach(() => {
   mockCapture.mockReset();
 });
 
-describe("mcp_tool_called", () => {
+describe("hosted_mcp_tool_called", () => {
   it("captures an ok call with org, key, tool, duration and source", async () => {
     await run(
       toolCall("list_contacts"),
@@ -63,7 +63,7 @@ describe("mcp_tool_called", () => {
 
     expect(captured()).toHaveLength(1);
     const event = captured()[0];
-    expect(event.event).toBe("mcp_tool_called");
+    expect(event.event).toBe("hosted_mcp_tool_called");
     expect(event.distinctId).toBe(ORG);
     expect(event.groups).toEqual({ organization: ORG });
     expect(event.properties).toMatchObject({
@@ -146,7 +146,7 @@ describe("tools/call without an id (a notification)", () => {
   });
 });
 
-describe("mcp_initialized", () => {
+describe("hosted_mcp_initialized", () => {
   it("captures nothing when the initialize is rejected", async () => {
     const init = { jsonrpc: "2.0", id: 1, method: "initialize", params: {} };
     await run(init, json({ jsonrpc: "2.0", id: 1, error: { code: -32602 } }));
@@ -179,7 +179,7 @@ describe("mcp_initialized", () => {
       json({ result: {} })
     );
     expect(captured()).toHaveLength(1);
-    expect(captured()[0].event).toBe("mcp_initialized");
+    expect(captured()[0].event).toBe("hosted_mcp_initialized");
     expect(captured()[0].distinctId).toBe(ORG);
     expect(captured()[0].groups).toEqual({ organization: ORG });
     expect(captured()[0].properties).toMatchObject({
