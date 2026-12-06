@@ -4,10 +4,13 @@
  * better-auth 1.7 hands `resolveUser` an incoming SCIM resource and no
  * candidate user — the plugin used to do the email lookup itself. This file
  * targets `resolveScimUser`, which does that lookup and then defers to
- * `shouldLinkScimUser`'s unchanged policy for the create/link/refuse
- * decision. The cross-tenant refusals below are the point of this file, not
- * edge cases: letting one org's SCIM token claim another org's users is
- * exactly what `shouldLinkScimUser` exists to prevent.
+ * `shouldLinkScimUser`'s policy for the create/link/refuse decision. The
+ * cross-tenant refusals below are the point of this file, not edge cases:
+ * letting one org's SCIM token claim another org's users is exactly what
+ * `shouldLinkScimUser` exists to prevent.
+ *
+ * A link's `profile` is the org directory's authority over the global user
+ * row: only an address on the org's verified domain gets `manage`.
  *
  * A refusal here must surface as a thrown `APIError` (status CONFLICT / 409),
  * never a bare `{action:"create"}` — the email is already taken, so an
@@ -57,6 +60,11 @@ function makeUser(suffix: string, email: string) {
 const memberUser = makeUser("member", `${PREFIX}-member@example.com`);
 // Not a member, but their address is at the org's verified domain.
 const domainUser = makeUser("domain", `employee@${PREFIX}-verified.com`);
+// A member whose address is also at the org's verified domain.
+const domainMemberUser = makeUser(
+  "domain-member",
+  `staff@${PREFIX}-verified.com`
+);
 // Not a member, address at an unrelated domain — an outsider.
 const outsiderUser = makeUser("outsider", `${PREFIX}-outsider@elsewhere.com`);
 // Not a member, address at otherOrg's domain — but that domain isn't verified.
@@ -88,13 +96,13 @@ const unverifiedProvider = {
   updatedAt: new Date(),
 };
 
-const membership = {
-  id: `${PREFIX}-member-row`,
+const memberships = [memberUser, domainMemberUser].map((u) => ({
+  id: `${PREFIX}-member-row-${u.id}`,
   organizationId: orgWithSso.id,
-  userId: memberUser.id,
+  userId: u.id,
   role: "member" as const,
   createdAt: new Date(),
-};
+}));
 
 /**
  * A minimal but fully-typed SCIM User resource, as `resolveUser` receives
@@ -130,6 +138,7 @@ beforeAll(async () => {
   for (const u of [
     memberUser,
     domainUser,
+    domainMemberUser,
     outsiderUser,
     unverifiedDomainUser,
   ]) {
@@ -147,20 +156,28 @@ beforeAll(async () => {
         set: { domainVerified: p.domainVerified },
       });
   }
-  await db
-    .insert(member)
-    .values(membership)
-    .onConflictDoUpdate({ target: member.id, set: { role: membership.role } });
+  for (const membership of memberships) {
+    await db
+      .insert(member)
+      .values(membership)
+      .onConflictDoUpdate({
+        target: member.id,
+        set: { role: membership.role },
+      });
+  }
 });
 
 afterAll(async () => {
-  await db.delete(member).where(eq(member.id, membership.id));
+  for (const membership of memberships) {
+    await db.delete(member).where(eq(member.id, membership.id));
+  }
   for (const p of [verifiedProvider, unverifiedProvider]) {
     await db.delete(ssoProvider).where(eq(ssoProvider.id, p.id));
   }
   for (const u of [
     memberUser,
     domainUser,
+    domainMemberUser,
     outsiderUser,
     unverifiedDomainUser,
   ]) {
@@ -172,7 +189,7 @@ afterAll(async () => {
 });
 
 describe("resolveScimUser", () => {
-  it("links a user who is already a member of the token's org", async () => {
+  it("links a member off the org's verified domain without its profile", async () => {
     await expect(
       resolveScimUser({
         provisioningDomainId: orgWithSso.id,
@@ -181,6 +198,19 @@ describe("resolveScimUser", () => {
     ).resolves.toEqual({
       action: "link",
       userId: memberUser.id,
+      profile: "preserve",
+    });
+  });
+
+  it("lets the org manage a member's profile when they are on its verified domain", async () => {
+    await expect(
+      resolveScimUser({
+        provisioningDomainId: orgWithSso.id,
+        resource: scimResource(domainMemberUser.email),
+      })
+    ).resolves.toEqual({
+      action: "link",
+      userId: domainMemberUser.id,
       profile: "manage",
     });
   });

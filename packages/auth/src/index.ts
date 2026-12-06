@@ -311,13 +311,21 @@ export async function writeLoginAuditLogs(
 
 /**
  * Decides whether SCIM provisioning may attach to a Wraps user that already
- * exists with the pushed email address.
+ * exists with the pushed email address, and on what basis.
  *
  * Without a policy the plugin refuses every match, so SCIM `Create` 409s on
  * most of an org's team the day they turn it on. The plugin's `true` shortcut
  * is not usable here: in a multi-tenant app it would let any org's SCIM token
  * claim — and then deactivate or delete — an account belonging to someone
  * outside that org, purely by pushing their email address.
+ *
+ * - `"domain"`: the address is at a domain this org has proven it owns via
+ *   DNS TXT (same domain-claim model as Google Workspace, Okta and Slack).
+ *   Checked first, so a member on the domain keeps this basis.
+ * - `"member"`: already a member of the org, off its verified domains. The
+ *   user row is global and other orgs share it, so this basis links without
+ *   handing the org's directory the user's profile.
+ * - `null`: neither; the org's directory may not attach.
  *
  * Exported for testing; called from `resolveScimUser` below, which is what
  * the plugin's `identity.resolveUser` hook is actually wired to.
@@ -330,57 +338,54 @@ export async function shouldLinkScimUser({
   user: { id: string };
   email: string;
   provider: { organizationId?: string };
-}): Promise<boolean> {
+}): Promise<"domain" | "member" | null> {
   const organizationId = provider.organizationId;
   // Personal (non-org) tokens have no tenant to check the claim against.
   if (!organizationId) {
-    return false;
+    return null;
   }
 
-  // Already in the org — the membership predates SCIM, so letting the org's
-  // token manage it grants nothing the org didn't already have.
+  const domain = email.split("@")[1]?.toLowerCase();
+  if (domain) {
+    // Compared in JS, not SQL: `domain` is stored exactly as the admin typed
+    // it into the SSO form, so an `eq` would miss on casing.
+    const providers = await db.query.ssoProvider.findMany({
+      where: eq(ssoSchema.ssoProvider.organizationId, organizationId),
+    });
+    if (
+      providers.some(
+        (p) => p.domainVerified && p.domain.toLowerCase() === domain
+      )
+    ) {
+      return "domain";
+    }
+  }
+
   const membership = await db.query.member.findFirst({
     where: and(
       eq(member.userId, user.id),
       eq(member.organizationId, organizationId)
     ),
   });
-  if (membership) {
-    return true;
-  }
-
-  // Otherwise only claim an address at a domain this org has proven it owns via
-  // DNS TXT. Same domain-claim model as Google Workspace, Okta, and Slack.
-  const domain = email.split("@")[1]?.toLowerCase();
-  if (!domain) {
-    return false;
-  }
-  // Compared in JS, not SQL: `domain` is stored exactly as the admin typed it
-  // into the SSO form, so an `eq` would miss on casing.
-  const providers = await db.query.ssoProvider.findMany({
-    where: eq(ssoSchema.ssoProvider.organizationId, organizationId),
-  });
-  return providers.some(
-    (p) => p.domainVerified && p.domain.toLowerCase() === domain
-  );
+  return membership ? "member" : null;
 }
 
 /**
  * better-auth 1.7's `identity.resolveUser` hook: given an incoming SCIM
  * resource, decide whether to create a new user or link an existing one.
- * Unlike the 1.6 shouldLinkUser-style hook this replaces, the plugin hands
- * us no candidate user — it used to do the email lookup itself, so this
- * function does it now.
+ * The plugin hands us no candidate user, so this function does the email
+ * lookup, then applies `shouldLinkScimUser`'s policy.
  *
- * `shouldLinkScimUser`'s policy is unchanged and still the security core of
- * this feature; this function only adapts its result to the new
- * create/link/throw contract.
+ * The link's `profile` is the org directory's authority over the global user
+ * row: `manage` lets its pushes rewrite the user's email and name, `preserve`
+ * links without that. Only a verified-domain basis gets `manage`.
  */
 export async function resolveScimUser(input: {
   provisioningDomainId: string;
   resource: SCIMCanonicalUser;
 }): Promise<
-  { action: "create" } | { action: "link"; userId: string; profile: "manage" }
+  | { action: "create" }
+  | { action: "link"; userId: string; profile: "manage" | "preserve" }
 > {
   const organizationId = input.provisioningDomainId;
   const email = input.resource.primaryEmail?.toLowerCase();
@@ -395,14 +400,18 @@ export async function resolveScimUser(input: {
     return { action: "create" };
   }
 
-  const mayLink = await shouldLinkScimUser({
+  const basis = await shouldLinkScimUser({
     user: { id: existing.id },
     email,
     provider: { organizationId },
   });
 
-  if (mayLink) {
-    return { action: "link", userId: existing.id, profile: "manage" };
+  if (basis) {
+    return {
+      action: "link",
+      userId: existing.id,
+      profile: basis === "domain" ? "manage" : "preserve",
+    };
   }
 
   // Policy refuses. We cannot return `create` — the email is taken and the
