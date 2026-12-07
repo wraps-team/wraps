@@ -32,7 +32,10 @@ const ORG_B = `${P}-org-b`;
 const USER = `${P}-user`;
 const SECRET_A = `${P}-secret-a-${"x".repeat(32)}`;
 const SECRET_B = `${P}-secret-b-${"y".repeat(32)}`;
+const SECRET_A2 = `${P}-secret-a2-${"z".repeat(32)}`;
+const KILLED_ADDRESS = `wh-killed@${P}.example.com`;
 let agentId: string;
+let killedAgentId: string;
 
 function app() {
   return new Elysia().use(agentsWebhookRoutes);
@@ -114,6 +117,32 @@ beforeAll(async () => {
       target: awsAccount.id,
       set: { webhookSecret: SECRET_B },
     });
+  // A second AWS account in ORG_A, with its own secret.
+  await db
+    .insert(awsAccount)
+    .values({
+      id: `${P}-aws-a2`,
+      organizationId: ORG_A,
+      name: "A2",
+      accountId: "100000000003",
+      region: "us-east-1",
+      roleArn: "arn:aws:iam::100000000003:role/w",
+      externalId: `${P}-ext-a2`,
+      webhookSecret: SECRET_A2,
+      isVerified: true,
+      createdAt: now,
+      updatedAt: now,
+    } as typeof awsAccount.$inferInsert)
+    .onConflictDoUpdate({
+      target: awsAccount.id,
+      set: { webhookSecret: SECRET_A2 },
+    });
+  const policy = {
+    maxPerHour: 20,
+    maxPerDay: 100,
+    allowedRecipients: [],
+    allowedRecipientDomains: [],
+  };
   const [a] = await db
     .insert(agent)
     .values({
@@ -121,15 +150,24 @@ beforeAll(async () => {
       name: "wh-bot",
       emailAddress: `wh-bot@${P}.example.com`,
       domain: `${P}.example.com`,
-      policy: {
-        maxPerHour: 20,
-        maxPerDay: 100,
-        allowedRecipients: [],
-        allowedRecipientDomains: [],
-      },
+      awsAccountId: `${P}-aws-a`,
+      policy,
     })
     .returning();
   agentId = a.id;
+  const [killed] = await db
+    .insert(agent)
+    .values({
+      organizationId: ORG_A,
+      name: "wh-killed",
+      emailAddress: KILLED_ADDRESS,
+      domain: `${P}.example.com`,
+      awsAccountId: `${P}-aws-a`,
+      status: "KILLED",
+      policy,
+    })
+    .returning();
+  killedAgentId = killed.id;
 });
 
 beforeEach(async () => {
@@ -331,5 +369,100 @@ describe("POST /v1/agents/webhook", () => {
       .from(agentApprovalQueue)
       .where(inArray(agentApprovalQueue.organizationId, [ORG_A, ORG_B]));
     expect(rows).toHaveLength(0);
+  });
+});
+
+describe("POST /v1/agents/webhook binds the request to the agent", () => {
+  function post(
+    secret: string,
+    body: Record<string, unknown>
+  ): Promise<Response> {
+    return app().handle(
+      new Request("http://localhost/v1/agents/webhook", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Wraps-Agent-Key": secret,
+        },
+        body: JSON.stringify(body),
+      })
+    );
+  }
+
+  async function writesInOrgA() {
+    const rows = await db
+      .select()
+      .from(agentApprovalQueue)
+      .where(eq(agentApprovalQueue.organizationId, ORG_A));
+    const notes = await db
+      .select()
+      .from(notification)
+      .where(eq(notification.organizationId, ORG_A));
+    return { rows: rows.length, notes: notes.length };
+  }
+
+  it("refuses the secret of another AWS account in the same org with 404, and queues nothing", async () => {
+    const res = await post(SECRET_A2, {
+      agentId,
+      event: "pending_approval",
+      payload,
+      reason: "recipient not on allowlist",
+    });
+
+    expect(res.status).toBe(404);
+    expect(await res.json()).toEqual({ error: "Agent not found" });
+    expect(await writesInOrgA()).toEqual({ rows: 0, notes: 0 });
+  });
+
+  it("refuses a blocked event carrying another AWS account's secret with 404, and notifies no one", async () => {
+    const res = await post(SECRET_A2, {
+      agentId,
+      event: "blocked",
+      payload,
+      reason: "kill switch is on",
+    });
+
+    expect(res.status).toBe(404);
+    expect(await writesInOrgA()).toEqual({ rows: 0, notes: 0 });
+  });
+
+  it("refuses an agent that is not ACTIVE with 403, and queues nothing", async () => {
+    const res = await post(SECRET_A, {
+      agentId: killedAgentId,
+      event: "pending_approval",
+      payload: { ...payload, from: KILLED_ADDRESS },
+      reason: "recipient not on allowlist",
+    });
+
+    expect(res.status).toBe(403);
+    expect(await res.json()).toEqual({ error: "Agent is not active" });
+    expect(await writesInOrgA()).toEqual({ rows: 0, notes: 0 });
+  });
+
+  it("refuses a sender other than the agent's own address with 400, and queues nothing", async () => {
+    const res = await post(SECRET_A, {
+      agentId,
+      event: "pending_approval",
+      payload: { ...payload, from: `someone-else@${P}.example.com` },
+      reason: "recipient not on allowlist",
+    });
+
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({
+      error: "from must be the agent's own address",
+    });
+    expect(await writesInOrgA()).toEqual({ rows: 0, notes: 0 });
+  });
+
+  it("accepts the agent's own address in any letter case", async () => {
+    const res = await post(SECRET_A, {
+      agentId,
+      event: "pending_approval",
+      payload: { ...payload, from: payload.from.toUpperCase() },
+      reason: "recipient not on allowlist",
+    });
+
+    expect(res.status).toBe(200);
+    expect((await writesInOrgA()).rows).toBe(1);
   });
 });

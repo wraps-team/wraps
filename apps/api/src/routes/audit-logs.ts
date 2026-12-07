@@ -12,6 +12,7 @@
  */
 
 import { t } from "elysia";
+import { auditIp } from "../lib/audit-ip";
 import { parseCursorParam } from "../lib/cursor";
 import { requirePermission } from "../lib/require-permission";
 import { createAuthenticatedRoutes, getAuth } from "../middleware/auth";
@@ -130,11 +131,6 @@ function parseFilter(
   };
 }
 
-function clientIp(request: Request): string | null {
-  const forwarded = request.headers.get("x-forwarded-for");
-  return forwarded ? forwarded.split(",")[0].trim() : null;
-}
-
 export const auditLogsRoutes = createAuthenticatedRoutes("/v1/audit-logs")
   .get(
     "/",
@@ -224,7 +220,7 @@ export const auditLogsRoutes = createAuthenticatedRoutes("/v1/audit-logs")
         filter,
         actor: {
           userId: gate.userId,
-          ipAddress: clientIp(request),
+          ipAddress: auditIp(request),
           userAgent: request.headers.get("user-agent"),
         },
       });

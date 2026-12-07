@@ -230,7 +230,13 @@ export async function findContact(
       subscribedAt: contactTopic.subscribedAt,
     })
     .from(contactTopic)
-    .innerJoin(topic, eq(topic.id, contactTopic.topicId))
+    .innerJoin(
+      topic,
+      and(
+        eq(topic.id, contactTopic.topicId),
+        eq(topic.organizationId, organizationId)
+      )
+    )
     .where(eq(contactTopic.contactId, result.id));
 
   return { ...result, topics };

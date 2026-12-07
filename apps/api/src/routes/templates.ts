@@ -63,6 +63,7 @@ import {
   activationSourceFromRequest,
   trackFirstResourceCreated,
 } from "../lib/activation-tracking";
+import { auditIp } from "../lib/audit-ip";
 import { parseCursorParam } from "../lib/cursor";
 import { requirePermission } from "../lib/require-permission";
 import { templateStoreContext } from "../lib/template-compiler";
@@ -346,11 +347,6 @@ const DELETE_BULK_RESPONSE = t.Object({
       "Ids that are not templates of this organization (skipped, nothing deleted for them)",
   }),
 });
-
-function clientIp(request: Request): string | null {
-  const forwarded = request.headers.get("x-forwarded-for");
-  return forwarded ? forwarded.split(",")[0].trim() : null;
-}
 
 function deleteConflictBody(blockers: TemplateBlocker[]) {
   const blockingIds = [...new Set(blockers.map((b) => b.templateId))];
@@ -938,7 +934,7 @@ export const templatesRoutes = createAuthenticatedRoutes("/v1/templates")
         userId: gate.userId,
         ids: [params.id],
         resourceId: params.id,
-        ipAddress: clientIp(request),
+        ipAddress: auditIp(request),
         userAgent: request.headers.get("user-agent"),
       });
 
@@ -1003,7 +999,7 @@ export const templatesRoutes = createAuthenticatedRoutes("/v1/templates")
         userId: gate.userId,
         ids,
         resourceId: null,
-        ipAddress: clientIp(request),
+        ipAddress: auditIp(request),
         userAgent: request.headers.get("user-agent"),
       });
 

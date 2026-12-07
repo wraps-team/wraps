@@ -24,6 +24,7 @@ import {
   organizationExtension,
   type PreferredChannel,
   template,
+  topic,
   type WorkflowDefinitionSnapshot,
   type WorkflowStep,
   type WorkflowStepConfig,
@@ -46,7 +47,7 @@ import {
 } from "@wraps/template-render";
 import { markPublished } from "@wraps/template-store/publish";
 import { resolveApiBaseUrl } from "@wraps/unsubscribe-token";
-import { and, isNull, sql } from "drizzle-orm";
+import { and, inArray, isNull, sql } from "drizzle-orm";
 import { trackFirstEmailSent } from "../../lib/activation-tracking";
 import { awsDefaults } from "../../lib/aws-defaults";
 import { log } from "../../lib/logger";
@@ -1738,9 +1739,23 @@ export async function handleWaitForEmailEngagement(
 
 export async function handleSubscribeTopic(
   config: Extract<WorkflowStepConfig, { type: "subscribe_topic" }>,
-  contactRecord: typeof contact.$inferSelect
+  contactRecord: typeof contact.$inferSelect,
+  organizationId: string
 ): Promise<{ action: "next"; data: Record<string, unknown> }> {
-  // Upsert contact-topic subscription
+  const [ownTopic] = await db
+    .select({ id: topic.id })
+    .from(topic)
+    .where(
+      and(
+        eq(topic.id, config.topicId),
+        eq(topic.organizationId, organizationId)
+      )
+    )
+    .limit(1);
+  if (!ownTopic) {
+    throw new Error(`Topic ${config.topicId} not found`);
+  }
+
   await db
     .insert(contactTopic)
     .values({
@@ -1770,9 +1785,10 @@ export async function handleSubscribeTopic(
 
 export async function handleUnsubscribeTopic(
   config: Extract<WorkflowStepConfig, { type: "unsubscribe_topic" }>,
-  contactRecord: typeof contact.$inferSelect
+  contactRecord: typeof contact.$inferSelect,
+  organizationId: string
 ): Promise<{ action: "next"; data: Record<string, unknown> }> {
-  // Update subscription to unsubscribe
+  // A topic outside the org matches nothing, the same as a deleted topic.
   await db
     .update(contactTopic)
     .set({
@@ -1782,7 +1798,14 @@ export async function handleUnsubscribeTopic(
     .where(
       and(
         eq(contactTopic.contactId, contactRecord.id),
-        eq(contactTopic.topicId, config.topicId)
+        eq(contactTopic.topicId, config.topicId),
+        inArray(
+          contactTopic.topicId,
+          db
+            .select({ id: topic.id })
+            .from(topic)
+            .where(eq(topic.organizationId, organizationId))
+        )
       )
     );
 

@@ -30,6 +30,7 @@ import {
   user,
 } from "@wraps/db";
 import { t } from "elysia";
+import { auditIp } from "../lib/audit-ip";
 import { INVALID_CURSOR_MESSAGE } from "../lib/cursor";
 import { log } from "../lib/logger";
 import { requirePermission } from "../lib/require-permission";
@@ -77,11 +78,6 @@ const removeResponseSchema = t.Object({
   email: t.String(),
   wasPresent: t.Boolean(),
 });
-
-function clientIp(request: Request): string | null {
-  const forwarded = request.headers.get("x-forwarded-for");
-  return forwarded ? forwarded.split(",")[0].trim() : null;
-}
 
 /** The AWS account, only if it belongs to `organizationId`. */
 function findOrgAccount(awsAccountId: string, organizationId: string) {
@@ -388,7 +384,7 @@ export const suppressionsRoutes = createAuthenticatedRoutes("/v1/suppressions")
       } catch (error) {
         log.error("Failed to load suppressions", error, {
           organizationId,
-          requestIp: clientIp(request),
+          requestIp: auditIp(request),
         });
         set.status = 502;
         return { error: "Failed to load suppressions" };
@@ -434,7 +430,7 @@ export const suppressionsRoutes = createAuthenticatedRoutes("/v1/suppressions")
       const audit: AddAudit = {
         userId: gate.userId,
         actorEmail: await actorEmailFor(gate.userId),
-        ipAddress: clientIp(request),
+        ipAddress: auditIp(request),
         userAgent: request.headers.get("user-agent"),
       };
 
@@ -523,7 +519,7 @@ export const suppressionsRoutes = createAuthenticatedRoutes("/v1/suppressions")
       const audit: AddAudit = {
         userId: gate.userId,
         actorEmail: await actorEmailFor(gate.userId),
-        ipAddress: clientIp(request),
+        ipAddress: auditIp(request),
         userAgent: request.headers.get("user-agent"),
       };
 
@@ -720,7 +716,7 @@ export const suppressionsRoutes = createAuthenticatedRoutes("/v1/suppressions")
             awsAccountId: account.id,
             contactRestored,
           },
-          ipAddress: clientIp(request),
+          ipAddress: auditIp(request),
           userAgent: request.headers.get("user-agent"),
         });
       } catch (auditError) {

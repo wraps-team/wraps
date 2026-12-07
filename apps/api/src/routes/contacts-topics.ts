@@ -101,7 +101,13 @@ export const contactsTopicsRoutes = createAuthenticatedRoutes("/v1/contacts")
           confirmedAt: contactTopic.confirmedAt,
         })
         .from(contactTopic)
-        .innerJoin(topic, eq(topic.id, contactTopic.topicId))
+        .innerJoin(
+          topic,
+          and(
+            eq(topic.id, contactTopic.topicId),
+            eq(topic.organizationId, authContext.organizationId)
+          )
+        )
         .where(eq(contactTopic.contactId, params.id));
 
       const existingTopicIds = new Set(
@@ -285,7 +291,13 @@ export const contactsTopicsRoutes = createAuthenticatedRoutes("/v1/contacts")
           subscribedAt: contactTopic.subscribedAt,
         })
         .from(contactTopic)
-        .innerJoin(topic, eq(topic.id, contactTopic.topicId))
+        .innerJoin(
+          topic,
+          and(
+            eq(topic.id, contactTopic.topicId),
+            eq(topic.organizationId, authContext.organizationId)
+          )
+        )
         .where(eq(contactTopic.contactId, params.id));
 
       return {

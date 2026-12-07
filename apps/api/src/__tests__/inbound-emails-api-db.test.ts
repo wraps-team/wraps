@@ -44,6 +44,8 @@ const state = vi.hoisted(() => {
     buckets: new Map<string, Map<string, unknown>>(),
     /** buckets whose S3 calls fail with AccessDenied */
     denyBuckets: new Set<string>(),
+    /** bucket -> the AWS account that owns it */
+    bucketOwners: new Map<string, string>(),
     /** AWS account ids whose role assumption fails with AccessDenied */
     denyAccounts: new Set<string>(),
     /** every getCredentials call, in order */
@@ -55,6 +57,7 @@ const state = vi.hoisted(() => {
       key?: string;
       maxKeys?: number;
       token: string | null;
+      expectedOwner: string | undefined;
     }>,
   };
 });
@@ -78,6 +81,14 @@ vi.mock("../services/credentials", () => ({
 vi.mock("@aws-sdk/client-s3", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@aws-sdk/client-s3")>();
 
+  // Like S3: with ExpectedBucketOwner set, a bucket owned by any other
+  // account answers AccessDenied. Without it, no owner check happens.
+  function ownerMismatch(bucket: string, expected: string | undefined) {
+    return (
+      expected !== undefined && state.bucketOwners.get(bucket) !== expected
+    );
+  }
+
   class FakeS3Client {
     async send(command: unknown): Promise<unknown> {
       if (command instanceof actual.ListObjectsV2Command) {
@@ -89,7 +100,11 @@ vi.mock("@aws-sdk/client-s3", async (importOriginal) => {
           bucket,
           maxKeys: input.MaxKeys,
           token,
+          expectedOwner: input.ExpectedBucketOwner,
         });
+        if (ownerMismatch(bucket, input.ExpectedBucketOwner)) {
+          throw state.awsError("AccessDenied");
+        }
         if (state.denyBuckets.has(bucket)) {
           throw state.awsError("AccessDenied");
         }
@@ -115,7 +130,16 @@ vi.mock("@aws-sdk/client-s3", async (importOriginal) => {
         const input = command.input;
         const bucket = input.Bucket ?? "";
         const key = input.Key ?? "";
-        state.s3Calls.push({ op: "get", bucket, key, token: null });
+        state.s3Calls.push({
+          op: "get",
+          bucket,
+          key,
+          token: null,
+          expectedOwner: input.ExpectedBucketOwner,
+        });
+        if (ownerMismatch(bucket, input.ExpectedBucketOwner)) {
+          throw state.awsError("AccessDenied");
+        }
         if (state.denyBuckets.has(bucket)) {
           throw state.awsError("AccessDenied");
         }
@@ -143,12 +167,14 @@ const BUCKET_A1 = `${PREFIX}-bucket-a1`;
 const BUCKET_A3 = `${PREFIX}-bucket-a3`;
 const BUCKET_B = `${PREFIX}-bucket-b`;
 const ACCOUNT_A3 = `${PREFIX}-aws-3`;
+const AWS_ACCOUNT_A3 = "100000000003";
 
 const A1_IDS = ["inb_a1_001", "inb_a1_002", "inb_a1_003"];
 const A3_IDS = ["inb_a3_001", "inb_a3_002"];
 const B_IDS = ["inb_b_001"];
 
 let ids: BaseOrgIds;
+let fixture: Awaited<ReturnType<typeof seedBaseOrg>>;
 
 function parsedEmail(
   emailId: string,
@@ -232,8 +258,11 @@ function seedBuckets() {
 }
 
 beforeAll(async () => {
-  const fixture = await seedBaseOrg(PREFIX);
+  fixture = await seedBaseOrg(PREFIX);
   ids = fixture.ids;
+  state.bucketOwners.set(BUCKET_A1, fixture.accountNumber);
+  state.bucketOwners.set(BUCKET_A3, AWS_ACCOUNT_A3);
+  state.bucketOwners.set(BUCKET_B, fixture.otherAccountNumber);
 
   const now = new Date();
   await db
@@ -248,7 +277,7 @@ beforeAll(async () => {
     id: ACCOUNT_A3,
     organizationId: ids.org,
     name: "Primary AWS (second)",
-    accountId: "100000000003",
+    accountId: AWS_ACCOUNT_A3,
     region: "us-east-1",
     roleArn: "arn:aws:iam::100000000003:role/wraps",
     externalId: `${PREFIX}-ext-3`,
@@ -715,6 +744,94 @@ describe("org isolation", () => {
       state.credentialCalls.some((c) => c.organizationId === ids.otherOrg)
     ).toBe(false);
     expect(accountsAssumed()).toEqual([ids.awsAccount, ACCOUNT_A3].sort());
+  });
+});
+
+describe("bucket owner: every S3 call names the connected AWS account", () => {
+  // Org A's account whose stored bucket name points at a bucket another AWS
+  // account owns.
+  const ACCOUNT_A4 = `${PREFIX}-aws-4`;
+  const AWS_ACCOUNT_A4 = "100000000004";
+  const BUCKET_ELSEWHERE = `${PREFIX}-bucket-elsewhere`;
+
+  beforeAll(async () => {
+    const now = new Date();
+    await db.insert(awsAccount).values({
+      id: ACCOUNT_A4,
+      organizationId: ids.org,
+      name: "Primary AWS (third)",
+      accountId: AWS_ACCOUNT_A4,
+      region: "us-east-1",
+      roleArn: `arn:aws:iam::${AWS_ACCOUNT_A4}:role/wraps`,
+      externalId: `${PREFIX}-ext-4`,
+      webhookSecret: null,
+      isVerified: true,
+      features: { email: { inboundBucketName: BUCKET_ELSEWHERE } },
+      createdAt: now,
+      updatedAt: now,
+    } as typeof awsAccount.$inferInsert);
+    state.buckets.set(
+      BUCKET_ELSEWHERE,
+      new Map<string, unknown>([
+        ["parsed/inb_x_001.json", parsedEmail("inb_x_001")],
+      ])
+    );
+    state.bucketOwners.set(BUCKET_ELSEWHERE, "100000000099");
+  });
+
+  afterAll(async () => {
+    await db.delete(awsAccount).where(eq(awsAccount.id, ACCOUNT_A4));
+    state.buckets.delete(BUCKET_ELSEWHERE);
+    state.bucketOwners.delete(BUCKET_ELSEWHERE);
+  });
+
+  it("list and get send each account's own AWS account id as ExpectedBucketOwner on every call", async () => {
+    const owners: Record<string, string> = {
+      [BUCKET_A1]: fixture.accountNumber,
+      [BUCKET_A3]: AWS_ACCOUNT_A3,
+    };
+
+    const list = await send(
+      appA(),
+      `/v1/email/inbound?awsAccountId=${ids.awsAccount}`
+    );
+    const get = await send(
+      appA(),
+      `/v1/email/inbound/inb_a3_002?awsAccountId=${ACCOUNT_A3}`
+    );
+
+    expect(list.status).toBe(200);
+    expect(get.status).toBe(200);
+    expect(state.s3Calls.map((call) => call.op).sort()).toEqual([
+      "get",
+      "get",
+      "get",
+      "get",
+      "list",
+    ]);
+    for (const call of state.s3Calls) {
+      expect(call.expectedOwner).toBe(owners[call.bucket]);
+    }
+  });
+
+  it("list reports an account whose bucket another AWS account owns in deniedAccountIds, with none of its mail", async () => {
+    const { status, body } = await send(
+      appA(),
+      `/v1/email/inbound?awsAccountId=${ACCOUNT_A4}`
+    );
+
+    expect(status).toBe(200);
+    expect(emailIdsOf(body)).toEqual([]);
+    expect(body.deniedAccountIds).toEqual([ACCOUNT_A4]);
+  });
+
+  it("get returns 404 for an email in a bucket another AWS account owns", async () => {
+    const { status } = await send(
+      appA(),
+      `/v1/email/inbound/inb_x_001?awsAccountId=${ACCOUNT_A4}`
+    );
+
+    expect(status).toBe(404);
   });
 });
 

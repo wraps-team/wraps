@@ -32,6 +32,7 @@ import {
   undoDraftChange,
 } from "@wraps/template-store";
 import { z } from "zod";
+import { auditIp } from "../lib/audit-ip";
 import { COMPILE_PER_MINUTE, overCompileBudget } from "../lib/compile-budget";
 import { testDataSchema } from "../lib/renderer-protocol";
 import { requirePermission } from "../lib/require-permission";
@@ -168,15 +169,10 @@ function overBudget(ctx: Ctx) {
   });
 }
 
-function clientIp(request: Request): string | null {
-  const forwarded = request.headers.get("x-forwarded-for");
-  return forwarded ? forwarded.split(",")[0].trim() : null;
-}
-
 function actorOf(ctx: { request: Request }): OpsActor {
   return {
     auth: getAuth(ctx),
-    ipAddress: clientIp(ctx.request),
+    ipAddress: auditIp(ctx.request),
     userAgent: ctx.request.headers.get("user-agent"),
   };
 }

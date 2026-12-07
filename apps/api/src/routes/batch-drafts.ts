@@ -27,6 +27,7 @@ import {
   user,
 } from "@wraps/db";
 import { t } from "elysia";
+import { auditIp } from "../lib/audit-ip";
 import { checkBroadcastEntitlements } from "../lib/plan-features";
 import { requirePermission } from "../lib/require-permission";
 import { createAuthenticatedRoutes, getAuth } from "../middleware/auth";
@@ -208,8 +209,7 @@ async function withDraftSavedAudit<T>(
         .where(eq(user.id, actor.userId))
         .limit(1)
     : [];
-  const forwarded = actor.request.headers.get("x-forwarded-for");
-  const ipAddress = forwarded ? forwarded.split(",")[0].trim() : null;
+  const ipAddress = auditIp(actor.request);
   const userAgent = actor.request.headers.get("user-agent");
 
   return db.transaction(async (tx) => {

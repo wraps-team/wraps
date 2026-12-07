@@ -456,6 +456,32 @@ describe("POST /v1/api-keys", () => {
     );
   });
 
+  it("records the trusted source address on the api_key.created audit row", async () => {
+    const res = await ownerApp(null).handle(
+      new Request("http://localhost/v1/api-keys", {
+        method: "POST",
+        headers: {
+          ...jsonHeaders(),
+          "x-forwarded-for": "203.0.113.9, 198.51.100.1",
+          "x-source-ip": "198.51.100.1",
+        },
+        body: JSON.stringify({ name: `${PREFIX}-ip` }),
+      })
+    );
+
+    expect(res.status).toBe(201);
+    const body = (await res.json()) as { apiKey: { id: string } };
+    const audit = await db.query.auditLog.findFirst({
+      where: (a, { and: andOp, eq: eqOp }) =>
+        andOp(
+          eqOp(a.organizationId, ORG_A()),
+          eqOp(a.action, "api_key.created"),
+          eqOp(a.resourceId, body.apiKey.id)
+        ),
+    });
+    expect(audit?.ipAddress).toBe("198.51.100.1");
+  });
+
   it("the returned secret authenticates through validateApiKey on an unrelated route (real authenticate)", async () => {
     const created = await ownerApp(null).handle(
       new Request("http://localhost/v1/api-keys", {

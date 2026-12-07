@@ -9,6 +9,7 @@
  */
 
 import { auditLog, db, eq, user } from "@wraps/db";
+import { auditIp } from "../lib/audit-ip";
 
 export type BatchAuditAction =
   | "broadcast.duplicated"
@@ -28,11 +29,9 @@ export type BatchAuditEntry = {
 
 type DbTransaction = Parameters<Parameters<typeof db.transaction>[0]>[0];
 
-/** Same derivation as getAuditContext() in apps/web/src/lib/audit.ts. */
 function auditRequestContext(request: Request) {
-  const forwarded = request.headers.get("x-forwarded-for");
   return {
-    ipAddress: forwarded ? forwarded.split(",")[0].trim() : null,
+    ipAddress: auditIp(request),
     userAgent: request.headers.get("user-agent"),
   };
 }
