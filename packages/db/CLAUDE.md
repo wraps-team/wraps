@@ -44,8 +44,10 @@ values never block another's. Real exceptions today:
   `message_send_message_id_idx`, `aws_account.external_id`, `sso_provider.provider_id`,
   `aws_marketplace_subscription.license_arn`;
 - indexes keyed on a parent FK that is already org-scoped: `message_send_dedup_idx`,
-  `message_send_workflow_step_dedup_idx`, `workflow_execution_no_reentry_idx`, and the
-  `message_send_diagnostic` primary key (`messageSendId`, `eventType`);
+  `message_send_workflow_step_dedup_idx`, `workflow_execution_no_reentry_idx`,
+  `ses_template_claim_account_region_name_idx` (`awsAccountId`, `region`,
+  `templateName`: one claim per SES template), and the `message_send_diagnostic`
+  primary key (`messageSendId`, `eventType`);
 - tables with no `organizationId` (rule 1) key their unique indexes on their parent or
   their own columns instead.
 
