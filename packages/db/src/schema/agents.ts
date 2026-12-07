@@ -60,6 +60,21 @@ export const agent = pgTable(
     credentialUserArn: text("credential_user_arn"),
     enforcerFunctionArn: text("enforcer_function_arn"),
     awsAccountId: text("aws_account_id"),
+    // The enforcer's callback secret for this agent. The API mints it on every
+    // policy sync and writes the plaintext only into the agent's CONFIG item in
+    // the customer's account; Wraps keeps the sha256 hex digest.
+    callbackSecretHash: text("callback_secret_hash"),
+    // The hash before the last rotation, accepted until the grace window after
+    // callbackSecretRotatedAt ends.
+    callbackSecretPrevHash: text("callback_secret_prev_hash"),
+    callbackSecretRotatedAt: timestamp("callback_secret_rotated_at"),
+    // Hashes recorded before their CONFIG write, in sync order. Each stays
+    // accepted until a later sync's write succeeds, so a secret whose write
+    // landed but was never confirmed still authenticates.
+    callbackSecretPendingHashes: text("callback_secret_pending_hashes").array(),
+    // First time a callback authenticated with this agent's own secret. Once
+    // set, the account webhook secret no longer authenticates this agent.
+    callbackSecretSeenAt: timestamp("callback_secret_seen_at"),
     createdBy: text("created_by").references(() => user.id, {
       onDelete: "set null",
     }),
