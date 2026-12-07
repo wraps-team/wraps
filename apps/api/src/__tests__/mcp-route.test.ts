@@ -13,6 +13,7 @@
  */
 
 import { createHash, randomBytes } from "node:crypto";
+import { resetRolloutCacheForTests } from "@wraps/auth/rollout";
 import {
   apiKey,
   auditLog,
@@ -51,6 +52,7 @@ vi.mock("../lib/posthog", () => ({
   })),
 }));
 
+import { TEMPLATE_EDITOR_TOOLS } from "@wraps.dev/mcp/api-tools";
 import {
   type BaseOrgIds,
   cleanupBaseOrg,
@@ -334,6 +336,40 @@ describe("POST /mcp protocol (read-only key)", () => {
       { accept: "application/json" }
     );
     expect(res.status).toBe(406);
+  });
+});
+
+describe("POST /mcp template editor tools (write key)", () => {
+  const EDITOR_TOOLS = [
+    "apply_template_ops",
+    "get_template_tree",
+    "render_template",
+  ];
+
+  it.each([
+    ["an org outside the template-editor rollout", "org-someone-else", false],
+    ["an org with an empty allowlist", "", false],
+    ["an allowlisted org", "ORG", true],
+  ])("lists the editor tools for %s: %s", async (_label, allow, listed) => {
+    vi.stubEnv(
+      "WRAPS_ROLLOUT_TEMPLATE_EDITOR_ORGS",
+      allow === "ORG" ? ids.org : allow
+    );
+    resetRolloutCacheForTests();
+    try {
+      const result = await rpc<{ tools: { name: string }[] }>(
+        keys.write,
+        "tools/list"
+      );
+      const names = result.tools.map((t) => t.name);
+      for (const tool of [...EDITOR_TOOLS, ...TEMPLATE_EDITOR_TOOLS]) {
+        expect(names.includes(tool)).toBe(listed);
+      }
+      expect(names).toContain("get_template");
+    } finally {
+      vi.stubEnv("WRAPS_ROLLOUT_TEMPLATE_EDITOR_ORGS", "");
+      resetRolloutCacheForTests();
+    }
   });
 });
 

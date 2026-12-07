@@ -15,8 +15,10 @@
  * `authenticate`. Mount it last in index.ts.
  */
 
+import { orgInRollout } from "@wraps/auth/rollout";
 import {
   handleHostedMcpRequest,
+  TEMPLATE_EDITOR_TOOLS,
   type WrapsApiTarget,
 } from "@wraps.dev/mcp/api-tools";
 
@@ -142,6 +144,11 @@ export function createMcpRoutes(getHandle: () => AppHandle) {
             handleHostedMcpRequest(ctx.request, target, {
               fetch: inProcessFetch(ctx.request, getHandle),
               parsedBody: ctx.body,
+              // Hidden here too: the REST routes behind these tools 404 for
+              // an org outside the rollout, so a listed tool would only fail.
+              excludeTools: orgInRollout(auth.organizationId, "template-editor")
+                ? []
+                : TEMPLATE_EDITOR_TOOLS,
             }),
         });
       },
