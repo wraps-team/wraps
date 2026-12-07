@@ -43,7 +43,7 @@ const { webhooksRoutes } = await import("../routes/webhooks");
 
 const TEST_PREFIX = "wh-msgid-tenancy-db";
 const T0 = new Date("2026-11-01T10:00:00.000Z");
-// The address is a contact in the second org only.
+// The address is a contact in both orgs.
 const RECIPIENT = `${TEST_PREFIX}-recipient@example.com`;
 
 let fixture: BaseOrgFixture;
@@ -130,16 +130,18 @@ describe("message ids are per org (real DB)", () => {
 
   beforeEach(async () => {
     await clearWorkflowState(fixture.ids.org, fixture.ids.otherOrg);
-    await db
-      .update(contact)
-      .set({
-        email: RECIPIENT,
-        emailHash: hashContactValue(RECIPIENT),
-        emailStatus: "active",
-        emailBouncedAt: null,
-        emailComplainedAt: null,
-      })
-      .where(eq(contact.id, fixture.ids.otherContact));
+    for (const contactId of [fixture.ids.contact, fixture.ids.otherContact]) {
+      await db
+        .update(contact)
+        .set({
+          email: RECIPIENT,
+          emailHash: hashContactValue(RECIPIENT),
+          emailStatus: "active",
+          emailBouncedAt: null,
+          emailComplainedAt: null,
+        })
+        .where(eq(contact.id, contactId));
+    }
   });
 
   afterAll(async () => {
@@ -162,6 +164,8 @@ describe("message ids are per org (real DB)", () => {
     expect(complained.status).toBe(200);
 
     expect(await emailStatus(fixture.ids.otherContact)).toBe("complained");
+    // The holding org's contact with the same address is untouched.
+    expect(await emailStatus(fixture.ids.contact)).toBe("active");
     // The holding org's row is untouched.
     expect(await readRows(messageId)).toEqual([
       { organizationId: fixture.ids.org, status: "sent", complainedAt: null },
@@ -237,5 +241,6 @@ describe("message ids are per org (real DB)", () => {
       );
     expect(row?.status).toBe("bounced");
     expect(await emailStatus(fixture.ids.otherContact)).toBe("bounced");
+    expect(await emailStatus(fixture.ids.contact)).toBe("active");
   });
 });
