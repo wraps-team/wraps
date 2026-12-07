@@ -41,7 +41,8 @@ const bodySchema = z
 // Re-exported for templates-compile.test.ts, which predates the move.
 export { COMPILE_PER_MINUTE } from "../lib/compile-budget";
 
-const STATUS: Record<RendererFailure, number> = {
+/** HTTP status per renderer failure; the render route (plan 089b) uses it too. */
+export const RENDERER_FAILURE_STATUS: Record<RendererFailure, number> = {
   not_configured: 503,
   over_cap: 413,
   throttled: 503,
@@ -90,7 +91,7 @@ export const templatesCompileRoutes = createAuthenticatedRoutes("/v1/templates")
       } catch (err) {
         if (err instanceof RendererError) {
           // Already logged by the adapter, with its own message per failure.
-          ctx.set.status = STATUS[err.kind];
+          ctx.set.status = RENDERER_FAILURE_STATUS[err.kind];
           return { error: err.message };
         }
         throw err;

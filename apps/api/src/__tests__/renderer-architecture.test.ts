@@ -1,6 +1,7 @@
 /**
  * Plan 097: template code compiles only inside the isolated renderer. Outside
- * tests, the engine's `compile` may be imported by exactly two files:
+ * tests, the engine's `compile` and `render` (plan 089b) may be imported by
+ * exactly two files:
  * - apps/api/src/renderer.ts (the renderer itself);
  * - apps/api/src/lib/template-compiler.ts, lazily, in the branch that runs
  *   only off Lambda and outside production (local development).
@@ -28,17 +29,17 @@ function sources(dir: string): string[] {
 }
 
 const ENGINE = String.raw`["']@wraps\/template-engine["']`;
-/** Every way a file could reach the engine's `compile`. */
+/** Every way a file could reach the engine's `compile` or `render`. */
 const FORMS = {
-  /** `import { compile } from` */
+  /** `import { compile } from`, `import { render } from` */
   named: new RegExp(
-    String.raw`import\s*\{[^}]*\bcompile\b[^}]*\}\s*from\s*${ENGINE}`
+    String.raw`import\s*\{[^}]*\b(compile|render)\b[^}]*\}\s*from\s*${ENGINE}`
   ),
   /** `import * as engine from`, then `engine.compile` */
   namespace: new RegExp(String.raw`import\s*\*\s*as\s+\w+\s*from\s*${ENGINE}`),
-  /** `export { compile } from` or `export * from` */
+  /** `export { compile } from`, `export { render } from` or `export * from` */
   reexport: new RegExp(
-    String.raw`export\s*(\*|\{[^}]*\bcompile\b[^}]*\})\s*from\s*${ENGINE}`
+    String.raw`export\s*(\*|\{[^}]*\b(compile|render)\b[^}]*\})\s*from\s*${ENGINE}`
   ),
   /** any `import("@wraps/template-engine")`, destructured or not */
   dynamic: new RegExp(String.raw`import\(\s*${ENGINE}\s*\)`),
@@ -60,7 +61,7 @@ function importers(dir: string) {
     .filter((f) => f.forms.length > 0);
 }
 
-describe("who may import the engine's compile", () => {
+describe("who may import the engine's compile or render", () => {
   it("nothing under apps/web/src, in any form", () => {
     expect(importers("apps/web/src")).toEqual([]);
   });
@@ -75,8 +76,10 @@ describe("who may import the engine's compile", () => {
   it("the patterns catch every import form", () => {
     const cases: Array<[keyof typeof FORMS, string]> = [
       ["named", 'import { parse, compile } from "@wraps/template-engine";'],
+      ["named", 'import { render } from "@wraps/template-engine";'],
       ["namespace", 'import * as engine from "@wraps/template-engine";'],
       ["reexport", 'export { compile } from "@wraps/template-engine";'],
+      ["reexport", 'export { render } from "@wraps/template-engine";'],
       ["reexport", 'export * from "@wraps/template-engine";'],
       [
         "dynamic",

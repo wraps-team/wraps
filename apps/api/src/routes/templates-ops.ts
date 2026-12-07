@@ -1,8 +1,8 @@
 /**
  * The template editor's ops API (plan 089a, design §2.1-2.2, §3.1, §5.7):
  * the tree, applying ops against a bundleHash (staged in a per-turn draft
- * unless `commit: true`), keep / undo / discard of a draft, and the op-log
- * poll.
+ * unless `commit: true`), keep / undo / discard of a draft, the op-log
+ * poll, and a render with test data (plan 089b).
  *
  * Unreleased: every handler calls `requireRollout` first, then
  * `requirePermission`, then validates with zod. No Elysia body, query or
@@ -10,7 +10,8 @@
  * the rollout gate runs and reveal the route. Hidden from OpenAPI until GA.
  *
  * Runs only `parse` (and, through the store, `apply` and `bundleHash`)
- * in-process; commit and keep compile through the injected renderer.
+ * in-process; commit and keep compile through the injected renderer, and
+ * render goes through `renderWithRenderer`.
  */
 import {
   type DocNode,
@@ -20,6 +21,7 @@ import {
   TemplateParseError,
 } from "@wraps/template-engine";
 import {
+  DEFAULT_COMPILE_TIMEOUT_MS,
   discardDraft,
   listOpenDrafts,
   listTemplateOps,
@@ -31,9 +33,15 @@ import {
 } from "@wraps/template-store";
 import { z } from "zod";
 import { COMPILE_PER_MINUTE, overCompileBudget } from "../lib/compile-budget";
+import { testDataSchema } from "../lib/renderer-protocol";
 import { requirePermission } from "../lib/require-permission";
 import { requireRollout } from "../lib/require-rollout";
-import { templateStoreContext } from "../lib/template-compiler";
+import {
+  RendererError,
+  type RendererFailure,
+  renderWithRenderer,
+  templateStoreContext,
+} from "../lib/template-compiler";
 import { createAuthenticatedRoutes, getAuth } from "../middleware/auth";
 import { rateLimitMiddleware } from "../middleware/rate-limit";
 import {
@@ -42,6 +50,7 @@ import {
   type OpsActor,
   opsSource,
 } from "../services/template-ops";
+import { RENDERER_FAILURE_STATUS } from "./templates-compile";
 
 const HIDDEN = { detail: { hide: true } } as const;
 
@@ -71,6 +80,38 @@ const opsQuery = z.object({
 });
 
 const treeQuery = z.object({ turnId: turnIdSchema.optional() });
+
+const renderBody = z
+  .object({
+    testData: testDataSchema.optional(),
+    turnId: turnIdSchema.optional(),
+  })
+  .strict()
+  .optional();
+
+/**
+ * What a render caller is told per renderer failure. Fixed text: the
+ * adapter's messages can carry renderer-controlled strings (a refusal's
+ * reason, a crash's error type) and infrastructure names.
+ */
+const RENDER_FAILURE_MESSAGE: Record<RendererFailure, string> = {
+  not_configured: "template rendering is not configured on this server",
+  over_cap:
+    "the template and the library files it imports are over the renderer's size cap",
+  throttled: "the renderer is busy; retry shortly",
+  function_missing: "the renderer is unavailable",
+  grant_missing: "the renderer is unavailable",
+  invoke_failed: "the renderer could not be reached",
+  timeout: "the render timed out",
+  crashed: "the renderer failed while rendering",
+  malformed: "the renderer returned output that failed validation",
+  refused: "the renderer refused the input",
+  verification: "the rendered HTML failed verification",
+  parse_disagrees: "the renderer's output disagrees with the template's parse",
+};
+
+/** A renderer from before plan 089b: its strict compile schema refuses the render input. */
+const OLD_RENDERER_REFUSAL = "invalid input: (root) unrecognized_keys";
 
 type Ctx = { set: { status?: number | string } };
 
@@ -138,6 +179,21 @@ function actorOf(ctx: { request: Request }): OpsActor {
     ipAddress: clientIp(ctx.request),
     userAgent: ctx.request.headers.get("user-agent"),
   };
+}
+
+/** A failed render; the adapter already logged it with the renderer's own reason. */
+function renderFailure(ctx: Ctx, err: RendererError) {
+  if (err.kind === "refused" && err.message.includes(OLD_RENDERER_REFUSAL)) {
+    return fail(ctx, 503, {
+      error: "render_unavailable",
+      message: "template rendering is not available yet; retry later",
+    });
+  }
+  return fail(ctx, RENDERER_FAILURE_STATUS[err.kind], {
+    error: "render_failed",
+    kind: err.kind,
+    message: RENDER_FAILURE_MESSAGE[err.kind],
+  });
 }
 
 type FlatNode = Omit<DocNode, "children"> & { childIds: string[] };
@@ -457,6 +513,70 @@ export const templatesOpsRoutes = createAuthenticatedRoutes("/v1/templates")
           });
         default:
           return r satisfies never;
+      }
+    },
+    HIDDEN
+  )
+  .post(
+    "/:id/render",
+    async (ctx) => {
+      const g = await gate(ctx, "read");
+      if (!g.ok) {
+        return g.body;
+      }
+      const body = renderBody.safeParse(ctx.body ?? undefined);
+      if (!body.success) {
+        return invalidRequest(ctx, body.error);
+      }
+      const auth = getAuth(ctx);
+      if (await overCompileBudget(auth.organizationId)) {
+        return overBudget(ctx);
+      }
+      const turnId = body.data?.turnId;
+      const loaded = await loadTemplateModuleSet(
+        templateStoreContext(auth, "api"),
+        g.id,
+        { turnId }
+      );
+      if (loaded.kind === "not_found") {
+        return notFound(ctx, turnId ? "Draft" : "Template");
+      }
+      if (loaded.kind === "unsupported") {
+        return unsupported(ctx);
+      }
+      // Body testData was checked by renderBody; a stored row's never was,
+      // and some writers don't cap it. Over the cap, the renderer would
+      // refuse it on every call.
+      const props = testDataSchema.safeParse(
+        body.data?.testData ?? loaded.row.testData ?? {}
+      );
+      if (!props.success) {
+        return fail(ctx, 422, {
+          error: "invalid_request",
+          message:
+            "the template's stored testData can't be rendered (over the size cap, or not an object); pass testData in the body",
+        });
+      }
+      try {
+        // An unparseable entry still renders: the engine reports the syntax
+        // issue, with empty html, and there is no bundleHash to return.
+        const r = await renderWithRenderer(
+          auth.organizationId,
+          loaded.moduleSet,
+          props.data,
+          { timeoutMs: DEFAULT_COMPILE_TIMEOUT_MS }
+        );
+        return {
+          html: r.html,
+          text: r.text,
+          issues: r.issues,
+          bundleHash: loaded.kind === "ok" ? loaded.bundleHash : null,
+        };
+      } catch (err) {
+        if (err instanceof RendererError) {
+          return renderFailure(ctx, err);
+        }
+        throw err;
       }
     },
     HIDDEN

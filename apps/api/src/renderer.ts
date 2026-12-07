@@ -2,7 +2,9 @@
  * `TemplateRenderer` Lambda handler (plan 097, design §5.13.1).
  *
  * Compiles one template's module set with the engine and returns the
- * `CompileResult`, or `{ error }` when it refuses the input. It runs where an
+ * `CompileResult`, or `{ error }` when it refuses the input. With
+ * `mode: "render"` (plan 089b) it renders the set with test data instead and
+ * returns `{ html, text, issues }`. It runs where an
  * escape from the interpreter finds nothing to steal: no secrets in its
  * environment, a role that can only write its own log group and manage its
  * own ENIs, no network (a VPC with no route out), no DB.
@@ -15,16 +17,27 @@
  * - Self-host (`TEMPLATE_RENDERER_ISOLATION=none`): one tenant per
  *   deployment, so there is no other org to reach.
  *
- * Within one environment it compiles warm on the main thread, with two
+ * Within one environment it runs warm on the main thread, with two
  * backstops: a snapshot of the built-in prototypes, compared after each
- * compile (drift exits the process, discarding its output), and an RSS cap
+ * call (drift exits the process, discarding its output), and an RSS cap
  * checked at the start of each call (the engine's process-wide caches grow).
  *
  * It never logs a module set or an output. It imports the engine, zod and
  * the protocol file only.
  */
-import { type CompileResult, compile, LIMITS } from "@wraps/template-engine";
-import { rendererInputSchema } from "./lib/renderer-protocol";
+import {
+  type CompileResult,
+  compile,
+  LIMITS,
+  render,
+} from "@wraps/template-engine";
+import type { z } from "zod";
+import {
+  type RendererInput,
+  type RendererRenderResult,
+  rendererInputSchema,
+  rendererRenderInputSchema,
+} from "./lib/renderer-protocol";
 
 // The role's temporary credentials. Nothing here calls AWS, and the Node
 // runtime client reads only its own AWS_LAMBDA_* variables after init. This
@@ -121,7 +134,28 @@ export function intrinsicsDrift(): string | null {
 /** Only the parts of Lambda's context this handler reads. */
 type RendererContext = { tenantId?: string };
 
-export type RendererResponse = CompileResult | { error: string };
+export type RendererResponse =
+  | CompileResult
+  | RendererRenderResult
+  | { error: string };
+
+function refusal(error: z.ZodError): { error: string } {
+  // Paths and codes only: zod messages can echo input.
+  const detail = error.issues
+    .slice(0, 5)
+    .map((i) => `${i.path.join(".") || "(root)"} ${i.code}`)
+    .join("; ");
+  return { error: `invalid input: ${detail}` };
+}
+
+/** A missing `mode` means compile: that is the shape an old API sends. */
+function isRenderEvent(event: unknown): boolean {
+  return (
+    typeof event === "object" &&
+    event !== null &&
+    (event as { mode?: unknown }).mode === "render"
+  );
+}
 
 export async function handler(
   event: unknown,
@@ -138,16 +172,26 @@ export async function handler(
     process.exit(EXIT_RECYCLE);
   }
 
-  const parsed = rendererInputSchema.safeParse(event);
-  if (!parsed.success) {
-    // Paths and codes only: zod messages can echo input.
-    const detail = parsed.error.issues
-      .slice(0, 5)
-      .map((i) => `${i.path.join(".") || "(root)"} ${i.code}`)
-      .join("; ");
-    return { error: `invalid input: ${detail}` };
+  // Chosen by `mode`, not parsed as a union: a union's error would replace
+  // today's compile refusal detail with `(root) invalid_union`.
+  let input: RendererInput;
+  let props: Record<string, unknown> | null = null;
+  if (isRenderEvent(event)) {
+    const parsed = rendererRenderInputSchema.safeParse(event);
+    if (!parsed.success) {
+      return refusal(parsed.error);
+    }
+    const { mode: _mode, props: data, ...rest } = parsed.data;
+    input = rest;
+    props = data;
+  } else {
+    const parsed = rendererInputSchema.safeParse(event);
+    if (!parsed.success) {
+      return refusal(parsed.error);
+    }
+    input = parsed.data;
   }
-  const { organizationId, moduleSet, timeoutMs } = parsed.data;
+  const { organizationId, moduleSet, timeoutMs } = input;
   if (ISOLATED && context.tenantId !== organizationId) {
     return { error: "organizationId does not match the invocation's tenant" };
   }
@@ -155,9 +199,16 @@ export async function handler(
   // The interpreter's wall-clock budget, so it stops before the caller gives
   // up. LIMITS is process-wide, so it goes back after the call.
   LIMITS.timeMs = Math.min(DEFAULT_TIME_MS, timeoutMs);
-  let result: CompileResult;
+  const mode = props === null ? "compile" : "render";
+  let result: CompileResult | RendererRenderResult;
   try {
-    result = await compile(moduleSet);
+    if (props !== null) {
+      const r = await render(moduleSet, { props });
+      // Projected: the protocol carries no `variables`.
+      result = { html: r.html, text: r.text, issues: r.issues };
+    } else {
+      result = await compile(moduleSet);
+    }
   } finally {
     LIMITS.timeMs = DEFAULT_TIME_MS;
   }
@@ -166,7 +217,7 @@ export async function handler(
   if (drift !== null) {
     // An escape changed a built-in. Nothing computed in this realm is
     // trusted, and the next call must not run in it.
-    console.error(`renderer: ${drift} changed during a compile; exiting`);
+    console.error(`renderer: ${drift} changed during a ${mode}; exiting`);
     process.exit(1);
   }
   return result;

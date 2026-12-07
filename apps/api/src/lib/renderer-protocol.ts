@@ -56,6 +56,11 @@ export const moduleSetSchema = z
     }
   });
 
+/**
+ * Compile mode: the original input, with no `mode` key. The API never sends
+ * `mode: "compile"`, so a new API still works against an old renderer, whose
+ * schema is this one, strict (a deploy window or a rollback).
+ */
 export const rendererInputSchema = z
   .object({
     /** Must equal the invocation's tenant id on a tenant-isolated function. */
@@ -67,7 +72,7 @@ export const rendererInputSchema = z
 
 export type RendererInput = z.infer<typeof rendererInputSchema>;
 
-const MAX_OUTPUT_CHARS = 2_000_000;
+export const MAX_OUTPUT_CHARS = 2_000_000;
 
 /**
  * `testData` reaches the dashboard through POST /v1/templates/compile. The
@@ -77,7 +82,7 @@ const MAX_OUTPUT_CHARS = 2_000_000;
  * its own: each entry is charged at least 9, so the same budget bounds it.
  */
 export const RENDERER_MAX_TEST_DATA_BYTES = 6 * 256_000;
-const testDataSchema = z
+export const testDataSchema = z
   .record(z.string(), z.unknown())
   .refine(
     (data) =>
@@ -143,5 +148,40 @@ export const rendererRefusalSchema = z
 
 export const rendererOutputSchema = z.union([
   compileResultSchema,
+  rendererRefusalSchema,
+]);
+
+/**
+ * Render mode (plan 089b): the engine's `render(moduleSet, { props })` with
+ * test data. An old renderer refuses it (`(root) unrecognized_keys`).
+ */
+export const rendererRenderInputSchema = z
+  .object({
+    mode: z.literal("render"),
+    organizationId: z.string().regex(TENANT_ID_PATTERN),
+    moduleSet: moduleSetSchema,
+    timeoutMs: z.number().int().positive().max(RENDERER_MAX_TIMEOUT_MS),
+    props: testDataSchema,
+  })
+  .strict();
+
+export type RendererRenderInput = z.infer<typeof rendererRenderInputSchema>;
+
+/**
+ * The engine's `RenderResult` without `variables`, strictly: untrusted output,
+ * like `compileResultSchema`.
+ */
+export const renderResultSchema = z
+  .object({
+    html: z.string().max(MAX_OUTPUT_CHARS),
+    text: z.string().max(MAX_OUTPUT_CHARS),
+    issues: z.array(issueSchema).max(500),
+  })
+  .strict();
+
+export type RendererRenderResult = z.infer<typeof renderResultSchema>;
+
+export const rendererRenderOutputSchema = z.union([
+  renderResultSchema,
   rendererRefusalSchema,
 ]);
