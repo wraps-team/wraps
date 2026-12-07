@@ -322,34 +322,6 @@ describe("POST /mcp protocol (read-only key)", () => {
     expect(names).not.toContain("approve_agent_approval");
   });
 
-  it.each([
-    ["an org outside the template-editor rollout", "org-someone-else", false],
-    ["an allowlisted org", "ORG", true],
-  ])(
-    "lists the template editor tools for %s",
-    async (_label, allow, listed) => {
-      vi.stubEnv(
-        "WRAPS_ROLLOUT_TEMPLATE_EDITOR_ORGS",
-        allow === "ORG" ? ids.org : allow
-      );
-      resetRolloutCacheForTests();
-      try {
-        const result = await rpc<{ tools: { name: string }[] }>(
-          keys.write,
-          "tools/list"
-        );
-        const names = result.tools.map((t) => t.name);
-        for (const tool of TEMPLATE_EDITOR_TOOLS) {
-          expect(names.includes(tool)).toBe(listed);
-        }
-        expect(names).toContain("get_template");
-      } finally {
-        vi.stubEnv("WRAPS_ROLLOUT_TEMPLATE_EDITOR_ORGS", "");
-        resetRolloutCacheForTests();
-      }
-    }
-  );
-
   it("answers a notification-only POST with 202", async () => {
     const res = await mcpPost(keys.readonly, {
       method: "notifications/initialized",
@@ -364,6 +336,40 @@ describe("POST /mcp protocol (read-only key)", () => {
       { accept: "application/json" }
     );
     expect(res.status).toBe(406);
+  });
+});
+
+describe("POST /mcp template editor tools (write key)", () => {
+  const EDITOR_TOOLS = [
+    "apply_template_ops",
+    "get_template_tree",
+    "render_template",
+  ];
+
+  it.each([
+    ["an org outside the template-editor rollout", "org-someone-else", false],
+    ["an org with an empty allowlist", "", false],
+    ["an allowlisted org", "ORG", true],
+  ])("lists the editor tools for %s: %s", async (_label, allow, listed) => {
+    vi.stubEnv(
+      "WRAPS_ROLLOUT_TEMPLATE_EDITOR_ORGS",
+      allow === "ORG" ? ids.org : allow
+    );
+    resetRolloutCacheForTests();
+    try {
+      const result = await rpc<{ tools: { name: string }[] }>(
+        keys.write,
+        "tools/list"
+      );
+      const names = result.tools.map((t) => t.name);
+      for (const tool of [...EDITOR_TOOLS, ...TEMPLATE_EDITOR_TOOLS]) {
+        expect(names.includes(tool)).toBe(listed);
+      }
+      expect(names).toContain("get_template");
+    } finally {
+      vi.stubEnv("WRAPS_ROLLOUT_TEMPLATE_EDITOR_ORGS", "");
+      resetRolloutCacheForTests();
+    }
   });
 });
 
