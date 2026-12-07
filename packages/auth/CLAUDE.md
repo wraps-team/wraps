@@ -279,6 +279,33 @@ All handlers use `getSubscriptionOrgAdmins(query)` to find the subscription, org
 
 A webhook resolves the org by the subscription id the event names, and falls back to the customer only when all of that customer's live rows belong to one org.
 
+Both this fallback and billing authorization read "live" from
+`live-subscriptions.ts` (`active`, `trialing`, `past_due`).
+
+### Organization billing (`billing-authorization.ts`)
+
+The plugin runs in organization mode: a new subscription is billed to a
+Stripe customer of the org's own (`organization.stripe_customer_id`, not the
+unrelated `stripe_organization_id`). `authorizeBillingReference` is its
+`authorizeReference`:
+
+- Only owners and admins manage billing.
+- Billing portal, cancel, upgrade and restore are refused (403
+  `PAYER_MUST_MANAGE_BILLING`) when a customer the request can open also pays
+  for another org's live subscription, unless the caller's own
+  `user.stripe_customer_id` is that customer.
+- An upgrade with `customerType: "organization"` for an org that already has
+  a paid live subscription is refused (400 `ORGANIZATION_ALREADY_SUBSCRIBED`).
+  The web sends `subscriptionId` for those orgs (`getUpgradeTarget`), so the
+  plan changes on the subscription's existing customer.
+- Organization mode adds org hooks: a rename updates the org customer's name
+  in Stripe, and delete refuses while the org customer has a subscription that
+  isn't canceled (it runs after `cancelOrganizationSubscriptions`). Both are
+  no-ops for an org with no org customer.
+- Ship order: like `session.verified_at`, every org read selects the declared
+  column, so apply the migration adding it in production before the PR that
+  declares it merges or deploys.
+
 ### Gotcha: Subscription Race Condition
 `customer.subscription.created` fires before better-auth creates the DB record. The handler gracefully handles missing subscriptions — `checkout.session.completed` acts as a fallback.
 

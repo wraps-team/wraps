@@ -4,9 +4,9 @@ import { db, eq } from "@wraps/db";
 import * as schema from "@wraps/db/schema/auth";
 import { getWrapsClient } from "@wraps/email";
 import { createPlatformClient } from "@wraps.dev/client";
-import { and, desc, inArray } from "drizzle-orm";
 import type Stripe from "stripe";
 import { stripeClient } from "./index";
+import { liveSubscriptionsOnCustomer } from "./live-subscriptions";
 import { notifyOrg } from "./notify";
 
 const structuredLog = (msg: string, data?: Record<string, unknown>) =>
@@ -94,9 +94,6 @@ export async function emitSubscriptionEvent(
   }
 }
 
-/** Statuses that mean the org is (still) being billed on this customer. */
-const LIVE_SUBSCRIPTION_STATUSES = ["active", "trialing", "past_due"];
-
 /**
  * Resolve the subscription row a Stripe event is about.
  *
@@ -125,13 +122,7 @@ async function resolveSubscription(query: {
     return null;
   }
 
-  const live = await db.query.subscription.findMany({
-    where: and(
-      eq(schema.subscription.stripeCustomerId, query.stripeCustomerId),
-      inArray(schema.subscription.status, LIVE_SUBSCRIPTION_STATUSES)
-    ),
-    orderBy: [desc(schema.subscription.createdAt)],
-  });
+  const live = await liveSubscriptionsOnCustomer(query.stripeCustomerId);
   const orgCount = new Set(live.map((row) => row.referenceId)).size;
   if (orgCount !== 1) {
     structuredLog("Stripe customer does not identify one organization", {

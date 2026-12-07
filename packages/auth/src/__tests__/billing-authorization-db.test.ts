@@ -217,15 +217,17 @@ function resetStripe() {
     .mockImplementation((params: { customer: string }) =>
       listOf(stripeSubsByCustomer.get(params.customer) ?? [])
     );
-  m.subscriptions.retrieve.mockReset().mockImplementation(async (id: string) => {
-    const found = all().find((s) => s.id === id);
-    if (!found) {
-      throw Object.assign(new Error("No such subscription"), {
-        code: "resource_missing",
-      });
-    }
-    return found;
-  });
+  m.subscriptions.retrieve
+    .mockReset()
+    .mockImplementation(async (id: string) => {
+      const found = all().find((s) => s.id === id);
+      if (!found) {
+        throw Object.assign(new Error("No such subscription"), {
+          code: "resource_missing",
+        });
+      }
+      return found;
+    });
   m.subscriptions.update
     .mockReset()
     .mockImplementation(async (id: string) => ({ id }));

@@ -47,6 +47,7 @@ import { userAc } from "better-auth/plugins/admin/access";
 import { desc, ne } from "drizzle-orm";
 import Stripe from "stripe";
 import { ac, roles } from "./access";
+import { authorizeBillingReference } from "./billing-authorization";
 import {
   cancelOrganizationSubscriptions,
   closeOrganizationsOwnedBy,
@@ -1331,6 +1332,8 @@ export const auth = betterAuth<BetterAuthOptions>({
             stripeClient,
             stripeWebhookSecret: process.env.STRIPE_WEBHOOK_SECRET,
             onEvent: onStripeEvent,
+            // Each org is billed through a Stripe customer of its own.
+            organization: { enabled: true },
             subscription: {
               enabled: true,
               getCheckoutSessionParams: (_details, _ctx) => ({
@@ -1341,34 +1344,7 @@ export const auth = betterAuth<BetterAuthOptions>({
                   allow_promotion_codes: true,
                 },
               }),
-              authorizeReference: async ({ user, referenceId }) => {
-                // Verify user is a member of the organization
-                const membership = await db.query.member.findFirst({
-                  where: (members, { and, eq }) =>
-                    and(
-                      eq(members.userId, user.id),
-                      eq(members.organizationId, referenceId)
-                    ),
-                });
-
-                if (!membership) {
-                  throw new Error(
-                    "Unauthorized: You are not a member of this organization"
-                  );
-                }
-
-                // Optionally: restrict to owners/admins only
-                if (
-                  membership.role !== "owner" &&
-                  membership.role !== "admin"
-                ) {
-                  throw new Error(
-                    "Unauthorized: Only organization owners and admins can manage subscriptions"
-                  );
-                }
-
-                return true;
-              },
+              authorizeReference: authorizeBillingReference,
               plans: [...subscriptionPlans],
             },
           }),
