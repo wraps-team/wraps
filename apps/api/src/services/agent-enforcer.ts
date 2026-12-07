@@ -28,7 +28,7 @@ import {
   type EnforcerStatus,
 } from "@wraps/core";
 import { type Agent, type AgentApproval, agent, db } from "@wraps/db";
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 
 import { awsDefaults } from "../lib/aws-defaults";
 import { log } from "../lib/logger";
@@ -252,18 +252,29 @@ function digestMatches(keyDigest: Buffer, storedHex: string | null): boolean {
 }
 
 /**
- * Whether `key` is this agent's own callback secret: the current one, or the
- * one the last rotation replaced while the grace window lasts.
+ * Whether `key` is this agent's own callback secret: the current one, the one
+ * the last rotation replaced while the grace window lasts, or one recorded
+ * before a CONFIG write whose outcome no later sync has settled.
  */
 export function isAgentCallbackSecret(
   key: string,
   row: Pick<
     Agent,
-    "callbackSecretHash" | "callbackSecretPrevHash" | "callbackSecretRotatedAt"
+    | "callbackSecretHash"
+    | "callbackSecretPrevHash"
+    | "callbackSecretRotatedAt"
+    | "callbackSecretPendingHashes"
   >
 ): boolean {
   const keyDigest = createHash("sha256").update(key).digest();
   if (digestMatches(keyDigest, row.callbackSecretHash)) {
+    return true;
+  }
+  if (
+    row.callbackSecretPendingHashes?.some((hash) =>
+      digestMatches(keyDigest, hash)
+    )
+  ) {
     return true;
   }
   return (
@@ -274,45 +285,89 @@ export function isAgentCallbackSecret(
   );
 }
 
-/** The CONFIG item was written, but the hash of its secret was not stored. */
-class CallbackSecretNotRecordedError extends Error {
-  readonly original: unknown;
+/**
+ * The agent's callback secret columns, emptied. Applied when the agent moves
+ * to another AWS account: secrets written into the old account's CONFIG item
+ * no longer speak for the agent, and the new account's enforcer has to
+ * authenticate with its own secret before the account secret is refused.
+ */
+export const CALLBACK_SECRET_RESET = {
+  callbackSecretHash: null,
+  callbackSecretPrevHash: null,
+  callbackSecretPendingHashes: null,
+  callbackSecretRotatedAt: null,
+  callbackSecretSeenAt: null,
+} as const;
 
-  constructor(original: unknown) {
-    super(
-      "Agent CONFIG item written, but its callback secret was not recorded"
-    );
-    this.original = original;
-  }
+function agentScope(agentId: string, organizationId: string) {
+  return and(eq(agent.id, agentId), eq(agent.organizationId, organizationId));
 }
 
 /**
- * One sync attempt, in one transaction: lock the agent row, mint a secret, Put
- * the CONFIG item built from the locked row, then rotate the stored hashes.
- * The row lock serializes overlapping syncs of one agent, so the last Put and
- * the last hash write always come from the same sync. A failed Put rolls back
- * and leaves the stored hashes as they were.
+ * Mirror an agent's policy + kill flag into the customer's DynamoDB policy
+ * table so the enforcer Lambda sees the latest state on its next invocation.
+ * Every sync also gives the agent a new callback secret, in three steps:
+ *
+ * 1. Record the new secret's hash as pending (committed). From here on the
+ *    webhook accepts the secret, so a CONFIG write that lands without the API
+ *    seeing it succeed (a lost response, a timeout) still authenticates.
+ * 2. Lock the agent row and Put the CONFIG item built from it. The lock is held
+ *    through the Put, so overlapping syncs write CONFIG one at a time. A sync
+ *    whose pending hash a later sync already settled, or whose agent has
+ *    moved to another AWS account, skips its Put: CONFIG already carries newer
+ *    state.
+ * 3. Promote: the hash becomes current, the old current becomes previous, and
+ *    the pending hashes up to this one are dropped (CONFIG now holds a newer
+ *    secret than any of them). Hashes recorded after it belong to syncs still
+ *    in flight and stay.
+ *
+ * A failed Put throws, leaving a pending hash for a secret nobody holds, which
+ * the next successful sync drops. A failed promote after a successful Put is
+ * not a sync failure: CONFIG is live and its secret is accepted as pending.
+ *
+ * @param agentRow - The agent whose CONFIG item should be written.
+ * @throws {Error} If the agent has no linked AWS account (never deployed).
+ * @throws AWS SDK errors from STS AssumeRole or DynamoDB PutItem.
  */
-async function putConfigWithNewSecret(
-  doc: DynamoDBDocumentClient,
-  agentId: string,
-  organizationId: string
-): Promise<void> {
+export async function syncAgentPolicy(agentRow: Agent): Promise<void> {
+  const { id: agentId, organizationId, awsAccountId } = agentRow;
+  if (!awsAccountId) {
+    throw new Error(
+      `Agent ${agentId} has no linked AWS account — cannot sync policy`
+    );
+  }
+
+  const creds = await getCredentials(awsAccountId, organizationId);
+  const doc = docClientFor(creds);
+
+  const callbackSecret = randomBytes(32).toString("base64url");
+  const secretHash = hashCallbackSecret(callbackSecret);
+
+  const recorded = await db
+    .update(agent)
+    .set({
+      callbackSecretPendingHashes: sql`array_append(coalesce(${agent.callbackSecretPendingHashes}, '{}'::text[]), ${secretHash})`,
+    })
+    .where(agentScope(agentId, organizationId))
+    .returning({ id: agent.id });
+  if (recorded.length === 0) {
+    throw new Error(`Agent ${agentId} not found — cannot sync policy`);
+  }
+
   let putDone = false;
   try {
     await db.transaction(async (tx) => {
       const [row] = await tx
         .select()
         .from(agent)
-        .where(
-          and(eq(agent.id, agentId), eq(agent.organizationId, organizationId))
-        )
+        .where(agentScope(agentId, organizationId))
         .for("update");
-      if (!row) {
-        throw new Error(`Agent ${agentId} not found — cannot sync policy`);
+      const pending = row?.callbackSecretPendingHashes ?? [];
+      const position = pending.indexOf(secretHash);
+      if (!row || position === -1 || row.awsAccountId !== awsAccountId) {
+        return;
       }
 
-      const callbackSecret = randomBytes(32).toString("base64url");
       // The enforcer pins `payload.from` to this address (SEC-3), so the CONFIG
       // item must carry the agent's own verified sender identity (convention 3).
       const config: AgentConfigItem = {
@@ -333,68 +388,21 @@ async function putConfigWithNewSecret(
       await tx
         .update(agent)
         .set({
-          callbackSecretHash: hashCallbackSecret(callbackSecret),
+          callbackSecretHash: secretHash,
           callbackSecretPrevHash: row.callbackSecretHash,
           callbackSecretRotatedAt: new Date(),
+          callbackSecretPendingHashes: pending.slice(position + 1),
         })
-        .where(
-          and(eq(agent.id, agentId), eq(agent.organizationId, organizationId))
-        );
+        .where(agentScope(agentId, organizationId));
     });
   } catch (error) {
-    throw putDone ? new CallbackSecretNotRecordedError(error) : error;
-  }
-}
-
-/**
- * Mirror an agent's policy + kill flag into the customer's DynamoDB policy
- * table so the enforcer Lambda sees the latest state on its next invocation.
- * Every sync also gives the agent a new callback secret (see
- * {@link putConfigWithNewSecret}).
- *
- * If the CONFIG item was written but its secret's hash was not stored, the
- * enforcer would hold a secret Wraps refuses, so the whole sync runs once more
- * (its Put overwrites the item). If that fails too, the error is logged with
- * the agent id and thrown, so the caller reports the sync as failed and a
- * retried sync repairs it.
- *
- * @param agentRow - The agent whose CONFIG item should be written.
- * @throws {Error} If the agent has no linked AWS account (never deployed).
- * @throws AWS SDK errors from STS AssumeRole or DynamoDB PutItem.
- */
-export async function syncAgentPolicy(agentRow: Agent): Promise<void> {
-  if (!agentRow.awsAccountId) {
-    throw new Error(
-      `Agent ${agentRow.id} has no linked AWS account — cannot sync policy`
-    );
-  }
-
-  // Before the transaction: it holds one pooled connection, and credentials
-  // may need another.
-  const creds = await getCredentials(
-    agentRow.awsAccountId,
-    agentRow.organizationId
-  );
-  const doc = docClientFor(creds);
-
-  try {
-    await putConfigWithNewSecret(doc, agentRow.id, agentRow.organizationId);
-  } catch (error) {
-    if (!(error instanceof CallbackSecretNotRecordedError)) {
+    if (!putDone) {
       throw error;
     }
-    try {
-      await putConfigWithNewSecret(doc, agentRow.id, agentRow.organizationId);
-    } catch (retryError) {
-      const cause =
-        retryError instanceof CallbackSecretNotRecordedError
-          ? retryError.original
-          : retryError;
-      log.error("agent_callback_secret_unrecorded", cause, {
-        agentId: agentRow.id,
-      });
-      throw cause;
-    }
+    log.warn("Agent callback secret left pending after its CONFIG write", {
+      agentId,
+      errorName: error instanceof Error ? error.name : "unknown",
+    });
   }
 }
 

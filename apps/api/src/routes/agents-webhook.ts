@@ -7,8 +7,9 @@
  *
  * - **The agent's own callback secret.** Every policy sync writes a new one
  *   into the agent's CONFIG item and stores its sha256 on the agent row. A key
- *   matching it (or the previous one, inside the grace window) authenticates
- *   that agent alone, and the organization comes from the agent row.
+ *   matching it (the previous one, inside the grace window, or one recorded
+ *   before a CONFIG write no later sync has settled) authenticates that agent
+ *   alone, and the organization comes from the agent row.
  * - **The account webhook secret**, from enforcers deployed before the CLI
  *   read the CONFIG secret. It is compared in constant time against every
  *   registered account and the organization comes from the MATCHED account,

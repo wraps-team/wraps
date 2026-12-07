@@ -12,7 +12,13 @@
  * item written to DynamoDB and the webhook's answer to a callback.
  */
 
-import { agent, agentApprovalQueue, db, notification } from "@wraps/db";
+import {
+  agent,
+  agentApprovalQueue,
+  awsAccount,
+  db,
+  notification,
+} from "@wraps/db";
 import { and, eq, inArray } from "drizzle-orm";
 import { Elysia } from "elysia";
 import {
@@ -36,25 +42,32 @@ import {
 type PutInput = { TableName?: string; Item?: Record<string, unknown> };
 
 const puts: PutInput[] = [];
+// Next Puts DynamoDB refuses: the item is not written.
 let putRejections: Error[] = [];
-// Delays (ms) before the next Puts are acknowledged; the item is written
-// (recorded in `puts`) at once, as DynamoDB applies it before it answers.
-let putAckDelays: number[] = [];
+// Next Puts whose item is written but whose response never arrives.
+let putLostResponses: Error[] = [];
+// Replaces the default "write, then acknowledge" for each Put while set.
+let putHook: ((input: PutInput) => Promise<void>) | null = null;
 
 vi.mock("@aws-sdk/lib-dynamodb", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@aws-sdk/lib-dynamodb")>()),
   DynamoDBDocumentClient: {
     from: () => ({
-      send: (cmd: { input: PutInput }) => {
+      send: async (cmd: { input: PutInput }) => {
         const rejection = putRejections.shift();
         if (rejection) {
-          return Promise.reject(rejection);
+          throw rejection;
+        }
+        if (putHook) {
+          await putHook(cmd.input);
+          return {};
         }
         puts.push(cmd.input);
-        const delay = putAckDelays.shift();
-        return delay
-          ? new Promise((resolve) => setTimeout(() => resolve({}), delay))
-          : Promise.resolve({});
+        const lost = putLostResponses.shift();
+        if (lost) {
+          throw lost;
+        }
+        return {};
       },
     }),
   },
@@ -94,6 +107,9 @@ const { log } = await import("../lib/logger");
 
 const PREFIX = `agent-cbs-${crypto.randomUUID().slice(0, 8)}`;
 const GRACE_EXPIRED_MS = 16 * 60 * 1000;
+const SECOND_ACCOUNT_ID = `${PREFIX}-aws-second`;
+const SECOND_ACCOUNT_NUMBER = `2${String(Date.now()).slice(-11)}`;
+const SECOND_ACCOUNT_SECRET = `${PREFIX}-second-webhook-secret`;
 
 let ids: Awaited<ReturnType<typeof seedBaseOrg>>["ids"];
 let accountSecret: string;
@@ -153,12 +169,12 @@ async function patchPolicy(agentId: string, maxPerHour = 5) {
   return (await res.json()) as { syncStatus: string; warning?: string };
 }
 
-async function policySync(agentId: string) {
+async function policySync(agentId: string, awsAccountId = accountNumber) {
   const res = await api().handle(
     new Request(`http://localhost/v1/agents/${agentId}/policy-sync`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ awsAccountId: accountNumber }),
+      body: JSON.stringify({ awsAccountId }),
     })
   );
   expect(res.status).toBe(200);
@@ -211,6 +227,14 @@ function callback(
   );
 }
 
+function configWrites(agentId: string): PutInput[] {
+  return puts.filter((p) => p.Item?.pk === `CONFIG#${agentId}`);
+}
+
+function wait(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
 /** Move the agent's last rotation past the grace window. */
 async function expireGrace(agentId: string) {
   await db
@@ -236,12 +260,30 @@ beforeAll(async () => {
   ids = fixture.ids;
   accountSecret = fixture.secret;
   accountNumber = fixture.accountNumber;
+  const now = new Date();
+  await db
+    .insert(awsAccount)
+    .values({
+      id: SECOND_ACCOUNT_ID,
+      organizationId: ids.org,
+      name: "Second AWS",
+      accountId: SECOND_ACCOUNT_NUMBER,
+      region: "us-east-1",
+      roleArn: `arn:aws:iam::${SECOND_ACCOUNT_NUMBER}:role/wraps`,
+      externalId: `${PREFIX}-ext-second`,
+      webhookSecret: SECOND_ACCOUNT_SECRET,
+      isVerified: true,
+      createdAt: now,
+      updatedAt: now,
+    } as typeof awsAccount.$inferInsert)
+    .onConflictDoNothing();
 });
 
 beforeEach(async () => {
   puts.length = 0;
   putRejections = [];
-  putAckDelays = [];
+  putLostResponses = [];
+  putHook = null;
   await db
     .delete(agentApprovalQueue)
     .where(inArray(agentApprovalQueue.organizationId, [ids.org, ids.otherOrg]));
@@ -437,10 +479,25 @@ describe("the secret Wraps accepts matches the one in the CONFIG item", () => {
     );
   });
 
-  it("a DB failure after a successful Put re-runs the sync, so the last written secret is the accepted one", async () => {
-    const id = await seedAgent("cbs-commit-fail");
+  it("a CONFIG write that lands without a confirmed response still authenticates its secret", async () => {
+    const id = await seedAgent("cbs-lost-response");
+    putLostResponses = [
+      Object.assign(new Error("socket hang up"), { name: "TimeoutError" }),
+    ];
+
+    expect((await patchPolicy(id)).syncStatus).toBe("failed");
+
+    await expireGrace(id);
+    expect(
+      (await callback(configSecret(id), id, { name: "cbs-lost-response" }))
+        .status
+    ).toBe(200);
+  });
+
+  it("a failed DB write after the CONFIG write still accepts the new secret, and the sync counts as done", async () => {
+    const id = await seedAgent("cbs-promote-fail");
     const realTransaction = db.transaction.bind(db);
-    vi.spyOn(db, "transaction").mockImplementationOnce((async (
+    vi.spyOn(db, "transaction").mockImplementation((async (
       fn: (tx: unknown) => Promise<unknown>
     ) =>
       realTransaction(async (tx) => {
@@ -450,48 +507,125 @@ describe("the secret Wraps accepts matches the one in the CONFIG item", () => {
 
     expect((await patchPolicy(id)).syncStatus).toBe("synced");
 
+    vi.restoreAllMocks();
     await expireGrace(id);
     expect(
-      (await callback(configSecret(id), id, { name: "cbs-commit-fail" })).status
+      (await callback(configSecret(id), id, { name: "cbs-promote-fail" }))
+        .status
     ).toBe(200);
-  });
-
-  it("reports the sync as failed and logs the agent when the re-run fails too", async () => {
-    const id = await seedAgent("cbs-commit-fail-twice");
-    const realTransaction = db.transaction.bind(db);
-    const failingCommit = (async (fn: (tx: unknown) => Promise<unknown>) =>
-      realTransaction(async (tx) => {
-        await fn(tx);
-        throw new Error("connection terminated during commit");
-      })) as typeof db.transaction;
-    vi.spyOn(db, "transaction")
-      .mockImplementationOnce(failingCommit)
-      .mockImplementationOnce(failingCommit);
-    const error = vi.spyOn(log, "error");
-
-    const body = await patchPolicy(id);
-
-    expect(body.syncStatus).toBe("failed");
-    expect(body.warning).toEqual(expect.any(String));
-    expect(error).toHaveBeenCalledWith(
-      "agent_callback_secret_unrecorded",
-      expect.anything(),
-      expect.objectContaining({ agentId: id })
-    );
   });
 
   it("overlapping syncs leave the last written secret accepted after the grace window", async () => {
     const id = await seedAgent("cbs-race");
-    // The first sync's Put lands first but is acknowledged late, so an
-    // unserialized second sync would record its hash before the first does.
-    putAckDelays = [300];
+    // The first sync's write waits for the second sync's write to land (or
+    // 2 s), and the second sync's write is acknowledged late. Unless the
+    // first sync holds the agent through its write, the second sync writes
+    // CONFIG first and settles last, recording a secret CONFIG no longer holds.
+    let firstWriteReached: () => void = () => undefined;
+    const firstWrite = new Promise<void>((resolve) => {
+      firstWriteReached = resolve;
+    });
+    let secondWriteLanded: () => void = () => undefined;
+    const secondWrite = new Promise<void>((resolve) => {
+      secondWriteLanded = resolve;
+    });
+    let writes = 0;
+    putHook = async (input) => {
+      writes += 1;
+      if (writes === 1) {
+        firstWriteReached();
+        await Promise.race([secondWrite, wait(2000)]);
+        puts.push(input);
+        return;
+      }
+      puts.push(input);
+      secondWriteLanded();
+      await wait(600);
+    };
 
-    const results = await Promise.all([patchPolicy(id, 5), patchPolicy(id, 6)]);
+    const first = patchPolicy(id, 5);
+    await firstWrite;
+    const second = patchPolicy(id, 6);
+    const results = await Promise.all([first, second]);
     expect(results.map((r) => r.syncStatus)).toEqual(["synced", "synced"]);
 
     await expireGrace(id);
     expect(
       (await callback(configSecret(id), id, { name: "cbs-race" })).status
+    ).toBe(200);
+  });
+
+  it("a sync that a later sync has already settled skips its CONFIG write", async () => {
+    const id = await seedAgent("cbs-superseded");
+    // Hold the first sync after it recorded its secret, until the second sync
+    // (which recorded its secret later) has written CONFIG and settled.
+    const realTransaction = db.transaction.bind(db);
+    let firstReached: () => void = () => undefined;
+    const firstHeld = new Promise<void>((resolve) => {
+      firstReached = resolve;
+    });
+    let secondDone: () => void = () => undefined;
+    const secondSettled = new Promise<void>((resolve) => {
+      secondDone = resolve;
+    });
+    vi.spyOn(db, "transaction")
+      .mockImplementationOnce((async (
+        fn: (tx: unknown) => Promise<unknown>
+      ) => {
+        firstReached();
+        await secondSettled;
+        return realTransaction(fn as never);
+      }) as typeof db.transaction)
+      .mockImplementationOnce((async (
+        fn: (tx: unknown) => Promise<unknown>
+      ) => {
+        try {
+          return await realTransaction(fn as never);
+        } finally {
+          secondDone();
+        }
+      }) as typeof db.transaction);
+
+    const first = patchPolicy(id, 5);
+    await firstHeld;
+    const second = patchPolicy(id, 6);
+    const results = await Promise.all([first, second]);
+
+    expect(results.map((r) => r.syncStatus)).toEqual(["synced", "synced"]);
+    expect(configWrites(id)).toHaveLength(1);
+    expect(configWrites(id)[0].Item?.policy).toMatchObject({ maxPerHour: 6 });
+    await expireGrace(id);
+    expect(
+      (await callback(configSecret(id), id, { name: "cbs-superseded" })).status
+    ).toBe(200);
+  });
+});
+
+describe("moving an agent to another AWS account", () => {
+  it("stops accepting secrets written into the old account and lets the new account's enforcer start over", async () => {
+    const id = await seedAgent("cbs-move");
+    await patchPolicy(id);
+    const oldAccountSecret = configSecret(id);
+    expect(
+      (await callback(oldAccountSecret, id, { name: "cbs-move" })).status
+    ).toBe(200);
+
+    expect((await policySync(id, SECOND_ACCOUNT_NUMBER)).syncStatus).toBe(
+      "synced"
+    );
+    const newAccountSecret = configSecret(id);
+
+    // The new account's enforcer has not used its own secret yet, so its
+    // account secret still authenticates.
+    expect(
+      (await callback(SECOND_ACCOUNT_SECRET, id, { name: "cbs-move" })).status
+    ).toBe(200);
+    // Inside the grace window, the old account's secret no longer does.
+    expect(
+      (await callback(oldAccountSecret, id, { name: "cbs-move" })).status
+    ).toBe(401);
+    expect(
+      (await callback(newAccountSecret, id, { name: "cbs-move" })).status
     ).toBe(200);
   });
 });
