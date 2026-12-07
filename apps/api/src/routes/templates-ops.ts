@@ -88,6 +88,8 @@ const renderBody = z
   .object({
     testData: testDataSchema.optional(),
     turnId: turnIdSchema.optional(),
+    /** Put each node's tree id on its element as `data-node-id`, for the canvas. */
+    nodeIds: z.boolean().optional(),
   })
   .strict()
   .optional();
@@ -562,7 +564,10 @@ export const templatesOpsRoutes = createAuthenticatedRoutes("/v1/templates")
           auth.organizationId,
           loaded.moduleSet,
           props.data,
-          { timeoutMs: DEFAULT_COMPILE_TIMEOUT_MS }
+          {
+            timeoutMs: DEFAULT_COMPILE_TIMEOUT_MS,
+            nodeIds: body.data?.nodeIds === true,
+          }
         );
         return {
           html: r.html,

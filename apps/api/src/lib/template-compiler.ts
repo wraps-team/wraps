@@ -85,14 +85,18 @@ const RE_ACCESS_DENIED = /AccessDenied|not authorized/i;
  * library goes in every store module set, and the renderer takes at most
  * RENDERER_MAX_FILES. `parsed` is false when the trusted parse threw; the
  * entry then goes alone, so the renderer reports the syntax issue.
+ * `nodeIds` is the entry's node ids from the same parse, the only ones a
+ * `nodeIds` render may emit: empty when the parse threw.
  */
 export function trimModuleSet(moduleSet: ModuleSet): {
   moduleSet: ModuleSet;
   parsed: boolean;
+  nodeIds: ReadonlySet<string>;
 } {
   const entrySource = moduleSet.files[moduleSet.entry] ?? "";
   try {
-    const imports = parse(moduleSet).libraryImports;
+    const doc = parse(moduleSet);
+    const imports = doc.libraryImports;
     const files: Record<string, string> = {
       [moduleSet.entry]: entrySource,
     };
@@ -102,7 +106,11 @@ export function trimModuleSet(moduleSet: ModuleSet): {
         files[path] = source;
       }
     }
-    return { moduleSet: { entry: moduleSet.entry, files }, parsed: true };
+    return {
+      moduleSet: { entry: moduleSet.entry, files },
+      parsed: true,
+      nodeIds: new Set(doc.nodes.keys()),
+    };
   } catch {
     return {
       moduleSet: {
@@ -110,6 +118,7 @@ export function trimModuleSet(moduleSet: ModuleSet): {
         files: { [moduleSet.entry]: entrySource },
       },
       parsed: false,
+      nodeIds: new Set(),
     };
   }
 }
@@ -127,13 +136,26 @@ async function compileInProcess(moduleSet: ModuleSet): Promise<CompileResult> {
   return compile(moduleSet);
 }
 
-/** Projected like the renderer's answer, so local output has no `variables` either. */
+/**
+ * Projected like the renderer's answer, so local output has no `variables`
+ * either. With `nodeIds`, the ids get the renderer path's check too.
+ */
 async function renderInProcess(
   moduleSet: ModuleSet,
-  props: Record<string, unknown>
+  props: Record<string, unknown>,
+  nodeIds: boolean
 ): Promise<RendererRenderResult> {
   const { render } = await import("@wraps/template-engine");
-  const r = await render(moduleSet, { props });
+  const r = await render(moduleSet, { props, nodeIds });
+  if (nodeIds) {
+    const ids = trimModuleSet(moduleSet).nodeIds;
+    if (verifyHtml(r.html, { stage: "source", nodeIds: ids }).length > 0) {
+      fail("verification", "renderer output failed verification", {
+        entry: moduleSet.entry,
+        mode: "render",
+      });
+    }
+  }
   return { html: r.html, text: r.text, issues: r.issues };
 }
 
@@ -415,16 +437,22 @@ export async function compileWithRenderer(
  * renderer (plan 089b). Resolves only with output that passed the strict
  * schema and `verifyHtml` at the "source" stage: `render`'s html has its
  * values substituted, so it carries no Handlebars to check.
+ *
+ * With `nodeIds`, the html carries the canvas's `data-node-id`s, and each
+ * must be one of the entry's ids from the trusted parse, or the output fails
+ * verification. A renderer could still put a valid id on the wrong element;
+ * an edit made through it stays inside the same template.
  */
 export async function renderWithRenderer(
   organizationId: string,
   moduleSet: ModuleSet,
   props: Record<string, unknown>,
-  opts: { timeoutMs: number }
+  opts: { timeoutMs: number; nodeIds?: boolean }
 ): Promise<RendererRenderResult> {
+  const nodeIds = opts.nodeIds === true;
   const functionName = rendererFunction();
   if (functionName === null) {
-    return renderInProcess(moduleSet, props);
+    return renderInProcess(moduleSet, props, nodeIds);
   }
 
   const data = { functionName, entry: moduleSet.entry, mode: "render" };
@@ -438,12 +466,18 @@ export async function renderWithRenderer(
       moduleSet: trimmed.moduleSet,
       timeoutMs,
       props,
+      // Only when asked: a renderer from before node ids refuses the key,
+      // and plain renders must keep working against it.
+      ...(nodeIds ? { nodeIds: true } : {}),
     },
     timeoutMs
   );
 
   const result = parsedOutput(rendererRenderOutputSchema, raw, data);
-  if (verifyHtml(result.html, { stage: "source" }).length > 0) {
+  const check = nodeIds
+    ? { stage: "source" as const, nodeIds: trimmed.nodeIds }
+    : { stage: "source" as const };
+  if (verifyHtml(result.html, check).length > 0) {
     fail("verification", "renderer output failed verification", data);
   }
   // As for compile: the renderer got the entry alone, so clean output for a
