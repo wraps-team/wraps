@@ -6,15 +6,20 @@
  *
  * - `syncAgentPolicy`   — mirror a Neon agent row into the customer's
  *   `wraps-email-agent-policy` DynamoDB table as the `CONFIG#<agentId>` item
- *   (policy + kill flag) so the Lambda enforces the latest state.
+ *   (policy + kill flag + the agent's callback secret) so the Lambda enforces
+ *   the latest state.
+ * - `isAgentCallbackSecret` — whether a webhook key is the agent's own
+ *   callback secret (current, or the previous one inside the grace window).
  * - `executeApprovedSend` — replay an operator-approved send by invoking the
  *   enforcer Lambda with `{action:"execute", approvalId, payload}` and parsing
  *   the {@link EnforcerResponse} verdict.
  */
 
+import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { DynamoDBClient } from "@aws-sdk/client-dynamodb";
 import { InvokeCommand, LambdaClient } from "@aws-sdk/client-lambda";
 import { DynamoDBDocumentClient, PutCommand } from "@aws-sdk/lib-dynamodb";
+import { NodeHttpHandler } from "@smithy/node-http-handler";
 import {
   type AgentConfigItem,
   type AgentEmailPayload,
@@ -23,7 +28,8 @@ import {
   type EnforcerResponse,
   type EnforcerStatus,
 } from "@wraps/core";
-import type { Agent, AgentApproval } from "@wraps/db";
+import { type Agent, type AgentApproval, agent, db } from "@wraps/db";
+import { and, eq, sql } from "drizzle-orm";
 
 import { awsDefaults } from "../lib/aws-defaults";
 import { log } from "../lib/logger";
@@ -197,10 +203,24 @@ export function classifySyncFailure(error: unknown): {
   return { cause, warning: `${SYNC_FAILURE_LEDE} ${detail}`, detail };
 }
 
+/**
+ * The CONFIG Put runs while the sync holds the agent row, and a kill waits on
+ * that row, so the Put gets a short budget: two attempts of at most 5 s each,
+ * and {@link CONFIG_PUT_BUDGET_MS} in all (the per-attempt timeout starts only
+ * once a socket is connected).
+ */
+const CONFIG_PUT_MAX_ATTEMPTS = 2;
+const CONFIG_PUT_REQUEST_TIMEOUT_MS = 5000;
+const CONFIG_PUT_BUDGET_MS = 10_000;
+
 function docClientFor(creds: Awaited<ReturnType<typeof getCredentials>>) {
   return DynamoDBDocumentClient.from(
     new DynamoDBClient({
-      ...awsDefaults,
+      requestHandler: new NodeHttpHandler({
+        requestTimeout: CONFIG_PUT_REQUEST_TIMEOUT_MS,
+        connectionTimeout: CONFIG_PUT_REQUEST_TIMEOUT_MS,
+      }),
+      maxAttempts: CONFIG_PUT_MAX_ATTEMPTS,
       region: creds.region,
       credentials: {
         accessKeyId: creds.accessKeyId,
@@ -224,45 +244,188 @@ function lambdaClientFor(creds: Awaited<ReturnType<typeof getCredentials>>) {
 }
 
 /**
+ * How long the secret a rotation replaced keeps authenticating callbacks. The
+ * enforcer reads CONFIG fresh on every invocation (no cache), so only a
+ * callback already in flight, at most the enforcer's 30-second Lambda timeout,
+ * can still carry the previous secret; 15 minutes leaves a wide margin.
+ */
+const CALLBACK_SECRET_GRACE_MS = 15 * 60 * 1000;
+
+/** The sha256 hex digest Wraps stores for an agent's callback secret. */
+function hashCallbackSecret(secret: string): string {
+  return createHash("sha256").update(secret).digest("hex");
+}
+
+function digestMatches(keyDigest: Buffer, storedHex: string | null): boolean {
+  if (!storedHex) {
+    return false;
+  }
+  const stored = Buffer.from(storedHex, "hex");
+  return (
+    stored.length === keyDigest.length && timingSafeEqual(stored, keyDigest)
+  );
+}
+
+/**
+ * Whether `key` is this agent's own callback secret: the current one, the one
+ * the last rotation replaced while the grace window lasts, or one recorded
+ * before a CONFIG write whose outcome no later sync has settled.
+ */
+export function isAgentCallbackSecret(
+  key: string,
+  row: Pick<
+    Agent,
+    | "callbackSecretHash"
+    | "callbackSecretPrevHash"
+    | "callbackSecretRotatedAt"
+    | "callbackSecretPendingHashes"
+  >
+): boolean {
+  const keyDigest = createHash("sha256").update(key).digest();
+  if (digestMatches(keyDigest, row.callbackSecretHash)) {
+    return true;
+  }
+  if (
+    row.callbackSecretPendingHashes?.some((hash) =>
+      digestMatches(keyDigest, hash)
+    )
+  ) {
+    return true;
+  }
+  return (
+    row.callbackSecretRotatedAt !== null &&
+    Date.now() - row.callbackSecretRotatedAt.getTime() <
+      CALLBACK_SECRET_GRACE_MS &&
+    digestMatches(keyDigest, row.callbackSecretPrevHash)
+  );
+}
+
+/**
+ * The agent's callback secret columns, emptied. Applied when the agent moves
+ * to another AWS account: secrets written into the old account's CONFIG item
+ * no longer speak for the agent, and the new account's enforcer has to
+ * authenticate with its own secret before the account secret is refused.
+ */
+export const CALLBACK_SECRET_RESET = {
+  callbackSecretHash: null,
+  callbackSecretPrevHash: null,
+  callbackSecretPendingHashes: null,
+  callbackSecretRotatedAt: null,
+  callbackSecretSeenAt: null,
+} as const;
+
+function agentScope(agentId: string, organizationId: string) {
+  return and(eq(agent.id, agentId), eq(agent.organizationId, organizationId));
+}
+
+/**
  * Mirror an agent's policy + kill flag into the customer's DynamoDB policy
  * table so the enforcer Lambda sees the latest state on its next invocation.
+ * Every sync also gives the agent a new callback secret, in three steps:
+ *
+ * 1. Record the new secret's hash as pending (committed). From here on the
+ *    webhook accepts the secret, so a CONFIG write that lands without the API
+ *    seeing it succeed (a lost response, a timeout) still authenticates.
+ * 2. Lock the agent row and Put the CONFIG item built from it. The lock is held
+ *    through the Put, so overlapping syncs write CONFIG one at a time. A sync
+ *    whose pending hash a later sync already settled, or whose agent has
+ *    moved to another AWS account, skips its Put: CONFIG already carries newer
+ *    state.
+ * 3. Promote: the hash becomes current, the old current becomes previous, and
+ *    the pending hashes up to this one are dropped (CONFIG now holds a newer
+ *    secret than any of them). Hashes recorded after it belong to syncs still
+ *    in flight and stay.
+ *
+ * A failed Put throws, leaving a pending hash for a secret nobody holds, which
+ * the next successful sync drops. A failed promote after a successful Put is
+ * not a sync failure: CONFIG is live and its secret is accepted as pending.
  *
  * @param agentRow - The agent whose CONFIG item should be written.
  * @throws {Error} If the agent has no linked AWS account (never deployed).
  * @throws AWS SDK errors from STS AssumeRole or DynamoDB PutItem.
  */
 export async function syncAgentPolicy(agentRow: Agent): Promise<void> {
-  if (!agentRow.awsAccountId) {
+  const { id: agentId, organizationId, awsAccountId } = agentRow;
+  if (!awsAccountId) {
     throw new Error(
-      `Agent ${agentRow.id} has no linked AWS account — cannot sync policy`
+      `Agent ${agentId} has no linked AWS account — cannot sync policy`
     );
   }
 
-  const creds = await getCredentials(
-    agentRow.awsAccountId,
-    agentRow.organizationId
-  );
+  const creds = await getCredentials(awsAccountId, organizationId);
   const doc = docClientFor(creds);
-  const key = configItemKey(agentRow.id);
 
-  // The enforcer pins `payload.from` to this address (SEC-3), so the CONFIG
-  // item must carry the agent's own verified sender identity (convention 3).
-  const config: AgentConfigItem = {
-    killed: agentRow.status === "KILLED",
-    emailAddress: agentRow.emailAddress,
-    policy: agentRow.policy,
-  };
+  const callbackSecret = randomBytes(32).toString("base64url");
+  const secretHash = hashCallbackSecret(callbackSecret);
 
-  await doc.send(
-    new PutCommand({
-      TableName: POLICY_TABLE,
-      Item: {
-        pk: key.pk,
-        sk: key.sk,
-        ...config,
-      },
+  const recorded = await db
+    .update(agent)
+    .set({
+      callbackSecretPendingHashes: sql`array_append(coalesce(${agent.callbackSecretPendingHashes}, '{}'::text[]), ${secretHash})`,
     })
-  );
+    .where(agentScope(agentId, organizationId))
+    .returning({ id: agent.id });
+  if (recorded.length === 0) {
+    throw new Error(`Agent ${agentId} not found — cannot sync policy`);
+  }
+
+  let putDone = false;
+  try {
+    await db.transaction(async (tx) => {
+      // Bound how long this sync waits for the row, and how long the server
+      // keeps the row locked if this process stalls mid-transaction.
+      await tx.execute(sql`SET LOCAL lock_timeout = '5s'`);
+      await tx.execute(
+        sql`SET LOCAL idle_in_transaction_session_timeout = '20s'`
+      );
+      const [row] = await tx
+        .select()
+        .from(agent)
+        .where(agentScope(agentId, organizationId))
+        .for("update");
+      const pending = row?.callbackSecretPendingHashes ?? [];
+      const position = pending.indexOf(secretHash);
+      if (!row || position === -1 || row.awsAccountId !== awsAccountId) {
+        return;
+      }
+
+      // The enforcer pins `payload.from` to this address (SEC-3), so the CONFIG
+      // item must carry the agent's own verified sender identity (convention 3).
+      const config: AgentConfigItem = {
+        killed: row.status === "KILLED",
+        emailAddress: row.emailAddress,
+        policy: row.policy,
+        callbackSecret,
+      };
+      const key = configItemKey(row.id);
+      await doc.send(
+        new PutCommand({
+          TableName: POLICY_TABLE,
+          Item: { pk: key.pk, sk: key.sk, ...config },
+        }),
+        { abortSignal: AbortSignal.timeout(CONFIG_PUT_BUDGET_MS) }
+      );
+      putDone = true;
+
+      await tx
+        .update(agent)
+        .set({
+          callbackSecretHash: secretHash,
+          callbackSecretPrevHash: row.callbackSecretHash,
+          callbackSecretRotatedAt: new Date(),
+          callbackSecretPendingHashes: pending.slice(position + 1),
+        })
+        .where(agentScope(agentId, organizationId));
+    });
+  } catch (error) {
+    if (!putDone) {
+      throw error;
+    }
+    log.warn("Agent callback secret left pending after its CONFIG write", {
+      agentId,
+      errorName: error instanceof Error ? error.name : "unknown",
+    });
+  }
 }
 
 /**

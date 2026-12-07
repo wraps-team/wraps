@@ -44,6 +44,7 @@ import { log } from "../lib/logger";
 import { requireKeyScope } from "../lib/require-permission";
 import { createAuthenticatedRoutes, getAuth } from "../middleware/auth";
 import {
+  CALLBACK_SECRET_RESET,
   classifySyncFailure,
   executeApprovedSend,
   syncAgentPolicy,
@@ -728,6 +729,20 @@ export const agentsRoutes = createAuthenticatedRoutes("/v1/agents")
         internalAwsAccountId = account.id;
       }
 
+      const existing = await findAgentForOrg(
+        ctx.params.id,
+        auth.organizationId
+      );
+      if (!existing) {
+        ctx.set.status = 404;
+        return { error: "Agent not found" };
+      }
+      // Moving to another AWS account: secrets written into the old account's
+      // CONFIG item no longer authenticate this agent.
+      const movesAccount =
+        internalAwsAccountId !== undefined &&
+        internalAwsAccountId !== existing.awsAccountId;
+
       const updated = await updateAgentForOrg(
         ctx.params.id,
         auth.organizationId,
@@ -735,6 +750,7 @@ export const agentsRoutes = createAuthenticatedRoutes("/v1/agents")
           credentialUserArn: body.credentialUserArn,
           enforcerFunctionArn: body.enforcerFunctionArn,
           awsAccountId: internalAwsAccountId,
+          ...(movesAccount ? CALLBACK_SECRET_RESET : {}),
         }
       );
       if (!updated) {

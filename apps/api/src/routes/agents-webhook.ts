@@ -3,13 +3,22 @@
  *
  * Machine callback from a customer's agent-enforcer Lambda when a send is
  * flagged (`pending_approval`) or refused (`blocked`). Unauthenticated by
- * API key: the enforcer proves itself with its account's 32-byte
- * `webhookSecret` in the `X-Wraps-Agent-Key` header, compared in constant time
- * against every registered account (secrets are unique, collisions impossible).
+ * API key: the enforcer proves itself in the `X-Wraps-Agent-Key` header.
  *
- * The organization is resolved from the MATCHED awsAccount, never from the
- * request body. The agent must be ACTIVE, run on that same account, and the
- * payload must come from the agent's own address.
+ * - **The agent's own callback secret.** Every policy sync writes a new one
+ *   into the agent's CONFIG item and stores its sha256 on the agent row. A key
+ *   matching it (the previous one, inside the grace window, or one recorded
+ *   before a CONFIG write no later sync has settled) authenticates that agent
+ *   alone, and the organization comes from the agent row.
+ * - **The account webhook secret**, from enforcers deployed before the CLI
+ *   read the CONFIG secret. It is compared in constant time against every
+ *   registered account and the organization comes from the MATCHED account,
+ *   never from the request body. Each use is logged as
+ *   `agent_legacy_callback`. Once an agent has authenticated with its own
+ *   secret, the account secret no longer authenticates that agent.
+ *
+ * Either way the agent must be ACTIVE, run on an AWS account (the matched one,
+ * for the account secret), and the payload must come from its own address.
  *
  * Pattern: apps/api/src/routes/webhooks.ts:199-227 (timingSafeEqual gate).
  */
@@ -17,16 +26,19 @@
 import { timingSafeEqual } from "node:crypto";
 import { notifyOrg } from "@wraps/auth/notify";
 import {
+  type Agent,
+  agent,
   awsAccount,
   db,
   findAgentForOrg,
   insertApprovalRequest,
   organization,
 } from "@wraps/db";
-import { eq, isNotNull } from "drizzle-orm";
+import { and, eq, isNotNull, isNull } from "drizzle-orm";
 import { Elysia, t } from "elysia";
 
 import { log } from "../lib/logger";
+import { isAgentCallbackSecret } from "../services/agent-enforcer";
 
 const webhookBodySchema = t.Object({
   agentId: t.String({ maxLength: 255 }),
@@ -44,6 +56,111 @@ const webhookBodySchema = t.Object({
   reason: t.Optional(t.String()),
 });
 
+type CallbackAuth =
+  | { ok: true; agentRow: Agent }
+  | { ok: false; status: 401 | 404; error: string };
+
+const UNAUTHORIZED: CallbackAuth = {
+  ok: false,
+  status: 401,
+  error: "Unauthorized",
+};
+const AGENT_NOT_FOUND: CallbackAuth = {
+  ok: false,
+  status: 404,
+  error: "Agent not found",
+};
+
+/**
+ * Resolve which agent a callback key authenticates: the agent's own callback
+ * secret first, then the account webhook secret for agents that have never
+ * used their own.
+ */
+async function authenticateCallback(
+  key: string,
+  agentId: string
+): Promise<CallbackAuth> {
+  // Not scoped by organization: it is not yet known. The agent's own secret
+  // checked below is the identity proof, and the org then comes from this row.
+  const [claimed] = await db
+    .select()
+    .from(agent)
+    .where(eq(agent.id, agentId))
+    .limit(1);
+
+  if (claimed && isAgentCallbackSecret(key, claimed)) {
+    // A secret is only ever minted into the CONFIG item of a linked account.
+    if (!claimed.awsAccountId) {
+      return AGENT_NOT_FOUND;
+    }
+    if (!claimed.callbackSecretSeenAt) {
+      await db
+        .update(agent)
+        .set({ callbackSecretSeenAt: new Date() })
+        .where(
+          and(
+            eq(agent.id, claimed.id),
+            eq(agent.organizationId, claimed.organizationId),
+            isNull(agent.callbackSecretSeenAt)
+          )
+        );
+    }
+    return { ok: true, agentRow: claimed };
+  }
+
+  // Match the presented key against every account's webhookSecret in constant
+  // time. account_id is not in the callback, so we cannot pre-narrow; secrets
+  // are 32 random bytes so exactly one account matches.
+  // biome-ignore lint/plugin: organizationId is not yet known — this query IS the identity resolution step; the timing-safe secret match below picks the org.
+  const candidates = await db
+    .select({
+      id: awsAccount.id,
+      webhookSecret: awsAccount.webhookSecret,
+      organizationId: awsAccount.organizationId,
+    })
+    .from(awsAccount)
+    .where(isNotNull(awsAccount.webhookSecret));
+
+  const keyBuffer = Buffer.from(key);
+  const matched = candidates.find((candidate) => {
+    if (!candidate.webhookSecret) {
+      return false;
+    }
+    const secretBuffer = Buffer.from(candidate.webhookSecret);
+    return (
+      secretBuffer.length === keyBuffer.length &&
+      timingSafeEqual(secretBuffer, keyBuffer)
+    );
+  });
+
+  if (!matched) {
+    log.warn("Agent webhook: authentication failed");
+    return UNAUTHORIZED;
+  }
+
+  // The agent must belong to the matched (secret-proven) org and run on the
+  // matched AWS account: an enforcer holds only its own account's secret.
+  const agentRow = await findAgentForOrg(agentId, matched.organizationId);
+  if (!agentRow || agentRow.awsAccountId !== matched.id) {
+    return AGENT_NOT_FOUND;
+  }
+
+  // An agent that has authenticated with its own secret has an enforcer that
+  // reads it, so the account secret no longer speaks for that agent.
+  if (agentRow.callbackSecretSeenAt) {
+    log.warn("Agent webhook: account secret refused for this agent", {
+      agentId: agentRow.id,
+    });
+    return UNAUTHORIZED;
+  }
+
+  log.warn("agent_legacy_callback", {
+    agentId: agentRow.id,
+    organizationId: agentRow.organizationId,
+  });
+  return { ok: true, agentRow };
+}
+
 export const agentsWebhookRoutes = new Elysia({ prefix: "/v1/agents" }).post(
   "/webhook",
   async ({ body, headers, set }) => {
@@ -53,46 +170,13 @@ export const agentsWebhookRoutes = new Elysia({ prefix: "/v1/agents" }).post(
       return { error: "Unauthorized" };
     }
 
-    // Match the presented key against every account's webhookSecret in constant
-    // time. account_id is not in the callback, so we cannot pre-narrow; secrets
-    // are 32 random bytes so exactly one account matches.
-    // biome-ignore lint/plugin: organizationId is not yet known — this query IS the identity resolution step; the timing-safe secret match below picks the org.
-    const candidates = await db
-      .select({
-        id: awsAccount.id,
-        webhookSecret: awsAccount.webhookSecret,
-        organizationId: awsAccount.organizationId,
-      })
-      .from(awsAccount)
-      .where(isNotNull(awsAccount.webhookSecret));
-
-    const keyBuffer = Buffer.from(key);
-    const matched = candidates.find((candidate) => {
-      if (!candidate.webhookSecret) {
-        return false;
-      }
-      const secretBuffer = Buffer.from(candidate.webhookSecret);
-      return (
-        secretBuffer.length === keyBuffer.length &&
-        timingSafeEqual(secretBuffer, keyBuffer)
-      );
-    });
-
-    if (!matched) {
-      log.warn("Agent webhook: authentication failed");
-      set.status = 401;
-      return { error: "Unauthorized" };
+    const authenticated = await authenticateCallback(key, body.agentId);
+    if (!authenticated.ok) {
+      set.status = authenticated.status;
+      return { error: authenticated.error };
     }
-
-    const organizationId = matched.organizationId;
-
-    // The agent must belong to the matched (secret-proven) org and run on the
-    // matched AWS account: an enforcer holds only its own account's secret.
-    const agentRow = await findAgentForOrg(body.agentId, organizationId);
-    if (!agentRow || agentRow.awsAccountId !== matched.id) {
-      set.status = 404;
-      return { error: "Agent not found" };
-    }
+    const { agentRow } = authenticated;
+    const organizationId = agentRow.organizationId;
 
     if (agentRow.status !== "ACTIVE") {
       set.status = 403;

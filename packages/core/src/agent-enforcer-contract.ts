@@ -81,6 +81,13 @@ export type AgentConfigItem = {
   killed: boolean;
   emailAddress: string;
   policy: AgentPolicy;
+  /**
+   * This agent's own callback secret, sent as `x-wraps-agent-key` when the
+   * enforcer queues a send for approval. The API mints a new one on every
+   * write of this item. Items written before it existed carry none; the
+   * enforcer then sends the account secret from its environment.
+   */
+  callbackSecret?: string;
 };
 
 /**
