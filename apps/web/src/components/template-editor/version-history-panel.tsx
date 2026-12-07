@@ -97,7 +97,7 @@ export function VersionHistoryPanel({
       const result = await restoreVersion.mutateAsync(selectedVersion.id);
       onRestored?.(result.template);
       toast.success(`Restored to version ${result.restoredFromVersion}`, {
-        description: "Your current content was backed up automatically",
+        description: "Your last saved version was backed up automatically",
       });
       setShowRestoreDialog(false);
       setSelectedVersion(null);

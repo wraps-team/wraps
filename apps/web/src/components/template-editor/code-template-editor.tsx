@@ -9,7 +9,7 @@ import {
 } from "@wraps/ui/components/ui/resizable";
 import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 import type { SenderDefaults } from "@/actions/organizations";
 import { getSenderDefaultsAction } from "@/actions/organizations";
@@ -30,17 +30,18 @@ import {
 } from "@/lib/save-source-payload";
 import { cn } from "@/lib/utils";
 import { useTemplateStore } from "@/stores/template-store";
-import { CodeTemplateAIPanel } from "./code-template-ai-panel";
+import {
+  type AIApplyOutcome,
+  CodeTemplateAIPanel,
+} from "./code-template-ai-panel";
+import type { EditBase } from "./code-template-code-view";
 import { CodeTemplatePreview } from "./code-template-preview";
 import {
   CodeTemplateToolbar,
   type CodeTemplateView,
 } from "./code-template-toolbar";
 import { EditorErrorBoundary } from "./editor-error-boundary";
-import {
-  dismissSaveConflictToast,
-  showSaveConflictToast,
-} from "./save-conflict-toast";
+import { dismissSaveConflictToast } from "./save-conflict-toast";
 import type { SaveStatus } from "./save-status-indicator";
 import { VersionHistoryPanel } from "./version-history-panel";
 
@@ -87,48 +88,33 @@ export function CodeTemplateEditor({
   );
 
   // The source and sourceHash this editor last loaded or saved, held together.
-  // Every save sends the hash as `ifMatch`, so a commit made elsewhere (agent,
-  // CLI) is refused with a 409 instead of being overwritten. Source and hash
-  // move as one snapshot, so the code view can't show a source that its hash
-  // doesn't describe.
-  type Base = { source: string | null; hash: string | null };
-  const [base, setBaseState] = useState<Base>({
+  // It follows every refreshed `template`; the code view decides whether its
+  // edits can move onto a new base, and the AI panel pins the hash a proposal
+  // was generated against.
+  const [base, setBase] = useState<EditBase>({
     source: template.source ?? null,
     hash: template.sourceHash ?? null,
   });
-  // Mirrors `base` so save callbacks stay stable and read the latest hash.
-  const baseRef = useRef(base);
-  const setBase = useCallback((next: Base) => {
-    baseRef.current = next;
-    setBaseState(next);
-  }, []);
-  const codeViewDirtyRef = useRef(false);
-  const handleDirtyChange = useCallback((dirty: boolean) => {
-    codeViewDirtyRef.current = dirty;
-  }, []);
+  useEffect(() => {
+    setBase((current) =>
+      current.source === (template.source ?? null) &&
+      current.hash === (template.sourceHash ?? null)
+        ? current
+        : { source: template.source ?? null, hash: template.sourceHash ?? null }
+    );
+  }, [template.source, template.sourceHash]);
   // Bumped to remount the code view from the current base.
   const [codeViewKey, setCodeViewKey] = useState(0);
 
-  // A refreshed `template` (rename, publish, a commit made elsewhere) is
-  // adopted whole while the code tab has no unsaved edits. With edits the
-  // snapshot stays, so the next save conflicts instead of overwriting.
-  useEffect(() => {
-    if (codeViewDirtyRef.current) {
-      return;
-    }
-    const next = {
-      source: template.source ?? null,
-      hash: template.sourceHash ?? null,
-    };
-    if (
-      next.source !== baseRef.current.source ||
-      next.hash !== baseRef.current.hash
-    ) {
-      setBase(next);
-    }
-  }, [template.source, template.sourceHash, setBase]);
-
-  // Dismiss a pending conflict toast when the editor goes away.
+  // A conflict toast acts on the tab that raised it: dismiss it when the tab
+  // changes or the editor goes away.
+  const handleViewChange = useCallback(
+    (next: CodeTemplateView) => {
+      dismissSaveConflictToast(templateId);
+      setView(next);
+    },
+    [templateId]
+  );
   useEffect(() => () => dismissSaveConflictToast(templateId), [templateId]);
 
   // Initialize brand kit selection from persisted template data
@@ -346,7 +332,7 @@ export function CodeTemplateEditor({
       setSaveStatus("saved");
       setLastSavedAt(new Date());
     },
-    [queryClient, orgSlug, templateId, setBase]
+    [queryClient, orgSlug, templateId]
   );
 
   // Conflict action: refetch the template and drop local edits. Source and
@@ -378,53 +364,37 @@ export function CodeTemplateEditor({
         description: error instanceof Error ? error.message : "Unknown error",
       });
     }
-  }, [queryClient, orgSlug, templateId, setBase]);
+  }, [queryClient, orgSlug, templateId]);
 
   // A restore from version history replaces the source: follow it, edits included
-  const handleRestored = useCallback(
-    (restored: Template) => {
-      setBase({
-        source: restored.source ?? null,
-        hash: restored.sourceHash ?? null,
-      });
-      setCodeViewKey((k) => k + 1);
-    },
-    [setBase]
-  );
+  const handleRestored = useCallback((restored: Template) => {
+    setBase({
+      source: restored.source ?? null,
+      hash: restored.sourceHash ?? null,
+    });
+    setCodeViewKey((k) => k + 1);
+  }, []);
 
-  // Handle AI "Apply" — save source and update preview. Resolves "ok" only
-  // when saved, so the panel keeps the AI's code applicable otherwise.
+  // Handle AI "Apply": save source and update preview. `ifMatch` is the hash
+  // the proposal was generated against (or a 409's, for Overwrite). A conflict
+  // is handed back to the panel, which owns the proposal and its toast.
   const handleAIApply = useCallback(
     async (
       source: string,
       compiled: CompileResult,
-      ifMatchOverride?: string | null
-    ): Promise<"ok" | "conflict" | "error"> => {
+      ifMatch: string | null
+    ): Promise<AIApplyOutcome> => {
       setSaveStatus("saving");
       try {
         const result = await postSaveSource<Template>(
           orgSlug,
           templateId,
-          buildSaveSourcePayload(
-            source,
-            compiled,
-            ifMatchOverride === undefined
-              ? baseRef.current.hash
-              : ifMatchOverride
-          )
+          buildSaveSourcePayload(source, compiled, ifMatch)
         );
 
         if (result.kind === "conflict") {
           setSaveStatus("error");
-          showSaveConflictToast(result, {
-            templateId,
-            subject: "ai",
-            onOverwrite: () => {
-              handleAIApply(source, compiled, result.sourceHash);
-            },
-            onLoadLatest: handleLoadLatest,
-          });
-          return "conflict";
+          return result;
         }
 
         setBase({ source, hash: result.template.sourceHash ?? null });
@@ -450,16 +420,16 @@ export function CodeTemplateEditor({
         setSaveStatus("saved");
         setLastSavedAt(new Date());
         toast.success("Template applied");
-        return "ok";
+        return { kind: "ok" };
       } catch (error) {
         setSaveStatus("error");
         toast.error("Failed to apply template", {
           description: error instanceof Error ? error.message : "Unknown error",
         });
-        return "error";
+        return { kind: "error" };
       }
     },
-    [orgSlug, templateId, queryClient, handleLoadLatest, setBase]
+    [orgSlug, templateId, queryClient]
   );
 
   return (
@@ -486,7 +456,7 @@ export function CodeTemplateEditor({
             onSubjectChange={handleSubjectChange}
             onToggleVersionHistory={() => setShowVersionHistory((v) => !v)}
             onUnpublish={handleUnpublish}
-            onViewChange={setView}
+            onViewChange={handleViewChange}
             orgSlug={orgSlug}
             previewText={previewText}
             saveStatus={saveStatus}
@@ -504,17 +474,17 @@ export function CodeTemplateEditor({
                 {view === "design" ? (
                   <CodeTemplateAIPanel
                     aiConversationId={template.aiConversationId ?? null}
-                    currentSource={template.source ?? ""}
+                    currentHash={base.hash}
+                    currentSource={base.source ?? ""}
                     onApply={handleAIApply}
+                    onLoadLatest={handleLoadLatest}
                     orgSlug={orgSlug}
                     templateId={templateId}
                   />
                 ) : (
                   <CodeTemplateCodeView
-                    baseSource={base.source}
-                    ifMatch={base.hash}
+                    base={base}
                     key={codeViewKey}
-                    onDirtyChange={handleDirtyChange}
                     onLoadLatest={handleLoadLatest}
                     onPreviewUpdate={setPreviewHtml}
                     onSourceSaved={handleSourceSaved}

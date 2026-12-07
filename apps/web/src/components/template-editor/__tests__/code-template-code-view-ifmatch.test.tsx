@@ -80,9 +80,10 @@ function viewElement(
 ) {
   return (
     <CodeTemplateCodeView
-      baseSource={props.baseSource ?? "original source"}
-      ifMatch={props.ifMatch ?? "hash-loaded"}
-      onDirtyChange={vi.fn()}
+      base={{
+        source: props.baseSource ?? "original source",
+        hash: props.ifMatch ?? "hash-loaded",
+      }}
       onLoadLatest={onLoadLatest}
       onPreviewUpdate={vi.fn()}
       onSourceSaved={onSourceSaved}
@@ -259,9 +260,13 @@ describe("code tab save", () => {
     expect(toastMock.dismiss).toHaveBeenCalledWith("save-conflict-t1");
   });
 
-  it("follows a refreshed base while clean: no Modified badge and no autosave", async () => {
+  it("follows a refreshed base while clean: no Modified badge, no autosave, and the next save sends the new hash", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
-    const fetchMock = vi.fn();
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValue(
+        json(200, { success: true, template: { sourceHash: "hash-saved" } })
+      );
     vi.stubGlobal("fetch", fetchMock);
     const { rerender } = render(viewElement({}));
 
@@ -277,9 +282,25 @@ describe("code tab save", () => {
       await vi.advanceTimersByTimeAsync(5 * 60_000);
     });
     expect(fetchMock).not.toHaveBeenCalled();
+
+    fireEvent.change(screen.getByLabelText("source"), {
+      target: { value: "agent source, edited" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /save/i }));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+    expect(bodyOf(fetchMock, 0).ifMatch).toBe("hash-agent");
   });
 
-  it("keeps the person's edits when the base refreshes under them", () => {
+  it("keeps the person's edits and their hash when the base refreshes under them", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      json(409, {
+        error: "conflict",
+        sourceHash: "hash-agent",
+        updatedAt: "",
+        lastEditedFrom: "api",
+      })
+    );
+    vi.stubGlobal("fetch", fetchMock);
     const { rerender } = render(viewElement({}));
     fireEvent.change(screen.getByLabelText("source"), {
       target: { value: "my edit" },
@@ -291,6 +312,14 @@ describe("code tab save", () => {
       "my edit"
     );
     expect(screen.getByText("Modified")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: /save/i }));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+    expect(bodyOf(fetchMock, 0)).toMatchObject({
+      source: "my edit",
+      ifMatch: "hash-loaded",
+    });
+    await waitFor(() => expect(toastMock.warning).toHaveBeenCalledTimes(1));
   });
 
   it("Discard turns autosave back on for the next edit", async () => {

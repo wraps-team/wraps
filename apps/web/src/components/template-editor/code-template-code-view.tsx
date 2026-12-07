@@ -50,20 +50,19 @@ export default function Email() {
 }
 `;
 
+/** A source and the sourceHash that describes it. */
+export type EditBase = { source: string | null; hash: string | null };
+
 type CodeTemplateCodeViewProps = {
   template: Template;
   orgSlug: string;
   templateId: string;
   /**
-   * The source and sourceHash the editor last loaded or saved, held together.
-   * `hasChanges` is measured against `baseSource`, not the live `template`
-   * prop, so a refetch can't make the view look edited.
+   * The source and sourceHash the editor last loaded or saved. The view keeps
+   * its own copy as the base of the person's edits: it adopts a new one only
+   * while it has no edits, and every save sends its copy's hash as `ifMatch`.
    */
-  baseSource: string | null;
-  /** Sent as `ifMatch`. */
-  ifMatch: string | null;
-  /** Reports whether there are unsaved edits, so the editor knows when it is safe to adopt a refreshed template. */
-  onDirtyChange: (dirty: boolean) => void;
+  base: EditBase;
   onSourceSaved?: (saved: {
     source: string;
     sourceHash: string | null;
@@ -73,50 +72,54 @@ type CodeTemplateCodeViewProps = {
   onPreviewUpdate: (html: string) => void;
 };
 
+const sourceOf = (base: EditBase) => base.source ?? STARTER_SOURCE;
+
 export function CodeTemplateCodeView({
   template,
   orgSlug,
   templateId,
-  baseSource,
-  ifMatch,
-  onDirtyChange,
+  base,
   onSourceSaved,
   onLoadLatest,
   onPreviewUpdate,
 }: CodeTemplateCodeViewProps) {
   const [copied, setCopied] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
-  const [editedSource, setEditedSource] = useState(
-    baseSource ?? STARTER_SOURCE
-  );
+  // The edited text and the base it was edited from, in one state, so every
+  // update sees both and a save always sends a hash that describes the text's
+  // starting point.
+  const [doc, setDoc] = useState(() => ({ text: sourceOf(base), base }));
+  const editedSource = doc.text;
   const [compileError, setCompileError] = useState<string | null>(null);
   const [previewError, setPreviewError] = useState<string | null>(null);
   // Set on a 409: autosave stays off until a save succeeds or the person
   // chooses Load latest / Overwrite.
   const [conflicted, setConflicted] = useState(false);
 
-  const originalSource = baseSource ?? STARTER_SOURCE;
+  const originalSource = sourceOf(doc.base);
   const filePath = template.cliProjectPath ?? "template.tsx";
 
   const hasChanges = editedSource !== originalSource;
 
-  // A new base arrives with no edits (a refetch, a restore): follow it. With
-  // edits, or when the base is the text we just saved, the person's text stays.
-  const prevBaseRef = useRef(originalSource);
+  // A new base from the editor (a refetch, a commit elsewhere) is adopted,
+  // source and hash together, only while there are no edits. With edits both
+  // stay, so the next save conflicts instead of overwriting.
+  const { source: nextSource, hash: nextHash } = base;
   useEffect(() => {
-    const prev = prevBaseRef.current;
-    prevBaseRef.current = originalSource;
-    if (prev !== originalSource) {
-      setEditedSource((current) =>
-        current === prev ? originalSource : current
-      );
-    }
-  }, [originalSource]);
-
-  useEffect(() => {
-    onDirtyChange(hasChanges);
-    return () => onDirtyChange(false);
-  }, [hasChanges, onDirtyChange]);
+    setDoc((current) => {
+      if (
+        current.base.source === nextSource &&
+        current.base.hash === nextHash
+      ) {
+        return current;
+      }
+      if (current.text !== sourceOf(current.base)) {
+        return current;
+      }
+      const next = { source: nextSource, hash: nextHash };
+      return { text: sourceOf(next), base: next };
+    });
+  }, [nextSource, nextHash]);
 
   // The conflict toast acts on this view's edits; it can't outlive the view.
   useEffect(() => () => dismissSaveConflictToast(templateId), [templateId]);
@@ -153,7 +156,7 @@ export function CodeTemplateCodeView({
   // Discard changes
   const handleDiscard = () => {
     setConflicted(false);
-    setEditedSource(originalSource);
+    setDoc((current) => ({ ...current, text: sourceOf(current.base) }));
     setCompileError(null);
     setPreviewError(null);
     onPreviewUpdate(template.compiledHtml ?? "");
@@ -163,6 +166,7 @@ export function CodeTemplateCodeView({
   // conflict toast's Overwrite action.
   const handleSave = useCallback(
     async (ifMatchOverride?: string | null) => {
+      const { text, base: editBase } = doc;
       if (!hasChanges || isSaving) {
         return;
       }
@@ -172,16 +176,16 @@ export function CodeTemplateCodeView({
 
       try {
         // Step 1: Compile in-browser (no server-side code execution)
-        const compiled = await compileTemplate(editedSource);
+        const compiled = await compileTemplate(text);
 
         // Step 2: Save
         const result = await postSaveSource<Template>(
           orgSlug,
           templateId,
           buildSaveSourcePayload(
-            editedSource,
+            text,
             compiled,
-            ifMatchOverride === undefined ? ifMatch : ifMatchOverride
+            ifMatchOverride === undefined ? editBase.hash : ifMatchOverride
           )
         );
 
@@ -197,6 +201,12 @@ export function CodeTemplateCodeView({
         }
 
         setConflicted(false);
+        const savedHash = result.template.sourceHash ?? null;
+        // The saved text is the new base; anything typed since stays an edit
+        setDoc((current) => ({
+          ...current,
+          base: { source: text, hash: savedHash },
+        }));
 
         // Update preview via parent
         onPreviewUpdate(compiled.compiledHtml);
@@ -204,10 +214,7 @@ export function CodeTemplateCodeView({
         toast.success("Template saved");
 
         // Notify parent
-        onSourceSaved?.({
-          source: editedSource,
-          sourceHash: result.template.sourceHash ?? null,
-        });
+        onSourceSaved?.({ source: text, sourceHash: savedHash });
       } catch (error) {
         const message =
           error instanceof Error ? error.message : "Failed to save";
@@ -227,10 +234,9 @@ export function CodeTemplateCodeView({
     [
       hasChanges,
       isSaving,
-      editedSource,
+      doc,
       orgSlug,
       templateId,
-      ifMatch,
       onSourceSaved,
       onLoadLatest,
       onPreviewUpdate,
@@ -419,7 +425,7 @@ export function CodeTemplateCodeView({
           language="typescript"
           onChange={(value) => {
             if (value !== undefined) {
-              setEditedSource(value);
+              setDoc((current) => ({ ...current, text: value }));
             }
           }}
           options={{
