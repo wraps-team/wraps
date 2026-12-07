@@ -1,5 +1,5 @@
 /**
- * Migration 0106 records SES template claims for templates Wraps already
+ * Migrations 0106 and 0107 record SES template claims for templates Wraps already
  * published: only in orgs with exactly one AWS account, never for a template
  * pushed from the CLI, always with created_by_wraps_at null (update allowed,
  * delete never). No test or CI path runs migration SQL files (they push the
@@ -66,7 +66,11 @@ type World = {
 };
 
 /** Seed a world, run the backfill `times` times, return the claims in it. */
-async function backfill(world: World, times = 1): Promise<Claim[]> {
+async function backfill(
+  world: World,
+  times = 1,
+  migration = "0106_"
+): Promise<Claim[]> {
   const run = crypto.randomUUID().slice(0, 8);
   const id = (key: string) => `bf-${run}-${key}`;
   const rows = await db
@@ -99,7 +103,7 @@ async function backfill(world: World, times = 1): Promise<Claim[]> {
         );
       }
       for (let i = 0; i < times; i++) {
-        for (const statement of backfillStatements("0106_")) {
+        for (const statement of backfillStatements(migration)) {
           await tx.execute(sql.raw(statement));
         }
       }
@@ -235,6 +239,39 @@ describe("migration 0106: claims for templates Wraps already published", () => {
     expect(twice.map((c) => [c.name, c.createdByWraps])).toEqual([
       ["Created", true],
       ["Legacy", false],
+    ]);
+  });
+});
+
+describe("migration 0107: the same claim backfill, run again", () => {
+  it("is 0106's backfill statement", () => {
+    expect(backfillStatements("0107_")).toEqual(backfillStatements("0106_"));
+  });
+
+  it("claims a template published after 0106 and keeps the claims already there", async () => {
+    const claims = await backfill(
+      {
+        orgs: { solo: ["acct"] },
+        templates: [
+          { key: "created", org: "solo", sesName: "Created" },
+          { key: "later", org: "solo", sesName: "Later" },
+        ],
+        claims: [
+          {
+            org: "solo",
+            account: "acct",
+            name: "Created",
+            createdByWraps: true,
+          },
+        ],
+      },
+      1,
+      "0107_"
+    );
+
+    expect(claims.map((c) => [c.name, c.createdByWraps])).toEqual([
+      ["Created", true],
+      ["Later", false],
     ]);
   });
 });

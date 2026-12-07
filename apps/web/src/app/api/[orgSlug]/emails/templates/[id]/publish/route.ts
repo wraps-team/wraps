@@ -1,9 +1,21 @@
 import { toPlainText } from "@react-email/render";
 import { auth } from "@wraps/auth";
-import { auditLog, awsAccount, db, template } from "@wraps/db";
+import {
+  auditLog,
+  awsAccount,
+  db,
+  deleteSesTemplateClaims,
+  findSesTemplateClaims,
+  isCreatedByWraps,
+  maySesTemplateBeUpdated,
+  recordSesTemplateCreated,
+  template,
+} from "@wraps/db";
 import {
   deleteSESTemplate,
   generateSESTemplateName,
+  SESTemplateNotOwnedError,
+  sesTemplateRefusalMessage,
   transformVariablesForSes,
   upsertSESTemplate,
 } from "@wraps/email";
@@ -136,25 +148,60 @@ export async function POST(_request: Request, context: RouteContext) {
       templateData.name
     );
 
-    // Clean up old SES template if name changed (e.g. after a rename)
+    // After a rename the old SES template stays where it is (sends may still
+    // use it), and so does its claim.
     if (
       templateData.sesTemplateName &&
       templateData.sesTemplateName !== sesTemplateName
     ) {
-      await deleteSESTemplate(
-        credentials,
-        customerAwsAccount.region,
-        templateData.sesTemplateName
-      ).catch(() => {}); // Best-effort cleanup
+      createRequestLogger({
+        path: "/api/[orgSlug]/emails/templates/[id]/publish",
+        method: "POST",
+        orgSlug,
+      }).info(
+        {
+          templateId: id,
+          previousSesTemplateName: templateData.sesTemplateName,
+          sesTemplateName,
+        },
+        "Previous SES template left in place"
+      );
     }
 
-    // Create or update SES template with transformed variables
-    await upsertSESTemplate(credentials, customerAwsAccount.region, {
+    // Create the SES template, or update it if Wraps holds a claim on this
+    // name in this account and region. Record the claim as soon as our Create
+    // succeeds, before anything else can fail.
+    const target = {
+      organizationId: orgWithMembership.id,
+      awsAccountId: customerAwsAccount.id,
+      region: customerAwsAccount.region,
       templateName: sesTemplateName,
-      subject: sesSubject,
-      htmlPart: sesHtml,
-      textPart: sesText,
-    });
+    };
+    let outcome: "created" | "updated";
+    try {
+      outcome = await upsertSESTemplate(
+        credentials,
+        customerAwsAccount.region,
+        {
+          templateName: sesTemplateName,
+          subject: sesSubject,
+          htmlPart: sesHtml,
+          textPart: sesText,
+        },
+        { mayUpdate: await maySesTemplateBeUpdated(target) }
+      );
+    } catch (error) {
+      if (error instanceof SESTemplateNotOwnedError) {
+        return NextResponse.json(
+          { error: sesTemplateRefusalMessage(error, templateData) },
+          { status: 409 }
+        );
+      }
+      throw error;
+    }
+    if (outcome === "created") {
+      await recordSesTemplateCreated({ ...target, templateId: id });
+    }
 
     // Update template + audit log atomically
     // (SES upsert already succeeded above — DB is the source of truth)
@@ -275,31 +322,34 @@ export async function DELETE(_request: Request, context: RouteContext) {
       );
     }
 
-    // Get the organization's AWS account
-    const customerAwsAccount = await db.query.awsAccount.findFirst({
-      where: eq(awsAccount.organizationId, orgWithMembership.id),
-    });
-
-    if (!customerAwsAccount) {
-      return NextResponse.json(
-        { error: "No AWS account connected" },
-        { status: 400 }
+    // Delete the SES template only where Wraps created it (a claim with
+    // createdByWrapsAt set), then drop those claims. Any other SES template
+    // of this name is left in place, and so is a claim recorded before claims
+    // existed, so a later publish may update the template again.
+    const sesTemplateName = templateData.sesTemplateName;
+    const claims = await findSesTemplateClaims(orgWithMembership.id, [
+      sesTemplateName,
+    ]);
+    const created = claims.filter(isCreatedByWraps);
+    for (const claim of created) {
+      const credentials = await getOrAssumeRole({
+        roleArn: claim.account.roleArn,
+        externalId: claim.account.externalId,
+        region: claim.account.region,
+      });
+      await deleteSESTemplate(credentials, claim.region, sesTemplateName);
+      await deleteSesTemplateClaims(orgWithMembership.id, [claim.id]);
+    }
+    if (created.length === 0) {
+      createRequestLogger({
+        path: "/api/[orgSlug]/emails/templates/[id]/publish",
+        method: "DELETE",
+        orgSlug,
+      }).info(
+        { templateId: id, sesTemplateName },
+        "Unpublish: SES template left in place"
       );
     }
-
-    // Get credentials for the customer's AWS account
-    const credentials = await getOrAssumeRole({
-      roleArn: customerAwsAccount.roleArn,
-      externalId: customerAwsAccount.externalId,
-      region: customerAwsAccount.region,
-    });
-
-    // Delete SES template
-    await deleteSESTemplate(
-      credentials,
-      customerAwsAccount.region,
-      templateData.sesTemplateName
-    );
 
     // Update template + audit log atomically
     const now = new Date();

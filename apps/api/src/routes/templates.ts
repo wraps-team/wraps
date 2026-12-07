@@ -38,15 +38,18 @@ import {
   encodeCursor,
   eq,
   escapeIlike,
+  maySesTemplateBeUpdated,
   or,
+  recordSesTemplateCreated,
   type TemplateBlocker,
   type TemplateVariableSchemaEntry,
   template,
   templateVariable,
 } from "@wraps/db";
 import {
-  deleteSESTemplate,
   generateSESTemplateName,
+  SESTemplateNotOwnedError,
+  sesTemplateRefusalMessage,
   transformVariablesForSes,
   upsertSESTemplate,
 } from "@wraps/email";
@@ -65,6 +68,7 @@ import {
 } from "../lib/activation-tracking";
 import { auditIp } from "../lib/audit-ip";
 import { parseCursorParam } from "../lib/cursor";
+import { log } from "../lib/logger";
 import { requirePermission } from "../lib/require-permission";
 import { templateStoreContext } from "../lib/template-compiler";
 import { createAuthenticatedRoutes, getAuth } from "../middleware/auth";
@@ -75,7 +79,7 @@ import { deleteTemplates } from "../services/template-delete";
 const errorResponse = t.Object({ error: t.String() });
 
 const DELETE_CONFIRM_REQUIRED =
-  "Confirmation required: pass confirm=true to delete this template. Deleting it cannot be undone, and its published SES copy is removed too.";
+  "Confirmation required: pass confirm=true to delete this template. Deleting it cannot be undone, and its published SES copy is removed too if Wraps created it.";
 
 async function slugTakenInOrg(
   slug: string,
@@ -214,6 +218,8 @@ const DETAIL_COLUMNS = {
   // Read by publish with compiledHtml, for markPublished; not in responses.
   bundleHash: template.bundleHash,
   variableSchema: template.variableSchema,
+  // Read by publish to word a refused publish; not in responses.
+  pushedFromCli: template.pushedFromCli,
 } as const;
 
 const COMPILES_NOTE =
@@ -790,26 +796,51 @@ export const templatesRoutes = createAuthenticatedRoutes("/v1/templates")
       );
       const sesSubject = transformVariablesForSes(tmpl.subject);
 
-      // 6. Generate the SES template name; clean up the old one on rename.
+      // 6. Generate the SES template name. After a rename the old SES
+      // template stays where it is (sends may still use it), and so does its
+      // claim.
       const sesTemplateName = generateSESTemplateName(tmpl.id, tmpl.name);
       if (tmpl.sesTemplateName && tmpl.sesTemplateName !== sesTemplateName) {
-        await deleteSESTemplate(
-          credentials,
-          account.region,
-          tmpl.sesTemplateName
-        ).catch(() => {
-          // Best-effort cleanup — an orphaned old-name SES template is not
-          // fatal to publishing under the new name.
+        log.info("Template publish: previous SES template left in place", {
+          organizationId: authContext.organizationId,
+          templateId: tmpl.id,
+          previousSesTemplateName: tmpl.sesTemplateName,
+          sesTemplateName,
         });
       }
 
-      // 7. Create or update the SES template.
-      await upsertSESTemplate(credentials, account.region, {
+      // 7. Create the SES template, or update it if Wraps holds a claim on
+      // this name in this account and region. Record the claim as soon as
+      // our Create succeeds, before anything else can fail.
+      const target = {
+        organizationId: authContext.organizationId,
+        awsAccountId: account.id,
+        region: account.region,
         templateName: sesTemplateName,
-        subject: sesSubject,
-        htmlPart: sesHtml,
-        textPart: sesText,
-      });
+      };
+      let outcome: "created" | "updated";
+      try {
+        outcome = await upsertSESTemplate(
+          credentials,
+          account.region,
+          {
+            templateName: sesTemplateName,
+            subject: sesSubject,
+            htmlPart: sesHtml,
+            textPart: sesText,
+          },
+          { mayUpdate: await maySesTemplateBeUpdated(target) }
+        );
+      } catch (error) {
+        if (error instanceof SESTemplateNotOwnedError) {
+          set.status = 409;
+          throw new Error(sesTemplateRefusalMessage(error, tmpl));
+        }
+        throw error;
+      }
+      if (outcome === "created") {
+        await recordSesTemplateCreated({ ...target, templateId: tmpl.id });
+      }
 
       // 8. Update the row. SES already succeeded — DB is the source of truth.
       const now = new Date();
@@ -849,11 +880,12 @@ export const templatesRoutes = createAuthenticatedRoutes("/v1/templates")
           publishedAt: t.String(),
         }),
         403: errorResponse,
+        409: errorResponse,
       },
       detail: {
         tags: ["templates"],
         summary: "Publish a template to SES",
-        description: `Creates or updates the SES email template for this template's compiledHtml/compiledText, then marks it PUBLISHED. Requires compiledHtml. ${COMPILES_NOTE}`,
+        description: `Creates the SES email template for this template's compiledHtml/compiledText, then marks it PUBLISHED. Requires compiledHtml. Wraps updates an existing SES template of that name only if Wraps created it in that AWS account and region; otherwise the request is refused with 409 and SES is left unchanged (rename the template, or push it again with the CLI if it was pushed from there). After a rename, the SES template under the old name is left in place. ${COMPILES_NOTE}`,
       },
     }
   )
@@ -966,7 +998,7 @@ export const templatesRoutes = createAuthenticatedRoutes("/v1/templates")
         tags: ["templates"],
         summary: "Delete a template",
         description:
-          "Deletes one template, org-scoped, along with its versions. Destructive: pass confirm=true, or the request is refused with 400 before anything changes. Refused with 409 (and nothing deleted) while a draft, scheduled, queued or processing broadcast (a paused broadcast counts as processing), or an enabled workflow (a send_email or send_sms step, or a cascade channel), still uses the template; blockingIds lists the template ids that are blocked. Completed, failed and cancelled broadcasts, and draft, paused and archived workflows, do not block. A published SES copy is removed best-effort from the org's AWS accounts. Requires templates delete permission (campaigns:write for API keys).",
+          "Deletes one template, org-scoped, along with its versions. Destructive: pass confirm=true, or the request is refused with 400 before anything changes. Refused with 409 (and nothing deleted) while a draft, scheduled, queued or processing broadcast (a paused broadcast counts as processing), or an enabled workflow (a send_email or send_sms step, or a cascade channel), still uses the template; blockingIds lists the template ids that are blocked. Completed, failed and cancelled broadcasts, and draft, paused and archived workflows, do not block. A published SES copy is removed best-effort, only from the AWS accounts where Wraps created it; an SES template Wraps didn't create is left in place. Requires templates delete permission (campaigns:write for API keys).",
       },
     }
   )

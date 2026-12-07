@@ -3,6 +3,7 @@ import {
   db,
   member,
   organization,
+  sesTemplateClaim,
   template,
   user,
 } from "@wraps/db";
@@ -207,6 +208,20 @@ async function createTestTemplate(
   return id;
 }
 
+/** Record that Wraps created `templateName` in the test AWS account. */
+async function claimCreated(templateName: string) {
+  await db
+    .insert(sesTemplateClaim)
+    .values({
+      organizationId: testOrganization.id,
+      awsAccountId: testAwsAccount.id,
+      region: testAwsAccount.region,
+      templateName,
+      createdByWrapsAt: new Date(),
+    })
+    .onConflictDoNothing();
+}
+
 // Set up test database
 beforeAll(async () => {
   // Insert test users
@@ -368,6 +383,7 @@ describe("Template Bulk Actions", () => {
         status: "PUBLISHED",
         sesTemplateName: "wraps-published-template-123",
       });
+      await claimCreated("wraps-published-template-123");
       const id2 = await createTestTemplate({
         name: "Draft Template",
         status: "DRAFT",

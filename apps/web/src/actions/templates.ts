@@ -8,11 +8,15 @@ import {
   awsAccount,
   db,
   findTemplateDeleteBlockers,
+  maySesTemplateBeUpdated,
+  recordSesTemplateCreated,
   template,
 } from "@wraps/db";
 import {
   deleteSESTemplate,
   generateSESTemplateName,
+  SESTemplateNotOwnedError,
+  sesTemplateRefusalMessage,
   testRenderSESTemplate,
   toSesVariableName,
   transformVariablesForSes,
@@ -199,12 +203,19 @@ export const publishTemplateToSES = orgAction(
         0,
         64
       );
-    await upsertSESTemplate(credentials, customerAwsAccount.region, {
-      templateName: probeName,
-      subject: sesSubject,
-      htmlPart: sesHtml,
-      textPart: sesText,
-    });
+    // The probe name is in Wraps' own namespace and is deleted right after,
+    // so a leftover probe of this template may be overwritten.
+    await upsertSESTemplate(
+      credentials,
+      customerAwsAccount.region,
+      {
+        templateName: probeName,
+        subject: sesSubject,
+        htmlPart: sesHtml,
+        textPart: sesText,
+      },
+      { mayUpdate: true }
+    );
     const renderCheck = await testRenderSESTemplate(
       credentials,
       customerAwsAccount.region,
@@ -233,25 +244,60 @@ export const publishTemplateToSES = orgAction(
       );
     }
 
-    // Clean up old SES template if name changed (e.g. after a rename)
+    // After a rename the old SES template stays where it is (sends may still
+    // use it), and so does its claim.
     if (
       templateData.sesTemplateName &&
       templateData.sesTemplateName !== sesTemplateName
     ) {
-      await deleteSESTemplate(
-        credentials,
-        customerAwsAccount.region,
-        templateData.sesTemplateName
-      ).catch(() => {}); // Best-effort cleanup
+      ctx.log.info(
+        {
+          templateId,
+          previousSesTemplateName: templateData.sesTemplateName,
+          sesTemplateName,
+        },
+        "Previous SES template left in place"
+      );
     }
 
-    // Create or update SES template with transformed variables
-    await upsertSESTemplate(credentials, customerAwsAccount.region, {
+    // Create the SES template, or update it if Wraps holds a claim on this
+    // name in this account and region. Record the claim as soon as our Create
+    // succeeds, before anything else can fail.
+    const target = {
+      organizationId,
+      awsAccountId: customerAwsAccount.id,
+      region: customerAwsAccount.region,
       templateName: sesTemplateName,
-      subject: sesSubject,
-      htmlPart: sesHtml,
-      textPart: sesText,
-    });
+    };
+    let outcome: "created" | "updated";
+    try {
+      outcome = await upsertSESTemplate(
+        credentials,
+        customerAwsAccount.region,
+        {
+          templateName: sesTemplateName,
+          subject: sesSubject,
+          htmlPart: sesHtml,
+          textPart: sesText,
+        },
+        { mayUpdate: await maySesTemplateBeUpdated(target) }
+      );
+    } catch (error) {
+      if (error instanceof SESTemplateNotOwnedError) {
+        ctx.log.warn(
+          { templateId, sesTemplateName },
+          "Publish refused: SES template not created by Wraps"
+        );
+        return {
+          success: false,
+          error: sesTemplateRefusalMessage(error, templateData),
+        };
+      }
+      throw error;
+    }
+    if (outcome === "created") {
+      await recordSesTemplateCreated({ ...target, templateId });
+    }
 
     // Update template in our database + audit log in one transaction
     const now = new Date();

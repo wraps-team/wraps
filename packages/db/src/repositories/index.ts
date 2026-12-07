@@ -14,5 +14,6 @@ export * from "./message-send-diagnostics";
 export * from "./message-sends";
 export * from "./notifications";
 export * from "./segments";
+export * from "./ses-template-claims";
 export * from "./subscriptions";
 export * from "./template-delete-blockers";

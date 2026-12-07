@@ -19,10 +19,12 @@ import {
   db,
   eq,
   isEmailSendable,
+  maySesTemplateBeUpdated,
   messageSend,
   organization,
   organizationExtension,
   type PreferredChannel,
+  recordSesTemplateCreated,
   template,
   topic,
   type WorkflowDefinitionSnapshot,
@@ -36,6 +38,7 @@ import {
 import {
   generateSESTemplateName,
   resolveAppUrl,
+  SESTemplateNotOwnedError,
   toSesVariableName,
   transformVariablesForSes,
   upsertSESTemplate,
@@ -586,7 +589,7 @@ export async function handleSendEmail(
         bundleHash: string | null;
       },
       credentials,
-      account.region,
+      { awsAccountId: wf.awsAccountId, region: account.region },
       organizationId
     );
     publishedHere = sesTemplateName !== null;
@@ -905,6 +908,9 @@ export async function handleSendEmail(
  * Auto-publish a template to SES if not already published.
  * Uses the existing compiledHtml from the template.
  * Returns the SES template name if successful, or null if publishing fails.
+ * An existing SES template of that name is updated only if Wraps holds a claim
+ * on it in this account and region; otherwise it is left untouched, this
+ * returns null, and the step sends raw HTML.
  */
 async function autoPublishTemplate(
   tmpl: {
@@ -920,9 +926,10 @@ async function autoPublishTemplate(
     secretAccessKey: string;
     sessionToken?: string;
   },
-  region: string,
+  account: { awsAccountId: string; region: string },
   organizationId: string
 ): Promise<string | null> {
+  const { region } = account;
   try {
     // 1. Transform variables for SES compatibility
     // compiledHtml already has {{contact.firstName}} format
@@ -937,12 +944,27 @@ async function autoPublishTemplate(
 
     // 2. Generate template name and publish to SES
     const sesTemplateName = generateSESTemplateName(tmpl.id, tmpl.name);
-    await upsertSESTemplate(credentials, region, {
+    const target = {
+      organizationId,
+      awsAccountId: account.awsAccountId,
+      region,
       templateName: sesTemplateName,
-      subject: sesSubject,
-      htmlPart: sesHtml,
-      textPart: sesText,
-    });
+    };
+    const outcome = await upsertSESTemplate(
+      credentials,
+      region,
+      {
+        templateName: sesTemplateName,
+        subject: sesSubject,
+        htmlPart: sesHtml,
+        textPart: sesText,
+      },
+      { mayUpdate: await maySesTemplateBeUpdated(target) }
+    );
+    // Recorded as soon as our Create succeeds, before anything else can fail.
+    if (outcome === "created") {
+      await recordSesTemplateCreated({ ...target, templateId: tmpl.id });
+    }
 
     // 3. Record the publish (sesTemplateName, publishedAt and
     // publishedBundleHash), scoped by the caller's organizationId.
@@ -963,6 +985,17 @@ async function autoPublishTemplate(
     });
     return sesTemplateName;
   } catch (error) {
+    if (error instanceof SESTemplateNotOwnedError) {
+      log.warn(
+        "Workflow: auto-publish left an SES template it may not update",
+        {
+          organizationId,
+          templateId: tmpl.id,
+          sesTemplateName: error.templateName,
+        }
+      );
+      return null; // Fall back to raw HTML
+    }
     log.error("Workflow: auto-publish failed", error);
     return null; // Fall back to raw HTML
   }

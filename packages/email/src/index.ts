@@ -60,6 +60,8 @@ export type {
 export {
   deleteSESTemplate,
   generateSESTemplateName,
+  SESTemplateNotOwnedError,
+  sesTemplateRefusalMessage,
   templateExists,
   testRenderSESTemplate,
   upsertSESTemplate,

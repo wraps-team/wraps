@@ -4,6 +4,7 @@ import {
   db,
   member,
   organization,
+  sesTemplateClaim,
   template,
   templateVersion,
   user,
@@ -812,6 +813,20 @@ describe("Templates API - DELETE /api/[orgSlug]/emails/templates/[id]", () => {
   });
 });
 
+/** Record that Wraps created `templateName` in the test AWS account. */
+async function claimCreated(templateName: string) {
+  await db
+    .insert(sesTemplateClaim)
+    .values({
+      organizationId: testOrganization.id,
+      awsAccountId: testAwsAccount.id,
+      region: testAwsAccount.region,
+      templateName,
+      createdByWrapsAt: new Date(),
+    })
+    .onConflictDoNothing();
+}
+
 describe("Templates API - DELETE SES cleanup", () => {
   it("should delete SES template when sesTemplateName is set", async () => {
     // Create a published template with an SES template name
@@ -825,6 +840,7 @@ describe("Templates API - DELETE SES cleanup", () => {
       sesTemplateName: "wraps-test-template-ses-delete",
       publishedAt: new Date(),
     });
+    await claimCreated("wraps-test-template-ses-delete");
 
     const { DELETE } = await import("../[orgSlug]/emails/templates/[id]/route");
 
@@ -917,6 +933,7 @@ describe("Templates API - DELETE SES cleanup", () => {
       sesTemplateName: "wraps-test-template-ses-fail",
       publishedAt: new Date(),
     });
+    await claimCreated("wraps-test-template-ses-fail");
 
     // Make SES delete fail
     mockDeleteSESTemplate.mockRejectedValueOnce(new Error("SES rate limit"));

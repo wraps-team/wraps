@@ -16,6 +16,7 @@ import {
   db,
   member,
   organization,
+  sesTemplateClaim,
   template,
   user,
   workflow,
@@ -311,8 +312,22 @@ async function clearRows() {
   const orgIds = [testOrg.id, otherOrg.id];
   await db.delete(batchSend).where(inArray(batchSend.organizationId, orgIds));
   await db.delete(workflow).where(inArray(workflow.organizationId, orgIds));
+  await db
+    .delete(sesTemplateClaim)
+    .where(inArray(sesTemplateClaim.organizationId, orgIds));
   await db.delete(template).where(inArray(template.organizationId, orgIds));
   await db.delete(auditLog).where(inArray(auditLog.organizationId, orgIds));
+}
+
+/** Record that Wraps created `templateName` in the org's AWS account. */
+async function claimCreated(templateName: string) {
+  await db.insert(sesTemplateClaim).values({
+    organizationId: testOrg.id,
+    awsAccountId: testAwsAccount.id,
+    region: testAwsAccount.region,
+    templateName,
+    createdByWrapsAt: new Date(),
+  });
 }
 
 // --- Setup ---
@@ -415,6 +430,7 @@ describe("bulkDeleteTemplates refuses templates still in use", () => {
 
   it("an unused template is deleted, audited, and removed from SES after the row is gone", async () => {
     const id = await newTemplate();
+    await claimCreated(`wraps-${id}`);
     // A completed broadcast does not block.
     await insertBroadcast(id, "completed", `${PREFIX} Old send`);
     const seen = recordRowStateAtSesDelete();
@@ -433,6 +449,7 @@ describe("bulkDeleteTemplates refuses templates still in use", () => {
   it("keeps the SES template when a surviving template shares its SES name", async () => {
     const sharedName = `wraps-${PREFIX}-shared`;
     const deleted = await newTemplate({ sesTemplateName: sharedName });
+    await claimCreated(sharedName);
     const survivor = await newTemplate({ sesTemplateName: sharedName });
 
     const result = await bulkDeleteTemplates(testOrg.id, [deleted]);
@@ -447,6 +464,7 @@ describe("bulkDeleteTemplates refuses templates still in use", () => {
     const sharedName = `wraps-${PREFIX}-shared-all`;
     const first = await newTemplate({ sesTemplateName: sharedName });
     const second = await newTemplate({ sesTemplateName: sharedName });
+    await claimCreated(sharedName);
 
     const result = await bulkDeleteTemplates(testOrg.id, [first, second]);
 
@@ -520,6 +538,7 @@ describe("DELETE /api/[orgSlug]/emails/templates/[id] refuses templates still in
 
   it("an unused template is deleted, audited, and removed from SES after the row is gone", async () => {
     const id = await newTemplate();
+    await claimCreated(`wraps-${id}`);
     const seen = recordRowStateAtSesDelete();
 
     const response = await routeDelete(id);
@@ -536,6 +555,7 @@ describe("DELETE /api/[orgSlug]/emails/templates/[id] refuses templates still in
   it("keeps the SES template when a surviving template shares its SES name", async () => {
     const sharedName = `wraps-${PREFIX}-route-shared`;
     const deleted = await newTemplate({ sesTemplateName: sharedName });
+    await claimCreated(sharedName);
     const survivor = await newTemplate({ sesTemplateName: sharedName });
 
     const response = await routeDelete(deleted);
