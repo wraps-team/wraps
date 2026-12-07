@@ -28,6 +28,7 @@ import { EventUsageCard } from "@/components/event-usage-card";
 import Loader from "@/components/loader";
 import { Button } from "@/components/ui/button";
 import { authClient } from "@/lib/auth-client";
+import { upgradeTargetParams } from "@/lib/billing-upgrade";
 import {
   type BillingInterval,
   getAnnualTotal,
@@ -40,6 +41,30 @@ import {
   PUBLIC_PLAN_IDS,
   toPublicPlanId,
 } from "@/lib/plans";
+
+/** The better-auth client returns errors instead of throwing them. */
+function unwrap<T>(result: {
+  data: T | null;
+  error: { message?: string } | null;
+}): T | null {
+  if (result.error) {
+    throw new Error(result.error.message || "Billing request failed");
+  }
+  return result.data;
+}
+
+type BillingRefusal = {
+  action: "portal" | "cancel" | "restore";
+  message: string;
+};
+
+function RefusalNote({ message }: { message: string }) {
+  return (
+    <p className="text-destructive text-sm" role="alert">
+      {message}
+    </p>
+  );
+}
 
 type OrganizationSettingsBillingProps = {
   organization: {
@@ -56,6 +81,7 @@ export function OrganizationSettingsBilling({
 }: OrganizationSettingsBillingProps) {
   const queryClient = useQueryClient();
   const [showCancelDialog, setShowCancelDialog] = useState(false);
+  const [refusal, setRefusal] = useState<BillingRefusal | null>(null);
   const [upgradeBillingInterval, setUpgradeBillingInterval] =
     useState<BillingInterval>("monthly");
 
@@ -101,29 +127,39 @@ export function OrganizationSettingsBilling({
   // Mutations
   const billingPortalMutation = useMutation({
     mutationFn: async () =>
-      authClient.subscription.billingPortal({
-        referenceId: organization.id,
-        returnUrl: `${window.location.origin}/${organization.slug}/settings/billing`,
-      }),
-    onSuccess: (result) => {
-      if (result.data?.url) {
-        window.location.href = result.data.url;
+      unwrap(
+        await authClient.subscription.billingPortal({
+          referenceId: organization.id,
+          customerType: "organization",
+          returnUrl: `${window.location.origin}/${organization.slug}/settings/billing`,
+        })
+      ),
+    onMutate: () => setRefusal(null),
+    onSuccess: (data) => {
+      if (data?.url) {
+        window.location.href = data.url;
       }
     },
     onError: (error: Error) => {
-      toast.error(error.message || "Failed to open billing portal");
+      setRefusal({
+        action: "portal",
+        message: error.message || "Failed to open billing portal",
+      });
     },
   });
 
   const upgradeMutation = useMutation({
     mutationFn: async ({ plan, annual }: { plan: string; annual: boolean }) =>
-      authClient.subscription.upgrade({
-        plan,
-        annual,
-        referenceId: organization.id,
-        successUrl: `${window.location.origin}/${organization.slug}/settings/billing?subscribed=true`,
-        cancelUrl: `${window.location.origin}/${organization.slug}/settings/billing`,
-      }),
+      unwrap(
+        await authClient.subscription.upgrade({
+          plan,
+          annual,
+          referenceId: organization.id,
+          ...(await upgradeTargetParams(organization.id)),
+          successUrl: `${window.location.origin}/${organization.slug}/settings/billing?subscribed=true`,
+          cancelUrl: `${window.location.origin}/${organization.slug}/settings/billing`,
+        })
+      ),
     onError: (error: Error) => {
       toast.error(error.message || "Failed to upgrade subscription");
     },
@@ -131,10 +167,14 @@ export function OrganizationSettingsBilling({
 
   const cancelMutation = useMutation({
     mutationFn: async () =>
-      authClient.subscription.cancel({
-        referenceId: organization.id,
-        returnUrl: `${window.location.origin}/${organization.slug}/settings/billing`,
-      }),
+      unwrap(
+        await authClient.subscription.cancel({
+          referenceId: organization.id,
+          customerType: "organization",
+          returnUrl: `${window.location.origin}/${organization.slug}/settings/billing`,
+        })
+      ),
+    onMutate: () => setRefusal(null),
     onSuccess: () => {
       queryClient.invalidateQueries({
         queryKey: ["subscription", organization.id],
@@ -143,15 +183,23 @@ export function OrganizationSettingsBilling({
       toast.success("Subscription cancelled successfully");
     },
     onError: (error: Error) => {
-      toast.error(error.message || "Failed to cancel subscription");
+      setShowCancelDialog(false);
+      setRefusal({
+        action: "cancel",
+        message: error.message || "Failed to cancel subscription",
+      });
     },
   });
 
   const restoreMutation = useMutation({
     mutationFn: async () =>
-      authClient.subscription.restore({
-        referenceId: organization.id,
-      }),
+      unwrap(
+        await authClient.subscription.restore({
+          referenceId: organization.id,
+          customerType: "organization",
+        })
+      ),
+    onMutate: () => setRefusal(null),
     onSuccess: () => {
       queryClient.invalidateQueries({
         queryKey: ["subscription", organization.id],
@@ -159,7 +207,10 @@ export function OrganizationSettingsBilling({
       toast.success("Subscription restored successfully");
     },
     onError: (error: Error) => {
-      toast.error(error.message || "Failed to restore subscription");
+      setRefusal({
+        action: "restore",
+        message: error.message || "Failed to restore subscription",
+      });
     },
   });
 
@@ -210,6 +261,9 @@ export function OrganizationSettingsBilling({
         }
       >
         <div className="space-y-4">
+          {refusal?.action === "portal" && (
+            <RefusalNote message={refusal.message} />
+          )}
           <div className="flex items-baseline gap-2">
             <span className="font-bold text-4xl">{planConfig.name}</span>
             {planConfig.price !== null && planConfig.price > 0 && (
@@ -249,6 +303,9 @@ export function OrganizationSettingsBilling({
                 Restore
               </Button>
             </div>
+          )}
+          {refusal?.action === "restore" && (
+            <RefusalNote message={refusal.message} />
           )}
         </div>
       </Panel>
@@ -376,7 +433,7 @@ export function OrganizationSettingsBilling({
 
       {/* Cancel Subscription */}
       {activeSubscription && !isCancelled && (
-        <div className="border-t pt-6">
+        <div className="space-y-2 border-t pt-6">
           <Button
             disabled={!canManageBilling}
             onClick={() => setShowCancelDialog(true)}
@@ -384,6 +441,9 @@ export function OrganizationSettingsBilling({
           >
             Cancel Subscription
           </Button>
+          {refusal?.action === "cancel" && (
+            <RefusalNote message={refusal.message} />
+          )}
         </div>
       )}
 

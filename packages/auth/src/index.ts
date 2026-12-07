@@ -47,6 +47,7 @@ import { userAc } from "better-auth/plugins/admin/access";
 import { desc, ne } from "drizzle-orm";
 import Stripe from "stripe";
 import { ac, roles } from "./access";
+import { createBillingAuthorizer } from "./billing-authorization";
 import {
   cancelOrganizationSubscriptions,
   closeOrganizationsOwnedBy,
@@ -66,6 +67,10 @@ import {
   type SignInCookies,
 } from "./step-up/session";
 import { onStripeEvent } from "./stripe-webhooks";
+import {
+  setSubscriptionCustomer,
+  stripeCustomerIdOf,
+} from "./subscription-customer";
 
 // --- Attribution tracking ---
 
@@ -1331,6 +1336,8 @@ export const auth = betterAuth<BetterAuthOptions>({
             stripeClient,
             stripeWebhookSecret: process.env.STRIPE_WEBHOOK_SECRET,
             onEvent: onStripeEvent,
+            // Each org is billed through a Stripe customer of its own.
+            organization: { enabled: true },
             subscription: {
               enabled: true,
               getCheckoutSessionParams: (_details, _ctx) => ({
@@ -1341,33 +1348,26 @@ export const auth = betterAuth<BetterAuthOptions>({
                   allow_promotion_codes: true,
                 },
               }),
-              authorizeReference: async ({ user, referenceId }) => {
-                // Verify user is a member of the organization
-                const membership = await db.query.member.findFirst({
-                  where: (members, { and, eq }) =>
-                    and(
-                      eq(members.userId, user.id),
-                      eq(members.organizationId, referenceId)
-                    ),
-                });
-
-                if (!membership) {
-                  throw new Error(
-                    "Unauthorized: You are not a member of this organization"
-                  );
-                }
-
-                // Optionally: restrict to owners/admins only
+              authorizeReference: createBillingAuthorizer(stripeClient),
+              // A checkout can complete on a reused row whose customer is
+              // missing or stale; record the one Stripe billed.
+              onSubscriptionComplete: async ({
+                subscription,
+                stripeSubscription,
+              }) => {
+                const stripeCustomerId = stripeCustomerIdOf(stripeSubscription);
                 if (
-                  membership.role !== "owner" &&
-                  membership.role !== "admin"
+                  subscription &&
+                  stripeCustomerId &&
+                  subscription.stripeCustomerId !== stripeCustomerId
                 ) {
-                  throw new Error(
-                    "Unauthorized: Only organization owners and admins can manage subscriptions"
+                  await setSubscriptionCustomer(
+                    subscription.id,
+                    stripeSubscription.id,
+                    stripeCustomerId,
+                    { replace: true }
                   );
                 }
-
-                return true;
               },
               plans: [...subscriptionPlans],
             },

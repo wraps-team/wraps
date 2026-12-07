@@ -11,6 +11,7 @@ import { BillingToggle } from "@/components/billing-toggle";
 import { PlanSelector } from "@/components/plan-selector";
 import { Button } from "@/components/ui/button";
 import { authClient } from "@/lib/auth-client";
+import { upgradeTargetParams } from "@/lib/billing-upgrade";
 import {
   type BillingInterval,
   getPriceByInterval,
@@ -162,6 +163,7 @@ export function BillingStep({
         plan: selectedPlan,
         annual: billingInterval === "annual",
         referenceId: organizationId,
+        ...(await upgradeTargetParams(organizationId)),
         successUrl: `${window.location.origin}/${orgSlug}/onboarding?step=2&subscribed=true`,
         cancelUrl: `${window.location.origin}/${orgSlug}/onboarding?step=1&plan=${selectedPlan}&interval=${billingInterval}`,
       });

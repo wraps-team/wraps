@@ -138,6 +138,9 @@ export const organization = pgTable("organization", {
   brandColor: text("brand_color"), // Hex color for branding (e.g., "#3b82f6")
   metadata: text("metadata"),
   stripeOrganizationId: text("stripe_organization_id"),
+  // The org's own Stripe customer (better-auth stripe organization mode).
+  // Unrelated to `stripeOrganizationId` above.
+  stripeCustomerId: text("stripe_customer_id"),
   createdAt: timestamp("created_at").notNull(),
 });
 

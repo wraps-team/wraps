@@ -16,13 +16,19 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 // Hoisted mocks — must use vi.hoisted so they're initialized before vi.mock factories run
-const { mockCapture, mockCreateFreeSubscription, mockToastError } = vi.hoisted(
-  () => ({
-    mockCapture: vi.fn(),
-    mockCreateFreeSubscription: vi.fn(),
-    mockToastError: vi.fn(),
-  })
-);
+const {
+  mockCapture,
+  mockCreateFreeSubscription,
+  mockGetUpgradeTarget,
+  mockToastError,
+  mockUpgrade,
+} = vi.hoisted(() => ({
+  mockCapture: vi.fn(),
+  mockCreateFreeSubscription: vi.fn(),
+  mockGetUpgradeTarget: vi.fn(),
+  mockToastError: vi.fn(),
+  mockUpgrade: vi.fn(),
+}));
 
 vi.mock("posthog-js", () => ({
   default: { capture: mockCapture },
@@ -35,6 +41,7 @@ vi.mock("next/navigation", () => ({
 
 vi.mock("@/actions/subscriptions", () => ({
   createFreeSubscription: mockCreateFreeSubscription,
+  getUpgradeTarget: mockGetUpgradeTarget,
 }));
 
 vi.mock("sonner", () => ({
@@ -48,7 +55,7 @@ vi.mock("sonner", () => ({
 vi.mock("@/lib/auth-client", () => ({
   authClient: {
     subscription: {
-      upgrade: vi.fn(() => Promise.resolve({ data: {}, error: null })),
+      upgrade: mockUpgrade,
     },
   },
 }));
@@ -159,6 +166,11 @@ describe("BillingStep — tracking", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mockCreateFreeSubscription.mockResolvedValue({ success: true });
+    mockGetUpgradeTarget.mockResolvedValue({
+      success: true,
+      subscriptionId: null,
+    });
+    mockUpgrade.mockResolvedValue({ data: {}, error: null });
   });
 
   afterEach(() => {
@@ -263,5 +275,44 @@ describe("BillingStep — tracking", () => {
         })
       );
     });
+  });
+
+  it("starts checkout on the org's own customer when the org has no paid subscription", async () => {
+    render(<BillingStep {...defaultProps} />);
+
+    fireEvent.click(screen.getByTestId("select-starter"));
+    fireEvent.click(await screen.findByText(/^Subscribe to/));
+
+    await waitFor(() => {
+      expect(mockUpgrade).toHaveBeenCalledTimes(1);
+    });
+    expect(mockGetUpgradeTarget).toHaveBeenCalledWith("org-123");
+    const [request] = mockUpgrade.mock.calls[0] ?? [];
+    expect(request).toMatchObject({
+      referenceId: "org-123",
+      customerType: "organization",
+    });
+    expect(request).not.toHaveProperty("subscriptionId");
+  });
+
+  it("changes the plan on the org's subscription when the org already pays", async () => {
+    mockGetUpgradeTarget.mockResolvedValue({
+      success: true,
+      subscriptionId: "sub_existing",
+    });
+    render(<BillingStep {...defaultProps} />);
+
+    fireEvent.click(screen.getByTestId("select-starter"));
+    fireEvent.click(await screen.findByText(/^Subscribe to/));
+
+    await waitFor(() => {
+      expect(mockUpgrade).toHaveBeenCalledTimes(1);
+    });
+    const [request] = mockUpgrade.mock.calls[0] ?? [];
+    expect(request).toMatchObject({
+      referenceId: "org-123",
+      subscriptionId: "sub_existing",
+    });
+    expect(request).not.toHaveProperty("customerType");
   });
 });

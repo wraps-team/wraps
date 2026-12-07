@@ -13,6 +13,7 @@ import {
 import {
   createFreeSubscription,
   getOrganizationSubscription,
+  getUpgradeTarget,
 } from "../subscriptions";
 
 // ── Static test fixtures ──────────────────────────────────────────────────────
@@ -217,6 +218,58 @@ describe("getOrganizationSubscription", () => {
       expect(result.subscription?.status).toBe("active");
       expect(result.subscription?.id).toBe("test-sub-existing-1");
     }
+  });
+});
+
+// ── getUpgradeTarget ──────────────────────────────────────────────────────────
+
+describe("getUpgradeTarget", () => {
+  const row = (
+    id: string,
+    fields: Partial<typeof subscription.$inferInsert>
+  ): typeof subscription.$inferInsert => ({
+    id,
+    plan: "starter",
+    referenceId: testOrg.id,
+    status: "active",
+    createdAt: new Date(),
+    updatedAt: new Date(),
+    ...fields,
+  });
+
+  it("names no subscription for a free org", async () => {
+    await db.insert(subscription).values(row("test-sub-target-free", {}));
+
+    const result = await getUpgradeTarget(testOrg.id);
+    expect(result).toEqual({ success: true, subscriptionId: null });
+  });
+
+  it("names the paid subscription when its row has no customer recorded", async () => {
+    await db.insert(subscription).values(
+      row("test-sub-target-reused", {
+        stripeSubscriptionId: "sub_target_reused",
+        stripeCustomerId: null,
+      })
+    );
+
+    const result = await getUpgradeTarget(testOrg.id);
+    expect(result).toEqual({
+      success: true,
+      subscriptionId: "sub_target_reused",
+    });
+  });
+
+  it("ignores a subscription that has ended", async () => {
+    await db.insert(subscription).values(
+      row("test-sub-target-ended", {
+        status: "canceled",
+        stripeSubscriptionId: "sub_target_ended",
+        stripeCustomerId: "cus_target_ended",
+      })
+    );
+
+    const result = await getUpgradeTarget(testOrg.id);
+    expect(result).toEqual({ success: true, subscriptionId: null });
   });
 });
 

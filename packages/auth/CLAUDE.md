@@ -279,6 +279,48 @@ All handlers use `getSubscriptionOrgAdmins(query)` to find the subscription, org
 
 A webhook resolves the org by the subscription id the event names, and falls back to the customer only when all of that customer's live rows belong to one org.
 
+Both this fallback and billing authorization read "live" from
+`live-subscriptions.ts` (`active`, `trialing`, `past_due`).
+
+### Organization billing (`billing-authorization.ts`)
+
+The plugin runs in organization mode: a new subscription is billed to a
+Stripe customer of the org's own (`organization.stripe_customer_id`, not the
+unrelated `stripe_organization_id`). `authorizeBillingReference` is its
+`authorizeReference`:
+
+- Only owners and admins manage billing.
+- Billing portal, cancel, upgrade and restore are refused (403
+  `PAYER_MUST_MANAGE_BILLING`) when a customer the request can open also pays
+  for another org's live subscription, unless the caller's own
+  `user.stripe_customer_id` is that customer.
+- An org's paid subscriptions are its live rows that name a Stripe
+  subscription or customer (`paidLiveSubscriptions`). An upgrade on an org
+  either runs in organization mode (`customerType`, body or query string)
+  for an org with none, or names one of them by `subscriptionId`. Organization
+  mode for an org that already pays gets 400 `ORGANIZATION_ALREADY_SUBSCRIBED`;
+  anything else gets 400 `UPGRADE_TARGET_OUT_OF_DATE` (reload and try again).
+  The web picks the target with `getUpgradeTarget`, so the plan changes on the
+  subscription's existing customer.
+- A checkout can complete on an org's reused free-plan row, which names the
+  subscription and no customer. `onSubscriptionComplete` records the customer
+  Stripe billed. For the org being acted on, the check reads a missing
+  customer from Stripe and saves it before deciding. It does not fill other
+  orgs' rows, so the payer check relies on the backfill: no live paid row may
+  lack its customer when this ships. `scripts/backfill-subscription-customers.ts` fills the rest
+  (dry run by default, `--apply` writes).
+- Organization mode adds org hooks: a rename updates the org customer's name
+  in Stripe, and delete refuses while the org customer has a subscription that
+  isn't canceled (it runs after `cancelOrganizationSubscriptions`). Both are
+  no-ops for an org with no org customer.
+- Ship order: like `session.verified_at`, every org read selects the declared
+  column, so apply the migration adding it in production before the PR that
+  declares it merges or deploys. Then run
+  `scripts/backfill-subscription-customers.ts` (dry run, then `--apply`) right
+  before merge and again right after deploy; the count of live paid rows with
+  no customer must be 0 both times, and any row the script skips blocks the
+  merge.
+
 ### Gotcha: Subscription Race Condition
 `customer.subscription.created` fires before better-auth creates the DB record. The handler gracefully handles missing subscriptions — `checkout.session.completed` acts as a fallback.
 

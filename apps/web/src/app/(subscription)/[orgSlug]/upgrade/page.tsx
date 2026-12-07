@@ -12,6 +12,7 @@ import Loader from "@/components/loader";
 import { PlanSelector } from "@/components/plan-selector";
 import { Button } from "@/components/ui/button";
 import { authClient } from "@/lib/auth-client";
+import { upgradeTargetParams } from "@/lib/billing-upgrade";
 import {
   getDisplayPrice,
   hasEarlyAdopterPricing,
@@ -118,6 +119,7 @@ export default function UpgradePage() {
       const result = await authClient.subscription.upgrade({
         plan: selectedPlan,
         referenceId: organization.id,
+        ...(await upgradeTargetParams(organization.id)),
         successUrl: `${window.location.origin}/${orgSlug}/emails?subscribed=true`,
         cancelUrl: `${window.location.origin}/${orgSlug}/upgrade?plan=${selectedPlan}`,
       });
