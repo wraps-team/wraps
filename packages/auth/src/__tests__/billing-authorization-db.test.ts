@@ -74,6 +74,7 @@ const { stripeMock, stripeSubsByCustomer, listOf } = vi.hoisted(() => {
         retrieve: vi.fn(),
         release: vi.fn(),
       },
+      webhooks: { constructEventAsync: vi.fn() },
     },
   };
 });
@@ -88,6 +89,8 @@ vi.mock("stripe", () => ({
 }));
 vi.mock("@wraps/email", () => ({ getWrapsClient: vi.fn() }));
 vi.mock("posthog-node", () => ({ PostHog: vi.fn() }));
+// Wraps' own event handling (emails, workflow events) is out of scope here.
+vi.mock("../stripe-webhooks", () => ({ onStripeEvent: vi.fn() }));
 
 const ORIGIN = "http://localhost:3000";
 const PAYER_MUST_MANAGE =
@@ -103,6 +106,8 @@ const customers = {
   soloPayer: `cus_${PREFIX}_${stamp}_solo_payer`,
   soloAdmin: `cus_${PREFIX}_${stamp}_solo_admin`,
   orgD: `cus_${PREFIX}_${stamp}_org_d`,
+  reusedPayer: `cus_${PREFIX}_${stamp}_reused_payer`,
+  reusedAdmin: `cus_${PREFIX}_${stamp}_reused_admin`,
   created: `cus_${PREFIX}_${stamp}_created`,
 };
 const stripeSubs = {
@@ -110,6 +115,8 @@ const stripeSubs = {
   B: `sub_${PREFIX}_${stamp}_b`,
   solo: `sub_${PREFIX}_${stamp}_solo`,
   D: `sub_${PREFIX}_${stamp}_d`,
+  reused: `sub_${PREFIX}_${stamp}_reused`,
+  checkout: `sub_${PREFIX}_${stamp}_checkout`,
 };
 const orgs = {
   A: key("org-a"),
@@ -118,6 +125,7 @@ const orgs = {
   free: key("org-free"),
   C: key("org-c"),
   D: key("org-d"),
+  reused: key("org-reused"),
 };
 
 let auth: typeof import("../index").auth;
@@ -146,10 +154,11 @@ async function signUp(name: string): Promise<void> {
 async function post(
   as: string,
   path: string,
-  body: Record<string, unknown>
+  body: Record<string, unknown>,
+  query = ""
 ): Promise<{ status: number; json: Record<string, unknown> }> {
   const res = await auth.handler(
-    new Request(`${ORIGIN}/api/auth${path}`, {
+    new Request(`${ORIGIN}/api/auth${path}${query}`, {
       method: "POST",
       headers: {
         origin: ORIGIN,
@@ -175,6 +184,8 @@ function stripeSubscription(id: string, customer: string, status = "active") {
       data: [
         {
           id: `si_${id}`,
+          current_period_start: 1_767_225_600,
+          current_period_end: 1_769_904_000,
           price: {
             id: process.env.STRIPE_STARTER_PRICE_ID,
             recurring: { usage_type: "licensed" },
@@ -195,6 +206,9 @@ function resetStripe() {
   ]);
   stripeSubsByCustomer.set(customers.soloPayer, [
     stripeSubscription(stripeSubs.solo, customers.soloPayer),
+  ]);
+  stripeSubsByCustomer.set(customers.reusedPayer, [
+    stripeSubscription(stripeSubs.reused, customers.reusedPayer),
   ]);
   const all = () => [...stripeSubsByCustomer.values()].flat();
 
@@ -254,6 +268,9 @@ function resetStripe() {
   m.subscriptionSchedules.list.mockReset().mockResolvedValue({ data: [] });
   m.subscriptionSchedules.retrieve.mockReset();
   m.subscriptionSchedules.release.mockReset();
+  m.webhooks.constructEventAsync
+    .mockReset()
+    .mockImplementation(async (payload: string) => JSON.parse(payload));
 }
 
 const stripe = () => stripeMock;
@@ -297,7 +314,27 @@ async function seedSubscriptions() {
       createdAt: now,
       updatedAt: now,
     },
+    // A free row that a checkout reused: it names the subscription, not the
+    // customer.
+    {
+      id: `${orgs.reused}-sub`,
+      plan: "starter",
+      referenceId: orgs.reused,
+      stripeCustomerId: null,
+      stripeSubscriptionId: stripeSubs.reused,
+      status: "active",
+      createdAt: now,
+      updatedAt: now,
+    },
   ]);
+}
+
+async function rowCustomer(rowId: string): Promise<string | null> {
+  const [row] = await db
+    .select({ stripeCustomerId: subscription.stripeCustomerId })
+    .from(subscription)
+    .where(eq(subscription.id, rowId));
+  return row?.stripeCustomerId ?? null;
 }
 
 describe("organization billing through the Stripe plugin", () => {
@@ -314,6 +351,8 @@ describe("organization billing through the Stripe plugin", () => {
       "freeAdmin",
       "ownerC",
       "ownerD",
+      "reusedPayer",
+      "reusedAdmin",
     ]) {
       await signUp(name);
     }
@@ -326,6 +365,8 @@ describe("organization billing through the Stripe plugin", () => {
     await setCustomer("adminB", customers.adminOfB);
     await setCustomer("soloPayer", customers.soloPayer);
     await setCustomer("soloAdmin", customers.soloAdmin);
+    await setCustomer("reusedPayer", customers.reusedPayer);
+    await setCustomer("reusedAdmin", customers.reusedAdmin);
 
     const now = new Date();
     await db.insert(organization).values(
@@ -354,6 +395,8 @@ describe("organization billing through the Stripe plugin", () => {
         membership(orgs.free, "freeAdmin", "owner"),
         membership(orgs.C, "ownerC", "owner"),
         membership(orgs.D, "ownerD", "owner"),
+        membership(orgs.reused, "reusedPayer", "owner"),
+        membership(orgs.reused, "reusedAdmin", "admin"),
       ]);
   }, 120_000);
 
@@ -362,6 +405,10 @@ describe("organization billing through the Stripe plugin", () => {
   beforeEach(async () => {
     resetStripe();
     await seedSubscriptions();
+    await db
+      .update(organization)
+      .set({ stripeCustomerId: null })
+      .where(like(organization.id, `${PREFIX}-%`));
   });
 
   const returnUrl = `${ORIGIN}/settings/billing`;
@@ -401,6 +448,11 @@ describe("organization billing through the Stripe plugin", () => {
         () => ({ referenceId: orgs.B, customerType: "organization" }),
       ],
       [
+        "restore without an explicit customer type",
+        "/subscription/restore",
+        () => ({ referenceId: orgs.B }),
+      ],
+      [
         "upgrade of the existing subscription",
         "/subscription/upgrade",
         () => ({
@@ -422,8 +474,26 @@ describe("organization billing through the Stripe plugin", () => {
         expect(stripe().billingPortal.sessions.create).not.toHaveBeenCalled();
         expect(stripe().checkout.sessions.create).not.toHaveBeenCalled();
         expect(stripe().customers.create).not.toHaveBeenCalled();
+        expect(stripe().subscriptions.update).not.toHaveBeenCalled();
       }
     );
+
+    it("an admin who is not the payer is refused when the org's row lacks its customer", async () => {
+      await db
+        .update(subscription)
+        .set({ stripeCustomerId: null })
+        .where(eq(subscription.id, `${orgs.B}-sub`));
+
+      const res = await post("adminB", "/subscription/billing-portal", {
+        referenceId: orgs.B,
+        customerType: "organization",
+        returnUrl,
+      });
+
+      expect(res.status).toBe(403);
+      expect(res.json.message).toBe(PAYER_MUST_MANAGE);
+      expect(stripe().billingPortal.sessions.create).not.toHaveBeenCalled();
+    });
 
     it("the payer opens the billing portal on their customer", async () => {
       const res = await post("payer", "/subscription/billing-portal", {
@@ -597,6 +667,176 @@ describe("organization billing through the Stripe plugin", () => {
         .where(eq(organization.id, orgs.solo));
       expect(row?.stripeCustomerId).toBeNull();
     });
+
+    it("an org that already pays is not given a second customer when the mode is in the query string", async () => {
+      const res = await post(
+        "soloPayer",
+        "/subscription/upgrade",
+        { referenceId: orgs.solo, plan: "growth", ...upgradeUrls },
+        "?customerType=organization"
+      );
+
+      expect(res.status).toBe(400);
+      expect(res.json.message).toBe(
+        "This organization already has a subscription. Change its plan instead of starting a new one."
+      );
+      expect(stripe().customers.create).not.toHaveBeenCalled();
+      expect(stripe().checkout.sessions.create).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ["an org that already pays", () => orgs.solo, "soloAdmin"],
+      ["an org with no subscription", () => orgs.C, "ownerC"],
+    ])(
+      "an upgrade on %s that names neither the org's subscription nor the org's own customer is refused",
+      async (_name, org, as) => {
+        const res = await post(as, "/subscription/upgrade", {
+          referenceId: org(),
+          plan: "growth",
+          ...upgradeUrls,
+        });
+
+        expect(res.status).toBe(400);
+        expect(res.json.message).toBe(
+          "This page is out of date. Reload the page and try again to change the plan."
+        );
+        expect(stripe().customers.create).not.toHaveBeenCalled();
+        expect(stripe().checkout.sessions.create).not.toHaveBeenCalled();
+        expect(stripe().billingPortal.sessions.create).not.toHaveBeenCalled();
+      }
+    );
+  });
+
+  describe("a paid row reused from the free plan, with no customer recorded", () => {
+    it("a plan change updates the subscription in place on the customer Stripe bills", async () => {
+      const res = await post("reusedAdmin", "/subscription/upgrade", {
+        referenceId: orgs.reused,
+        plan: "growth",
+        subscriptionId: stripeSubs.reused,
+        ...upgradeUrls,
+      });
+
+      expect(res.status).toBe(200);
+      expect(stripe().customers.create).not.toHaveBeenCalled();
+      expect(stripe().checkout.sessions.create).not.toHaveBeenCalled();
+      expect(stripe().billingPortal.sessions.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          customer: customers.reusedPayer,
+          flow_data: expect.objectContaining({
+            subscription_update_confirm: expect.objectContaining({
+              subscription: stripeSubs.reused,
+            }),
+          }),
+        })
+      );
+      expect(await rowCustomer(`${orgs.reused}-sub`)).toBe(
+        customers.reusedPayer
+      );
+    });
+
+    it("Manage Billing opens the customer Stripe bills", async () => {
+      const res = await post("reusedAdmin", "/subscription/billing-portal", {
+        referenceId: orgs.reused,
+        customerType: "organization",
+        returnUrl,
+      });
+
+      expect(res.status).toBe(200);
+      expect(stripe().billingPortal.sessions.create).toHaveBeenCalledWith(
+        expect.objectContaining({ customer: customers.reusedPayer })
+      );
+    });
+
+    it("the org is not given a customer of its own", async () => {
+      const res = await post("reusedPayer", "/subscription/upgrade", {
+        referenceId: orgs.reused,
+        customerType: "organization",
+        plan: "growth",
+        ...upgradeUrls,
+      });
+
+      expect(res.status).toBe(400);
+      expect(stripe().customers.create).not.toHaveBeenCalled();
+      expect(stripe().checkout.sessions.create).not.toHaveBeenCalled();
+    });
+  });
+
+  it("the customer backfill writes nothing on a dry run and records Stripe's customer with apply", async () => {
+    const { backfillSubscriptionCustomers } = await import(
+      "../subscription-customer"
+    );
+    const client = stripeMock as unknown as Parameters<
+      typeof backfillSubscriptionCustomers
+    >[0];
+    const expected = [
+      {
+        rowId: `${orgs.reused}-sub`,
+        organizationId: orgs.reused,
+        stripeSubscriptionId: stripeSubs.reused,
+        stripeCustomerId: customers.reusedPayer,
+      },
+    ];
+
+    const dryRun = await backfillSubscriptionCustomers(client, {
+      apply: false,
+      organizationIds: [orgs.reused, orgs.free],
+    });
+    expect(dryRun).toEqual(expected);
+    expect(await rowCustomer(`${orgs.reused}-sub`)).toBeNull();
+
+    const applied = await backfillSubscriptionCustomers(client, {
+      apply: true,
+      organizationIds: [orgs.reused, orgs.free],
+    });
+    expect(applied).toEqual(expected);
+    expect(await rowCustomer(`${orgs.reused}-sub`)).toBe(customers.reusedPayer);
+  });
+
+  it("a completed checkout records the customer on the row it reused", async () => {
+    stripeSubsByCustomer.set(customers.created, [
+      stripeSubscription(stripeSubs.checkout, customers.created),
+    ]);
+    const event = {
+      id: "evt_checkout",
+      type: "checkout.session.completed",
+      data: {
+        object: {
+          id: "cs_test",
+          mode: "subscription",
+          subscription: stripeSubs.checkout,
+          customer: customers.created,
+          client_reference_id: orgs.free,
+          metadata: {
+            subscriptionId: `${orgs.free}-sub`,
+            referenceId: orgs.free,
+          },
+        },
+      },
+    };
+
+    const res = await auth.handler(
+      new Request(`${ORIGIN}/api/auth/stripe/webhook`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "stripe-signature": "t=1,v1=test",
+        },
+        body: JSON.stringify(event),
+      })
+    );
+
+    expect(res.status).toBe(200);
+    const [row] = await db
+      .select({
+        stripeCustomerId: subscription.stripeCustomerId,
+        stripeSubscriptionId: subscription.stripeSubscriptionId,
+      })
+      .from(subscription)
+      .where(eq(subscription.id, `${orgs.free}-sub`));
+    expect(row).toEqual({
+      stripeCustomerId: customers.created,
+      stripeSubscriptionId: stripeSubs.checkout,
+    });
   });
 
   it("an org billed on its own customer deletes once its subscriptions are canceled", async () => {
@@ -622,6 +862,10 @@ describe("organization billing through the Stripe plugin", () => {
 
     expect(res.status).toBe(200);
     expect(stripe().subscriptions.cancel).toHaveBeenCalledWith(stripeSubs.D);
+    // The plugin's own delete check read the org customer's subscriptions.
+    expect(stripe().subscriptions.list).toHaveBeenCalledWith(
+      expect.objectContaining({ customer: customers.orgD, status: "all" })
+    );
     const rows = await db
       .select({ id: organization.id })
       .from(organization)
