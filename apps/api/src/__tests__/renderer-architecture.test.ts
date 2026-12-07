@@ -28,7 +28,8 @@ function sources(dir: string): string[] {
   return out;
 }
 
-const ENGINE = String.raw`["']@wraps\/template-engine["']`;
+/** The bare specifier with or without a subpath, or any path into the engine's sources (relative or deep). */
+const ENGINE = String.raw`["'](?:@wraps\/template-engine(?:\/[^"']*)?|[^"']*template-engine\/src[^"']*)["']`;
 /** Every way a file could reach the engine's `compile` or `render`. */
 const FORMS = {
   /** `import { compile } from`, `import { render } from` */
@@ -45,6 +46,10 @@ const FORMS = {
   dynamic: new RegExp(String.raw`import\(\s*${ENGINE}\s*\)`),
   /** `require("@wraps/template-engine")` */
   require: new RegExp(String.raw`require\(\s*${ENGINE}\s*\)`),
+  /** any import, re-export or require of a path into `template-engine/src` */
+  deep: new RegExp(
+    String.raw`(?:from|import\(|require\()\s*["'][^"']*template-engine\/src[^"']*["']`
+  ),
 };
 
 function importers(dir: string) {
@@ -73,6 +78,10 @@ describe("who may import the engine's compile or render", () => {
     ]);
   });
 
+  it("nothing under packages/template-store/src, in any form", () => {
+    expect(importers("packages/template-store/src")).toEqual([]);
+  });
+
   it("the patterns catch every import form", () => {
     const cases: Array<[keyof typeof FORMS, string]> = [
       ["named", 'import { parse, compile } from "@wraps/template-engine";'],
@@ -91,6 +100,18 @@ describe("who may import the engine's compile or render", () => {
         'import("@wraps/template-engine").then((m) => m.compile(s));',
       ],
       ["require", 'const e = require("@wraps/template-engine");'],
+      [
+        "named",
+        'import { render } from "../../../packages/template-engine/src/render";',
+      ],
+      [
+        "namespace",
+        'import * as engine from "../../template-engine/src/index";',
+      ],
+      ["dynamic", 'const e = await import("../template-engine/src/compile");'],
+      ["named", 'import { render } from "@wraps/template-engine/render";'],
+      ["deep", 'import { anything } from "@wraps/template-engine/src/render";'],
+      ["deep", 'export { x } from "../template-engine/src/internal";'],
     ];
     for (const [form, line] of cases) {
       expect(FORMS[form].test(line), line).toBe(true);
@@ -99,6 +120,11 @@ describe("who may import the engine's compile or render", () => {
     expect(
       Object.values(FORMS).some((re) =>
         re.test('import { parse } from "@wraps/template-engine";')
+      )
+    ).toBe(false);
+    expect(
+      Object.values(FORMS).some((re) =>
+        re.test('import { sourceHash } from "@wraps/template-engine";')
       )
     ).toBe(false);
   });
