@@ -13,7 +13,7 @@ import {
   verification,
 } from "@wraps/db";
 import { APIError } from "better-auth/api";
-import { gt } from "drizzle-orm";
+import { gt, ne } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { after } from "next/server";
 import { verifyOrgAccess } from "@/actions/shared/verify-org-access";
@@ -211,6 +211,25 @@ export const deleteSsoProvider = orgAction(
     if (!(await requireProviderOwnership(orgId, providerId)))
       return { success: false, error: "Provider not found" };
 
+    // The org's SCIM token rests on its SSO setup: removing the last
+    // provider revokes it, and the IdP has to be reconfigured. The token goes
+    // first, so a failed provider delete can't leave a token the dashboard
+    // no longer offers to revoke.
+    const scimTokenRevoked = await db.transaction(async (tx) => {
+      const otherProvider = await tx.query.ssoProvider.findFirst({
+        where: and(
+          eq(ssoProvider.organizationId, orgId),
+          ne(ssoProvider.providerId, providerId)
+        ),
+        columns: { id: true },
+      });
+      if (otherProvider) return false;
+      await tx
+        .delete(scimProvider)
+        .where(eq(scimProvider.organizationId, orgId));
+      return true;
+    });
+
     const hdrs = await import("next/headers").then((m) => m.headers());
     const deleted = await callAuthApi(() =>
       ssoApi.deleteSSOProvider({
@@ -220,25 +239,13 @@ export const deleteSsoProvider = orgAction(
     );
     if (!deleted.ok) return { success: false, error: deleted.error };
 
-    // The org's SCIM token rests on its SSO setup: with the last provider
-    // gone it is revoked, and the IdP has to be reconfigured.
     await ctx.audited(
-      async (tx) => {
-        const remaining = await tx.query.ssoProvider.findFirst({
-          where: eq(ssoProvider.organizationId, orgId),
-          columns: { id: true },
-        });
-        if (remaining) return false;
-        await tx
-          .delete(scimProvider)
-          .where(eq(scimProvider.organizationId, orgId));
-        return true;
-      },
-      (scimTokenRevoked) => ({
+      async () => scimTokenRevoked,
+      (revoked) => ({
         action: "sso.provider_deleted" as const,
         resource: "sso_provider",
         resourceId: providerId,
-        metadata: { providerId, scimTokenRevoked },
+        metadata: { providerId, scimTokenRevoked: revoked },
       })
     );
 

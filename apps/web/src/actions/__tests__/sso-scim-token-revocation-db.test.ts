@@ -1,10 +1,12 @@
 /**
  * An org's SCIM token rests on its SSO setup: removing the org's last SSO
  * provider revokes the token, so the IdP has to be reconfigured. Removing one
- * of several providers leaves it working. Real DB; the better-auth delete is
- * mocked to delete the row the way the SSO plugin does.
+ * of several providers leaves it working. The token is revoked before the
+ * provider is deleted. Real DB; the better-auth delete is mocked to delete the
+ * row the way the SSO plugin does.
  */
 
+import { auth } from "@wraps/auth";
 import { findScimProviderByToken, hashScimToken } from "@wraps/auth/scim-token";
 import {
   db,
@@ -14,6 +16,7 @@ import {
   ssoProvider,
   user,
 } from "@wraps/db";
+import { APIError } from "better-auth/api";
 import { eq, like } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { deleteSsoProvider } from "../sso";
@@ -132,6 +135,29 @@ describe("deleteSsoProvider and the org's SCIM token", () => {
 
     expect(result).toEqual({ success: true });
     expect(await findScimProviderByToken(token)).toBeNull();
+  });
+
+  it("has revoked the SCIM token when deleting the last provider fails", async () => {
+    const { orgId, providerIds, token } = await orgWithProviders(
+      "delete-fails",
+      1
+    );
+    const api = auth.api as unknown as {
+      deleteSSOProvider: ReturnType<typeof vi.fn>;
+    };
+    api.deleteSSOProvider.mockRejectedValueOnce(
+      new APIError("INTERNAL_SERVER_ERROR", { message: "delete failed" })
+    );
+
+    const result = await deleteSsoProvider(orgId, providerIds[0] ?? "");
+
+    expect(result.success).toBe(false);
+    expect(await findScimProviderByToken(token)).toBeNull();
+    const remaining = await db
+      .select({ id: ssoProvider.id })
+      .from(ssoProvider)
+      .where(eq(ssoProvider.organizationId, orgId));
+    expect(remaining).toHaveLength(1);
   });
 
   it("keeps the SCIM token while another SSO provider remains", async () => {
