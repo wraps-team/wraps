@@ -1,5 +1,6 @@
 "use server";
 
+import { paidLiveSubscriptions } from "@wraps/auth/live-subscriptions";
 import {
   createFreeSubscription as dbCreateFreeSubscription,
   getActiveSubscription,
@@ -80,6 +81,39 @@ export const getOrganizationSubscription = orgAction(
     return {
       success: true,
       subscription: sub ? toSubscriptionData(sub) : null,
+    };
+  }
+);
+
+export type GetUpgradeTargetResult =
+  | {
+      success: true;
+      /** Stripe id of the org's paid live subscription, if it has one. */
+      subscriptionId: string | null;
+    }
+  | {
+      success: false;
+      error: string;
+    };
+
+/**
+ * What a plan upgrade for this org acts on. An org that already pays changes
+ * the plan on that subscription; an org that doesn't starts a checkout on a
+ * Stripe customer of its own.
+ */
+export const getUpgradeTarget = orgAction(
+  {
+    name: "getUpgradeTarget",
+    resource: "billing",
+    permission: ["read"],
+    orgId: (organizationId: string) => organizationId,
+    onError: "Failed to fetch subscription",
+  },
+  async (_ctx, organizationId: string): Promise<GetUpgradeTargetResult> => {
+    const [paid] = await paidLiveSubscriptions(organizationId);
+    return {
+      success: true,
+      subscriptionId: paid?.stripeSubscriptionId ?? null,
     };
   }
 );
