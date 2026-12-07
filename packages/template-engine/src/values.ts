@@ -72,6 +72,8 @@ export const LIMITS = {
   inlineTextChars: 50_000,
   inlineSrcChars: 2000,
   inlineHrefChars: 2048,
+  /** Characters of text, `src`, `href` and `hrefExpr` in all the runs of one `setInline`. */
+  inlineTotalChars: 200_000,
 };
 
 /** Characters or array elements of work per extra step. */

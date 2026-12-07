@@ -20,7 +20,6 @@ const DEFAULT_TAG: Record<string, string> = {
   bold: "strong",
   italic: "em",
   underline: "u",
-  strike: "s",
   code: "code",
 };
 const VOCAB_TYPES = [
@@ -57,9 +56,11 @@ export type Vocab = {
 };
 export type ResolvedVocab = Record<string, VocabEntry>;
 
+// A whitespace run holding a newline becomes one space. `\s+` with a test, not `\s*\n\s*`: the latter backtracks
+// over a long run of spaces from every start (quadratic).
 const collapse = (s: string) =>
   s
-    .replace(/\s*\n\s*/g, " ")
+    .replace(/\s+/g, (m) => (m.includes("\n") ? " " : m))
     .replace(/,\s*\}/g, " }")
     .replace(/\{\s+\{/g, "{{")
     .replace(/\}\s+\}/g, "}}")
@@ -70,6 +71,18 @@ export const blockSigOf = (doc: InlineDoc, el: t.JSXElement) =>
   `${tagName(el.openingElement.name)} ${el.openingElement.attributes
     .map((a) => collapse(doc.file.source.slice(st(a), en(a))))
     .join(" ")}`;
+
+/**
+ * An attribute a new mark may copy: a string, or a bare flag. An expression-valued or spread attribute isn't
+ * copied (its source may name identifiers that don't exist here, and it can't be checked), only the template's
+ * literal ones.
+ */
+const isLiteralAttr = (a: t.JSXAttribute | t.JSXSpreadAttribute) =>
+  a.type === "JSXAttribute" &&
+  (a.value == null ||
+    a.value.type === "StringLiteral" ||
+    (a.value.type === "JSXExpressionContainer" &&
+      a.value.expression.type === "StringLiteral"));
 
 const isHref = (a: t.JSXAttribute | t.JSXSpreadAttribute) =>
   a.type === "JSXAttribute" &&
@@ -91,11 +104,14 @@ export function vocabOf(doc: InlineDoc, blocks?: IElement[]): Vocab {
           continue;
         }
         if (!mi.br && mi.type !== "span") {
-          const attrs = c.openingElement.attributes.map((a) =>
-            isHref(a) ? null : collapse(doc.file.source.slice(st(a), en(a)))
-          );
+          const attrs = c.openingElement.attributes
+            .filter((a) => isHref(a) || isLiteralAttr(a))
+            .map((a) =>
+              isHref(a) ? null : collapse(doc.file.source.slice(st(a), en(a)))
+            );
           const attrNodes = c.openingElement.attributes.filter(
-            (a): a is t.JSXAttribute => a.type === "JSXAttribute" && !isHref(a)
+            (a): a is t.JSXAttribute =>
+              a.type === "JSXAttribute" && !isHref(a) && isLiteralAttr(a)
           );
           const list = cands[mi.type as string] ?? [];
           cands[mi.type as string] = list;
@@ -167,6 +183,15 @@ export function vocabOf(doc: InlineDoc, blocks?: IElement[]): Vocab {
       }
       continue;
     }
+    if (type === "strike") {
+      defaults.strike = {
+        tag: "span",
+        attrs: ['style={{ textDecoration: "line-through" }}'],
+        attrNodes: [],
+        source: "default",
+      };
+      continue;
+    }
     defaults[type] = {
       tag: DEFAULT_TAG[type] as string,
       attrs: [],
@@ -192,6 +217,11 @@ function mostCommon<T>(list: T[], keyOf: (x: T) => string): T {
 export function resolveVocab(vocab: Vocab, blockSig: string): ResolvedVocab {
   const out: ResolvedVocab = {};
   for (const type of Object.keys(vocab.defaults)) {
+    if (type === "strike") {
+      // the one form the renderer allows; a template's own strike span is read, but the default is written
+      out[type] = vocab.defaults[type] as VocabEntry;
+      continue;
+    }
     const all = vocab.cands[type] ?? [];
     const same = all.filter((c) => c.blockSig === blockSig);
     if (same.length) {

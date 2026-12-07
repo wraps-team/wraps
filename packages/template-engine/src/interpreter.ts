@@ -62,7 +62,7 @@ import {
 // renders a bare <style> in the body, which verifyHtml always refuses
 // (087 review 3, finding 5).
 /** The @react-email/components names a template may import, and what each renders. */
-const RE_COMPONENTS = new Map<string, unknown>([
+export const RE_COMPONENTS = new Map<string, unknown>([
   ["Body", Body],
   ["Button", Button],
   ["Column", Column],
@@ -79,7 +79,7 @@ const RE_COMPONENTS = new Map<string, unknown>([
   ["Tailwind", Tailwind],
   ["Text", Text],
 ]);
-const HTML_ALLOWED = new Set([
+export const HTML_ALLOWED = new Set([
   "a",
   "b",
   "br",

@@ -7,6 +7,7 @@
 // The attributes of a new mark element go through `propProblem` where the element is written (plan.ts).
 import type * as t from "@babel/types";
 import { scanHandlebars } from "../handlebars-rule";
+import { HTML_ALLOWED, RE_COMPONENTS } from "../interpreter";
 import {
   classNameProblem,
   isAllowedUrl,
@@ -14,17 +15,12 @@ import {
   propProblem,
   URL_PROPS,
 } from "../props";
+import { TAGS } from "../verify";
 import { type Analysis, type InlineRun, tokenizeString } from "./analyze";
+import { InlineRefused } from "./errors";
 import type { VocabEntry } from "./vocab";
 
-/** A request the engine refuses; apply turns it into an OpError. */
-export class InlineRefused extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = "InlineRefused";
-  }
-}
-
+const LOWER = /^[a-z]/;
 const VAR_NAME = /^\{\{([A-Za-z_][A-Za-z0-9_.]*)\}\}$/;
 
 /** `{{NAME}}` under the source-stage rule: one tag, no helper, no fallback, not `else`, `if`, `this` or `each`. */
@@ -152,6 +148,21 @@ function libraryProblem(name: string, value: unknown): string | null {
   return null;
 }
 
+/** A new mark's own tag must be one `render` and `verifyHtml` accept, so a default can't stage a template that won't render. */
+function tagProblem(v: VocabEntry, tagKey: string): string | null {
+  if (v.lib) {
+    return null;
+  }
+  if (LOWER.test(v.tag)) {
+    return HTML_ALLOWED.has(v.tag) && TAGS.has(v.tag)
+      ? null
+      : "the renderer doesn't allow this tag";
+  }
+  return RE_COMPONENTS.has(tagKey)
+    ? null
+    : "the renderer doesn't allow this component";
+}
+
 /**
  * Every attribute a new mark element of vocabulary entry `v` gets (the ones copied from the template, and the
  * link's `href`) must pass the same allowlist `setProp` uses. `tagKey` is the name `propProblem` keys by.
@@ -161,6 +172,10 @@ export function checkNewMark(
   tagKey: string,
   href: string | null
 ): void {
+  const tag = tagProblem(v, tagKey);
+  if (tag) {
+    throw new InlineRefused(`new <${v.tag}>: ${tag}`);
+  }
   const problem = (name: string, value: unknown) =>
     v.lib ? libraryProblem(name, value) : propProblem(tagKey, name, value);
   for (const a of v.attrNodes) {

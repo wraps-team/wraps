@@ -47,4 +47,22 @@ const atomRun = z
   .strict();
 
 export const inlineRunSchema = z.union([textRun, atomRun]);
-export const inlineRunsSchema = z.array(inlineRunSchema).max(LIMITS.inlineRuns);
+/** The characters one run holds that the engine reads or writes: its text or src, and each mark's href and hrefExpr. */
+function sizeOf(r: z.infer<typeof inlineRunSchema>): number {
+  let n = r.type === "text" ? r.text.length : (r.src?.length ?? 0);
+  for (const m of r.marks) {
+    n += (m.href?.length ?? 0) + (m.hrefExpr?.length ?? 0);
+  }
+  return n;
+}
+
+export const inlineRunsSchema = z
+  .array(inlineRunSchema)
+  .max(LIMITS.inlineRuns)
+  .refine(
+    (runs) =>
+      runs.reduce((n, r) => n + sizeOf(r), 0) <= LIMITS.inlineTotalChars,
+    {
+      message: `a setInline holds at most ${LIMITS.inlineTotalChars} characters in all its runs`,
+    }
+  );

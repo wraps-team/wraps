@@ -181,6 +181,9 @@ const totals = {
   renderIdentical: 0,
   inverseCases: 0,
   twoOpCases: 0,
+  allBlocksLists: 0,
+  forcedWithInverse: 0,
+  renderedPerturbations: 0,
   newLinkImportCases: 0,
   reasons: {} as Record<string, number>,
   perturb: {} as Record<string, Tally>,
@@ -222,6 +225,8 @@ describe("setInline on the corpus", () => {
     totals.templates++;
     totals.blocks += blocks.length;
     const okBlocks: { id: string; runs: InlineRun[] }[] = [];
+    const baseline = await render(ms);
+    const renderedKinds = new Set<string>();
 
     for (const block of blocks) {
       const r = parseInline(ms, block.id);
@@ -243,6 +248,9 @@ describe("setInline on the corpus", () => {
       try {
         const full = run(ms, [{ op: "setInline", id: block.id, runs: r.runs }]);
         exact(ms, full, `${entry} ${block.id} full rewrite`);
+        if (full.inverse.length > 0) {
+          totals.forcedWithInverse++;
+        }
         const again = parseInline(full.moduleSet, block.id);
         expect(again.ok).toBe(true);
         totals.forcedFull++;
@@ -271,24 +279,40 @@ describe("setInline on the corpus", () => {
         const d = diffLines(source, res.moduleSet.files[entry] as string);
         t.maxDiffLines = Math.max(t.maxDiffLines, d.added + d.removed);
         exact(ms, res, `${entry} ${block.id} ${p.kind}`);
+        // a bold or a link must still render: the first one of each kind per template
+        if (
+          (p.kind === "bold a word" || p.kind === "link a word") &&
+          !renderedKinds.has(p.kind)
+        ) {
+          renderedKinds.add(p.kind);
+          const out = await render(res.moduleSet);
+          expect(out.issues, `${entry} ${block.id} ${p.kind}`).toEqual(
+            baseline.issues
+          );
+          totals.renderedPerturbations++;
+        }
       }
     }
 
     // (c) every representable block rewritten at once renders identically
     if (okBlocks.length) {
-      const before = await render(ms);
+      const before = baseline;
       // in chunks: one apply re-parses the entry for every op, and a batch has a budget (LIMITS.applyParseBytes)
       seam.force = true;
       let cur = ms;
       let after: Awaited<ReturnType<typeof render>>;
       try {
         for (let i = 0; i < okBlocks.length; i += 6) {
-          cur = run(
+          const res = run(
             cur,
             okBlocks
               .slice(i, i + 6)
               .map((b) => ({ op: "setInline", id: b.id, runs: b.runs }))
-          ).moduleSet;
+          );
+          // the lists where an earlier setInline moves a later one's block
+          exact(cur, res, `${entry} all-blocks list ${i}`);
+          totals.allBlocksLists++;
+          cur = res.moduleSet;
         }
         after = await render(cur);
       } finally {
@@ -320,8 +344,10 @@ describe("setInline on the corpus", () => {
       walkText(root, plainTexts);
     }
     const inline = okBlocks.find((b) => b.runs.some((r) => r.type === "text"));
+    const inlinePath = inline ? `${inline.id.split("#")[0]}.` : null;
+    // a text node outside the inline block (a path prefix must end at a dot: 0.1.2 is not 0.1.20)
     const other = plainTexts.find(
-      (x) => !(inline && x.id.startsWith(inline.id.split("#")[0] as string))
+      (x) => !(inlinePath && x.id.startsWith(inlinePath))
     );
     if (inline && other) {
       const first = inline.runs.findIndex((r) => r.type === "text");
@@ -421,6 +447,30 @@ describe("setInline on the corpus", () => {
     expect(totals.zeroDiff).toBe(totals.representable);
     expect(totals.forcedFull).toBe(totals.representable);
     expect(totals.renderIdentical).toBe(totals.renderChecked);
+    // The planner seam intercepted (otherwise the forced rewrites above forced nothing), and each forced
+    // rewrite of a block really changed it.
+    expect(seam.plans).toBeGreaterThan(totals.representable * 5);
+    expect(totals.forcedWithInverse).toBe(726);
+    // Pinned: a loop that `continue`s on an error would drop cases silently. The 9 blocks that are a string-only
+    // component (the buttons) take no bold or link, so bold and link a word run on 629, not the spike's 638.
+    expect(totals.allBlocksLists).toBe(137);
+    expect(totals.twoOpCases).toBe(92);
+    expect(totals.newLinkImportCases).toBe(8);
+    expect(totals.renderedPerturbations).toBe(92);
+    expect(totals.inverseCases).toBe(4716);
+    expect(
+      Object.fromEntries(
+        Object.entries(totals.perturb).map(([k, t]) => [k, t.cases])
+      )
+    ).toEqual({
+      "type at start": 726,
+      "type in middle": 726,
+      "type at end": 726,
+      "bold a word": 629,
+      "link a word": 629,
+      "unmark a mark": 159,
+      "delete across a mark edge": 158,
+    });
     for (const [kind, t] of Object.entries(totals.perturb)) {
       expect(t.applied + t.refused, kind).toBe(t.cases);
       expect(t.fallback, kind).toBe(0);

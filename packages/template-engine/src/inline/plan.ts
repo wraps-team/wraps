@@ -30,7 +30,8 @@ import {
   unit,
   unitEq,
 } from "./analyze";
-import { checkNewMark, InlineRefused, validateRuns } from "./validate";
+import { InlineRefused } from "./errors";
+import { checkNewMark, validateRuns } from "./validate";
 import {
   blockSigOf,
   type ResolvedVocab,
@@ -185,6 +186,20 @@ function buildTree(
   return build(0, rel.length, new Set());
 }
 
+const isAllSpaces = (v: string) => {
+  for (let i = 0; i < v.length; i += 1) {
+    if (v.charAt(i) !== " ") {
+      return false;
+    }
+  }
+  return v.length > 0;
+};
+
+const PLAIN_ATTR = /^[^"&\r\n\\]*$/;
+/** A JSX attribute value for `v`: JSX strings take no backslash escapes and decode entities, so those go in `{"..."}`. */
+const attrValue = (v: string) =>
+  PLAIN_ATTR.test(v) ? `"${v}"` : `{${JSON.stringify(v)}}`;
+
 /** The opening tag `o` with its href set to `href` (string), as text. */
 function withHref(
   src: string,
@@ -199,7 +214,7 @@ function withHref(
       x.name.type === "JSXIdentifier" &&
       x.name.name === "href"
   );
-  const lit = JSON.stringify(href);
+  const lit = attrValue(href);
   if (!a) {
     const at = en(o.name) - base;
     return `${text.slice(0, at)} href=${lit}${text.slice(at)}`;
@@ -219,7 +234,7 @@ type Emitter = {
 
 function makeEmitter(
   a: Analysis,
-  vocab: ResolvedVocab,
+  getVocab: () => ResolvedVocab,
   hrefChanges: Map<string, string>
 ): Emitter {
   const doc = a.doc;
@@ -255,15 +270,13 @@ function makeEmitter(
         info: C.info,
       };
     }
-    const v = vocab[mark.type] as VocabEntry | undefined;
+    const v = getVocab()[mark.type] as VocabEntry | undefined;
     if (!v) {
       throw new InlineRefused(`can't create a new ${mark.type} mark`);
     }
     const tagKey = doc.file.imports.get(v.tag)?.imported ?? v.tag;
     const href =
-      mark.hrefExpr != null
-        ? `{${mark.hrefExpr}}`
-        : JSON.stringify(mark.href ?? "");
+      mark.hrefExpr != null ? `{${mark.hrefExpr}}` : attrValue(mark.href ?? "");
     checkNewMark(v, tagKey, mark.type === "link" ? (mark.href ?? null) : null);
     if (v.needsImport) {
       imports.add(v.needsImport);
@@ -302,14 +315,21 @@ function makeEmitter(
 
 // Leading/trailing spaces next to a line break would be dropped by JSX: write them as {" "}.
 function protectEdges(s: string, leftNL: boolean, rightNL: boolean): string {
-  let out = s;
+  // Loops, not `/ +$/`: that regex rescans a long run of spaces from every position (quadratic).
+  let a = 0;
   if (leftNL) {
-    out = out.replace(/^ +/, (m) => `{${JSON.stringify(m)}}`);
+    while (a < s.length && s.charAt(a) === " ") {
+      a += 1;
+    }
   }
+  let b = s.length;
   if (rightNL) {
-    out = out.replace(/ +$/, (m) => `{${JSON.stringify(m)}}`);
+    while (b > a && s.charAt(b - 1) === " ") {
+      b -= 1;
+    }
   }
-  return out;
+  const wrap = (x: string) => (x ? `{${JSON.stringify(x)}}` : "");
+  return wrap(s.slice(0, a)) + s.slice(a, b) + wrap(s.slice(b));
 }
 
 // ---- locating the window in the source -------------------------------------
@@ -706,8 +726,8 @@ function wrapTouched(
   });
   // JSXText ranges and {" "} containers inside the block
   const texts: [number, number][] = [];
-  const spaces: number[] = [];
-  const joints: number[] = [];
+  const spaces = new Set<number>();
+  const joints = new Set<number>();
   const walkJsx = (el: t.JSXElement) => {
     const kids = el.children;
     // a tag or expression touching non-space text or another tag: a newline there means nothing to JSX
@@ -723,7 +743,7 @@ function wrapTouched(
       ) {
         continue;
       }
-      joints.push(st(b));
+      joints.add(st(b));
     }
     for (const ch of kids) {
       if (ch.type === "JSXText") {
@@ -733,14 +753,30 @@ function wrapTouched(
       } else if (
         ch.type === "JSXExpressionContainer" &&
         ch.expression.type === "StringLiteral" &&
-        /^ +$/.test(ch.expression.value)
+        isAllSpaces(ch.expression.value)
       ) {
-        spaces.push(en(ch));
+        spaces.add(en(ch));
       }
     }
   };
   walkJsx(blk.ast as t.JSXElement);
-  const textAt = (i: number) => texts.find(([s, e]) => s <= i && i < e);
+  // texts are in source order and don't overlap: a binary search, not a scan per character
+  const textAt = (i: number) => {
+    let lo = 0;
+    let hi = texts.length - 1;
+    while (lo <= hi) {
+      const mid = Math.floor((lo + hi) / 2);
+      const [s, e] = texts[mid] as [number, number];
+      if (i < s) {
+        hi = mid - 1;
+      } else if (i >= e) {
+        lo = mid + 1;
+      } else {
+        return texts[mid];
+      }
+    }
+    return;
+  };
   const lines = new Set<number>();
   for (const [s, e] of ranges) {
     for (
@@ -786,7 +822,7 @@ function wrapTouched(
           cands.push({ at: i, del: 1, text: `${SP}\n${ind}`, eol: SP.length });
         }
       } else if (
-        (spaces.includes(i) || joints.includes(i)) &&
+        (spaces.has(i) || joints.has(i)) &&
         /\S/.test(src[i] as string)
       ) {
         cands.push({ at: i, del: 0, text: `\n${ind}`, eol: 0 });
@@ -863,11 +899,16 @@ export function planInline(
   const hrefChanges = new Map<string, string>();
   V = normalizeKeys(a, V, hrefChanges);
 
-  const emitter = makeEmitter(
-    a,
-    resolveVocab(vocab ?? vocabOf(doc), blockSigOf(doc, a.root.el)),
-    hrefChanges
-  );
+  // Only a mark with no kept element needs the template's vocabulary, and building it walks every text block.
+  let resolved: ResolvedVocab | null = null;
+  const getVocab = () => {
+    resolved ??= resolveVocab(
+      vocab ?? vocabOf(doc),
+      blockSigOf(doc, a.root.el)
+    );
+    return resolved;
+  };
+  const emitter = makeEmitter(a, getVocab, hrefChanges);
   const depthOf = (key: string) => a.els.get(key)?.depth;
 
   let p = 0;

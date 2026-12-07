@@ -4,8 +4,8 @@
 import { createTwoFilesPatch } from "diff";
 import { bundleHash as computeBundleHash } from "./hash";
 import { elementAt, type InlineRun } from "./inline/analyze";
+import { InlineRefused } from "./inline/errors";
 import { applyPatches as applyInlinePatches, planInline } from "./inline/plan";
-import { InlineRefused } from "./inline/validate";
 import {
   type AnyOp,
   type InternalOp,
@@ -341,6 +341,12 @@ class Session {
       throw new Refused(`node "${id}" can no longer be located`);
     }
     return node;
+  }
+
+  /** The node `id` and the source it addresses: the state the list (or the last rebase) started from. */
+  baseNode(id: string): { node: INode; source: string } | undefined {
+    const node = this.base.tree.nodes.get(id);
+    return node ? { node, source: this.base.tree.file.source } : undefined;
   }
 
   resolveElement(id: string): IElement {
@@ -1448,6 +1454,26 @@ function setInlineOp(
 ): OpOutcome {
   const n = s.resolveElement(op.id);
   const src = s.source;
+  if (n.isFragment || n.selfClosing || n.closeStart === null) {
+    throw new Refused(
+      `<${n.tag || "fragment"}> has no children to edit as rich text`
+    );
+  }
+  // Keys address the children as the list found them: an earlier edit inside this block would shift them.
+  const was = s.baseNode(op.id);
+  if (
+    was &&
+    isElement(was.node) &&
+    was.node.closeStart !== null &&
+    was.source.slice(was.node.openEnd, was.node.closeStart) !==
+      src.slice(n.openEnd, n.closeStart)
+  ) {
+    throw new Refused(
+      "the block's children were already edited earlier in this list; send this setInline in its own apply"
+    );
+  }
+  // Analysing the block walks the whole template, even when nothing changes: charge it like a parse.
+  s.charge(src);
   let plan: ReturnType<typeof planInline>;
   try {
     plan = planInline(s.cur.tree, n, op.runs as InlineRun[], {
@@ -1464,8 +1490,11 @@ function setInlineOp(
     throw err;
   }
   const blk = elementAt(plan.next, plan.blockStart);
-  if (plan.noop || !blk || blk.closeStart === null) {
+  if (plan.noop) {
     return { file: s.entry, patches: [], inverse: () => [] };
+  }
+  if (!blk || blk.closeStart === null) {
+    throw new Refused("internal: the edited block can't be found again");
   }
   const text = plan.next.file.source.slice(blk.openEnd, blk.closeStart);
   const outcome = childrenOutcome(

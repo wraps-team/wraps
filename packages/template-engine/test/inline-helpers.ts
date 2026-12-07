@@ -9,6 +9,8 @@ export const ENTRY = "templates/t.tsx";
 const SITE_KIT_STUB = `export function P({ children }: { children: string }) { return <p>{children}</p>; }
 export function A({ href, children }: { href: string; children: string }) { return <a href={href}>{children}</a>; }
 export function Code({ children }: { children: string }) { return <code>{children}</code>; }
+export function PrimaryButton({ href, children }: { href: string; children: string }) { return <a href={href}>{children}</a>; }
+export function SecondaryButton({ href, children }: { href: string; children: string }) { return <a href={href}>{children}</a>; }
 `;
 
 export function moduleSetOf(source: string): ModuleSet {

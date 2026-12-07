@@ -5,10 +5,12 @@ import {
   bundleHash,
   type InlineRun,
   internalOpSchema,
+  LIMITS,
   OpError,
   opSchema,
   parse,
   parseInline,
+  render,
 } from "../src/index";
 import {
   applyOps,
@@ -586,5 +588,288 @@ describe("restoreChildren", () => {
         { op: "setText", id: text.id, text: "x" },
       ])
     ).toThrow(/removed by an earlier op/);
+  });
+});
+
+// ---- review 1 -------------------------------------------------------------------------------------------------
+
+const PLAIN = `import { Html, Text } from "@react-email/components";
+export default function T() {
+  return (
+    <Html>
+      <Text>Read the docs today, and then read them again tomorrow.</Text>
+    </Html>
+  );
+}
+`;
+
+describe("a new mark is written with a tag the renderer accepts", () => {
+  it.each(["bold", "italic", "underline", "strike", "code", "link"] as const)(
+    "a new %s mark renders with no issue",
+    async (type) => {
+      const mark: Mark =
+        type === "link" ? { type, href: "https://wraps.dev/docs" } : { type };
+      const e = edit(PLAIN, 0, (runs) => markRange(runs, 0, 9, 13, [mark]));
+      const out = await render(e.res.moduleSet);
+      expect(out.issues).toEqual([]);
+      expect(out.html).toContain(">docs<");
+      // it reads back as the mark that was asked for
+      expect(e.runs.map((r) => r.marks.map((m) => m.type))).toContainEqual([
+        type,
+      ]);
+      expect(undo(e.res).files[ENTRY]).toBe(PLAIN);
+    }
+  );
+
+  it("a strike is a span with a line-through style (neither <s> nor <del> render)", async () => {
+    const e = edit(PLAIN, 0, (runs) =>
+      markRange(runs, 0, 9, 13, [{ type: "strike" }])
+    );
+    expect(e.source).toContain(
+      `<span style={{ textDecoration: "line-through" }}>docs</span>`
+    );
+    expect((await render(e.res.moduleSet)).html).toContain("line-through");
+  });
+
+  it("refuses a vocabulary tag the renderer doesn't allow", () => {
+    const src = `import { Html, Text, CodeInline } from "@react-email/components";
+export default function T() {
+  return (
+    <Html>
+      <Text>Run <CodeInline>wraps init</CodeInline> now.</Text>
+      <Text>Then run something else, and also this.</Text>
+    </Html>
+  );
+}
+`;
+    const { ms, id, runs } = read(src, 1);
+    expect(() =>
+      applyOps(ms, [
+        {
+          op: "setInline",
+          id,
+          runs: markRange(runs, 0, 5, 9, [{ type: "code" }]),
+        },
+      ])
+    ).toThrow(/new <CodeInline>: the renderer doesn't allow this component/);
+  });
+
+  it("copies only the template's literal attributes onto a new mark", () => {
+    const src = `import { Html, Text, Link } from "@react-email/components";
+export default function T({ go }) {
+  return (
+    <Html>
+      <Text className="p">Read the <Link className="u" style={{ color: "red" }} onClick={go} href="https://a.dev">docs</Link> now.</Text>
+      <Text className="p">Another paragraph, with words in it.</Text>
+    </Html>
+  );
+}
+`;
+    const e = edit(src, 1, (runs) =>
+      markRange(runs, 0, 0, 7, [{ type: "link", href: "https://b.dev" }])
+    );
+    expect(e.source).toContain(
+      `<Link className="u" href="https://b.dev">Another</Link>`
+    );
+    expect(e.source).not.toMatch(
+      /<Link className="u" href="https:\/\/b.dev"[^>]*(style|onClick)/
+    );
+  });
+});
+
+describe("hrefs that JSX strings can't hold", () => {
+  it.each([
+    'https://x.dev/a"b',
+    "https://x.dev/a\\b",
+    "https://x.dev/?a=1&amp;b=2",
+    "https://x.dev/a&b",
+  ])("write %s and read it back exactly", (href) => {
+    const neu = edit(PLAIN, 0, (runs) =>
+      markRange(runs, 0, 9, 13, [{ type: "link", href }])
+    );
+    expect(neu.runs.find((r) => r.marks.length)?.marks[0]).toMatchObject({
+      type: "link",
+      href,
+    });
+    expect(undo(neu.res).files[ENTRY]).toBe(PLAIN);
+    // and retargeting a kept link
+    const kept = edit(FIXTURE, 1, (runs) =>
+      runs.map((r) => ({
+        ...r,
+        marks: r.marks.map((m) => (m.type === "link" ? { ...m, href } : m)),
+      }))
+    );
+    expect(
+      kept.runs
+        .find((r) => r.marks.some((m) => m.type === "link"))
+        ?.marks.find((m) => m.type === "link")
+    ).toMatchObject({ href });
+    expect(kept.source).toContain(`className="text-gray-900 underline"`);
+  });
+});
+
+describe("limits", () => {
+  it("the schema caps the characters of all the runs together", () => {
+    const run = {
+      type: "text",
+      text: "a".repeat(LIMITS.inlineTextChars),
+      marks: [],
+    };
+    const ok = { op: "setInline", id: "0#aaaaaa", runs: [run, run, run, run] };
+    expect(opSchema.safeParse(ok).success).toBe(true); // 4 x 50k = 200k
+    const over = {
+      ...ok,
+      runs: [
+        ...ok.runs,
+        { type: "br", marks: [{ type: "link", href: "h".repeat(2) }] },
+      ],
+    };
+    expect(opSchema.safeParse(over).success).toBe(false);
+    const manyHrefs = {
+      ...ok,
+      runs: Array.from({ length: 200 }, () => ({
+        type: "text",
+        text: "x",
+        marks: [{ type: "link", href: "h".repeat(LIMITS.inlineHrefChars) }],
+      })),
+    };
+    expect(opSchema.safeParse(manyHrefs).success).toBe(false);
+  });
+
+  it("a setInline that changes nothing still costs its analysis, so a list of them hits the parse budget", () => {
+    const big = `${FIXTURE}// ${"x".repeat(2200)}\n`;
+    const { ms, id, runs } = read(big, 1);
+    const ops = Array.from({ length: 1000 }, () => ({
+      op: "setInline",
+      id,
+      runs,
+    }));
+    expect(() => applyOps(ms, ops)).toThrow(/re-parses more than/);
+    // a handful is fine
+    expect(() => applyOps(ms, ops.slice(0, 5))).not.toThrow();
+  });
+});
+
+describe("string-only library components take no marks", () => {
+  const src = `import { Html } from "@react-email/components";
+import { PrimaryButton, SecondaryButton } from "./_components/site-kit";
+export default function T() {
+  return (
+    <Html>
+      <SecondaryButton href="https://wraps.dev/mcp">MCP reference</SecondaryButton>
+      <PrimaryButton href="https://wraps.dev">Get started</PrimaryButton>
+    </Html>
+  );
+}
+`;
+  it.each([0, 1])(
+    "refuses a link, bold or break inside button %i, and allows plain typing",
+    (i) => {
+      const { ms, id, runs } = read(src, i);
+      const first = runs[0] as Extract<Run, { type: "text" }>;
+      for (const marks of [
+        [{ type: "link", href: "https://x.dev" }],
+        [{ type: "bold" }],
+      ] as Mark[][]) {
+        const err = (() => {
+          try {
+            applyOps(ms, [
+              { op: "setInline", id, runs: [{ ...first, marks }] },
+            ]);
+          } catch (e) {
+            return e;
+          }
+        })();
+        expect(err).toBeInstanceOf(OpError);
+        expect((err as Error).message).toMatch(/only takes plain text/);
+      }
+      expect(() =>
+        applyOps(ms, [
+          { op: "setInline", id, runs: [{ ...first, text: `${first.text}!` }] },
+        ])
+      ).not.toThrow();
+      expect(() =>
+        applyOps(ms, [
+          { op: "setInline", id, runs: [first, { type: "br", marks: [] }] },
+        ])
+      ).toThrow(OpError);
+    }
+  );
+});
+
+describe("mark keys and earlier ops in the same list", () => {
+  it("a setStyle on the block first leaves a kept link's opening tag byte for byte", () => {
+    const { ms, id, runs } = read(FIXTURE, 1);
+    const typed = runs.map((r) =>
+      r.type === "text" && r.text === " today."
+        ? { ...r, text: " today, yes." }
+        : r
+    );
+    const res = applyOps(ms, [
+      { op: "setStyle", id, key: "color", value: "red" },
+      { op: "setInline", id, runs: typed },
+    ]);
+    const out = res.moduleSet.files[ENTRY] as string;
+    expect(out).toContain(
+      `<Link className="text-gray-900 underline" href="https://wraps.dev/docs">`
+    );
+    expect(out).toContain("today, yes.");
+    expect(out).toMatch(/<Text[^>]*color/);
+    expect(undo(res).files[ENTRY]).toBe(FIXTURE);
+  });
+
+  it("an earlier edit inside the block's children refuses the setInline", () => {
+    const { ms, id, runs } = read(FIXTURE, 1);
+    const root = parse(ms).root as {
+      children: { id: string; children: { id: string }[] }[];
+    };
+    const hello = (root.children[1] as { children: { id: string }[] })
+      .children[0] as { id: string };
+    expect(() =>
+      applyOps(ms, [
+        { op: "setText", id: hello.id, text: "Howdy " },
+        { op: "setInline", id, runs },
+      ])
+    ).toThrow(/already edited earlier in this list/);
+    expect(() =>
+      applyOps(ms, [
+        { op: "setInline", id, runs: runs.slice(0, 2) },
+        { op: "setInline", id, runs },
+      ])
+    ).toThrow(/already edited earlier in this list/);
+  });
+});
+
+describe("blocks that can't take children", () => {
+  it("a fragment, a self-closing element and a locked block are OpErrors", () => {
+    const src = `import { Section, Hr } from "@react-email/components";
+export default function T() {
+  return (
+    <>
+      <Section>
+        loose text
+        <Hr />
+      </Section>
+      <Hr />
+    </>
+  );
+}
+`;
+    const ms = moduleSetOf(src);
+    const tree = parse(ms).root as {
+      id: string;
+      children: { id: string; children: { id: string }[] }[];
+    };
+    const runs = [{ type: "text" as const, text: "x", marks: [] }];
+    for (const id of [tree.id, (tree.children[1] as { id: string }).id]) {
+      expect(() => applyOps(ms, [{ op: "setInline", id, runs }])).toThrow(
+        OpError
+      );
+    }
+    expect(() =>
+      applyOps(ms, [
+        { op: "setInline", id: (tree.children[0] as { id: string }).id, runs },
+      ])
+    ).toThrow(/block can't be edited as rich text: contains <Hr>/);
   });
 });

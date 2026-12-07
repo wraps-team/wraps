@@ -2,7 +2,7 @@
 //
 // A run is { type: "text", text, marks } or an atom { type: "br" | "var" | "hb" | "ref" | "code", src?, marks }.
 // A mark is { type: "bold"|"italic"|"underline"|"strike"|"code"|"link"|"span", key?, href?, hrefExpr? }.
-// `key` is `e<offset>` of the JSX element the mark came from, counted from the block's start. Marks that keep their key keep that element's exact
+// `key` is `e<offset>` of the JSX element the mark came from, counted from the end of the block's opening tag. Marks that keep their key keep that element's exact
 // opening tag; marks without a key are new and are written with the JSX this template already uses for that mark.
 import type * as t from "@babel/types";
 import {
@@ -13,6 +13,7 @@ import {
   type INode,
   unwrap,
 } from "../parse";
+import { InlineRefused } from "./errors";
 
 export const MARK_TYPES = [
   "link",
@@ -64,10 +65,19 @@ const RE_MARKS: Record<string, MarkType> = { Link: "link", CodeInline: "code" };
 /**
  * Library components that are inline marks. The engine has no component
  * metadata yet, so this is the place to extend: the two site-kit components.
- * Both type `children: string`, so nothing may nest inside them.
  */
 export const LIB_MARKS: Record<string, MarkType> = { A: "link", Code: "code" };
-export const STRING_ONLY: ReadonlySet<string> = new Set(["A", "Code"]);
+/**
+ * Library components typed `children: string` (site-kit's `A`, `Code` and the two buttons): nothing may nest
+ * inside them. The engine reads only the entry's source, not the library files' prop types, so this is a list
+ * to extend, not derived.
+ */
+export const STRING_ONLY: ReadonlySet<string> = new Set([
+  "A",
+  "Code",
+  "PrimaryButton",
+  "SecondaryButton",
+]);
 /** Blocks whose text must stay plain (no marks, no line breaks). */
 const PLAIN_BLOCKS: ReadonlySet<string> = new Set([
   "Preview",
@@ -105,25 +115,90 @@ export const indentAt = (s: string, i: number) =>
 
 // Handlebars tokens inside a string: a whole inline {{#if}}..{{/if}} block is one atom; {{name}} is a variable;
 // any other {{...}} (a split {{#if x}}, {{else}}, {{/if}}) is an atom too.
-const HB_TOKEN = /\{\{#if\s+[\w.]+\s*\}\}[\s\S]*?\{\{\/if\}\}|\{\{[^{}]*\}\}/g;
+// Scanned with indexOf, never a lazy regex: a lazy `[\s\S]*?` to `{{/if}}` rescans the rest of the string for
+// every `{{#if x}}` that has no close (quadratic). Once no `{{/if}}` follows, no later `{{#if` can find one either.
 const VAR_RE = /^\{\{\s*([\w.]+)\s*\}\}$/;
 const ELSE_OR_CLOSE = /^\{\{\s*(else|\/)/;
+const IF_CLOSE = "{{/if}}";
+const WORD = /[\w.]/;
+const SPACE = /\s/;
 export const isVarSrc = (s: string) => VAR_RE.test(s);
+
+/** The end of `{{#if NAME}}` at `i` (`\{\{#if\s+[\w.]+\s*\}\}`), or -1. A single left-to-right pass. */
+function ifHeaderEnd(s: string, i: number): number {
+  if (!s.startsWith("{{#if", i)) {
+    return -1;
+  }
+  let j = i + 5;
+  const ws = j;
+  while (j < s.length && SPACE.test(s.charAt(j))) {
+    j += 1;
+  }
+  if (j === ws) {
+    return -1;
+  }
+  const name = j;
+  while (j < s.length && WORD.test(s.charAt(j))) {
+    j += 1;
+  }
+  if (j === name) {
+    return -1;
+  }
+  while (j < s.length && SPACE.test(s.charAt(j))) {
+    j += 1;
+  }
+  return s.startsWith("}}", j) ? j + 2 : -1;
+}
+
+/** The end of `{{[^{}]*}}` at `i`, or -1. Stops at the first brace, so scans never overlap. */
+function plainTagEnd(s: string, i: number): number {
+  let j = i + 2;
+  while (j < s.length && s.charAt(j) !== "{" && s.charAt(j) !== "}") {
+    j += 1;
+  }
+  return s.startsWith("}}", j) ? j + 2 : -1;
+}
 
 type Token = { t: "text" | "var" | "hb"; v: string };
 export function tokenizeString(s: string): Token[] {
   const out: Token[] = [];
   let last = 0;
-  for (const m of s.matchAll(HB_TOKEN)) {
-    const at = m.index ?? 0;
+  let pos = 0;
+  let closeAfter = true; // false once no `{{/if}}` is left in the rest of the string
+  while (true) {
+    const at = s.indexOf("{{", pos);
+    if (at === -1) {
+      break;
+    }
+    let end = -1;
+    if (closeAfter) {
+      const h = ifHeaderEnd(s, at);
+      if (h !== -1) {
+        const c = s.indexOf(IF_CLOSE, h);
+        if (c === -1) {
+          closeAfter = false;
+        } else {
+          end = c + IF_CLOSE.length;
+        }
+      }
+    }
+    if (end === -1) {
+      end = plainTagEnd(s, at);
+    }
+    if (end === -1) {
+      pos = at + 1;
+      continue;
+    }
     if (at > last) {
       out.push({ t: "text", v: s.slice(last, at) });
     }
+    const v = s.slice(at, end);
     out.push({
-      t: VAR_RE.test(m[0]) && !ELSE_OR_CLOSE.test(m[0]) ? "var" : "hb",
-      v: m[0],
+      t: VAR_RE.test(v) && !ELSE_OR_CLOSE.test(v) ? "var" : "hb",
+      v,
     });
-    last = at + m[0].length;
+    last = end;
+    pos = end;
   }
   if (last < s.length) {
     out.push({ t: "text", v: s.slice(last) });
@@ -264,6 +339,40 @@ export type MarkInfo = {
   stringOnly?: boolean;
 };
 
+/** `style={{ textDecoration: "line-through" }}` on the element's opening tag. */
+function hasLineThrough(el: t.JSXElement): boolean {
+  for (const a of el.openingElement.attributes) {
+    if (
+      a.type !== "JSXAttribute" ||
+      a.name.type !== "JSXIdentifier" ||
+      a.name.name !== "style" ||
+      a.value?.type !== "JSXExpressionContainer" ||
+      a.value.expression.type !== "ObjectExpression"
+    ) {
+      continue;
+    }
+    for (const p of a.value.expression.properties) {
+      if (
+        p.type === "ObjectProperty" &&
+        ((p.key.type === "Identifier" && p.key.name === "textDecoration") ||
+          (p.key.type === "StringLiteral" &&
+            p.key.value === "textDecoration")) &&
+        p.value.type === "StringLiteral" &&
+        p.value.value.includes("line-through")
+      ) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+/** A library component typed `children: string`, used as the block itself. */
+function isStringOnlyComponent(doc: InlineDoc, tag: string): boolean {
+  const imp = doc.file.imports.get(tag);
+  return !!imp?.from.startsWith(".") && STRING_ONLY.has(imp.imported);
+}
+
 export function markInfo(
   doc: InlineDoc,
   el: t.JSXElement | t.JSXFragment | t.Node
@@ -276,6 +385,10 @@ export function markInfo(
     return { br: true, tag };
   }
   if (/^[a-z]/.test(tag)) {
+    // The renderer allows neither <s> nor <del>: a strike is a span with a line-through style.
+    if (tag === "span" && hasLineThrough(el)) {
+      return { type: "strike", tag };
+    }
     const type = Object.hasOwn(HTML_MARKS, tag) ? HTML_MARKS[tag] : undefined;
     return type ? { type, tag } : null;
   }
@@ -421,12 +534,13 @@ function stringValue(e: t.Node): string | null {
 export function analyzeBlock(doc: InlineDoc, block: IElement): Analysis {
   const el0 = block.ast;
   if (el0.type !== "JSXElement") {
-    throw new Error(`no element ${block.id}`);
+    throw new InlineRefused(`${block.id} is not an element with children`);
   }
   const src = doc.file.source;
-  // A mark's key is its element's offset from the block's start, not from the file's: an earlier op in the same
-  // list moves the block, and a key from the input must still find its element.
-  const origin = st(el0);
+  // A mark's key is its element's offset from the end of the block's opening tag, not from the file's: an earlier
+  // op in the same list moves the block, or changes its opening tag, and a key from the input must still find
+  // its element. (An earlier edit to the block's children is refused by the op.)
+  const origin = en(el0.openingElement);
   const keyOf = (el: t.Node) => `e${st(el) - origin}`;
   const units: Unit[] = [];
   const els = new Map<string, Container>();
@@ -607,7 +721,8 @@ export function analyzeBlock(doc: InlineDoc, block: IElement): Analysis {
     comments,
     codeAtoms,
     plain,
-    stringOnly: !!blockInfo?.stringOnly,
+    stringOnly:
+      !!blockInfo?.stringOnly || isStringOnlyComponent(doc, block.tag),
     blockMark: blockInfo?.type ?? null,
     doc,
   };
