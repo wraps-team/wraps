@@ -743,6 +743,13 @@
       "when": 1796590338630,
       "tag": "0105_grant_api_key_scopes",
       "breakpoints": true
+    },
+    {
+      "idx": 106,
+      "version": "7",
+      "when": 1796610115418,
+      "tag": "0106_ses_template_claim",
+      "breakpoints": true
     }
   ]
 }
