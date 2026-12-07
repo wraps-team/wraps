@@ -32,13 +32,13 @@ describe("/auth when a login can't be linked to an existing account", () => {
     vi.clearAllMocks();
   });
 
-  it("tells the user to sign in with their password and verify their email", async () => {
+  it("tells the user to sign in with their password and link the provider, or ask their admin to verify the SSO domain", async () => {
     nav.search = "mode=signin&error=account_not_linked";
     render(<AuthForms />);
     await waitFor(() => expect(toast.error).toHaveBeenCalled());
-    expect(toastedMessage()).toMatch(/password/i);
-    expect(toastedMessage()).toMatch(/verify your email/i);
-    expect(toastedMessage()).not.toMatch(/SSO/);
+    expect(toastedMessage()).toBe(
+      "This sign-in couldn't be linked to your existing Wraps account. Sign in with your password (or reset it), then link this provider from Settings → Account. If you sign in through your company's SSO, ask your organization admin to verify the SSO domain in Settings → SSO & SCIM."
+    );
   });
 
   it("keeps the SSO advice for an SSO login", async () => {

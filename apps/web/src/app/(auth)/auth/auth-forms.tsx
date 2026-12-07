@@ -17,10 +17,9 @@ const authModes = ["signin", "signup"] as const;
 const AUTH_ERROR_MESSAGES: Record<string, string> = {
   "account not linked":
     "Sign-in succeeded at your identity provider, but the account couldn't be linked to your existing Wraps account. Ask your organization admin to verify the SSO domain in Settings → SSO & SCIM, then try again.",
-  // Google, GitHub or SAML, onto an existing account whose email isn't
-  // verified.
+  // Google, GitHub or SAML: the existing account's email isn't verified, or the SSO domain isn't verified.
   account_not_linked:
-    "This email already has a Wraps account that isn't verified. Sign in with your password (or reset it), verify your email in Settings → Security, then try again.",
+    "This sign-in couldn't be linked to your existing Wraps account. Sign in with your password (or reset it), then link this provider from Settings → Account. If you sign in through your company's SSO, ask your organization admin to verify the SSO domain in Settings → SSO & SCIM.",
   "unable to link account":
     "Sign-in succeeded at your identity provider, but linking it to your Wraps account failed. Please try again or contact your administrator.",
   "signup disabled":
