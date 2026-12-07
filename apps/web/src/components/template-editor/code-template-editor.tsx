@@ -88,21 +88,13 @@ export function CodeTemplateEditor({
   );
 
   // The source and sourceHash this editor last loaded or saved, held together.
-  // It follows every refreshed `template`; the code view decides whether its
-  // edits can move onto a new base, and the AI panel pins the hash a proposal
-  // was generated against.
+  // It moves only on this session's own events (a save, an AI apply, Load
+  // latest, a restore), never on a refetched `template`: a commit made
+  // elsewhere surfaces as a 409 on the next save, with Load latest to take it.
   const [base, setBase] = useState<EditBase>({
     source: template.source ?? null,
     hash: template.sourceHash ?? null,
   });
-  useEffect(() => {
-    setBase((current) =>
-      current.source === (template.source ?? null) &&
-      current.hash === (template.sourceHash ?? null)
-        ? current
-        : { source: template.source ?? null, hash: template.sourceHash ?? null }
-    );
-  }, [template.source, template.sourceHash]);
   // Bumped to remount the code view from the current base.
   const [codeViewKey, setCodeViewKey] = useState(0);
 

@@ -97,6 +97,21 @@ type FavoritePrompt = {
   prompt: string;
 };
 
+/** The TSX in the last message, if that message is the assistant's. */
+function latestAssistantCode(messages: UIMessage[]): string | null {
+  const lastMessage = messages.at(-1);
+  if (lastMessage?.role !== "assistant") {
+    return null;
+  }
+  const textContent = lastMessage.parts
+    .filter(
+      (part): part is { type: "text"; text: string } => part.type === "text"
+    )
+    .map((part) => part.text)
+    .join("");
+  return extractTsxCode(textContent);
+}
+
 function useFavoritePrompts() {
   const [favorites, setFavorites] = useState<FavoritePrompt[]>([]);
 
@@ -155,10 +170,23 @@ export function CodeTemplateAIPanel({
   const [isCompiling, setIsCompiling] = useState(false);
   const [autoFixAttempted, setAutoFixAttempted] = useState(false);
   const lastAppliedSourceRef = useRef<string | null>(currentSource);
-  // Read when a proposal lands, so it is pinned to the template it was
-  // generated against even if the template moves on before Apply.
-  const currentHashRef = useRef(currentHash);
-  currentHashRef.current = currentHash;
+  // The source and hash the panel would send now, from one snapshot.
+  const currentBaseRef = useRef({ source: currentSource, hash: currentHash });
+  currentBaseRef.current = { source: currentSource, hash: currentHash };
+  // The snapshot the last request from this mount sent as `existingSource`. A
+  // response is pinned to its hash; with none (a reloaded conversation) there
+  // is nothing to pin to, so no Apply card.
+  const requestBaseRef = useRef<{
+    source: string;
+    hash: string | null;
+  } | null>(null);
+  // Builds every request's body, so the source the AI is given and the hash
+  // its answer is applied with come from the same snapshot.
+  const pinRequestBody = useCallback(() => {
+    const sent = currentBaseRef.current;
+    requestBaseRef.current = sent;
+    return { existingSource: sent.source || undefined };
+  }, []);
   // The hash of the proposal an auto-fix replaces; the fix is applied with it.
   const autoFixHashRef = useRef<string | null>(null);
   const [hasShownWarningToast, setHasShownWarningToast] = useState(false);
@@ -262,7 +290,6 @@ export function CodeTemplateAIPanel({
         templateId,
         conversationId: conversationId ?? undefined,
         brandKitId: selectedBrandKit?.id,
-        existingSource: currentSource || undefined,
         imageUrl: imageAttachment?.url,
         imageBase64: imageAttachment?.base64,
         imageMediaType: imageAttachment?.base64
@@ -312,7 +339,7 @@ export function CodeTemplateAIPanel({
   // Throttle AI requests
   const sendMessageThrottler = useThrottler(
     (text: string) => {
-      sendMessage({ text });
+      sendMessage({ text }, { body: pinRequestBody() });
     },
     { wait: 5000, leading: true, trailing: false }
   );
@@ -372,50 +399,47 @@ export function CodeTemplateAIPanel({
   // Extract TSX from the latest assistant message
   // If auto-fix was attempted, try compiling automatically
   useEffect(() => {
-    const lastMessage = messages.at(-1);
-    if (lastMessage?.role === "assistant" && !isLoading) {
-      const textContent = lastMessage.parts
-        .filter(
-          (part): part is { type: "text"; text: string } => part.type === "text"
-        )
-        .map((part) => part.text)
-        .join("");
-
-      const code = extractTsxCode(textContent);
-      if (code && code !== lastAppliedSourceRef.current) {
-        if (autoFixAttempted) {
-          // Auto-fix response — try compiling directly
-          const proposal = { source: code, hash: autoFixHashRef.current };
-          setIsCompiling(true);
-          compileTemplate(code)
-            .then(async (compiled) => {
-              const saved = await applyProposal(proposal, compiled);
-              setAutoFixAttempted(false);
-              if (saved) {
-                toast.success("AI fixed the code successfully");
-              }
-            })
-            .catch((err) => {
-              // Auto-fix failed too — show error, let user decide
-              setPending(proposal);
-              setAutoFixAttempted(false);
-              const msg =
-                err instanceof Error ? err.message : "Compilation failed";
-              toast.error("Auto-fix failed to compile", {
-                description: msg,
-              });
-            })
-            .finally(() => setIsCompiling(false));
-        } else {
-          // A re-run for the same code keeps the hash captured when it landed
-          setPending((current) =>
-            current?.source === code
-              ? current
-              : { source: code, hash: currentHashRef.current }
-          );
-        }
-      }
+    if (isLoading) {
+      return;
     }
+    const code = latestAssistantCode(messages);
+    if (!code || code === lastAppliedSourceRef.current) {
+      return;
+    }
+    if (autoFixAttempted) {
+      // Auto-fix response — try compiling directly
+      const proposal = { source: code, hash: autoFixHashRef.current };
+      setIsCompiling(true);
+      compileTemplate(code)
+        .then(async (compiled) => {
+          const saved = await applyProposal(proposal, compiled);
+          setAutoFixAttempted(false);
+          if (saved) {
+            toast.success("AI fixed the code successfully");
+          }
+        })
+        .catch((err) => {
+          // Auto-fix failed too — show error, let user decide
+          setPending(proposal);
+          setAutoFixAttempted(false);
+          const msg = err instanceof Error ? err.message : "Compilation failed";
+          toast.error("Auto-fix failed to compile", {
+            description: msg,
+          });
+        })
+        .finally(() => setIsCompiling(false));
+      return;
+    }
+    const sent = requestBaseRef.current;
+    if (!sent) {
+      // Not a response to a request from this mount: its base is unknown
+      lastAppliedSourceRef.current = code;
+      return;
+    }
+    // A re-run for the same code keeps the hash it was pinned to
+    setPending((current) =>
+      current?.source === code ? current : { source: code, hash: sent.hash }
+    );
   }, [messages, isLoading, autoFixAttempted, applyProposal]);
 
   // Apply: compile first, then call onApply. On failure, ask AI to fix (once).
@@ -443,14 +467,17 @@ export function CodeTemplateAIPanel({
         autoFixHashRef.current = pending.hash;
         setPending(null);
         toast.info("Compilation failed — asking AI to fix it...");
-        sendMessage({
-          text: `The code you generated failed to compile with this error:\n\n${message}\n\nPlease fix the code and output the complete corrected TSX file.`,
-        });
+        sendMessage(
+          {
+            text: `The code you generated failed to compile with this error:\n\n${message}\n\nPlease fix the code and output the complete corrected TSX file.`,
+          },
+          { body: pinRequestBody() }
+        );
       }
     } finally {
       setIsCompiling(false);
     }
-  }, [pending, applyProposal, autoFixAttempted, sendMessage]);
+  }, [pending, applyProposal, autoFixAttempted, sendMessage, pinRequestBody]);
 
   const handleReject = useCallback(() => {
     setPending(null);
@@ -509,6 +536,7 @@ export function CodeTemplateAIPanel({
                 setConversationId(null);
                 setAutoFixAttempted(false);
                 lastAppliedSourceRef.current = null;
+                requestBaseRef.current = null;
                 hydratedRef.current = false;
                 queryClient.setQueryData(
                   templateKeys.conversation(orgSlug, templateId),
@@ -666,7 +694,7 @@ export function CodeTemplateAIPanel({
           <p className="text-destructive text-xs">{error.message}</p>
           <Button
             className="mt-1.5 h-7"
-            onClick={() => regenerate()}
+            onClick={() => regenerate({ body: pinRequestBody() })}
             size="sm"
             variant="outline"
           >
@@ -818,7 +846,7 @@ export function CodeTemplateAIPanel({
                 aria-label="Regenerate"
                 className="h-7 w-7"
                 disabled={aiUsage?.remaining === 0}
-                onClick={() => regenerate()}
+                onClick={() => regenerate({ body: pinRequestBody() })}
                 size="icon"
                 title="Regenerate"
                 type="button"

@@ -29,19 +29,63 @@ const toastMock = vi.hoisted(() => ({
 }));
 vi.mock("sonner", () => ({ toast: toastMock }));
 
-// The AI chat stream: a test sets `messages` and rerenders to land a proposal.
-const chat = vi.hoisted(() => ({ messages: [] as unknown[] }));
-vi.mock("@ai-sdk/react", () => ({
-  useChat: () => ({
-    messages: chat.messages,
-    setMessages: vi.fn(),
-    sendMessage: vi.fn(),
-    status: "ready",
-    stop: vi.fn(),
-    regenerate: vi.fn(),
-    error: undefined,
-  }),
-}));
+// The AI chat stream, driven by the test: `set` changes status or messages and
+// re-renders the panel. Like the real hook, send appends the user's message
+// and regenerate drops the last answer; both are recorded with their options.
+const chat = vi.hoisted(() => {
+  const listeners = new Set<() => void>();
+  const state = {
+    messages: [] as unknown[],
+    status: "ready" as string,
+    sendMessage: vi.fn((message: { text: string }) =>
+      state.set({
+        status: "submitted",
+        messages: [
+          ...state.messages,
+          {
+            id: `u${state.messages.length}`,
+            role: "user",
+            parts: [{ type: "text", text: message.text }],
+          },
+        ],
+      })
+    ),
+    regenerate: vi.fn(() =>
+      state.set({ status: "submitted", messages: state.messages.slice(0, -1) })
+    ),
+    listeners,
+    set(patch: { messages?: unknown[]; status?: string }) {
+      Object.assign(state, patch);
+      for (const listener of listeners) {
+        listener();
+      }
+    },
+  };
+  return state;
+});
+vi.mock("@ai-sdk/react", async () => {
+  const { useEffect, useReducer } = await import("react");
+  return {
+    useChat: () => {
+      const [, rerender] = useReducer((n: number) => n + 1, 0);
+      useEffect(() => {
+        chat.listeners.add(rerender);
+        return () => {
+          chat.listeners.delete(rerender);
+        };
+      }, []);
+      return {
+        messages: chat.messages,
+        setMessages: (messages: unknown[]) => chat.set({ messages }),
+        sendMessage: chat.sendMessage,
+        status: chat.status,
+        stop: vi.fn(),
+        regenerate: chat.regenerate,
+        error: undefined,
+      };
+    },
+  };
+});
 vi.mock("@/hooks/use-ai-usage", () => ({
   useAiUsage: () => ({ data: undefined, refetch: vi.fn() }),
   getAiUsageQueryKey: (o: string) => ["ai-usage", o],
@@ -188,6 +232,7 @@ vi.mock("../version-history-panel", () => ({
   ),
 }));
 
+import { compileTemplate } from "@/lib/compile-template";
 import { CodeTemplateEditor } from "../code-template-editor";
 
 const template = {
@@ -222,13 +267,29 @@ const conflict = () =>
     lastEditedFrom: "api",
   });
 
-/** Answers save-source POSTs from `saves` in order, and GETs with `latest`. */
-function stubFetch(saves: Array<() => Response>, latest = agentTemplate) {
-  const fetchMock = vi.fn(async (url: string) =>
-    url.endsWith("/save-source")
-      ? (saves.shift() ?? conflict)()
-      : json(200, latest)
-  );
+const proposal = (code: string, id = "m1") => ({
+  id,
+  role: "assistant",
+  parts: [{ type: "text", text: `Here you go:\n\n\`\`\`tsx\n${code}\n\`\`\`` }],
+});
+
+/**
+ * Answers save-source POSTs from `saves` in order, the conversation GET with
+ * `conversation`, and the template GET with `latest`.
+ */
+function stubFetch(
+  saves: Array<() => Response>,
+  { latest = agentTemplate, conversation = [] as unknown[] } = {}
+) {
+  const fetchMock = vi.fn(async (url: string) => {
+    if (url.endsWith("/save-source")) {
+      return (saves.shift() ?? conflict)();
+    }
+    if (url.endsWith("/conversation")) {
+      return json(200, { conversationId: "c1", messages: conversation });
+    }
+    return json(200, latest);
+  });
   vi.stubGlobal("fetch", fetchMock);
   const saveBodies = () =>
     fetchMock.mock.calls
@@ -239,36 +300,42 @@ function stubFetch(saves: Array<() => Response>, latest = agentTemplate) {
   return { fetchMock, saveBodies };
 }
 
-const proposal = (code: string, id = "m1") => ({
-  id,
-  role: "assistant",
-  parts: [{ type: "text", text: `Here you go:\n\n\`\`\`tsx\n${code}\n\`\`\`` }],
-});
-
-function renderEditor() {
+function renderEditor(initial: Template = template) {
   const queryClient = new QueryClient();
-  queryClient.setQueryData(["templates", "detail", "acme", "t1"], template);
+  queryClient.setQueryData(["templates", "detail", "acme", "t1"], initial);
   const element = (t: Template) => (
     <QueryClientProvider client={queryClient}>
       <CodeTemplateEditor orgSlug="acme" template={t} templateId="t1" />
     </QueryClientProvider>
   );
-  const { rerender } = render(element(template));
+  const { rerender } = render(element(initial));
   return { rerender: (t: Template) => rerender(element(t)) };
 }
 
-/** Land an AI proposal in the panel, generated against the current template. */
-function landProposal(
-  rerender: (t: Template) => void,
-  t: Template,
-  code: string,
-  id?: string
-) {
-  chat.messages = [proposal(code, id)];
-  rerender(t);
+/** Type a prompt into the AI panel and send it; the stream starts. */
+function sendPrompt(text = "make the button blue") {
+  const box = screen.getByRole("textbox");
+  fireEvent.change(box, { target: { value: text } });
+  fireEvent.keyDown(box, { key: "Enter" });
+  act(() => chat.set({ status: "streaming" }));
+}
+/** The stream finishes with `code` in a new assistant message. */
+const land = (code: string, id = "m1") =>
+  act(() =>
+    chat.set({
+      status: "ready",
+      messages: [...chat.messages, proposal(code, id)],
+    })
+  );
+/** Restore a version from history (the stub returns `hash-restored`). */
+function restoreVersion() {
+  fireEvent.click(screen.getByText("history"));
+  fireEvent.click(screen.getByText("restore version"));
 }
 
 const applyCard = () => screen.queryByText("Apply generated template?");
+const clickApply = async () =>
+  fireEvent.click(await screen.findByRole("button", { name: /^apply$/i }));
 const aiToast = () => {
   const call = toastMock.warning.mock.calls
     .filter(([title]: unknown[]) => title === "The AI's change wasn't applied")
@@ -289,6 +356,8 @@ const clickSave = () =>
 beforeEach(() => {
   vi.clearAllMocks();
   chat.messages = [];
+  chat.status = "ready";
+  chat.listeners.clear();
 });
 afterEach(() => {
   cleanup();
@@ -296,8 +365,8 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe("CodeTemplateEditor: the code tab follows a refreshed template", () => {
-  it("with edits, keeps them and the old hash, so the next save gets a 409", async () => {
+describe("CodeTemplateEditor: the code tab keeps the base it loaded", () => {
+  it("with edits, a refetched template leaves them and the old hash, so the next save gets a 409", async () => {
     const { saveBodies } = stubFetch([conflict]);
     const { rerender } = renderEditor();
     fireEvent.click(screen.getByText("show code"));
@@ -321,19 +390,25 @@ describe("CodeTemplateEditor: the code tab follows a refreshed template", () => 
     expect(sourceBox().value).toBe("my edit");
   });
 
-  it("while clean, shows the new text and the next save sends the new hash", async () => {
-    const { saveBodies } = stubFetch([saved("hash-2")]);
+  it("while clean, a refetched template doesn't move it: the next save sends the old hash and gets a 409", async () => {
+    const { saveBodies } = stubFetch([conflict]);
     const { rerender } = renderEditor();
     fireEvent.click(screen.getByText("show code"));
     await screen.findByLabelText("source");
 
     rerender(agentTemplate);
-    await waitFor(() => expect(sourceBox().value).toBe("agent source"));
-    type("agent source, edited");
+    expect(sourceBox().value).toBe("original source");
+    type("original source, edited");
     await clickSave();
 
     await waitFor(() => expect(saveBodies()).toHaveLength(1));
-    expect(saveBodies()[0].ifMatch).toBe("hash-agent");
+    expect(saveBodies()[0].ifMatch).toBe("hash-1");
+    await waitFor(() =>
+      expect(toastMock.warning).toHaveBeenCalledWith(
+        "This template changed elsewhere",
+        expect.anything()
+      )
+    );
   });
 
   it("a restore resets the edit base: the next save sends the restored row's hash", async () => {
@@ -343,8 +418,7 @@ describe("CodeTemplateEditor: the code tab follows a refreshed template", () => 
     await screen.findByLabelText("source");
     type("unsaved edit");
 
-    fireEvent.click(screen.getByText("history"));
-    fireEvent.click(screen.getByText("restore version"));
+    restoreVersion();
     await waitFor(() => expect(sourceBox().value).toBe("restored source"));
     type("restored source, edited");
     await clickSave();
@@ -368,17 +442,45 @@ describe("CodeTemplateEditor: the code tab follows a refreshed template", () => 
     await waitFor(() => expect(saveBodies()).toHaveLength(2));
     expect(saveBodies().map((b) => b.ifMatch)).toEqual(["hash-1", "hash-2"]);
   });
+
+  it("after this session's AI apply, a code tab save carries the applied hash (no 409)", async () => {
+    const { saveBodies } = stubFetch([saved("hash-ai"), saved("hash-2")]);
+    renderEditor();
+    sendPrompt();
+    land("ai source");
+    await clickApply();
+    await waitFor(() => expect(applyCard()).toBeNull());
+
+    fireEvent.click(screen.getByText("show code"));
+    await waitFor(() => expect(sourceBox().value).toBe("ai source"));
+    type("ai source, edited");
+    await clickSave();
+
+    await waitFor(() => expect(saveBodies()).toHaveLength(2));
+    expect(saveBodies()[1].ifMatch).toBe("hash-ai");
+    await waitFor(() =>
+      expect(toastMock.success).toHaveBeenCalledWith("Template saved")
+    );
+    expect(toastMock.warning).not.toHaveBeenCalled();
+  });
 });
 
 describe("CodeTemplateEditor: AI apply", () => {
-  it("sends the hash the proposal was generated against, even after the template moves on", async () => {
+  it("a proposal is pinned to the source and hash its request was sent with", async () => {
     const { saveBodies } = stubFetch([conflict]);
     const { rerender } = renderEditor();
-    landProposal(rerender, template, "ai source");
-    await waitFor(() => expect(applyCard()).not.toBeNull());
 
+    sendPrompt();
+    expect(chat.sendMessage).toHaveBeenCalledWith(
+      { text: "make the button blue" },
+      { body: { existingSource: "original source" } }
+    );
+    // While it generates: a refetch brings an agent's commit, and a restore
+    // moves this editor's base.
     rerender(agentTemplate);
-    fireEvent.click(screen.getByRole("button", { name: /^apply$/i }));
+    restoreVersion();
+    land("ai source");
+    await clickApply();
 
     await waitFor(() => expect(saveBodies()).toHaveLength(1));
     expect(saveBodies()[0]).toMatchObject({
@@ -387,15 +489,69 @@ describe("CodeTemplateEditor: AI apply", () => {
     });
   });
 
+  it("a reloaded conversation shows no Apply card and saves nothing; Regenerate pins a new one to its send", async () => {
+    const { fetchMock, saveBodies } = stubFetch([conflict], {
+      conversation: [proposal("old ai source")],
+    });
+    renderEditor({ ...template, aiConversationId: "c1" } as Template);
+
+    await waitFor(() => expect(chat.messages).toHaveLength(1));
+    await act(async () => undefined);
+    expect(applyCard()).toBeNull();
+    expect(saveBodies()).toHaveLength(0);
+    expect(fetchMock.mock.calls.map(([url]) => url)).not.toContainEqual(
+      expect.stringContaining("save-source")
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Regenerate" }));
+    expect(chat.regenerate).toHaveBeenCalledWith({
+      body: { existingSource: "original source" },
+    });
+    act(() => chat.set({ status: "streaming" }));
+    restoreVersion();
+    land("regenerated source", "m2");
+    await clickApply();
+
+    await waitFor(() => expect(saveBodies()).toHaveLength(1));
+    expect(saveBodies()[0]).toMatchObject({
+      source: "regenerated source",
+      ifMatch: "hash-1",
+    });
+  });
+
+  it("an auto-fix after a compile failure is applied with the hash of the proposal it fixes", async () => {
+    const { saveBodies } = stubFetch([saved("hash-2")]);
+    renderEditor();
+    sendPrompt();
+    land("broken source");
+    // The base moves before Apply, so the fix's own request goes out with a
+    // different hash than the proposal it fixes.
+    restoreVersion();
+    vi.mocked(compileTemplate).mockRejectedValueOnce(new Error("bad tsx"));
+    await clickApply();
+    await waitFor(() => expect(chat.sendMessage).toHaveBeenCalledTimes(2));
+
+    act(() => chat.set({ status: "streaming" }));
+    land("fixed source", "m2");
+
+    await waitFor(() => expect(saveBodies()).toHaveLength(1));
+    expect(saveBodies()[0]).toMatchObject({
+      source: "fixed source",
+      ifMatch: "hash-1",
+    });
+  });
+
   it("a later proposal is pinned to the hash the last apply saved", async () => {
     const { saveBodies } = stubFetch([saved("hash-2"), saved("hash-3")]);
-    const { rerender } = renderEditor();
-    landProposal(rerender, template, "ai source");
-    fireEvent.click(await screen.findByRole("button", { name: /^apply$/i }));
+    renderEditor();
+    sendPrompt();
+    land("ai source");
+    await clickApply();
     await waitFor(() => expect(applyCard()).toBeNull());
 
-    landProposal(rerender, template, "ai source 2", "m2");
-    fireEvent.click(await screen.findByRole("button", { name: /^apply$/i }));
+    fireEvent.click(screen.getByRole("button", { name: "Regenerate" }));
+    land("ai source 2", "m2");
+    await clickApply();
 
     await waitFor(() => expect(saveBodies()).toHaveLength(2));
     expect(saveBodies().map((b) => b.ifMatch)).toEqual(["hash-1", "hash-2"]);
@@ -403,9 +559,10 @@ describe("CodeTemplateEditor: AI apply", () => {
 
   it("a 409 saves nothing more, says the AI's change wasn't applied, and keeps the card", async () => {
     const { saveBodies } = stubFetch([conflict]);
-    const { rerender } = renderEditor();
-    landProposal(rerender, template, "ai source");
-    fireEvent.click(await screen.findByRole("button", { name: /^apply$/i }));
+    renderEditor();
+    sendPrompt();
+    land("ai source");
+    await clickApply();
 
     await waitFor(() => expect(toastMock.warning).toHaveBeenCalledTimes(1));
     expect(aiToast().description).toContain("The API or an agent saved");
@@ -422,8 +579,9 @@ describe("CodeTemplateEditor: AI apply", () => {
     vi.stubGlobal("confirm", confirmMock);
     const { fetchMock, saveBodies } = stubFetch([conflict]);
     const { rerender } = renderEditor();
-    landProposal(rerender, template, "ai source");
-    fireEvent.click(await screen.findByRole("button", { name: /^apply$/i }));
+    sendPrompt();
+    land("ai source");
+    await clickApply();
     await waitFor(() => expect(toastMock.warning).toHaveBeenCalledTimes(1));
 
     act(() => aiToast().cancel.onClick());
@@ -434,8 +592,7 @@ describe("CodeTemplateEditor: AI apply", () => {
     await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
     // The refetched row arrives, and the chat re-renders the same messages
     rerender(agentTemplate);
-    chat.messages = [...chat.messages];
-    rerender(agentTemplate);
+    act(() => chat.set({ messages: [...chat.messages] }));
 
     await waitFor(() =>
       expect(toastMock.success).toHaveBeenCalledWith(
@@ -453,9 +610,10 @@ describe("CodeTemplateEditor: AI apply", () => {
       saved("hash-ai"),
       saved("hash-x"),
     ]);
-    const { rerender } = renderEditor();
-    landProposal(rerender, template, "ai source");
-    fireEvent.click(await screen.findByRole("button", { name: /^apply$/i }));
+    renderEditor();
+    sendPrompt();
+    land("ai source");
+    await clickApply();
     await waitFor(() => expect(toastMock.warning).toHaveBeenCalledTimes(1));
     const overwrite = aiToast().action.onClick;
     toastMock.dismiss.mockClear();

@@ -260,7 +260,7 @@ describe("code tab save", () => {
     expect(toastMock.dismiss).toHaveBeenCalledWith("save-conflict-t1");
   });
 
-  it("follows a refreshed base while clean: no Modified badge, no autosave, and the next save sends the new hash", async () => {
+  it("takes a new base from the editor while clean: no Modified badge, no autosave, and the next save sends the new hash", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const fetchMock = vi
       .fn()
@@ -291,7 +291,7 @@ describe("code tab save", () => {
     expect(bodyOf(fetchMock, 0).ifMatch).toBe("hash-agent");
   });
 
-  it("keeps the person's edits and their hash when the base refreshes under them", async () => {
+  it("keeps the person's edits and their hash when the editor moves the base under them", async () => {
     const fetchMock = vi.fn().mockResolvedValue(
       json(409, {
         error: "conflict",

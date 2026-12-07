@@ -101,7 +101,7 @@ export function CodeTemplateCodeView({
 
   const hasChanges = editedSource !== originalSource;
 
-  // A new base from the editor (a refetch, a commit elsewhere) is adopted,
+  // A new base from the editor (this session's save or AI apply) is adopted,
   // source and hash together, only while there are no edits. With edits both
   // stay, so the next save conflicts instead of overwriting.
   const { source: nextSource, hash: nextHash } = base;
