@@ -265,6 +265,10 @@ export const contactsRoutes = createAuthenticatedRoutes("/v1/contacts")
   .get(
     "/",
     async (ctx) => {
+      const gate = await requirePermission(ctx, "contacts", ["read"]);
+      if (!gate.ok) {
+        return gate.body;
+      }
       const { query } = ctx;
       const authContext = getAuth(ctx);
 
@@ -316,6 +320,7 @@ export const contactsRoutes = createAuthenticatedRoutes("/v1/contacts")
     {
       query: listContactsQuerySchema,
       response: {
+        403: errorResponse,
         200: t.Object({
           contacts: t.Array(contactResponseSchema),
           total: t.Number({
@@ -337,6 +342,10 @@ export const contactsRoutes = createAuthenticatedRoutes("/v1/contacts")
   .get(
     "/:id",
     async (ctx) => {
+      const gate = await requirePermission(ctx, "contacts", ["read"]);
+      if (!gate.ok) {
+        return gate.body;
+      }
       const { params } = ctx;
       const authContext = getAuth(ctx);
 

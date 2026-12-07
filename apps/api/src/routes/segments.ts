@@ -110,6 +110,10 @@ export const segmentsRoutes = createAuthenticatedRoutes("/v1/segments")
   .get(
     "/",
     async (ctx) => {
+      const gate = await requirePermission(ctx, "segments", ["read"]);
+      if (!gate.ok) {
+        return gate.body;
+      }
       const authContext = getAuth(ctx);
       const { limit, offset, search } = ctx.query;
 
@@ -146,6 +150,7 @@ export const segmentsRoutes = createAuthenticatedRoutes("/v1/segments")
         search: t.Optional(t.String()),
       }),
       response: {
+        403: errorResponse,
         200: t.Object({
           segments: t.Array(segmentListItemSchema),
           total: t.Number(),
@@ -164,6 +169,10 @@ export const segmentsRoutes = createAuthenticatedRoutes("/v1/segments")
   .get(
     "/:id",
     async (ctx) => {
+      const gate = await requirePermission(ctx, "segments", ["read"]);
+      if (!gate.ok) {
+        return gate.body;
+      }
       const { params, set } = ctx;
       const authContext = getAuth(ctx);
 

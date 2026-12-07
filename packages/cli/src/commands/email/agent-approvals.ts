@@ -144,7 +144,7 @@ async function apiFailure(resp: Response): Promise<Failure> {
       code: "FORBIDDEN_ROLE",
       message: detail,
       suggestion:
-        "Approve and reject need an API key created by an organization owner or admin. Use a key from an owner or admin, or decide the approval in the dashboard",
+        "Approve and reject need an API key with the agents:write scope, or a sign-in as an organization owner or admin. Create a key with agents:write, or decide the approval in the dashboard",
     };
   }
   if (resp.status === 404) {

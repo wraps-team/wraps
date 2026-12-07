@@ -41,6 +41,7 @@ import {
 import { t } from "elysia";
 
 import { log } from "../lib/logger";
+import { requireKeyScope } from "../lib/require-permission";
 import { createAuthenticatedRoutes, getAuth } from "../middleware/auth";
 import {
   classifySyncFailure,
@@ -191,22 +192,44 @@ function serializeApproval(row: AgentApproval) {
 
 const FORBIDDEN_MESSAGE = "This action requires an organization owner or admin";
 
+const NO_CREATOR_MESSAGE =
+  "This API key has no creator on record, so it cannot change agents. Create a new key with the agents:write scope.";
+
+type AgentWriteGate =
+  | { ok: true; userId: string }
+  | { ok: false; body: { error: string } };
+
 /**
- * Gate a mutating agent route to org owners/admins (SEC-7, convention 10).
+ * Gate a mutating agent route (SEC-7, convention 10).
  *
- * `AuthContext` carries no role, so we resolve it from the `member` row for
- * (userId, organizationId). API keys authenticate as their creator
- * (`userId = key.createdBy`), so the creator's role is what's enforced — a key
- * minted by a plain member cannot create/kill/approve. On failure this sets a
- * 403 on `ctx.set` and returns `{ ok: false }`; the caller returns the body.
+ * - An API key needs the `agents:write` scope. Its creator's role is never
+ *   read. The handlers record `createdBy` from the key's creator, so a key
+ *   whose creator was deleted is refused.
+ * - A session must belong to an org owner or admin, resolved from the
+ *   `member` row for (userId, organizationId).
+ *
+ * On failure this sets 403 on `ctx.set` and returns `{ ok: false, body }`;
+ * the caller returns `body`.
  */
-async function requireOwnerOrAdmin(
-  ctx: unknown
-): Promise<{ ok: true; userId: string } | { ok: false }> {
+async function requireAgentWrite(ctx: unknown): Promise<AgentWriteGate> {
   const auth = getAuth(ctx);
-  if (!auth.userId) {
+  const forbid = (error: string): AgentWriteGate => {
     (ctx as { set: { status: number } }).set.status = 403;
-    return { ok: false };
+    return { ok: false, body: { error } };
+  };
+
+  if (auth.apiKeyId) {
+    const gate = requireKeyScope(ctx, ["agents:write"]);
+    if (!gate.ok) {
+      return gate;
+    }
+    return auth.userId
+      ? { ok: true, userId: auth.userId }
+      : forbid(NO_CREATOR_MESSAGE);
+  }
+
+  if (!auth.userId) {
+    return forbid(FORBIDDEN_MESSAGE);
   }
 
   const [row] = await db
@@ -221,8 +244,7 @@ async function requireOwnerOrAdmin(
     .limit(1);
 
   if (!row || (row.role !== "owner" && row.role !== "admin")) {
-    (ctx as { set: { status: number } }).set.status = 403;
-    return { ok: false };
+    return forbid(FORBIDDEN_MESSAGE);
   }
 
   return { ok: true, userId: auth.userId };
@@ -389,12 +411,17 @@ export const agentsRoutes = createAuthenticatedRoutes("/v1/agents")
   .get(
     "/",
     async (ctx) => {
+      const gate = requireKeyScope(ctx, ["agents:read"]);
+      if (!gate.ok) {
+        return gate.body;
+      }
       const auth = getAuth(ctx);
       const agents = await listAgentsForOrg(auth.organizationId);
       return { agents: agents.map(serializeAgent) };
     },
     {
       response: {
+        403: errorResponse,
         200: t.Object({ agents: t.Array(agentResponseSchema) }),
       },
       detail: { tags: ["agents"], summary: "List agents" },
@@ -405,9 +432,9 @@ export const agentsRoutes = createAuthenticatedRoutes("/v1/agents")
     "/",
     async (ctx) => {
       const auth = getAuth(ctx);
-      const gate = await requireOwnerOrAdmin(ctx);
+      const gate = await requireAgentWrite(ctx);
       if (!gate.ok) {
-        return { error: FORBIDDEN_MESSAGE };
+        return gate.body;
       }
       const { body } = ctx;
 
@@ -452,6 +479,10 @@ export const agentsRoutes = createAuthenticatedRoutes("/v1/agents")
   .get(
     "/:id",
     async (ctx) => {
+      const gate = requireKeyScope(ctx, ["agents:read"]);
+      if (!gate.ok) {
+        return gate.body;
+      }
       const auth = getAuth(ctx);
       const found = await findAgentForOrg(ctx.params.id, auth.organizationId);
       if (!found) {
@@ -471,9 +502,9 @@ export const agentsRoutes = createAuthenticatedRoutes("/v1/agents")
     "/:id/kill",
     async (ctx) => {
       const auth = getAuth(ctx);
-      const gate = await requireOwnerOrAdmin(ctx);
+      const gate = await requireAgentWrite(ctx);
       if (!gate.ok) {
-        return { error: FORBIDDEN_MESSAGE };
+        return gate.body;
       }
 
       const killed = await killAgentForOrg(ctx.params.id, auth.organizationId);
@@ -552,9 +583,9 @@ export const agentsRoutes = createAuthenticatedRoutes("/v1/agents")
     "/:id/policy",
     async (ctx) => {
       const auth = getAuth(ctx);
-      const gate = await requireOwnerOrAdmin(ctx);
+      const gate = await requireAgentWrite(ctx);
       if (!gate.ok) {
-        return { error: FORBIDDEN_MESSAGE };
+        return gate.body;
       }
 
       const existing = await findAgentForOrg(
@@ -658,9 +689,9 @@ export const agentsRoutes = createAuthenticatedRoutes("/v1/agents")
     "/:id/policy-sync",
     async (ctx) => {
       const auth = getAuth(ctx);
-      const gate = await requireOwnerOrAdmin(ctx);
+      const gate = await requireAgentWrite(ctx);
       if (!gate.ok) {
-        return { error: FORBIDDEN_MESSAGE };
+        return gate.body;
       }
       const { body } = ctx;
 
@@ -759,6 +790,10 @@ export const agentsRoutes = createAuthenticatedRoutes("/v1/agents")
   .get(
     "/approvals",
     async (ctx) => {
+      const gate = requireKeyScope(ctx, ["agents:read"]);
+      if (!gate.ok) {
+        return gate.body;
+      }
       const auth = getAuth(ctx);
       const approvals = await listApprovalQueueForOrg(
         auth.organizationId,
@@ -769,6 +804,7 @@ export const agentsRoutes = createAuthenticatedRoutes("/v1/agents")
     {
       query: listApprovalsQuerySchema,
       response: {
+        403: errorResponse,
         200: t.Object({ approvals: t.Array(approvalResponseSchema) }),
       },
       detail: { tags: ["agents"], summary: "List the approval queue" },
@@ -779,9 +815,9 @@ export const agentsRoutes = createAuthenticatedRoutes("/v1/agents")
     "/approvals/:id/approve",
     async (ctx) => {
       const auth = getAuth(ctx);
-      const gate = await requireOwnerOrAdmin(ctx);
+      const gate = await requireAgentWrite(ctx);
       if (!gate.ok) {
-        return { error: FORBIDDEN_MESSAGE };
+        return gate.body;
       }
 
       const approval = await findApprovalForOrg(
@@ -845,9 +881,9 @@ export const agentsRoutes = createAuthenticatedRoutes("/v1/agents")
     "/approvals/:id/reject",
     async (ctx) => {
       const auth = getAuth(ctx);
-      const gate = await requireOwnerOrAdmin(ctx);
+      const gate = await requireAgentWrite(ctx);
       if (!gate.ok) {
-        return { error: FORBIDDEN_MESSAGE };
+        return gate.body;
       }
 
       const approval = await findApprovalForOrg(

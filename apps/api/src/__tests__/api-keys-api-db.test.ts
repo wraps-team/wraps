@@ -88,6 +88,7 @@ async function insertKeyRow(args: {
   rawKey: string;
   createdBy: string;
   name?: string;
+  permissions?: string[];
 }) {
   await db.insert(apiKey).values({
     id: args.id,
@@ -95,7 +96,7 @@ async function insertKeyRow(args: {
     name: args.name ?? args.id,
     keyHash: sha256(args.rawKey),
     prefix: `${args.rawKey.slice(0, 19)}...`,
-    permissions: [],
+    permissions: args.permissions ?? [],
     createdBy: args.createdBy,
   });
 }
@@ -202,6 +203,7 @@ beforeAll(async () => {
     rawKey: RAW_KEY_B,
     createdBy: OWNER_ID(),
     name: "Org B key",
+    permissions: ["contacts:read"],
   });
 
   // A device-login-shaped session: the same row better-auth writes for a CLI login.

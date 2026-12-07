@@ -20,7 +20,7 @@ import {
   probeConsolePolicyVersion,
 } from "../lib/console-policy-version";
 import { log } from "../lib/logger";
-import { requirePermission } from "../lib/require-permission";
+import { requireKeyScope, requirePermission } from "../lib/require-permission";
 import { rollUpSesHealth, SES_THRESHOLDS } from "../lib/ses-health";
 import {
   type AuthContext,
@@ -351,6 +351,10 @@ export const accountRoutes = createAuthenticatedRoutes("/v1/account")
   .get(
     "/health",
     async (ctx) => {
+      const gate = requireKeyScope(ctx, ["connections:read"]);
+      if (!gate.ok) {
+        return gate.body;
+      }
       const authContext = getAuth(ctx);
       const rows = await getOrgAwsAccountsWithHealth(authContext);
       const accounts = rows.map(toAccountHealthView);
@@ -363,6 +367,7 @@ export const accountRoutes = createAuthenticatedRoutes("/v1/account")
     },
     {
       response: {
+        403: t.Object({ error: t.String() }),
         200: t.Object({
           status: HEALTH_STATUS,
           checkedAt: NULLABLE_STRING,
@@ -380,6 +385,10 @@ export const accountRoutes = createAuthenticatedRoutes("/v1/account")
   .get(
     "/health/:awsAccountId",
     async (ctx) => {
+      const gate = requireKeyScope(ctx, ["connections:read"]);
+      if (!gate.ok) {
+        return gate.body;
+      }
       const { params, set } = ctx;
       const authContext = getAuth(ctx);
       const rows = await getOrgAwsAccountsWithHealth(
@@ -398,6 +407,7 @@ export const accountRoutes = createAuthenticatedRoutes("/v1/account")
         awsAccountId: t.String({ maxLength: 36 }),
       }),
       response: {
+        403: t.Object({ error: t.String() }),
         200: ACCOUNT_HEALTH_VIEW,
       },
       detail: {

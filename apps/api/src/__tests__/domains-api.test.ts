@@ -72,6 +72,7 @@ const AUTH = {
   organizationId: "org-1",
   userId: null,
   planId: "pro",
+  apiKeyScopes: ["connections:read"],
 };
 
 const CREDENTIALS = {

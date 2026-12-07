@@ -2,9 +2,9 @@
  * POST /v1/connections and DELETE /v1/connections/:id on the real route stack:
  * real DB, real permission gate.
  *
- * Sessions need awsAccounts write. API keys are deliberately not scope-checked
- * (`keyScopes: []`), because `wraps platform connect` / `disconnect` in CI
- * authenticate with WRAPS_API_KEY. The key tests below document that exception.
+ * Sessions need awsAccounts write. API keys need the connections:write scope,
+ * which full-access keys hold, so `wraps platform connect` / `disconnect` in CI
+ * can authenticate with WRAPS_API_KEY. A key without it is refused.
  *
  * File suffix `-db.test.ts` = real Neon test branch (no `@wraps/db` mocks).
  */
@@ -16,7 +16,10 @@ import {
   cleanupBaseOrg,
   seedBaseOrg,
 } from "../(ee)/__tests__/fixtures/real-db";
-import { READ_ONLY_PERMISSIONS } from "../services/api-keys";
+import {
+  FULL_ACCESS_PERMISSIONS,
+  READ_ONLY_PERMISSIONS,
+} from "../services/api-keys";
 import { createErrorHarness } from "./error-handler-harness";
 
 const { connectionsRoutes } = await import("../routes/connections");
@@ -63,8 +66,7 @@ const asReadOnly = () =>
     planId: "pro",
   });
 
-// Mirrors a key created with the read-only preset. Keys are NOT scope-checked
-// on these routes, so this key is expected to pass.
+// A key created with the read-only preset: it lacks connections:write.
 const asReadOnlyKey = () =>
   appFor({
     apiKeyId: "key-connections-ro",
@@ -72,6 +74,16 @@ const asReadOnlyKey = () =>
     userId: ids.user,
     planId: "pro",
     apiKeyScopes: READ_ONLY_PERMISSIONS,
+  });
+
+// A key created with the full preset, which includes connections:write.
+const asFullKey = () =>
+  appFor({
+    apiKeyId: "key-connections-full",
+    organizationId: ids.org,
+    userId: ids.user,
+    planId: "pro",
+    apiKeyScopes: FULL_ACCESS_PERMISSIONS,
   });
 
 async function postConnection(
@@ -176,10 +188,17 @@ describe("POST /v1/connections — awsAccounts write gate", () => {
     expect(res.body).toMatchObject({ success: true });
   });
 
-  it("a read-only-scoped API key passes the gate (deliberate exception)", async () => {
-    // CI runs `wraps platform connect` with WRAPS_API_KEY. Keys are not
-    // scope-checked here (keyScopes: []); a dedicated scope is a follow-up.
+  it("a read-only API key is 403: connecting needs connections:write", async () => {
+    const before = await readAccount(ids.awsAccount);
     const res = await postConnection(asReadOnlyKey(), accountNumber);
+
+    expect(res.status).toBe(403);
+    expect(res.body).toEqual({ error: PERMISSION_DENIED });
+    expect(await readAccount(ids.awsAccount)).toEqual(before);
+  });
+
+  it("a full-access API key passes the gate (wraps platform connect in CI)", async () => {
+    const res = await postConnection(asFullKey(), accountNumber);
 
     expect(res.status).toBe(200);
     expect(res.body).toMatchObject({ success: true });
@@ -205,9 +224,17 @@ describe("DELETE /v1/connections/:id — awsAccounts write gate", () => {
     expect(row?.webhookSecret).toBeNull();
   });
 
-  it("a read-only-scoped API key passes the gate (deliberate exception)", async () => {
-    // `wraps platform disconnect` in CI with WRAPS_API_KEY keeps working.
+  it("a read-only API key is 403 and the webhook secret survives", async () => {
     const res = await deleteConnection(asReadOnlyKey(), ids.awsAccount);
+
+    expect(res.status).toBe(403);
+    expect(res.body).toEqual({ error: PERMISSION_DENIED });
+    const row = await readAccount(ids.awsAccount);
+    expect(row?.webhookSecret).toBe(secret);
+  });
+
+  it("a full-access API key passes the gate (wraps platform disconnect in CI)", async () => {
+    const res = await deleteConnection(asFullKey(), ids.awsAccount);
 
     expect(res.status).toBe(200);
     expect(res.body).toEqual({ success: true });

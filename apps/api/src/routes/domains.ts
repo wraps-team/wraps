@@ -17,6 +17,7 @@ import {
 } from "@aws-sdk/client-sesv2";
 import { and, awsAccount, db, eq } from "@wraps/db";
 import { t } from "elysia";
+import { requireKeyScope } from "../lib/require-permission";
 import {
   type AuthContext,
   createAuthenticatedRoutes,
@@ -192,6 +193,10 @@ export const domainsRoutes = createAuthenticatedRoutes("/v1/domains")
   .get(
     "/",
     async (ctx) => {
+      const gate = requireKeyScope(ctx, ["connections:read"]);
+      if (!gate.ok) {
+        return gate.body;
+      }
       const { query, set } = ctx;
       const authContext = getAuth(ctx);
 
@@ -263,6 +268,7 @@ export const domainsRoutes = createAuthenticatedRoutes("/v1/domains")
         awsAccountId: t.Optional(t.String({ maxLength: 36 })),
       }),
       response: {
+        403: t.Object({ error: t.String() }),
         200: t.Object({
           data: t.Array(
             t.Object({
@@ -295,6 +301,10 @@ export const domainsRoutes = createAuthenticatedRoutes("/v1/domains")
   .get(
     "/:identity",
     async (ctx) => {
+      const gate = requireKeyScope(ctx, ["connections:read"]);
+      if (!gate.ok) {
+        return gate.body;
+      }
       const { params, query, set } = ctx;
       const authContext = getAuth(ctx);
       const { identity } = params;
@@ -403,6 +413,7 @@ export const domainsRoutes = createAuthenticatedRoutes("/v1/domains")
         awsAccountId: t.Optional(t.String({ maxLength: 36 })),
       }),
       response: {
+        403: t.Object({ error: t.String() }),
         200: t.Object({
           identity: t.String(),
           identityType: IDENTITY_TYPE,

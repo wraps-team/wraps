@@ -23,7 +23,7 @@ import { t } from "elysia";
 import { trackAwsConnected } from "../lib/activation-tracking";
 import { log } from "../lib/logger";
 import { isPlanId, type PlanId } from "../lib/plan-ids";
-import { requirePermission } from "../lib/require-permission";
+import { requireKeyScope, requirePermission } from "../lib/require-permission";
 import { resolveApiUrl } from "../lib/urls";
 import { createAuthenticatedRoutes, getAuth } from "../middleware/auth";
 
@@ -65,12 +65,10 @@ export const connectionsRoutes = createAuthenticatedRoutes("/v1/connections")
   .post(
     "/",
     async (ctx) => {
-      // Sessions need awsAccounts write. API keys are deliberately NOT scope-
-      // checked here: `keyScopes: []` lets any key through, so
-      // `wraps platform connect` in CI with WRAPS_API_KEY keeps working.
-      // Follow-up: give this a dedicated key scope and drop the exception.
+      // Sessions need awsAccounts write; API keys need connections:write
+      // (`wraps platform connect` in CI with WRAPS_API_KEY).
       const gate = await requirePermission(ctx, "awsAccounts", ["write"], {
-        keyScopes: [],
+        keyScopes: ["connections:write"],
       });
       if (!gate.ok) {
         return gate.body;
@@ -270,6 +268,10 @@ export const connectionsRoutes = createAuthenticatedRoutes("/v1/connections")
   .get(
     "/",
     async (ctx) => {
+      const gate = requireKeyScope(ctx, ["connections:read"]);
+      if (!gate.ok) {
+        return gate.body;
+      }
       const authContext = getAuth(ctx);
 
       const connections = await db
@@ -313,10 +315,10 @@ export const connectionsRoutes = createAuthenticatedRoutes("/v1/connections")
   .delete(
     "/:id",
     async (ctx) => {
-      // Same rule as POST /: sessions need awsAccounts write; API keys keep
-      // today's behavior via `keyScopes: []` (follow-up: dedicated scope).
+      // Same rule as POST /: sessions need awsAccounts write; API keys need
+      // connections:write (`wraps platform disconnect` in CI).
       const gate = await requirePermission(ctx, "awsAccounts", ["write"], {
-        keyScopes: [],
+        keyScopes: ["connections:write"],
       });
       if (!gate.ok) {
         return gate.body;

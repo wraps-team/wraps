@@ -335,6 +335,10 @@ export const templatesSyncRoutes = createAuthenticatedRoutes("/v1/templates")
   .get(
     "/pull",
     async (ctx) => {
+      const gate = await requirePermission(ctx, "templates", ["read"]);
+      if (!gate.ok) {
+        return gate.body;
+      }
       const authContext = getAuth(ctx);
       const { limit, cursor, source } = ctx.query;
       const includeSource = source ?? true;
@@ -479,6 +483,6 @@ export const templatesSyncRoutes = createAuthenticatedRoutes("/v1/templates")
         description:
           "Returns code-pushed templates with their React Email source. With no `limit`, returns every template in one response (the CLI's push/pull protocol depends on this). Pass `limit` to opt into cursor pagination — the response then includes `nextCursor` (null on the last page). `source=false` omits the `source` field from every row.",
       },
-      response: { 200: pullResponse },
+      response: { 200: pullResponse, 403: errorResponse },
     }
   );

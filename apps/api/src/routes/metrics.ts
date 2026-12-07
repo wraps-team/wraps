@@ -24,6 +24,7 @@ import {
   attributeCost,
   parseSesPlan,
 } from "../lib/metrics-cost";
+import { requireKeyScope } from "../lib/require-permission";
 import { createAuthenticatedRoutes, getAuth } from "../middleware/auth";
 import { rateLimitMiddleware } from "../middleware/rate-limit";
 
@@ -57,6 +58,10 @@ export const metricsRoutes = createAuthenticatedRoutes("/v1/email/metrics")
   .get(
     "/",
     async (ctx) => {
+      const gate = requireKeyScope(ctx, ["analytics:read"]);
+      if (!gate.ok) {
+        return gate.body;
+      }
       const authContext = getAuth(ctx);
       const query = ctx.query;
 

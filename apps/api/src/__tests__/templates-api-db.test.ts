@@ -1086,10 +1086,11 @@ describe("variableSchema on the detail routes (plan 099a)", () => {
         expect(res.status).toBe(200);
         return select.mock.calls.length;
       };
-      expect(await selectsFor(`${PREFIX}-q0`)).toBe(1);
-      expect(await selectsFor(`${PREFIX}-q1`)).toBe(1);
+      // The baseline covers the permission check and the template read.
+      const baseline = await selectsFor(`${PREFIX}-q0`);
+      expect(await selectsFor(`${PREFIX}-q1`)).toBe(baseline);
       // The control: a schema to label costs exactly one more query.
-      expect(await selectsFor(`${PREFIX}-q2`)).toBe(2);
+      expect(await selectsFor(`${PREFIX}-q2`)).toBe(baseline + 1);
     } finally {
       select.mockRestore();
     }

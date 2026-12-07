@@ -82,6 +82,7 @@ function appFor(organizationId: string) {
         organizationId,
         userId: null,
         planId: "pro",
+        apiKeyScopes: ["connections:read"],
       },
     }))
     .use(accountRoutes);

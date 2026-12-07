@@ -37,6 +37,7 @@ function hashEmail(email: string): string {
 }
 
 import { log } from "../lib/logger";
+import { requireKeyScope } from "../lib/require-permission";
 import { createAuthenticatedRoutes, getAuth } from "../middleware/auth";
 import {
   enforceEventLimit,
@@ -52,7 +53,7 @@ import {
 } from "../services/workflow-queue";
 
 // Common response schemas
-const _errorResponse = t.Object({
+const errorResponse = t.Object({
   error: t.String({ description: "Error message" }),
 });
 
@@ -98,6 +99,10 @@ export const eventsRoutes = createAuthenticatedRoutes("/v1/events")
   .post(
     "/",
     async (ctx) => {
+      const gate = requireKeyScope(ctx, ["events:write"]);
+      if (!gate.ok) {
+        return gate.body;
+      }
       const { body } = ctx;
       const auth = getAuth(ctx);
       const clock = createPhaseClock();
@@ -304,6 +309,7 @@ export const eventsRoutes = createAuthenticatedRoutes("/v1/events")
         properties: propertiesSchema,
       }),
       response: {
+        403: errorResponse,
         200: t.Object({
           success: t.Boolean(),
           contactCreated: t.Boolean({
@@ -340,6 +346,10 @@ export const eventsRoutes = createAuthenticatedRoutes("/v1/events")
   .post(
     "/batch",
     async (ctx) => {
+      const gate = requireKeyScope(ctx, ["events:write"]);
+      if (!gate.ok) {
+        return gate.body;
+      }
       const { body } = ctx;
       const auth = getAuth(ctx);
       const results = {
@@ -569,6 +579,7 @@ export const eventsRoutes = createAuthenticatedRoutes("/v1/events")
         ),
       }),
       response: {
+        403: errorResponse,
         200: t.Object({
           success: t.Boolean(),
           processed: t.Number({ description: "Number of events processed" }),
