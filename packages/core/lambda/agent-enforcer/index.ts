@@ -60,10 +60,14 @@ async function loadConfig(
   if (!res.Item) {
     return null;
   }
+  const callbackSecret = res.Item.callbackSecret;
   return {
     killed: res.Item.killed === true,
     emailAddress: String(res.Item.emailAddress ?? ""),
     policy: res.Item.policy as AgentPolicy,
+    ...(typeof callbackSecret === "string" && callbackSecret.length > 0
+      ? { callbackSecret }
+      : {}),
   };
 }
 
@@ -289,13 +293,19 @@ export function createHandler(deps: EnforcerDeps) {
   const { dynamo, sesClient } = deps;
   const fetchImpl = deps.fetchImpl ?? fetch;
 
+  /**
+   * Queue the send for approval. The callback authenticates with the agent's
+   * own secret from CONFIG; an item written before CONFIG carried one falls
+   * back to the account secret in the environment.
+   */
   async function flag(
     agentId: string,
     payload: AgentEmailPayload,
-    reason: string
+    reason: string,
+    callbackSecret: string | undefined
   ): Promise<EnforcerResponse> {
     const apiUrl = requireEnv("WRAPS_API_URL");
-    const secret = requireEnv("WRAPS_AGENT_WEBHOOK_SECRET");
+    const secret = callbackSecret ?? requireEnv("WRAPS_AGENT_WEBHOOK_SECRET");
     const response = await fetchImpl(`${apiUrl}/v1/agents/webhook`, {
       method: "POST",
       headers: {
@@ -357,16 +367,26 @@ export function createHandler(deps: EnforcerDeps) {
 
     // 3. Recipient allowlist (before consuming any cap).
     if (!isAllowed(payload.to, config.policy)) {
-      return flag(agentId, payload, "recipient not on allowlist");
+      return flag(
+        agentId,
+        payload,
+        "recipient not on allowlist",
+        config.callbackSecret
+      );
     }
 
     // 4. Caps. cap<=0 means "block every send" — flag BEFORE any counter
     //    write, never one free send (COR-7 / convention 6).
     if (config.policy.maxPerHour <= 0) {
-      return flag(agentId, payload, "hourly cap reached");
+      return flag(
+        agentId,
+        payload,
+        "hourly cap reached",
+        config.callbackSecret
+      );
     }
     if (config.policy.maxPerDay <= 0) {
-      return flag(agentId, payload, "daily cap reached");
+      return flag(agentId, payload, "daily cap reached", config.callbackSecret);
     }
 
     const now = new Date();
@@ -380,7 +400,12 @@ export function createHandler(deps: EnforcerDeps) {
       ttl
     );
     if (!hourOk) {
-      return flag(agentId, payload, "hourly cap reached");
+      return flag(
+        agentId,
+        payload,
+        "hourly cap reached",
+        config.callbackSecret
+      );
     }
     const dayOk = await tryIncrement(
       dynamo,
@@ -393,7 +418,7 @@ export function createHandler(deps: EnforcerDeps) {
       // The hourly slot was consumed above but the send never happens — give it
       // back so a daily-capped send doesn't burn an hourly slot (COR-9).
       await tryDecrement(dynamo, table, hourKey);
-      return flag(agentId, payload, "daily cap reached");
+      return flag(agentId, payload, "daily cap reached", config.callbackSecret);
     }
 
     const configSet = process.env.CONFIG_SET || DEFAULT_CONFIG_SET;

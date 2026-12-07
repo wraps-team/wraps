@@ -37,6 +37,9 @@ type PutInput = { TableName?: string; Item?: Record<string, unknown> };
 
 const puts: PutInput[] = [];
 let putRejections: Error[] = [];
+// Delays (ms) before the next Puts are acknowledged; the item is written
+// (recorded in `puts`) at once, as DynamoDB applies it before it answers.
+let putAckDelays: number[] = [];
 
 vi.mock("@aws-sdk/lib-dynamodb", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@aws-sdk/lib-dynamodb")>()),
@@ -48,7 +51,10 @@ vi.mock("@aws-sdk/lib-dynamodb", async (importOriginal) => ({
           return Promise.reject(rejection);
         }
         puts.push(cmd.input);
-        return Promise.resolve({});
+        const delay = putAckDelays.shift();
+        return delay
+          ? new Promise((resolve) => setTimeout(() => resolve({}), delay))
+          : Promise.resolve({});
       },
     }),
   },
@@ -235,6 +241,7 @@ beforeAll(async () => {
 beforeEach(async () => {
   puts.length = 0;
   putRejections = [];
+  putAckDelays = [];
   await db
     .delete(agentApprovalQueue)
     .where(inArray(agentApprovalQueue.organizationId, [ids.org, ids.otherOrg]));
@@ -475,17 +482,12 @@ describe("the secret Wraps accepts matches the one in the CONFIG item", () => {
 
   it("overlapping syncs leave the last written secret accepted after the grace window", async () => {
     const id = await seedAgent("cbs-race");
+    // The first sync's Put lands first but is acknowledged late, so an
+    // unserialized second sync would record its hash before the first does.
+    putAckDelays = [300];
 
-    const results = await Promise.all([
-      patchPolicy(id, 5),
-      patchPolicy(id, 6),
-      patchPolicy(id, 7),
-    ]);
-    expect(results.map((r) => r.syncStatus)).toEqual([
-      "synced",
-      "synced",
-      "synced",
-    ]);
+    const results = await Promise.all([patchPolicy(id, 5), patchPolicy(id, 6)]);
+    expect(results.map((r) => r.syncStatus)).toEqual(["synced", "synced"]);
 
     await expireGrace(id);
     expect(

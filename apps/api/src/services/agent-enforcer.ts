@@ -6,12 +6,16 @@
  *
  * - `syncAgentPolicy`   — mirror a Neon agent row into the customer's
  *   `wraps-email-agent-policy` DynamoDB table as the `CONFIG#<agentId>` item
- *   (policy + kill flag) so the Lambda enforces the latest state.
+ *   (policy + kill flag + the agent's callback secret) so the Lambda enforces
+ *   the latest state.
+ * - `isAgentCallbackSecret` — whether a webhook key is the agent's own
+ *   callback secret (current, or the previous one inside the grace window).
  * - `executeApprovedSend` — replay an operator-approved send by invoking the
  *   enforcer Lambda with `{action:"execute", approvalId, payload}` and parsing
  *   the {@link EnforcerResponse} verdict.
  */
 
+import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { DynamoDBClient } from "@aws-sdk/client-dynamodb";
 import { InvokeCommand, LambdaClient } from "@aws-sdk/client-lambda";
 import { DynamoDBDocumentClient, PutCommand } from "@aws-sdk/lib-dynamodb";
@@ -23,7 +27,8 @@ import {
   type EnforcerResponse,
   type EnforcerStatus,
 } from "@wraps/core";
-import type { Agent, AgentApproval } from "@wraps/db";
+import { type Agent, type AgentApproval, agent, db } from "@wraps/db";
+import { and, eq } from "drizzle-orm";
 
 import { awsDefaults } from "../lib/aws-defaults";
 import { log } from "../lib/logger";
@@ -224,8 +229,134 @@ function lambdaClientFor(creds: Awaited<ReturnType<typeof getCredentials>>) {
 }
 
 /**
+ * How long the secret a rotation replaced keeps authenticating callbacks. The
+ * enforcer reads CONFIG fresh on every invocation (no cache), so only a
+ * callback already in flight, at most the enforcer's 30-second Lambda timeout,
+ * can still carry the previous secret; 15 minutes leaves a wide margin.
+ */
+const CALLBACK_SECRET_GRACE_MS = 15 * 60 * 1000;
+
+/** The sha256 hex digest Wraps stores for an agent's callback secret. */
+function hashCallbackSecret(secret: string): string {
+  return createHash("sha256").update(secret).digest("hex");
+}
+
+function digestMatches(keyDigest: Buffer, storedHex: string | null): boolean {
+  if (!storedHex) {
+    return false;
+  }
+  const stored = Buffer.from(storedHex, "hex");
+  return (
+    stored.length === keyDigest.length && timingSafeEqual(stored, keyDigest)
+  );
+}
+
+/**
+ * Whether `key` is this agent's own callback secret: the current one, or the
+ * one the last rotation replaced while the grace window lasts.
+ */
+export function isAgentCallbackSecret(
+  key: string,
+  row: Pick<
+    Agent,
+    "callbackSecretHash" | "callbackSecretPrevHash" | "callbackSecretRotatedAt"
+  >
+): boolean {
+  const keyDigest = createHash("sha256").update(key).digest();
+  if (digestMatches(keyDigest, row.callbackSecretHash)) {
+    return true;
+  }
+  return (
+    row.callbackSecretRotatedAt !== null &&
+    Date.now() - row.callbackSecretRotatedAt.getTime() <
+      CALLBACK_SECRET_GRACE_MS &&
+    digestMatches(keyDigest, row.callbackSecretPrevHash)
+  );
+}
+
+/** The CONFIG item was written, but the hash of its secret was not stored. */
+class CallbackSecretNotRecordedError extends Error {
+  readonly original: unknown;
+
+  constructor(original: unknown) {
+    super(
+      "Agent CONFIG item written, but its callback secret was not recorded"
+    );
+    this.original = original;
+  }
+}
+
+/**
+ * One sync attempt, in one transaction: lock the agent row, mint a secret, Put
+ * the CONFIG item built from the locked row, then rotate the stored hashes.
+ * The row lock serializes overlapping syncs of one agent, so the last Put and
+ * the last hash write always come from the same sync. A failed Put rolls back
+ * and leaves the stored hashes as they were.
+ */
+async function putConfigWithNewSecret(
+  doc: DynamoDBDocumentClient,
+  agentId: string,
+  organizationId: string
+): Promise<void> {
+  let putDone = false;
+  try {
+    await db.transaction(async (tx) => {
+      const [row] = await tx
+        .select()
+        .from(agent)
+        .where(
+          and(eq(agent.id, agentId), eq(agent.organizationId, organizationId))
+        )
+        .for("update");
+      if (!row) {
+        throw new Error(`Agent ${agentId} not found — cannot sync policy`);
+      }
+
+      const callbackSecret = randomBytes(32).toString("base64url");
+      // The enforcer pins `payload.from` to this address (SEC-3), so the CONFIG
+      // item must carry the agent's own verified sender identity (convention 3).
+      const config: AgentConfigItem = {
+        killed: row.status === "KILLED",
+        emailAddress: row.emailAddress,
+        policy: row.policy,
+        callbackSecret,
+      };
+      const key = configItemKey(row.id);
+      await doc.send(
+        new PutCommand({
+          TableName: POLICY_TABLE,
+          Item: { pk: key.pk, sk: key.sk, ...config },
+        })
+      );
+      putDone = true;
+
+      await tx
+        .update(agent)
+        .set({
+          callbackSecretHash: hashCallbackSecret(callbackSecret),
+          callbackSecretPrevHash: row.callbackSecretHash,
+          callbackSecretRotatedAt: new Date(),
+        })
+        .where(
+          and(eq(agent.id, agentId), eq(agent.organizationId, organizationId))
+        );
+    });
+  } catch (error) {
+    throw putDone ? new CallbackSecretNotRecordedError(error) : error;
+  }
+}
+
+/**
  * Mirror an agent's policy + kill flag into the customer's DynamoDB policy
  * table so the enforcer Lambda sees the latest state on its next invocation.
+ * Every sync also gives the agent a new callback secret (see
+ * {@link putConfigWithNewSecret}).
+ *
+ * If the CONFIG item was written but its secret's hash was not stored, the
+ * enforcer would hold a secret Wraps refuses, so the whole sync runs once more
+ * (its Put overwrites the item). If that fails too, the error is logged with
+ * the agent id and thrown, so the caller reports the sync as failed and a
+ * retried sync repairs it.
  *
  * @param agentRow - The agent whose CONFIG item should be written.
  * @throws {Error} If the agent has no linked AWS account (never deployed).
@@ -238,31 +369,33 @@ export async function syncAgentPolicy(agentRow: Agent): Promise<void> {
     );
   }
 
+  // Before the transaction: it holds one pooled connection, and credentials
+  // may need another.
   const creds = await getCredentials(
     agentRow.awsAccountId,
     agentRow.organizationId
   );
   const doc = docClientFor(creds);
-  const key = configItemKey(agentRow.id);
 
-  // The enforcer pins `payload.from` to this address (SEC-3), so the CONFIG
-  // item must carry the agent's own verified sender identity (convention 3).
-  const config: AgentConfigItem = {
-    killed: agentRow.status === "KILLED",
-    emailAddress: agentRow.emailAddress,
-    policy: agentRow.policy,
-  };
-
-  await doc.send(
-    new PutCommand({
-      TableName: POLICY_TABLE,
-      Item: {
-        pk: key.pk,
-        sk: key.sk,
-        ...config,
-      },
-    })
-  );
+  try {
+    await putConfigWithNewSecret(doc, agentRow.id, agentRow.organizationId);
+  } catch (error) {
+    if (!(error instanceof CallbackSecretNotRecordedError)) {
+      throw error;
+    }
+    try {
+      await putConfigWithNewSecret(doc, agentRow.id, agentRow.organizationId);
+    } catch (retryError) {
+      const cause =
+        retryError instanceof CallbackSecretNotRecordedError
+          ? retryError.original
+          : retryError;
+      log.error("agent_callback_secret_unrecorded", cause, {
+        agentId: agentRow.id,
+      });
+      throw cause;
+    }
+  }
 }
 
 /**
