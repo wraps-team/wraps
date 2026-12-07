@@ -280,7 +280,8 @@ describe("Schedule chain resilience", () => {
         organizationId: "org-1",
         cronExpression: "0 9 * * 1",
         timezone: "America/New_York",
-      })
+      }),
+      { legacyRetire: "best-effort" }
     );
 
     // Chain break was logged with structured metadata

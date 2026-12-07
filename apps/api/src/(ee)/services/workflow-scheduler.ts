@@ -147,21 +147,34 @@ type ScheduleParams = {
 };
 
 /**
+ * How a create treats a legacy-named schedule for the same workflow:
+ * - `strict` (API paths): retire it first; if that fails with anything but
+ *   NotFound, create nothing and throw.
+ * - `best-effort` (the processor's chain and the DLQ repair): try to retire it,
+ *   report a failure, and create the next schedule anyway. Nothing re-runs a
+ *   chain that failed to create, so a failed cleanup must not stop it.
+ */
+export type LegacyRetire = "strict" | "best-effort";
+
+/**
  * Create the next one-time EventBridge Schedule for a schedule-triggered workflow.
  *
  * Uses croner to compute nextRun() from the cron expression + timezone,
- * retires a legacy-named schedule for this workflow, then creates an at()
- * schedule targeting the workflow SQS queue.
+ * retires a legacy-named schedule for this workflow (see LegacyRetire), then
+ * creates an at() schedule targeting the workflow SQS queue.
  */
 export function createNextWorkflowSchedule(
-  params: ScheduleParams
+  params: ScheduleParams,
+  options: { legacyRetire?: LegacyRetire } = {}
 ): Promise<string | null> {
-  return createSchedule(params, { retireLegacy: true });
+  return createSchedule(params, {
+    retireLegacy: options.legacyRetire ?? "strict",
+  });
 }
 
 async function createSchedule(
   params: ScheduleParams,
-  options: { retireLegacy: boolean }
+  options: { retireLegacy: LegacyRetire | false }
 ): Promise<string | null> {
   const { workflowId, organizationId, cronExpression, timezone } = params;
 
@@ -195,8 +208,18 @@ async function createSchedule(
     return scheduleName;
   }
 
-  if (options.retireLegacy) {
+  if (options.retireLegacy === "strict") {
     await retireLegacySchedule(workflowId, organizationId);
+  } else if (options.retireLegacy === "best-effort") {
+    try {
+      await retireLegacySchedule(workflowId, organizationId);
+    } catch (error) {
+      log.error(
+        "Scheduler: legacy schedule retire failed, creating anyway",
+        error,
+        { workflowId, organizationId }
+      );
+    }
   }
 
   const scheduleExpression = formatScheduleExpression(nextRun);
@@ -249,8 +272,6 @@ export async function deleteWorkflowSchedule(
     return;
   }
 
-  await retireLegacySchedule(workflowId, organizationId);
-
   try {
     await scheduler.send(
       new DeleteScheduleCommand({
@@ -260,12 +281,15 @@ export async function deleteWorkflowSchedule(
     );
     log.info("Scheduler: deleted schedule", { scheduleName, workflowId });
   } catch (error: unknown) {
-    if (isNotFound(error)) {
-      // Schedule already fired and auto-deleted, or never existed
-      return;
+    // NotFound: the schedule already fired and auto-deleted, or never existed.
+    if (!isNotFound(error)) {
+      throw error;
     }
-    throw error;
   }
+
+  // After the current schedule, so a failed legacy lookup never leaves it
+  // pending.
+  await retireLegacySchedule(workflowId, organizationId);
 }
 
 /**

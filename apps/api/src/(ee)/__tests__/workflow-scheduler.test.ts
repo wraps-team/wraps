@@ -47,6 +47,20 @@ function notFound(message = "Schedule not found"): Error {
   return error;
 }
 
+function accessDenied(): Error {
+  const error = new Error("Access denied");
+  error.name = "AccessDeniedException";
+  return error;
+}
+
+/** A Delete responder that fails only for the legacy-named schedule. */
+function legacyDeleteDenied(params: Params) {
+  if (params.Name === LEGACY_NAME) {
+    throw accessDenied();
+  }
+  return {};
+}
+
 function throttled(): Error {
   const error = new Error("Rate exceeded");
   error.name = "ThrottlingException";
@@ -314,6 +328,85 @@ describe("legacy schedule retirement", () => {
     expect(calls("create")).toEqual([]);
   });
 
+  it("create sends no Create when deleting the legacy schedule fails", async () => {
+    configure(true);
+    responders.get = legacyTargets(WF_1, ORG_X);
+    responders.delete = legacyDeleteDenied;
+    const { createNextWorkflowSchedule } = await loadScheduler();
+
+    await expect(
+      createNextWorkflowSchedule({
+        workflowId: WF_1,
+        organizationId: ORG_X,
+        cronExpression: "0 9 * * 1",
+      })
+    ).rejects.toThrow("Access denied");
+    expect(calls("create")).toEqual([]);
+  });
+
+  it("the chain still creates the next schedule when the legacy check fails", async () => {
+    configure(true);
+    responders.get = () => {
+      throw throttled();
+    };
+    const { createNextWorkflowSchedule } = await loadScheduler();
+
+    const name = await createNextWorkflowSchedule(
+      {
+        workflowId: WF_1,
+        organizationId: ORG_X,
+        cronExpression: "0 9 * * 1",
+      },
+      { legacyRetire: "best-effort" }
+    );
+
+    expect(name).toBe(`wraps-wf-sched-${WF_1}`);
+    expect(calls("create").map((c) => c.Name)).toEqual([
+      `wraps-wf-sched-${WF_1}`,
+    ]);
+  });
+
+  it("the chain still creates the next schedule when deleting the legacy schedule fails", async () => {
+    configure(true);
+    responders.get = legacyTargets(WF_1, ORG_X);
+    responders.delete = legacyDeleteDenied;
+    const { createNextWorkflowSchedule } = await loadScheduler();
+
+    await createNextWorkflowSchedule(
+      {
+        workflowId: WF_1,
+        organizationId: ORG_X,
+        cronExpression: "0 9 * * 1",
+      },
+      { legacyRetire: "best-effort" }
+    );
+
+    expect(calls("create").map((c) => c.Name)).toEqual([
+      `wraps-wf-sched-${WF_1}`,
+    ]);
+  });
+
+  it("the chain retires a legacy schedule that targets this workflow before creating", async () => {
+    configure(true);
+    responders.get = legacyTargets(WF_1, ORG_X);
+    const { createNextWorkflowSchedule } = await loadScheduler();
+
+    await createNextWorkflowSchedule(
+      {
+        workflowId: WF_1,
+        organizationId: ORG_X,
+        cronExpression: "0 9 * * 1",
+      },
+      { legacyRetire: "best-effort" }
+    );
+
+    expect(order()).toEqual([
+      `get:${LEGACY_NAME}`,
+      `delete:${LEGACY_NAME}`,
+      `create:wraps-wf-sched-${WF_1}`,
+    ]);
+  });
+
   it("update retires a legacy schedule targeting this workflow before updating", async () => {
     configure(true);
     responders.get = legacyTargets(WF_1, ORG_X);
@@ -330,6 +423,23 @@ describe("legacy schedule retirement", () => {
       `delete:${LEGACY_NAME}`,
       `update:wraps-wf-sched-${WF_1}`,
     ]);
+  });
+
+  it("update sends no Update when deleting the legacy schedule fails", async () => {
+    configure(true);
+    responders.get = legacyTargets(WF_1, ORG_X);
+    responders.delete = legacyDeleteDenied;
+    const { updateWorkflowSchedule } = await loadScheduler();
+
+    await expect(
+      updateWorkflowSchedule({
+        workflowId: WF_1,
+        organizationId: ORG_X,
+        cronExpression: "0 9 * * 1",
+      })
+    ).rejects.toThrow("Access denied");
+    expect(calls("update")).toEqual([]);
+    expect(calls("create")).toEqual([]);
   });
 
   it("update falls back to one Create when the new schedule does not exist yet", async () => {
@@ -393,12 +503,52 @@ describe("deleteWorkflowSchedule", () => {
     await deleteWorkflowSchedule(WF_1, ORG_X);
 
     expect(calls("delete").map((c) => c.Name)).toEqual([
-      LEGACY_NAME,
       `wraps-wf-sched-${WF_1}`,
+      LEGACY_NAME,
     ]);
     expect(
       calls("delete").every((c) => c.GroupName === "wraps-workflows")
     ).toBe(true);
+  });
+
+  it("deletes the current schedule before it retires the legacy one", async () => {
+    configure(true);
+    responders.get = legacyTargets(WF_1, ORG_X);
+    const { deleteWorkflowSchedule } = await loadScheduler();
+
+    await deleteWorkflowSchedule(WF_1, ORG_X);
+
+    expect(order()).toEqual([
+      `delete:wraps-wf-sched-${WF_1}`,
+      `get:${LEGACY_NAME}`,
+      `delete:${LEGACY_NAME}`,
+    ]);
+  });
+
+  it("deletes the current schedule even when the legacy check fails", async () => {
+    configure(true);
+    responders.get = () => {
+      throw throttled();
+    };
+    const { deleteWorkflowSchedule } = await loadScheduler();
+
+    await expect(deleteWorkflowSchedule(WF_1, ORG_X)).rejects.toThrow(
+      "Rate exceeded"
+    );
+    expect(calls("delete").map((c) => c.Name)).toEqual([
+      `wraps-wf-sched-${WF_1}`,
+    ]);
+  });
+
+  it("re-throws a failed legacy delete", async () => {
+    configure(true);
+    responders.get = legacyTargets(WF_1, ORG_X);
+    responders.delete = legacyDeleteDenied;
+    const { deleteWorkflowSchedule } = await loadScheduler();
+
+    await expect(deleteWorkflowSchedule(WF_1, ORG_X)).rejects.toThrow(
+      "Access denied"
+    );
   });
 
   it("leaves a legacy schedule whose target names another org's workflow", async () => {
