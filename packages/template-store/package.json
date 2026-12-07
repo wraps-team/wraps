@@ -12,6 +12,10 @@
     "./publish": {
       "types": "./dist/publish.d.ts",
       "default": "./src/publish.ts"
+    },
+    "./if-match": {
+      "types": "./dist/if-match.d.ts",
+      "default": "./src/if-match.ts"
     }
   },
   "scripts": {

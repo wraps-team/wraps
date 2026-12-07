@@ -9,8 +9,13 @@
  * This helper centralizes the body shape so the bug can't recur.
  */
 
+import { IF_MATCH_EMPTY } from "@wraps/template-store/if-match";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { buildSaveSourcePayload, postSaveSource } from "../save-source-payload";
+import {
+  buildSaveSourcePayload,
+  ifMatchFor,
+  postSaveSource,
+} from "../save-source-payload";
 
 const fixture = {
   compiledHtml: "<html><body>Hi {{firstName}}</body></html>",
@@ -21,6 +26,20 @@ const fixture = {
   previewText: "Welcome",
   testData: { firstName: "Jane" } as Record<string, unknown>,
 };
+
+describe("ifMatchFor", () => {
+  it("is the hash for a base with a source, and expect-empty for one without", () => {
+    expect(ifMatchFor({ source: "x", hash: "h1" })).toBe("h1");
+    expect(ifMatchFor({ source: "", hash: "h-empty-string" })).toBe(
+      "h-empty-string"
+    );
+    expect(ifMatchFor({ source: null, hash: null })).toBe(IF_MATCH_EMPTY);
+  });
+
+  it("keeps last-write-wins only for a source with no stored hash", () => {
+    expect(ifMatchFor({ source: "legacy", hash: null })).toBeNull();
+  });
+});
 
 describe("buildSaveSourcePayload", () => {
   it("forwards source, compiledHtml, compiledText, variables, and testData", () => {

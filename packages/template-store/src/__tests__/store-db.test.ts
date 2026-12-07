@@ -4,6 +4,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import {
   createTemplate,
   duplicateTemplate,
+  IF_MATCH_EMPTY,
   markPublished,
   markUnpublished,
   patchTemplate,
@@ -417,6 +418,35 @@ describe("saveTemplateSource", () => {
       ifMatch: null,
     });
     expect(b.kind).toBe("ok");
+  });
+
+  it("ifMatch IF_MATCH_EMPTY: the first save of a template with no source wins", async () => {
+    const t = await create(null);
+    const r = await saveTemplateSource(ctxFor(ids, "dashboard"), {
+      id: t.id,
+      source: SIMPLE,
+      ifMatch: IF_MATCH_EMPTY,
+    });
+    expect(r.kind).toBe("ok");
+    expect((await rowOf(t.id))?.source).toBe(SIMPLE);
+  });
+
+  it("ifMatch IF_MATCH_EMPTY: once a source was written elsewhere, it is a conflict and nothing is written", async () => {
+    const t = await create(null);
+    // Another author (an agent, the CLI) writes the first source
+    await saveTemplateSource(ctxFor(ids, "api"), { id: t.id, source: SIMPLE });
+    const versionsBefore = await versionsOf(t.id);
+    const r = await saveTemplateSource(ctxFor(ids, "dashboard"), {
+      id: t.id,
+      source: SIMPLE_V2,
+      ifMatch: IF_MATCH_EMPTY,
+    });
+    expect(r.kind).toBe("conflict");
+    if (r.kind !== "conflict") return;
+    expect(r.current.sourceHash).toBe(sha(SIMPLE));
+    expect(r.current.lastEditedFrom).toBe("api");
+    expect((await rowOf(t.id))?.source).toBe(SIMPLE);
+    expect(await versionsOf(t.id)).toEqual(versionsBefore);
   });
 
   it("ifMatch: of two concurrent saves from the same hash, exactly one wins", async () => {

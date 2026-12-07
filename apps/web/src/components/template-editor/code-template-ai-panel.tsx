@@ -59,7 +59,10 @@ type CodeTemplateAIPanelProps = {
   orgSlug: string;
   templateId: string;
   aiConversationId: string | null;
-  /** The template's source and its sourceHash, from the same snapshot. */
+  /**
+   * The template's source and the `ifMatch` that describes it (its
+   * sourceHash, or the expect-empty value when it has none), from one snapshot.
+   */
   currentSource: string;
   currentHash: string | null;
   /** Save `source` only if the stored template still has hash `ifMatch`. */
@@ -189,6 +192,14 @@ export function CodeTemplateAIPanel({
   }, []);
   // The hash of the proposal an auto-fix replaces; the fix is applied with it.
   const autoFixHashRef = useRef<string | null>(null);
+  // False once the panel unmounts (a switch to the code tab)
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
   const [hasShownWarningToast, setHasShownWarningToast] = useState(false);
   const [isFocused, setIsFocused] = useState(false);
   const { textareaRef, adjustHeight } = useAutoResizeTextarea({
@@ -377,7 +388,8 @@ export function CodeTemplateAIPanel({
       if (outcome.kind === "conflict") {
         showSaveConflictToast(outcome, {
           templateId,
-          subject: "ai",
+          // Resolved after a switch to the code tab: Load latest remounts it
+          subject: mountedRef.current ? "ai" : "ai-from-code-tab",
           onOverwrite: () => {
             applyProposalRef.current(proposal, compiled, outcome.sourceHash);
           },

@@ -22,6 +22,7 @@ import { Button } from "@/components/ui/button";
 import { compileTemplate } from "@/lib/compile-template";
 import {
   buildSaveSourcePayload,
+  ifMatchFor,
   postSaveSource,
 } from "@/lib/save-source-payload";
 import { configureMonacoForReactEmail } from "./monaco-react-email";
@@ -58,9 +59,10 @@ type CodeTemplateCodeViewProps = {
   orgSlug: string;
   templateId: string;
   /**
-   * The source and sourceHash the editor last loaded or saved. The view keeps
-   * its own copy as the base of the person's edits: it adopts a new one only
-   * while it has no edits, and every save sends its copy's hash as `ifMatch`.
+   * The source and sourceHash the editor last loaded or saved. It seeds the
+   * view on mount only; the editor remounts the view (its `key`) to re-base it.
+   * From then on the view keeps its own base, moved only by its own saves, and
+   * every save sends that base's `ifMatch`.
    */
   base: EditBase;
   onSourceSaved?: (saved: {
@@ -100,26 +102,6 @@ export function CodeTemplateCodeView({
   const filePath = template.cliProjectPath ?? "template.tsx";
 
   const hasChanges = editedSource !== originalSource;
-
-  // A new base from the editor (this session's save or AI apply) is adopted,
-  // source and hash together, only while there are no edits. With edits both
-  // stay, so the next save conflicts instead of overwriting.
-  const { source: nextSource, hash: nextHash } = base;
-  useEffect(() => {
-    setDoc((current) => {
-      if (
-        current.base.source === nextSource &&
-        current.base.hash === nextHash
-      ) {
-        return current;
-      }
-      if (current.text !== sourceOf(current.base)) {
-        return current;
-      }
-      const next = { source: nextSource, hash: nextHash };
-      return { text: sourceOf(next), base: next };
-    });
-  }, [nextSource, nextHash]);
 
   // The conflict toast acts on this view's edits; it can't outlive the view.
   useEffect(() => () => dismissSaveConflictToast(templateId), [templateId]);
@@ -185,7 +167,9 @@ export function CodeTemplateCodeView({
           buildSaveSourcePayload(
             text,
             compiled,
-            ifMatchOverride === undefined ? editBase.hash : ifMatchOverride
+            ifMatchOverride === undefined
+              ? ifMatchFor(editBase)
+              : ifMatchOverride
           )
         );
 

@@ -6,6 +6,8 @@
  * silently wiping them on every apply.
  */
 
+import { IF_MATCH_EMPTY } from "@wraps/template-store/if-match";
+
 export type CompiledTemplateForSave = {
   compiledHtml: string;
   compiledText: string;
@@ -23,10 +25,23 @@ export type SaveSourcePayload = {
 };
 
 /**
- * `ifMatch` is the sourceHash the editor last loaded or saved. It is required
- * so a caller cannot forget it: the route treats a missing value as
- * last-write-wins, which silently overwrites a commit made elsewhere (MCP,
- * CLI). Pass `null` only when the row has no sourceHash yet.
+ * The `ifMatch` for a base the editor loaded or saved: its sourceHash, or
+ * `IF_MATCH_EMPTY` when it had no source, so a first save is refused if a
+ * source was written elsewhere since. `null` (last-write-wins) only for a row
+ * that has a source but no stored hash.
+ */
+export function ifMatchFor(base: {
+  source: string | null;
+  hash: string | null;
+}): string | null {
+  return base.source === null ? IF_MATCH_EMPTY : base.hash;
+}
+
+/**
+ * `ifMatch` is what `ifMatchFor` gives for the base the edit started from. It
+ * is required so a caller cannot forget it: the route treats a missing value
+ * as last-write-wins, which silently overwrites a commit made elsewhere (MCP,
+ * CLI).
  */
 export function buildSaveSourcePayload(
   source: string,

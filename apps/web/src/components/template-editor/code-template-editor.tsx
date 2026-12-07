@@ -26,6 +26,7 @@ import type { CompileResult } from "@/lib/compile-template";
 import { renderForPreview } from "@/lib/handlebars";
 import {
   buildSaveSourcePayload,
+  ifMatchFor,
   postSaveSource,
 } from "@/lib/save-source-payload";
 import { cn } from "@/lib/utils";
@@ -466,7 +467,7 @@ export function CodeTemplateEditor({
                 {view === "design" ? (
                   <CodeTemplateAIPanel
                     aiConversationId={template.aiConversationId ?? null}
-                    currentHash={base.hash}
+                    currentHash={ifMatchFor(base)}
                     currentSource={base.source ?? ""}
                     onApply={handleAIApply}
                     onLoadLatest={handleLoadLatest}

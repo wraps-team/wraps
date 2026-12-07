@@ -59,6 +59,7 @@ vi.mock("@/lib/compile-template", () => ({
   }),
 }));
 
+import { IF_MATCH_EMPTY } from "@wraps/template-store/if-match";
 import { CodeTemplateCodeView } from "../code-template-code-view";
 
 const template = {
@@ -74,15 +75,16 @@ function json(status: number, body: unknown) {
 }
 
 function viewElement(
-  props: { baseSource?: string; ifMatch?: string },
+  props: { baseSource?: string | null; ifMatch?: string | null },
   onSourceSaved = vi.fn(),
   onLoadLatest = vi.fn()
 ) {
   return (
     <CodeTemplateCodeView
       base={{
-        source: props.baseSource ?? "original source",
-        hash: props.ifMatch ?? "hash-loaded",
+        source:
+          props.baseSource === undefined ? "original source" : props.baseSource,
+        hash: props.ifMatch === undefined ? "hash-loaded" : props.ifMatch,
       }}
       onLoadLatest={onLoadLatest}
       onPreviewUpdate={vi.fn()}
@@ -239,8 +241,41 @@ describe("code tab save", () => {
     fireEvent.click(screen.getByRole("button", { name: /save/i }));
     await waitFor(() => expect(toastMock.warning).toHaveBeenCalledTimes(1));
     const options = toastMock.warning.mock.calls[0][1];
-    expect(options.description).toContain("The API or an agent saved");
+    expect(options.description).toContain(
+      "A newer version was saved from the API or an agent"
+    );
     expect(options.id).toBe("save-conflict-t1");
+  });
+
+  it("names the dashboard, not another session, and names no one when the origin is unknown", async () => {
+    const conflictFrom = (lastEditedFrom: string | null) =>
+      json(409, {
+        error: "conflict",
+        sourceHash: "h",
+        updatedAt: "",
+        lastEditedFrom,
+      });
+    vi.stubGlobal(
+      "fetch",
+      vi
+        .fn()
+        .mockResolvedValueOnce(conflictFrom("dashboard"))
+        .mockResolvedValueOnce(conflictFrom(null))
+    );
+    renderView();
+    fireEvent.click(screen.getByRole("button", { name: /save/i }));
+    await waitFor(() => expect(toastMock.warning).toHaveBeenCalledTimes(1));
+    fireEvent.click(screen.getByRole("button", { name: /save/i }));
+    await waitFor(() => expect(toastMock.warning).toHaveBeenCalledTimes(2));
+
+    const [dashboard, unknown] = toastMock.warning.mock.calls.map(
+      ([, options]) => options.description as string
+    );
+    expect(dashboard).toMatch(
+      /^A newer version was saved from the dashboard since/
+    );
+    expect(dashboard).not.toContain("session");
+    expect(unknown).toMatch(/^A newer version was saved since you last loaded/);
   });
 
   it("dismisses the conflict toast when the view unmounts", async () => {
@@ -260,8 +295,7 @@ describe("code tab save", () => {
     expect(toastMock.dismiss).toHaveBeenCalledWith("save-conflict-t1");
   });
 
-  it("takes a new base from the editor while clean: no Modified badge, no autosave, and the next save sends the new hash", async () => {
-    vi.useFakeTimers({ shouldAdvanceTime: true });
+  it("a new base prop doesn't re-base a mounted view, even while clean: its text and hash stay", async () => {
     const fetchMock = vi
       .fn()
       .mockResolvedValue(
@@ -275,20 +309,45 @@ describe("code tab save", () => {
     );
 
     expect((screen.getByLabelText("source") as HTMLTextAreaElement).value).toBe(
-      "agent source"
+      "original source"
     );
     expect(screen.queryByText("Modified")).toBeNull();
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(5 * 60_000);
-    });
-    expect(fetchMock).not.toHaveBeenCalled();
-
     fireEvent.change(screen.getByLabelText("source"), {
-      target: { value: "agent source, edited" },
+      target: { value: "original source, edited" },
     });
     fireEvent.click(screen.getByRole("button", { name: /save/i }));
     await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
-    expect(bodyOf(fetchMock, 0).ifMatch).toBe("hash-agent");
+    expect(bodyOf(fetchMock, 0).ifMatch).toBe("hash-loaded");
+  });
+
+  it("a template with no source yet: the first save expects it still empty, then sends the saved hash", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        json(200, { success: true, template: { sourceHash: "hash-first" } })
+      )
+      .mockResolvedValueOnce(
+        json(200, { success: true, template: { sourceHash: "hash-second" } })
+      );
+    vi.stubGlobal("fetch", fetchMock);
+    render(viewElement({ baseSource: null, ifMatch: null }));
+
+    fireEvent.change(screen.getByLabelText("source"), {
+      target: { value: "first source" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /save/i }));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+    expect(bodyOf(fetchMock, 0).ifMatch).toBe(IF_MATCH_EMPTY);
+    await waitFor(() => expect(toastMock.success).toHaveBeenCalled());
+
+    fireEvent.change(screen.getByLabelText("source"), {
+      target: { value: "second source" },
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /save/i }));
+    });
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+    expect(bodyOf(fetchMock, 1).ifMatch).toBe("hash-first");
   });
 
   it("keeps the person's edits and their hash when the editor moves the base under them", async () => {

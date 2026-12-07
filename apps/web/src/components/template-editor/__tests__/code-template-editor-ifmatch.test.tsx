@@ -232,6 +232,7 @@ vi.mock("../version-history-panel", () => ({
   ),
 }));
 
+import { IF_MATCH_EMPTY } from "@wraps/template-store/if-match";
 import { compileTemplate } from "@/lib/compile-template";
 import { CodeTemplateEditor } from "../code-template-editor";
 
@@ -278,7 +279,7 @@ const proposal = (code: string, id = "m1") => ({
  * `conversation`, and the template GET with `latest`.
  */
 function stubFetch(
-  saves: Array<() => Response>,
+  saves: Array<() => Response | Promise<Response>>,
   { latest = agentTemplate, conversation = [] as unknown[] } = {}
 ) {
   const fetchMock = vi.fn(async (url: string) => {
@@ -465,6 +466,56 @@ describe("CodeTemplateEditor: the code tab keeps the base it loaded", () => {
   });
 });
 
+describe("CodeTemplateEditor: a template with no source yet", () => {
+  const emptyTemplate = {
+    ...template,
+    source: null,
+    sourceHash: null,
+  } as unknown as Template;
+
+  it("the first code tab save expects it still empty; a source written elsewhere first gives a 409 toast", async () => {
+    const { saveBodies } = stubFetch([conflict]);
+    renderEditor(emptyTemplate);
+    fireEvent.click(screen.getByText("show code"));
+    await screen.findByLabelText("source");
+    type("my first source");
+    await clickSave();
+
+    await waitFor(() => expect(saveBodies()).toHaveLength(1));
+    expect(saveBodies()[0]).toMatchObject({
+      source: "my first source",
+      ifMatch: IF_MATCH_EMPTY,
+    });
+    await waitFor(() =>
+      expect(toastMock.warning).toHaveBeenCalledWith(
+        "This template changed elsewhere",
+        expect.anything()
+      )
+    );
+    expect(sourceBox().value).toBe("my first source");
+  });
+
+  it("an AI proposal for it expects it still empty", async () => {
+    const { saveBodies } = stubFetch([conflict]);
+    renderEditor(emptyTemplate);
+    sendPrompt();
+    expect(chat.sendMessage).toHaveBeenCalledWith(
+      { text: "make the button blue" },
+      { body: { existingSource: undefined } }
+    );
+    land("ai source");
+    await clickApply();
+
+    await waitFor(() => expect(saveBodies()).toHaveLength(1));
+    expect(saveBodies()[0]).toMatchObject({
+      source: "ai source",
+      ifMatch: IF_MATCH_EMPTY,
+    });
+    await waitFor(() => expect(toastMock.warning).toHaveBeenCalledTimes(1));
+    expect(applyCard()).not.toBeNull();
+  });
+});
+
 describe("CodeTemplateEditor: AI apply", () => {
   it("a proposal is pinned to the source and hash its request was sent with", async () => {
     const { saveBodies } = stubFetch([conflict]);
@@ -530,6 +581,11 @@ describe("CodeTemplateEditor: AI apply", () => {
     vi.mocked(compileTemplate).mockRejectedValueOnce(new Error("bad tsx"));
     await clickApply();
     await waitFor(() => expect(chat.sendMessage).toHaveBeenCalledTimes(2));
+    // The fix request gives the AI the current source, from its own snapshot
+    expect(chat.sendMessage).toHaveBeenLastCalledWith(
+      { text: expect.stringContaining("failed to compile") },
+      { body: { existingSource: "restored source" } }
+    );
 
     act(() => chat.set({ status: "streaming" }));
     land("fixed source", "m2");
@@ -565,7 +621,9 @@ describe("CodeTemplateEditor: AI apply", () => {
     await clickApply();
 
     await waitFor(() => expect(toastMock.warning).toHaveBeenCalledTimes(1));
-    expect(aiToast().description).toContain("The API or an agent saved");
+    expect(aiToast().description).toContain(
+      "A newer version was saved from the API or an agent"
+    );
     expect(saveBodies()).toHaveLength(1);
     expect(applyCard()).not.toBeNull();
     expect(toastMock.success).not.toHaveBeenCalled();
@@ -601,6 +659,31 @@ describe("CodeTemplateEditor: AI apply", () => {
     );
     expect(applyCard()).toBeNull();
     expect(saveBodies()).toHaveLength(1);
+  });
+
+  it("an AI apply that conflicts after a switch to the code tab says Load latest also discards code tab edits", async () => {
+    const confirmMock = vi.fn().mockReturnValue(false);
+    vi.stubGlobal("confirm", confirmMock);
+    let answer: (r: Response) => void = () => undefined;
+    stubFetch([() => new Promise<Response>((resolve) => (answer = resolve))]);
+    renderEditor();
+    sendPrompt();
+    land("ai source");
+    await clickApply();
+    await waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
+
+    fireEvent.click(screen.getByText("show code"));
+    await screen.findByLabelText("source");
+    type("typed while the apply was in flight");
+    await act(async () => {
+      answer(conflict());
+    });
+
+    await waitFor(() => expect(toastMock.warning).toHaveBeenCalledTimes(1));
+    act(() => aiToast().cancel.onClick());
+    expect(confirmMock).toHaveBeenCalledWith(
+      expect.stringContaining("any unsaved edits in the code tab")
+    );
   });
 
   it("an AI conflict toast is dismissed on a tab switch, and can't move a dirty code tab's hash", async () => {

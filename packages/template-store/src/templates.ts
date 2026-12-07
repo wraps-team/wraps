@@ -133,7 +133,10 @@ export type SaveTemplateSourceInput = {
   id: string;
   source: string;
   testData?: Record<string, unknown>;
-  /** sourceHash the client last saw; null/absent keeps today's last-write-wins. */
+  /**
+   * sourceHash the client last saw, or `IF_MATCH_EMPTY` when it saw no source;
+   * null/absent keeps today's last-write-wins.
+   */
   ifMatch?: string | null;
 } & CompiledFields;
 
