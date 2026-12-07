@@ -353,8 +353,6 @@ export class Runtime implements Meter {
    * canvas. Per call, never module state: a warm renderer serves calls in turn.
    */
   readonly nodeIds: boolean;
-  /** Above 0 inside Head, Preview, title, style or a library component's children: no wrapper span there. */
-  noWrap = 0;
 
   constructor(
     files: ModuleSet["files"],
@@ -1193,17 +1191,12 @@ const NO_NODE_ID = new Set<unknown>([Fragment, CheckedTailwind, Preview, Head]);
 /**
  * A library component's output with the entry node's id on its outermost
  * element. The element is rebuilt here, never cloned, so it is one the
- * interpreter made and costed. A string is wrapped in a span; an array, a
- * fragment, or an element that already carries an entry node's id (a library
- * returning its `children`) gets none.
+ * interpreter made and costed. A string, an array, a fragment, or an element
+ * that already carries an entry node's id (a library returning its
+ * `children`) gets none: a wrapper span would change the HTML around it
+ * (React's `<!-- -->` text separators), and the ids may only add attributes.
  */
 function withNodeId(rt: Runtime, out: unknown, id: string): unknown {
-  if (typeof out === "string") {
-    if (rt.noWrap > 0) {
-      return out;
-    }
-    return build(rt, { type: "span", name: "span" }, {}, [out], id);
-  }
   if (typeof out !== "object" || out === null || !ELEMENTS.has(out)) {
     return out;
   }
@@ -1443,28 +1436,12 @@ function renderElement(rt: Runtime, node: IElement, scope: Scope): unknown {
       setProp(props, p.name, evalExpr(rt, p.ast as t.Node, scope));
     }
   }
-  const isLibrary = "fn" in tag;
-  // The canonical component name, so an aliased `Head` import still counts.
-  const noWrap = isLibrary || NO_WRAP_TAGS.has(tag.name);
-  if (noWrap) {
-    rt.noWrap += 1;
-  }
-  let kids: unknown[];
-  try {
-    kids = node.children.map((c) => renderNode(rt, c, scope));
-  } finally {
-    if (noWrap) {
-      rt.noWrap -= 1;
-    }
-  }
+  const kids = node.children.map((c) => renderNode(rt, c, scope));
   if (!rt.nodeIds) {
     return build(rt, tag, props, kids);
   }
-  if (isLibrary) {
+  if ("fn" in tag) {
     return withNodeId(rt, build(rt, tag, props, kids), node.id);
   }
   return build(rt, tag, props, kids, node.id);
 }
-
-/** Where a wrapper span would change what renders: no span is added under these. */
-const NO_WRAP_TAGS = new Set(["Head", "Preview", "title", "style"]);

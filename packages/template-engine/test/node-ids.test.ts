@@ -145,24 +145,27 @@ export default function T() { return <Html><Card title="Hi" /></Html>; }`
     expect(stripIds(r.html)).toBe((await render(ms)).html);
   });
 
-  it("wraps a string a library returns in a span, and gives a fragment none", async () => {
+  it("gives a library's string or fragment output no id, and changes nothing around it", async () => {
     const ms = withLib(
       `export function Name() { return "Ada"; }
 export function Pair() { return <><b>a</b><i>b</i></>; }`
     )(
       `import { Html, Text } from "@react-email/components";
 import { Name, Pair } from "./_components/lib";
-export default function T() { return <Html><Text><Name /></Text><Text><Pair /></Text></Html>; }`
+export default function T() { return <Html><Text>Hi <Name /> there</Text><Text><Pair /></Text></Html>; }`
     );
     const doc = parse(ms);
-    const [name, pair] = [...doc.nodes.values()].filter(
-      (n) => n.kind === "libraryComponent"
-    );
+    const libIds = [...doc.nodes.values()]
+      .filter((n) => n.kind === "libraryComponent")
+      .map((n) => n.id);
+    expect(libIds).toHaveLength(2);
+    const plain = await render(ms);
     const r = await render(ms, { nodeIds: true });
     expect(r.issues).toEqual([]);
-    expect(r.html).toContain(`<span data-node-id="${name?.id}">Ada</span>`);
-    expect(idsIn(r.html)).not.toContain(pair?.id);
-    expect(r.html).toContain("<b>a</b><i>b</i>");
+    expect(idsIn(r.html).filter((id) => libIds.includes(id))).toEqual([]);
+    // A wrapper span would drop React's separators between adjacent text.
+    expect(plain.html).toContain("Hi <!-- -->Ada<!-- --> there");
+    expect(stripIds(r.html)).toBe(plain.html);
   });
 
   it("leaves the id of an entry element a library returns as its children", async () => {
