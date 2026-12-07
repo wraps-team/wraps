@@ -131,7 +131,8 @@ describe("password reset requests only redirect to Wraps origins", () => {
     expect(resetEmailUrls()).toEqual([]);
   });
 
-  // gap
+  // hardening: outside tests better-auth's own check also refuses control
+  // characters; the hook refuses them without relying on it.
   it("refuses a relative-looking redirectTo that resolves off-origin", async () => {
     const { email } = await newUser();
 
@@ -181,10 +182,12 @@ describe("emailed reset links only redirect to Wraps origins", () => {
     const res = await followLink(token, IDP_TENANT);
 
     expect(res.status).toBe(403);
+    expect((await res.json()).code).toBe("INVALID_CALLBACK_URL");
     expect(res.headers.get("location") ?? "").not.toContain(token);
   });
 
-  // gap
+  // hardening: the endpoint's query parser also rejects a repeated
+  // parameter (400); the hook checks every value without relying on it.
   it("refuses when any callbackURL is on another origin", async () => {
     const { userId } = await newUser();
     const token = await seedResetToken(userId);
