@@ -578,7 +578,7 @@ Skipped recipients: a broadcast, or a workflow send step, that sends through the
 
 ### Delete Templates
 
-\`DELETE /v1/templates/:id?confirm=true\` -- Deletes one template with its versions, org-scoped. \`DELETE /v1/templates?confirm=true\` with body \`{ "ids": [...] }\` deletes 1 to 100 templates in one request. Both need \`confirm=true\`, or they return 400 before anything changes. A published SES copy is removed best-effort, only from the AWS accounts where Wraps created it; an SES template Wraps didn't create is left in place. Needs \`campaigns:write\` for API keys.
+\`DELETE /v1/templates/:id?confirm=true\` -- Deletes one template with its versions, org-scoped. \`DELETE /v1/templates?confirm=true\` with body \`{ "ids": [...] }\` deletes 1 to 100 templates in one request. Both need \`confirm=true\`, or they return 400 before anything changes. A published SES copy is removed best-effort, only from the AWS accounts where Wraps has a record of creating it; any other SES template of that name is left in place. Needs \`campaigns:write\` for API keys.
 
 **Returns 409 instead of deleting** while a template is still used by a \`draft\`, \`scheduled\`, \`queued\`, or \`processing\` broadcast (a paused broadcast is \`processing\`), or by an enabled workflow (a \`send_email\` or \`send_sms\` step, or a cascade channel). The single route deletes nothing, and \`blockingIds\` lists the blocking template ids. The bulk route is all-or-nothing: one blocked template fails the whole request. Completed, failed, and cancelled broadcasts, and draft, paused, and archived workflows, do not block. On the bulk route, ids that are not templates of this organization are listed in \`notFound\` and skipped.
 
@@ -2510,8 +2510,9 @@ export default function PageContent() {
             confirm=true
           </code>
           , or they return 400 before anything changes. A published SES copy is
-          removed best-effort, only from the AWS accounts where Wraps created
-          it; an SES template Wraps didn't create is left in place.
+          removed best-effort, only from the AWS accounts where Wraps has a
+          record of creating it; any other SES template of that name is left in
+          place.
         </p>
         <div className="mb-4 rounded-lg border-primary border-l-4 bg-primary/10 p-4">
           <p className="font-medium text-sm">A delete can return 409</p>

@@ -28,7 +28,7 @@ import {
   vi,
 } from "vitest";
 
-const PREFIX = "test-tses-web";
+const PREFIX = `tses-web-${crypto.randomUUID().slice(0, 8)}`;
 
 const testUser = {
   id: `${PREFIX}-user`,
@@ -277,7 +277,7 @@ describe("dashboard publish action only updates an SES template Wraps created", 
 
     expect(result.success).toBe(false);
     expect(result.success === false && result.error).toMatch(
-      /already exists in your SES account.*Wraps won't overwrite it.*Rename/s
+      /already exists .*Wraps won't overwrite it.*Rename/s
     );
     expect(named("Create")).toContain("Welcome");
     expect(named("Update")).toEqual([]);
@@ -291,6 +291,7 @@ describe("dashboard publish action only updates an SES template Wraps created", 
       status: "PUBLISHED",
       sesTemplateName: "Welcome",
     });
+    await seedClaim("Welcome", true);
 
     const result = await publishTemplateToSES(id, testOrganization.id);
 
@@ -347,7 +348,7 @@ describe("publish route only updates an SES template Wraps created", () => {
     expect(res.status).toBe(409);
     const body = (await res.json()) as { error: string };
     expect(body.error).toMatch(
-      /already exists in your SES account.*Wraps won't overwrite it.*Rename/s
+      /already exists .*Wraps won't overwrite it.*Rename/s
     );
     expect(named("Create")).toEqual(["Welcome"]);
     expect(named("Update")).toEqual([]);
@@ -360,6 +361,7 @@ describe("publish route only updates an SES template Wraps created", () => {
       status: "PUBLISHED",
       sesTemplateName: "Welcome",
     });
+    await seedClaim("Welcome", true);
 
     const res = await publishRoute.POST(routeRequest("POST"), routeContext(id));
 
@@ -393,6 +395,9 @@ describe("unpublish and delete only remove an SES template Wraps created", () =>
     );
 
     expect(res.status).toBe(200);
+    expect(((await res.json()) as { message: string }).message).toBe(
+      "Template unpublished, and its SES template was removed"
+    );
     expect(named("Delete")).toEqual(["Welcome"]);
     expect(await claims()).toEqual([]);
   });
@@ -408,6 +413,9 @@ describe("unpublish and delete only remove an SES template Wraps created", () =>
     );
 
     expect(res.status).toBe(200);
+    expect(((await res.json()) as { message: string }).message).toBe(
+      "Template unpublished; its SES template was left in place"
+    );
     expect(await storedRow(id)).toEqual({ status: "DRAFT", ses: null });
     expect(named("Delete")).toEqual([]);
     expect(await claims()).toHaveLength(1);

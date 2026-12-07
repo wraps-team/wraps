@@ -265,7 +265,7 @@ describe("publish only updates an SES template Wraps created", () => {
     expect(res.status).toBe(409);
     const body = (await res.json()) as { error: string };
     expect(body.error).toMatch(
-      /already exists in your SES account.*Wraps won't overwrite it.*Rename/s
+      /already exists .*Wraps won't overwrite it.*Rename/s
     );
     expect(sentOf("Create")).toHaveLength(1);
     expect(sentOf("Update")).toEqual([]);

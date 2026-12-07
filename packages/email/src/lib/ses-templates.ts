@@ -65,14 +65,15 @@ export async function templateExists(
 
 /**
  * Thrown when an SES template of that name already exists in the customer's
- * account and Wraps may not update it: Wraps didn't create it there.
+ * account and region and Wraps may not update it: Wraps holds no claim on the
+ * name there.
  */
 export class SESTemplateNotOwnedError extends Error {
   readonly templateName: string;
 
   constructor(templateName: string) {
     super(
-      `A template named "${templateName}" already exists in your SES account and wasn't created by Wraps, so Wraps won't overwrite it. Rename this template, then publish again.`
+      `A template named "${templateName}" already exists in SES, and Wraps has no record of creating it in this AWS account and region, so Wraps won't overwrite it. Rename this template, then publish again.`
     );
     this.name = "SESTemplateNotOwnedError";
     this.templateName = templateName;
@@ -89,7 +90,7 @@ export function sesTemplateRefusalMessage(
   template: { pushedFromCli: boolean }
 ): string {
   if (template.pushedFromCli) {
-    return `This template was pushed from the CLI, and "${error.templateName}" already exists in your SES account, so Wraps won't overwrite it. Update it with \`wraps email templates push\`.`;
+    return `This template was pushed from the CLI, and "${error.templateName}" already exists in SES in this AWS account and region, so Wraps won't overwrite it. Update it with \`wraps email templates push\`.`;
   }
   return error.message;
 }

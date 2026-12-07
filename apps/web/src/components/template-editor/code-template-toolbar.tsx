@@ -354,7 +354,7 @@ export function CodeTemplateToolbar({
                     )}
                   </Button>
                 </TooltipTrigger>
-                <TooltipContent>Remove from AWS SES</TooltipContent>
+                <TooltipContent>Unpublish</TooltipContent>
               </Tooltip>
             )}
           </div>

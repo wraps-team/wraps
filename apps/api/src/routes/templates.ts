@@ -79,7 +79,7 @@ import { deleteTemplates } from "../services/template-delete";
 const errorResponse = t.Object({ error: t.String() });
 
 const DELETE_CONFIRM_REQUIRED =
-  "Confirmation required: pass confirm=true to delete this template. Deleting it cannot be undone, and its published SES copy is removed too if Wraps created it.";
+  "Confirmation required: pass confirm=true to delete this template. Deleting it cannot be undone, and its published SES copy is removed too if Wraps has a record of creating it.";
 
 async function slugTakenInOrg(
   slug: string,
@@ -998,7 +998,7 @@ export const templatesRoutes = createAuthenticatedRoutes("/v1/templates")
         tags: ["templates"],
         summary: "Delete a template",
         description:
-          "Deletes one template, org-scoped, along with its versions. Destructive: pass confirm=true, or the request is refused with 400 before anything changes. Refused with 409 (and nothing deleted) while a draft, scheduled, queued or processing broadcast (a paused broadcast counts as processing), or an enabled workflow (a send_email or send_sms step, or a cascade channel), still uses the template; blockingIds lists the template ids that are blocked. Completed, failed and cancelled broadcasts, and draft, paused and archived workflows, do not block. A published SES copy is removed best-effort, only from the AWS accounts where Wraps created it; an SES template Wraps didn't create is left in place. Requires templates delete permission (campaigns:write for API keys).",
+          "Deletes one template, org-scoped, along with its versions. Destructive: pass confirm=true, or the request is refused with 400 before anything changes. Refused with 409 (and nothing deleted) while a draft, scheduled, queued or processing broadcast (a paused broadcast counts as processing), or an enabled workflow (a send_email or send_sms step, or a cascade channel), still uses the template; blockingIds lists the template ids that are blocked. Completed, failed and cancelled broadcasts, and draft, paused and archived workflows, do not block. A published SES copy is removed best-effort, only from the AWS accounts where Wraps has a record of creating it; any other SES template of that name is left in place. Requires templates delete permission (campaigns:write for API keys).",
       },
     }
   )

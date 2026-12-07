@@ -386,7 +386,10 @@ export async function DELETE(_request: Request, context: RouteContext) {
 
     return NextResponse.json({
       success: true,
-      message: "Template unpublished from SES",
+      message:
+        created.length > 0
+          ? "Template unpublished, and its SES template was removed"
+          : "Template unpublished; its SES template was left in place",
     });
   } catch (error) {
     const orgSlug = (await context.params).orgSlug;

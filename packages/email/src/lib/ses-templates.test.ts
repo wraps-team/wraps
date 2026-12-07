@@ -177,7 +177,7 @@ describe("upsertSESTemplate", () => {
     await expect(
       upsertSESTemplate(credentials, "us-east-1", params, { mayUpdate: false })
     ).rejects.toThrow(
-      /already exists in your SES account.*Wraps won't overwrite it.*Rename/s
+      /already exists .*Wraps won't overwrite it.*Rename/s
     );
     expect(CreateEmailTemplateCommand).toHaveBeenCalledTimes(1);
     expect(UpdateEmailTemplateCommand).not.toHaveBeenCalled();
