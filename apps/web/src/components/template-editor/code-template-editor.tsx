@@ -9,7 +9,7 @@ import {
 } from "@wraps/ui/components/ui/resizable";
 import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import type { SenderDefaults } from "@/actions/organizations";
 import { getSenderDefaultsAction } from "@/actions/organizations";
@@ -37,7 +37,10 @@ import {
   type CodeTemplateView,
 } from "./code-template-toolbar";
 import { EditorErrorBoundary } from "./editor-error-boundary";
-import { showSaveConflictToast } from "./save-conflict-toast";
+import {
+  dismissSaveConflictToast,
+  showSaveConflictToast,
+} from "./save-conflict-toast";
 import type { SaveStatus } from "./save-status-indicator";
 import { VersionHistoryPanel } from "./version-history-panel";
 
@@ -83,15 +86,50 @@ export function CodeTemplateEditor({
     template.emailType ?? "marketing"
   );
 
-  // The sourceHash this editor last loaded or saved. Every save sends it as
-  // `ifMatch`, so a commit made elsewhere (MCP, CLI) is refused with a 409
-  // instead of being overwritten. It deliberately does not follow `template`
-  // prop refreshes: those can carry someone else's commit.
-  const [heldHash, setHeldHash] = useState<string | null>(
-    template.sourceHash ?? null
-  );
-  // Bumped by "Load latest" to remount the code view with fresh state.
+  // The source and sourceHash this editor last loaded or saved, held together.
+  // Every save sends the hash as `ifMatch`, so a commit made elsewhere (agent,
+  // CLI) is refused with a 409 instead of being overwritten. Source and hash
+  // move as one snapshot, so the code view can't show a source that its hash
+  // doesn't describe.
+  type Base = { source: string | null; hash: string | null };
+  const [base, setBaseState] = useState<Base>({
+    source: template.source ?? null,
+    hash: template.sourceHash ?? null,
+  });
+  // Mirrors `base` so save callbacks stay stable and read the latest hash.
+  const baseRef = useRef(base);
+  const setBase = useCallback((next: Base) => {
+    baseRef.current = next;
+    setBaseState(next);
+  }, []);
+  const codeViewDirtyRef = useRef(false);
+  const handleDirtyChange = useCallback((dirty: boolean) => {
+    codeViewDirtyRef.current = dirty;
+  }, []);
+  // Bumped to remount the code view from the current base.
   const [codeViewKey, setCodeViewKey] = useState(0);
+
+  // A refreshed `template` (rename, publish, a commit made elsewhere) is
+  // adopted whole while the code tab has no unsaved edits. With edits the
+  // snapshot stays, so the next save conflicts instead of overwriting.
+  useEffect(() => {
+    if (codeViewDirtyRef.current) {
+      return;
+    }
+    const next = {
+      source: template.source ?? null,
+      hash: template.sourceHash ?? null,
+    };
+    if (
+      next.source !== baseRef.current.source ||
+      next.hash !== baseRef.current.hash
+    ) {
+      setBase(next);
+    }
+  }, [template.source, template.sourceHash, setBase]);
+
+  // Dismiss a pending conflict toast when the editor goes away.
+  useEffect(() => () => dismissSaveConflictToast(templateId), [templateId]);
 
   // Initialize brand kit selection from persisted template data
   const { setSelectedBrandKitId } = useTemplateStore((state) => state.actions);
@@ -296,13 +334,11 @@ export function CodeTemplateEditor({
     [updateMutation]
   );
 
-  // Handle source save from code editor or AI
+  // Handle source save from the code editor
   const handleSourceSaved = useCallback(
-    (saved?: Pick<Template, "sourceHash">) => {
-      // Hold the saved row's hash so the next autosave doesn't 409 against itself
-      if (saved) {
-        setHeldHash(saved.sourceHash ?? null);
-      }
+    (saved: { source: string; sourceHash: string | null }) => {
+      // Hold the saved row so the next autosave doesn't 409 against itself
+      setBase({ source: saved.source, hash: saved.sourceHash });
       // Invalidate template query cache to refresh data
       queryClient.invalidateQueries({
         queryKey: templateKeys.detail(orgSlug, templateId),
@@ -310,10 +346,11 @@ export function CodeTemplateEditor({
       setSaveStatus("saved");
       setLastSavedAt(new Date());
     },
-    [queryClient, orgSlug, templateId]
+    [queryClient, orgSlug, templateId, setBase]
   );
 
-  // Conflict action: refetch the template and drop local edits
+  // Conflict action: refetch the template and drop local edits. Source and
+  // hash come from the same response, and the code view remounts from them.
   const handleLoadLatest = useCallback(async () => {
     try {
       const latest = await queryClient.fetchQuery({
@@ -329,7 +366,10 @@ export function CodeTemplateEditor({
         },
         staleTime: 0,
       });
-      setHeldHash(latest.sourceHash ?? null);
+      setBase({
+        source: latest.source ?? null,
+        hash: latest.sourceHash ?? null,
+      });
       setCodeViewKey((k) => k + 1);
       setSaveStatus("saved");
       toast.success("Loaded the latest version");
@@ -338,15 +378,28 @@ export function CodeTemplateEditor({
         description: error instanceof Error ? error.message : "Unknown error",
       });
     }
-  }, [queryClient, orgSlug, templateId]);
+  }, [queryClient, orgSlug, templateId, setBase]);
 
-  // Handle AI "Apply" — save source and update preview
+  // A restore from version history replaces the source: follow it, edits included
+  const handleRestored = useCallback(
+    (restored: Template) => {
+      setBase({
+        source: restored.source ?? null,
+        hash: restored.sourceHash ?? null,
+      });
+      setCodeViewKey((k) => k + 1);
+    },
+    [setBase]
+  );
+
+  // Handle AI "Apply" — save source and update preview. Resolves "ok" only
+  // when saved, so the panel keeps the AI's code applicable otherwise.
   const handleAIApply = useCallback(
     async (
       source: string,
       compiled: CompileResult,
       ifMatchOverride?: string | null
-    ) => {
+    ): Promise<"ok" | "conflict" | "error"> => {
       setSaveStatus("saving");
       try {
         const result = await postSaveSource<Template>(
@@ -355,21 +408,26 @@ export function CodeTemplateEditor({
           buildSaveSourcePayload(
             source,
             compiled,
-            ifMatchOverride === undefined ? heldHash : ifMatchOverride
+            ifMatchOverride === undefined
+              ? baseRef.current.hash
+              : ifMatchOverride
           )
         );
 
         if (result.kind === "conflict") {
           setSaveStatus("error");
           showSaveConflictToast(result, {
-            onOverwrite: () =>
-              handleAIApply(source, compiled, result.sourceHash),
+            templateId,
+            subject: "ai",
+            onOverwrite: () => {
+              handleAIApply(source, compiled, result.sourceHash);
+            },
             onLoadLatest: handleLoadLatest,
           });
-          return;
+          return "conflict";
         }
 
-        setHeldHash(result.template.sourceHash ?? null);
+        setBase({ source, hash: result.template.sourceHash ?? null });
 
         // Optimistically update the cache so preview refreshes immediately
         queryClient.setQueryData(
@@ -392,14 +450,16 @@ export function CodeTemplateEditor({
         setSaveStatus("saved");
         setLastSavedAt(new Date());
         toast.success("Template applied");
+        return "ok";
       } catch (error) {
         setSaveStatus("error");
         toast.error("Failed to apply template", {
           description: error instanceof Error ? error.message : "Unknown error",
         });
+        return "error";
       }
     },
-    [orgSlug, templateId, queryClient, heldHash, handleLoadLatest]
+    [orgSlug, templateId, queryClient, handleLoadLatest, setBase]
   );
 
   return (
@@ -451,8 +511,10 @@ export function CodeTemplateEditor({
                   />
                 ) : (
                   <CodeTemplateCodeView
-                    ifMatch={heldHash}
+                    baseSource={base.source}
+                    ifMatch={base.hash}
                     key={codeViewKey}
+                    onDirtyChange={handleDirtyChange}
                     onLoadLatest={handleLoadLatest}
                     onPreviewUpdate={setPreviewHtml}
                     onSourceSaved={handleSourceSaved}
@@ -475,6 +537,7 @@ export function CodeTemplateEditor({
             {showVersionHistory && (
               <div className="h-full w-72 shrink-0 overflow-y-auto">
                 <VersionHistoryPanel
+                  onRestored={handleRestored}
                   orgSlug={orgSlug}
                   templateId={templateId}
                 />

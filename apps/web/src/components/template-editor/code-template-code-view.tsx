@@ -25,7 +25,10 @@ import {
   postSaveSource,
 } from "@/lib/save-source-payload";
 import { configureMonacoForReactEmail } from "./monaco-react-email";
-import { showSaveConflictToast } from "./save-conflict-toast";
+import {
+  dismissSaveConflictToast,
+  showSaveConflictToast,
+} from "./save-conflict-toast";
 
 const STARTER_SOURCE = `import { Body, Container, Head, Html, Tailwind, Text } from "@react-email/components";
 
@@ -51,9 +54,20 @@ type CodeTemplateCodeViewProps = {
   template: Template;
   orgSlug: string;
   templateId: string;
-  /** The sourceHash this editor last loaded or saved; sent as `ifMatch`. */
+  /**
+   * The source and sourceHash the editor last loaded or saved, held together.
+   * `hasChanges` is measured against `baseSource`, not the live `template`
+   * prop, so a refetch can't make the view look edited.
+   */
+  baseSource: string | null;
+  /** Sent as `ifMatch`. */
   ifMatch: string | null;
-  onSourceSaved?: (updatedTemplate: Template) => void;
+  /** Reports whether there are unsaved edits, so the editor knows when it is safe to adopt a refreshed template. */
+  onDirtyChange: (dirty: boolean) => void;
+  onSourceSaved?: (saved: {
+    source: string;
+    sourceHash: string | null;
+  }) => void;
   /** Refetch the template and remount this view, discarding local edits. */
   onLoadLatest: () => void;
   onPreviewUpdate: (html: string) => void;
@@ -63,7 +77,9 @@ export function CodeTemplateCodeView({
   template,
   orgSlug,
   templateId,
+  baseSource,
   ifMatch,
+  onDirtyChange,
   onSourceSaved,
   onLoadLatest,
   onPreviewUpdate,
@@ -71,7 +87,7 @@ export function CodeTemplateCodeView({
   const [copied, setCopied] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [editedSource, setEditedSource] = useState(
-    template.source ?? STARTER_SOURCE
+    baseSource ?? STARTER_SOURCE
   );
   const [compileError, setCompileError] = useState<string | null>(null);
   const [previewError, setPreviewError] = useState<string | null>(null);
@@ -79,10 +95,31 @@ export function CodeTemplateCodeView({
   // chooses Load latest / Overwrite.
   const [conflicted, setConflicted] = useState(false);
 
-  const originalSource = template.source ?? STARTER_SOURCE;
+  const originalSource = baseSource ?? STARTER_SOURCE;
   const filePath = template.cliProjectPath ?? "template.tsx";
 
   const hasChanges = editedSource !== originalSource;
+
+  // A new base arrives with no edits (a refetch, a restore): follow it. With
+  // edits, or when the base is the text we just saved, the person's text stays.
+  const prevBaseRef = useRef(originalSource);
+  useEffect(() => {
+    const prev = prevBaseRef.current;
+    prevBaseRef.current = originalSource;
+    if (prev !== originalSource) {
+      setEditedSource((current) =>
+        current === prev ? originalSource : current
+      );
+    }
+  }, [originalSource]);
+
+  useEffect(() => {
+    onDirtyChange(hasChanges);
+    return () => onDirtyChange(false);
+  }, [hasChanges, onDirtyChange]);
+
+  // The conflict toast acts on this view's edits; it can't outlive the view.
+  useEffect(() => () => dismissSaveConflictToast(templateId), [templateId]);
 
   // Copy source to clipboard
   const handleCopy = async () => {
@@ -115,6 +152,7 @@ export function CodeTemplateCodeView({
 
   // Discard changes
   const handleDiscard = () => {
+    setConflicted(false);
     setEditedSource(originalSource);
     setCompileError(null);
     setPreviewError(null);
@@ -150,16 +188,10 @@ export function CodeTemplateCodeView({
         if (result.kind === "conflict") {
           setConflicted(true);
           showSaveConflictToast(result, {
+            templateId,
+            subject: "edits",
             onOverwrite: () => handleSaveRef.current(result.sourceHash),
-            onLoadLatest: () => {
-              if (
-                window.confirm(
-                  "Discard your unsaved edits and load the latest version?"
-                )
-              ) {
-                onLoadLatest();
-              }
-            },
+            onLoadLatest,
           });
           return;
         }
@@ -172,7 +204,10 @@ export function CodeTemplateCodeView({
         toast.success("Template saved");
 
         // Notify parent
-        onSourceSaved?.(result.template);
+        onSourceSaved?.({
+          source: editedSource,
+          sourceHash: result.template.sourceHash ?? null,
+        });
       } catch (error) {
         const message =
           error instanceof Error ? error.message : "Failed to save";

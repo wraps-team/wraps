@@ -1,5 +1,6 @@
 "use client";
 
+import type { Template } from "@wraps/db";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -49,11 +50,14 @@ import { cn } from "@/lib/utils";
 type VersionHistoryPanelProps = {
   orgSlug: string;
   templateId: string;
+  /** Called with the restored row so the editor's held source and hash follow it. */
+  onRestored?: (restored: Template) => void;
 };
 
 export function VersionHistoryPanel({
   orgSlug,
   templateId,
+  onRestored,
 }: VersionHistoryPanelProps) {
   const [selectedVersion, setSelectedVersion] =
     useState<TemplateVersionWithUser | null>(null);
@@ -91,6 +95,7 @@ export function VersionHistoryPanel({
     }
     try {
       const result = await restoreVersion.mutateAsync(selectedVersion.id);
+      onRestored?.(result.template);
       toast.success(`Restored to version ${result.restoredFromVersion}`, {
         description: "Your current content was backed up automatically",
       });

@@ -21,6 +21,7 @@ const toastMock = vi.hoisted(() => ({
   success: vi.fn(),
   error: vi.fn(),
   warning: vi.fn(),
+  dismiss: vi.fn(),
 }));
 vi.mock("sonner", () => ({ toast: toastMock }));
 
@@ -72,10 +73,16 @@ function json(status: number, body: unknown) {
   return new Response(JSON.stringify(body), { status });
 }
 
-function renderView(onSourceSaved = vi.fn(), onLoadLatest = vi.fn()) {
-  render(
+function viewElement(
+  props: { baseSource?: string; ifMatch?: string },
+  onSourceSaved = vi.fn(),
+  onLoadLatest = vi.fn()
+) {
+  return (
     <CodeTemplateCodeView
-      ifMatch="hash-loaded"
+      baseSource={props.baseSource ?? "original source"}
+      ifMatch={props.ifMatch ?? "hash-loaded"}
+      onDirtyChange={vi.fn()}
       onLoadLatest={onLoadLatest}
       onPreviewUpdate={vi.fn()}
       onSourceSaved={onSourceSaved}
@@ -84,6 +91,10 @@ function renderView(onSourceSaved = vi.fn(), onLoadLatest = vi.fn()) {
       templateId="t1"
     />
   );
+}
+
+function renderView(onSourceSaved = vi.fn(), onLoadLatest = vi.fn()) {
+  render(viewElement({}, onSourceSaved, onLoadLatest));
   fireEvent.change(screen.getByLabelText("source"), {
     target: { value: "my edit" },
   });
@@ -117,7 +128,10 @@ describe("code tab save", () => {
     await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
     expect(bodyOf(fetchMock, 0).ifMatch).toBe("hash-loaded");
     await waitFor(() =>
-      expect(onSourceSaved).toHaveBeenCalledWith({ sourceHash: "hash-saved" })
+      expect(onSourceSaved).toHaveBeenCalledWith({
+        source: "my edit",
+        sourceHash: "hash-saved",
+      })
     );
   });
 
@@ -128,7 +142,7 @@ describe("code tab save", () => {
         error: "conflict",
         sourceHash: "hash-mcp",
         updatedAt: "2026-01-01T00:00:00.000Z",
-        lastEditedFrom: "mcp",
+        lastEditedFrom: "api",
       })
     );
     vi.stubGlobal("fetch", fetchMock);
@@ -157,7 +171,7 @@ describe("code tab save", () => {
           error: "conflict",
           sourceHash: "hash-mcp",
           updatedAt: "2026-01-01T00:00:00.000Z",
-          lastEditedFrom: "mcp",
+          lastEditedFrom: "api",
         })
       )
       .mockResolvedValueOnce(
@@ -179,13 +193,13 @@ describe("code tab save", () => {
     await waitFor(() => expect(onSourceSaved).toHaveBeenCalledTimes(1));
   });
 
-  it("Load latest asks to confirm before discarding edits", async () => {
-    const fetchMock = vi.fn().mockResolvedValue(
+  it("Load latest asks to confirm; declining keeps the edits, and saving again re-offers the choice", async () => {
+    const fetchMock = vi.fn().mockImplementation(async () =>
       json(409, {
         error: "conflict",
         sourceHash: "hash-mcp",
         updatedAt: "2026-01-01T00:00:00.000Z",
-        lastEditedFrom: "mcp",
+        lastEditedFrom: "api",
       })
     );
     vi.stubGlobal("fetch", fetchMock);
@@ -198,11 +212,114 @@ describe("code tab save", () => {
 
     fireEvent.click(screen.getByRole("button", { name: /save/i }));
     await waitFor(() => expect(toastMock.warning).toHaveBeenCalledTimes(1));
-    const options = toastMock.warning.mock.calls[0][1];
-
-    options.cancel.onClick();
+    toastMock.warning.mock.calls[0][1].cancel.onClick();
+    expect(confirmMock).toHaveBeenCalledTimes(1);
     expect(onLoadLatest).not.toHaveBeenCalled();
-    options.cancel.onClick();
+
+    fireEvent.click(screen.getByRole("button", { name: /save/i }));
+    await waitFor(() => expect(toastMock.warning).toHaveBeenCalledTimes(2));
+    toastMock.warning.mock.calls[1][1].cancel.onClick();
     expect(onLoadLatest).toHaveBeenCalledTimes(1);
+  });
+
+  it("names an agent commit as the API or an agent, with a stable toast id", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        json(409, {
+          error: "conflict",
+          sourceHash: "hash-mcp",
+          updatedAt: "2026-01-01T00:00:00.000Z",
+          lastEditedFrom: "api",
+        })
+      )
+    );
+    renderView();
+    fireEvent.click(screen.getByRole("button", { name: /save/i }));
+    await waitFor(() => expect(toastMock.warning).toHaveBeenCalledTimes(1));
+    const options = toastMock.warning.mock.calls[0][1];
+    expect(options.description).toContain("The API or an agent saved");
+    expect(options.id).toBe("save-conflict-t1");
+  });
+
+  it("dismisses the conflict toast when the view unmounts", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        json(409, {
+          error: "conflict",
+          sourceHash: "x",
+          updatedAt: "",
+          lastEditedFrom: "cli",
+        })
+      )
+    );
+    renderView();
+    cleanup();
+    expect(toastMock.dismiss).toHaveBeenCalledWith("save-conflict-t1");
+  });
+
+  it("follows a refreshed base while clean: no Modified badge and no autosave", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    const { rerender } = render(viewElement({}));
+
+    rerender(
+      viewElement({ baseSource: "agent source", ifMatch: "hash-agent" })
+    );
+
+    expect((screen.getByLabelText("source") as HTMLTextAreaElement).value).toBe(
+      "agent source"
+    );
+    expect(screen.queryByText("Modified")).toBeNull();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5 * 60_000);
+    });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("keeps the person's edits when the base refreshes under them", () => {
+    const { rerender } = render(viewElement({}));
+    fireEvent.change(screen.getByLabelText("source"), {
+      target: { value: "my edit" },
+    });
+    rerender(
+      viewElement({ baseSource: "agent source", ifMatch: "hash-agent" })
+    );
+    expect((screen.getByLabelText("source") as HTMLTextAreaElement).value).toBe(
+      "my edit"
+    );
+    expect(screen.getByText("Modified")).toBeTruthy();
+  });
+
+  it("Discard turns autosave back on for the next edit", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        json(409, {
+          error: "conflict",
+          sourceHash: "x",
+          updatedAt: "",
+          lastEditedFrom: "cli",
+        })
+      )
+      .mockResolvedValue(
+        json(200, { success: true, template: { sourceHash: "h" } })
+      );
+    vi.stubGlobal("fetch", fetchMock);
+    renderView();
+    fireEvent.click(screen.getByRole("button", { name: /save/i }));
+    await waitFor(() => expect(toastMock.warning).toHaveBeenCalledTimes(1));
+
+    fireEvent.click(screen.getByRole("button", { name: /discard/i }));
+    fireEvent.change(screen.getByLabelText("source"), {
+      target: { value: "new edit" },
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(61_000);
+    });
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
   });
 });

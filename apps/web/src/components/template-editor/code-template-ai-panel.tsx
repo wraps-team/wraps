@@ -49,7 +49,11 @@ type CodeTemplateAIPanelProps = {
   templateId: string;
   aiConversationId: string | null;
   currentSource: string;
-  onApply: (source: string, compiled: CompileResult) => void;
+  /** "ok" when saved; anything else leaves the AI's code applicable. */
+  onApply: (
+    source: string,
+    compiled: CompileResult
+  ) => Promise<"ok" | "conflict" | "error">;
 };
 
 const QUICK_PROMPTS = [
@@ -317,12 +321,19 @@ export function CodeTemplateAIPanel({
           // Auto-fix response — try compiling directly
           setIsCompiling(true);
           compileTemplate(code)
-            .then((compiled) => {
+            .then(async (compiled) => {
+              // Set before awaiting so a re-run of this effect can't apply twice
               lastAppliedSourceRef.current = code;
-              onApply(code, compiled);
-              setPendingSource(null);
+              const outcome = await onApply(code, compiled);
               setAutoFixAttempted(false);
-              toast.success("AI fixed the code successfully");
+              if (outcome === "ok") {
+                setPendingSource(null);
+                toast.success("AI fixed the code successfully");
+              } else {
+                // Not saved: keep the code so the person can apply it again
+                lastAppliedSourceRef.current = null;
+                setPendingSource(code);
+              }
             })
             .catch((err) => {
               // Auto-fix failed too — show error, let user decide
@@ -352,9 +363,14 @@ export function CodeTemplateAIPanel({
     try {
       const compiled = await compileTemplate(pendingSource);
       lastAppliedSourceRef.current = pendingSource;
-      onApply(pendingSource, compiled);
-      setPendingSource(null);
+      const outcome = await onApply(pendingSource, compiled);
       setAutoFixAttempted(false);
+      if (outcome === "ok") {
+        setPendingSource(null);
+      } else {
+        // Not saved: keep the code so the person can apply it again
+        lastAppliedSourceRef.current = null;
+      }
     } catch (error) {
       const message =
         error instanceof Error ? error.message : "Compilation failed";
