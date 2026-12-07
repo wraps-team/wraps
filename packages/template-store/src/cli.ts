@@ -8,6 +8,7 @@ import {
   runEngine,
   skipsEngine,
 } from "./engine";
+import { IF_MATCH_EMPTY } from "./if-match";
 import {
   hashOf,
   inTransaction,
@@ -175,7 +176,8 @@ function cliEngineColumns(outcome: EngineOutcome, cliHtml: string) {
 
 /**
  * The old-client rule (no ifMatch): a dashboard or API edit blocks the push.
- * With ifMatch: the stored source moved since the CLI last saw it.
+ * With ifMatch: the stored source moved since the CLI last saw it, or, for
+ * `IF_MATCH_EMPTY`, the template has a source now.
  */
 function isPushConflict(
   existing: { source: string | null; lastEditedFrom: string | null },
@@ -190,6 +192,9 @@ function isPushConflict(
       existing.lastEditedFrom === "dashboard" ||
       existing.lastEditedFrom === "api"
     );
+  }
+  if (ifMatch === IF_MATCH_EMPTY) {
+    return existing.source !== null;
   }
   return hashOf(existing.source) !== ifMatch;
 }

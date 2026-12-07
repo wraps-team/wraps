@@ -565,6 +565,26 @@ describe("patchTemplate", () => {
     expect(r.kind).toBe("conflict");
   });
 
+  it("ifMatch IF_MATCH_EMPTY: a source patch succeeds while the template has no source, then is a conflict", async () => {
+    const t = await create(null);
+    const ctx = ctxFor(ids, "api");
+    const first = await patchTemplate(ctx, {
+      id: t.id,
+      fields: {},
+      source: SIMPLE,
+      ifMatch: IF_MATCH_EMPTY,
+    });
+    expect(first.kind).toBe("ok");
+    const again = await patchTemplate(ctx, {
+      id: t.id,
+      fields: {},
+      source: SIMPLE_V2,
+      ifMatch: IF_MATCH_EMPTY,
+    });
+    expect(again.kind).toBe("conflict");
+    expect((await rowOf(t.id))?.source).toBe(SIMPLE);
+  });
+
   it("another org's template is not found", async () => {
     const t = await create(SIMPLE);
     const ctx = ctxFor(ids, "api", { organizationId: ids.otherOrg });

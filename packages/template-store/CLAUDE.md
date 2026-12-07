@@ -6,6 +6,8 @@ Public API (`src/index.ts`): `createTemplate`, `saveTemplateSource`, `patchTempl
 
 `@wraps/template-store/publish` (`src/publish.ts`) serves `markPublished` and `markUnpublished` alone, taking a `PublishContext` (`{ db, organizationId }`). The workflow worker Lambda imports it, so `src/publish.ts` must import only `@wraps/db` and `drizzle-orm`: nothing relative, nothing that reaches the engine (`src/__tests__/publish-subpath.test.ts` checks).
 
+`@wraps/template-store/if-match` (`src/if-match.ts`) serves `IF_MATCH_EMPTY` alone. The dashboard's browser code imports it, so the file must import nothing at all (`src/__tests__/if-match-subpath.test.ts` checks).
+
 ## Critical Rules
 
 ### 1. Every function takes a `StoreContext` and scopes by its org
@@ -28,7 +30,7 @@ Create, save, patch, duplicate, restore and CLI push set it. `markPublished`/`ma
 
 ### 5. `ifMatch` lives in the UPDATE's WHERE
 
-Never pre-check it with a SELECT. Zero rows updated while the row exists is a conflict (`{ kind: "conflict", current }`); null or absent keeps last-write-wins. `upsertTemplateFromCli` accepts `ifMatch` in TypeScript, but the push routes don't expose it yet (plan 096), so pushes keep the old `lastEditedFrom` rule.
+Never pre-check it with a SELECT. Zero rows updated while the row exists is a conflict (`{ kind: "conflict", current }`); null or absent keeps last-write-wins. `IF_MATCH_EMPTY` (`"empty"`) matches only a row whose source IS NULL, so the first write to a template created without a source can't overwrite one written elsewhere; an empty-string source has a hash and is not "empty". `ifMatchPredicate` (`src/write-helpers.ts`) and the CLI's `isPushConflict` (`src/cli.ts`) both honour it. `upsertTemplateFromCli` accepts `ifMatch` in TypeScript, but the push routes don't expose it yet (plan 096), so pushes keep the old `lastEditedFrom` rule.
 
 ### 6. Store only `compiledHtml` from a compile that compiled
 
