@@ -47,7 +47,7 @@ import { userAc } from "better-auth/plugins/admin/access";
 import { desc, ne } from "drizzle-orm";
 import Stripe from "stripe";
 import { ac, roles } from "./access";
-import { authorizeBillingReference } from "./billing-authorization";
+import { createBillingAuthorizer } from "./billing-authorization";
 import {
   cancelOrganizationSubscriptions,
   closeOrganizationsOwnedBy,
@@ -67,6 +67,10 @@ import {
   type SignInCookies,
 } from "./step-up/session";
 import { onStripeEvent } from "./stripe-webhooks";
+import {
+  setSubscriptionCustomer,
+  stripeCustomerIdOf,
+} from "./subscription-customer";
 
 // --- Attribution tracking ---
 
@@ -1344,7 +1348,25 @@ export const auth = betterAuth<BetterAuthOptions>({
                   allow_promotion_codes: true,
                 },
               }),
-              authorizeReference: authorizeBillingReference,
+              authorizeReference: createBillingAuthorizer(stripeClient),
+              // A checkout can complete on a row reused from the free plan,
+              // which has no customer; record the one Stripe billed.
+              onSubscriptionComplete: async ({
+                subscription,
+                stripeSubscription,
+              }) => {
+                const stripeCustomerId = stripeCustomerIdOf(stripeSubscription);
+                if (
+                  subscription &&
+                  stripeCustomerId &&
+                  subscription.stripeCustomerId !== stripeCustomerId
+                ) {
+                  await setSubscriptionCustomer(
+                    subscription.id,
+                    stripeCustomerId
+                  );
+                }
+              },
               plans: [...subscriptionPlans],
             },
           }),

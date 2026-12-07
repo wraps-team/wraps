@@ -1,6 +1,6 @@
 import { db, eq } from "@wraps/db";
 import * as schema from "@wraps/db/schema/auth";
-import { and, desc, inArray, isNotNull } from "drizzle-orm";
+import { and, desc, inArray, isNotNull, or } from "drizzle-orm";
 
 /** Statuses that mean the org is (still) being billed on this customer. */
 export const LIVE_SUBSCRIPTION_STATUSES = ["active", "trialing", "past_due"];
@@ -25,8 +25,10 @@ export function liveSubscriptionsOnCustomer(
 }
 
 /**
- * The org's live subscriptions that a Stripe customer pays for, newest first.
- * Free rows (no customer) are not included.
+ * The org's paid live subscriptions, newest first: live rows that name a
+ * Stripe subscription or customer. A row reused from the free plan names the
+ * subscription and can lack the customer. Free rows (neither) are not
+ * included.
  */
 export function paidLiveSubscriptions(
   organizationId: string
@@ -35,7 +37,10 @@ export function paidLiveSubscriptions(
     where: and(
       eq(schema.subscription.referenceId, organizationId),
       inArray(schema.subscription.status, LIVE_SUBSCRIPTION_STATUSES),
-      isNotNull(schema.subscription.stripeCustomerId)
+      or(
+        isNotNull(schema.subscription.stripeSubscriptionId),
+        isNotNull(schema.subscription.stripeCustomerId)
+      )
     ),
     orderBy: [desc(schema.subscription.createdAt)],
   });

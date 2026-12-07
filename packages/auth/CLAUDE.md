@@ -294,10 +294,19 @@ unrelated `stripe_organization_id`). `authorizeBillingReference` is its
   `PAYER_MUST_MANAGE_BILLING`) when a customer the request can open also pays
   for another org's live subscription, unless the caller's own
   `user.stripe_customer_id` is that customer.
-- An upgrade with `customerType: "organization"` for an org that already has
-  a paid live subscription is refused (400 `ORGANIZATION_ALREADY_SUBSCRIBED`).
-  The web sends `subscriptionId` for those orgs (`getUpgradeTarget`), so the
-  plan changes on the subscription's existing customer.
+- An org's paid subscriptions are its live rows that name a Stripe
+  subscription or customer (`paidLiveSubscriptions`). An upgrade on an org
+  either runs in organization mode (`customerType`, body or query string)
+  for an org with none, or names one of them by `subscriptionId`. Organization
+  mode for an org that already pays gets 400 `ORGANIZATION_ALREADY_SUBSCRIBED`;
+  anything else gets 400 `UPGRADE_TARGET_OUT_OF_DATE` (reload and try again).
+  The web picks the target with `getUpgradeTarget`, so the plan changes on the
+  subscription's existing customer.
+- A checkout can complete on an org's reused free-plan row, which names the
+  subscription and no customer. `onSubscriptionComplete` records the customer
+  Stripe billed; for older rows the check reads it from Stripe and saves it
+  before deciding. `scripts/backfill-subscription-customers.ts` fills the rest
+  (dry run by default, `--apply` writes).
 - Organization mode adds org hooks: a rename updates the org customer's name
   in Stripe, and delete refuses while the org customer has a subscription that
   isn't canceled (it runs after `cancelOrganizationSubscriptions`). Both are
