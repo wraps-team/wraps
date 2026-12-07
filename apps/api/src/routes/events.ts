@@ -37,7 +37,7 @@ function hashEmail(email: string): string {
 }
 
 import { log } from "../lib/logger";
-import { requireKeyScope } from "../lib/require-permission";
+import { requirePermission } from "../lib/require-permission";
 import { createAuthenticatedRoutes, getAuth } from "../middleware/auth";
 import {
   enforceEventLimit,
@@ -99,7 +99,7 @@ export const eventsRoutes = createAuthenticatedRoutes("/v1/events")
   .post(
     "/",
     async (ctx) => {
-      const gate = requireKeyScope(ctx, ["events:write"]);
+      const gate = await requirePermission(ctx, "events", ["write"]);
       if (!gate.ok) {
         return gate.body;
       }
@@ -346,7 +346,7 @@ export const eventsRoutes = createAuthenticatedRoutes("/v1/events")
   .post(
     "/batch",
     async (ctx) => {
-      const gate = requireKeyScope(ctx, ["events:write"]);
+      const gate = await requirePermission(ctx, "events", ["write"]);
       if (!gate.ok) {
         return gate.body;
       }

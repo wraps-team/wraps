@@ -35,7 +35,7 @@ describe("owner", () => {
     ]);
     allowed("owner", "templates", ["read", "write", "publish", "delete"]);
     allowed("owner", "broadcasts", ["read", "write", "send", "delete"]);
-    allowed("owner", "events", ["read", "export"]);
+    allowed("owner", "events", ["read", "write", "export"]);
     allowed("owner", "workflows", ["read", "write", "delete"]);
     allowed("owner", "segments", ["read", "write", "delete"]);
     allowed("owner", "topics", ["read", "write", "delete"]);
@@ -61,7 +61,7 @@ describe("admin", () => {
     ]);
     allowed("admin", "templates", ["read", "write", "publish", "delete"]);
     allowed("admin", "broadcasts", ["read", "write", "send", "delete"]);
-    allowed("admin", "events", ["read", "export"]);
+    allowed("admin", "events", ["read", "write", "export"]);
     allowed("admin", "workflows", ["read", "write", "delete"]);
     allowed("admin", "segments", ["read", "write", "delete"]);
     allowed("admin", "topics", ["read", "write", "delete"]);
@@ -87,7 +87,7 @@ describe("member", () => {
     ]);
     allowed("member", "templates", ["read", "write", "publish", "delete"]);
     allowed("member", "broadcasts", ["read", "write", "send", "delete"]);
-    allowed("member", "events", ["read", "export"]);
+    allowed("member", "events", ["read", "write", "export"]);
     allowed("member", "workflows", ["read", "write", "delete"]);
     allowed("member", "segments", ["read", "write", "delete"]);
     allowed("member", "topics", ["read", "write", "delete"]);
@@ -132,6 +132,7 @@ describe("marketing", () => {
     allowed("marketing", "templates", ["read", "write", "publish", "delete"]);
     allowed("marketing", "broadcasts", ["read", "write", "send", "delete"]);
     allowed("marketing", "events", ["read", "export"]);
+    denied("marketing", "events", ["write"]);
   });
 
   it("can only read workflows, segments, and topics — not write or delete", () => {
@@ -176,6 +177,7 @@ describe("read-only", () => {
     allowed("read-only", "templates", ["read"]);
     allowed("read-only", "broadcasts", ["read"]);
     allowed("read-only", "events", ["read"]);
+    denied("read-only", "events", ["write"]);
     allowed("read-only", "workflows", ["read"]);
     allowed("read-only", "segments", ["read"]);
     allowed("read-only", "topics", ["read"]);
@@ -235,6 +237,7 @@ describe("billing", () => {
     allowed("billing", "templates", ["read"]);
     allowed("billing", "broadcasts", ["read"]);
     allowed("billing", "events", ["read"]);
+    denied("billing", "events", ["write"]);
     allowed("billing", "workflows", ["read"]);
     allowed("billing", "segments", ["read"]);
     allowed("billing", "topics", ["read"]);

@@ -76,6 +76,7 @@ const KEY_SCOPES: Partial<
   events: {
     read: ["analytics:read"],
     export: ["analytics:read"],
+    write: ["events:write"],
   },
 };
 
