@@ -12,10 +12,12 @@
 import {
   and,
   auditLog,
-  awsAccount,
   db,
+  deleteSesTemplateClaims,
   eq,
+  findSesTemplateClaims,
   findTemplateDeleteBlockers,
+  isCreatedByWraps,
   type TemplateBlocker,
   template,
   user,
@@ -144,12 +146,15 @@ export async function deleteTemplates(
 /**
  * Best-effort removal of the SES templates the deleted rows published.
  *
- * - Only names Wraps recorded (`sesTemplateName` non-null) are touched.
- * - A name still used by a surviving org template is kept, because same-name
- *   templates share one SES template.
- * - The delete runs in every AWS account of the org, because the template row
- *   does not record which account it was published to. NotFound is success
- *   (deleteSESTemplate already returns quietly for it).
+ * - Only names Wraps recorded (`sesTemplateName` non-null) are considered.
+ * - A name still used by a surviving org template is kept, with its claims,
+ *   because same-name templates share one SES template.
+ * - An SES template is deleted only where Wraps created it: in the account and
+ *   region of a claim whose `createdByWrapsAt` is set. Any other SES template
+ *   of that name (one Wraps didn't create, or published before claims
+ *   existed) is left in place and logged.
+ * - The claims on a removed name are deleted with it; a claim whose SES
+ *   delete failed is kept, since that template is still there.
  * - Failures are logged and never fail the request.
  */
 async function removeSesTemplates(
@@ -183,37 +188,62 @@ async function removeSesTemplates(
       return;
     }
 
-    const accounts = await db
-      .select({ id: awsAccount.id, region: awsAccount.region })
-      .from(awsAccount)
-      .where(eq(awsAccount.organizationId, organizationId));
-
-    for (const account of accounts) {
-      let credentials: Awaited<ReturnType<typeof getCredentials>>;
-      try {
-        credentials = await getCredentials(account.id, organizationId);
-      } catch (error) {
-        log.error("Template SES cleanup: could not get credentials", error, {
+    const claims = await findSesTemplateClaims(organizationId, removable);
+    const created = claims.filter(isCreatedByWraps);
+    const claimedNames = new Set(created.map((claim) => claim.templateName));
+    for (const templateName of removable) {
+      if (!claimedNames.has(templateName)) {
+        log.info("Template SES cleanup: SES template left in place", {
           organizationId,
-          awsAccountId: account.id,
+          sesTemplateName: templateName,
         });
-        continue;
       }
-
-      await Promise.all(
-        removable.map(async (templateName) => {
-          try {
-            await deleteSESTemplate(credentials, account.region, templateName);
-          } catch (error) {
-            log.error("Template SES cleanup: delete failed", error, {
-              organizationId,
-              awsAccountId: account.id,
-              sesTemplateName: templateName,
-            });
-          }
-        })
-      );
     }
+
+    const released = claims
+      .filter((claim) => !isCreatedByWraps(claim))
+      .map((claim) => claim.id);
+    const credentialsByAccount = new Map<
+      string,
+      Promise<Awaited<ReturnType<typeof getCredentials>> | null>
+    >();
+    await Promise.all(
+      created.map(async (claim) => {
+        let pending = credentialsByAccount.get(claim.awsAccountId);
+        if (!pending) {
+          pending = getCredentials(claim.awsAccountId, organizationId).catch(
+            (error: unknown) => {
+              log.error(
+                "Template SES cleanup: could not get credentials",
+                error,
+                { organizationId, awsAccountId: claim.awsAccountId }
+              );
+              return null;
+            }
+          );
+          credentialsByAccount.set(claim.awsAccountId, pending);
+        }
+        const credentials = await pending;
+        if (!credentials) {
+          return;
+        }
+        try {
+          await deleteSESTemplate(
+            credentials,
+            claim.region,
+            claim.templateName
+          );
+          released.push(claim.id);
+        } catch (error) {
+          log.error("Template SES cleanup: delete failed", error, {
+            organizationId,
+            awsAccountId: claim.awsAccountId,
+            sesTemplateName: claim.templateName,
+          });
+        }
+      })
+    );
+    await deleteSesTemplateClaims(organizationId, released);
   } catch (error) {
     log.error("Template SES cleanup failed", error, { organizationId });
   }

@@ -141,6 +141,9 @@ const PULL_MAX_PAGES = 1000;
 /** A slug becomes a file name (`<slug>.tsx`), so only plain names are written. */
 const SAFE_SLUG = /^[A-Za-z0-9][A-Za-z0-9_-]*$/;
 
+const PUBLISH_CONFLICT_SUGGESTION =
+  "SES already holds a template of this name in this AWS account and region, and Wraps may not overwrite it. Do what the message says: rename the template (the SES name comes from it), or, for a template pushed from the CLI, run `wraps email templates push`. Publishing again unchanged is refused the same way.";
+
 // ── Shared plumbing ──
 
 /**
@@ -665,7 +668,13 @@ export async function templatesPublish(
     return;
   }
   if (!resp.ok) {
-    fail(command, await apiFailure(resp));
+    const failure = await apiFailure(resp);
+    // On publish, 409 means SES already holds a template of this name that
+    // Wraps may not overwrite. The same request is refused again.
+    if (resp.status === 409) {
+      failure.suggestion = PUBLISH_CONFLICT_SUGGESTION;
+    }
+    fail(command, failure);
     return;
   }
   const body = await readBody<{
@@ -913,7 +922,7 @@ export async function templatesDelete(
   if (!options.yes) {
     fail(command, {
       code: "CONFIRMATION_REQUIRED",
-      message: `Deleting ${ids.length} template(s) removes them and their versions. A published SES copy is removed too, unless another template still uses that name. If any template is still used by a draft, scheduled, queued or processing broadcast, or an enabled workflow, the whole delete is refused. Nothing was deleted.`,
+      message: `Deleting ${ids.length} template(s) removes them and their versions. A published SES copy is removed too if Wraps has a record of creating it, unless another template still uses that name. If any template is still used by a draft, scheduled, queued or processing broadcast, or an enabled workflow, the whole delete is refused. Nothing was deleted.`,
       suggestion: `Preview with \`wraps email templates delete ${ids.join(" ")} --dry-run\`, then re-run with --yes.`,
     });
     return;

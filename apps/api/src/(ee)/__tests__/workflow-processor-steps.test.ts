@@ -97,6 +97,7 @@ vi.mock("@wraps/email", async () => {
     // Real resolveAppUrl: it deliberately throws rather than defaulting to the
     // Wraps platform, and a stub returning a URL would hide that.
     resolveAppUrl: actual.resolveAppUrl,
+    SESTemplateNotOwnedError: actual.SESTemplateNotOwnedError,
     transformVariablesForSes: vi.fn(actual.transformVariablesForSes),
     toSesVariableName: vi.fn(actual.toSesVariableName),
     upsertSESTemplate: vi.fn(),

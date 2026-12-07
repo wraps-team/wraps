@@ -548,6 +548,25 @@ describe("templatesPublish", () => {
     expectFailure("email.templates.publish", "VALIDATION_FAILED");
   });
 
+  it("on a 409 says what to change instead of retrying", async () => {
+    const message =
+      'This template was pushed from the CLI, and "Welcome" already exists in SES in this AWS account and region, so Wraps won\'t overwrite it. Update it with `wraps email templates push`.';
+    fetchMock.mockResolvedValueOnce(res(409, { error: message }));
+
+    await templatesPublish({
+      id: "tpl_1",
+      yes: true,
+      awsAccountId: "acct_1",
+      json: true,
+    });
+
+    const env = expectFailure("email.templates.publish", "CONFLICT");
+    expect(env.error?.message).toBe(message);
+    expect(env.error?.suggestion).toContain("rename the template");
+    expect(env.error?.suggestion).toContain("wraps email templates push");
+    expect(env.error?.suggestion).not.toMatch(/retry/i);
+  });
+
   it("maps 403 to FORBIDDEN", async () => {
     fetchMock.mockResolvedValueOnce(res(403, { error: "Forbidden" }));
 

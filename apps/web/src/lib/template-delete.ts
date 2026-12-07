@@ -13,10 +13,12 @@
 
 import {
   and,
-  awsAccount,
   db,
+  deleteSesTemplateClaims,
   describeBlocker,
   eq,
+  findSesTemplateClaims,
+  isCreatedByWraps,
   type TemplateBlocker,
   template,
 } from "@wraps/db";
@@ -93,13 +95,19 @@ export function templateInUseMessage(
 }
 
 /**
- * Best-effort removal of the SES copies of deleted templates, from the org's
- * first AWS account. Run only after the row delete has committed. Failures
- * are logged and never thrown: the rows are already gone.
+ * Best-effort removal of the SES copies of deleted templates. Run only after
+ * the row delete has committed. Failures are logged and never thrown: the rows
+ * are already gone.
  *
  * SES names come from the template's display name and are not unique in an
  * org, so same-name templates share one SES template, and broadcasts send by
- * that name. A name still used by a surviving template of the org is kept.
+ * that name. A name still used by a surviving template of the org is kept,
+ * with its claims.
+ *
+ * An SES template is deleted only where Wraps created it: in the account and
+ * region of a claim whose `createdByWrapsAt` is set. Any other SES template of
+ * that name is left in place and logged. The claims on a removed name are
+ * deleted with it; a claim whose SES delete failed is kept.
  */
 export async function removePublishedSesTemplates(
   organizationId: string,
@@ -133,36 +141,45 @@ export async function removePublishedSesTemplates(
       return;
     }
 
-    const customerAwsAccount = await db.query.awsAccount.findFirst({
-      where: eq(awsAccount.organizationId, organizationId),
-    });
-    if (!customerAwsAccount) {
-      return;
+    const claims = await findSesTemplateClaims(organizationId, removable);
+    const created = claims.filter(isCreatedByWraps);
+    const claimedNames = new Set(created.map((claim) => claim.templateName));
+    for (const sesTemplateName of removable) {
+      if (!claimedNames.has(sesTemplateName)) {
+        log.info({ sesTemplateName }, "SES template left in place");
+      }
     }
 
-    const credentials = await getOrAssumeRole({
-      roleArn: customerAwsAccount.roleArn,
-      externalId: customerAwsAccount.externalId,
-      region: customerAwsAccount.region,
-    });
-
+    const released = claims
+      .filter((claim) => !isCreatedByWraps(claim))
+      .map((claim) => claim.id);
     await Promise.allSettled(
-      removable.map(async (sesTemplateName) => {
+      created.map(async (claim) => {
         try {
+          const credentials = await getOrAssumeRole({
+            roleArn: claim.account.roleArn,
+            externalId: claim.account.externalId,
+            region: claim.account.region,
+          });
           await deleteSESTemplate(
             credentials,
-            customerAwsAccount.region,
-            sesTemplateName
+            claim.region,
+            claim.templateName
           );
-          log.info({ sesTemplateName }, "Deleted template from SES");
+          released.push(claim.id);
+          log.info(
+            { sesTemplateName: claim.templateName },
+            "Deleted template from SES"
+          );
         } catch (err) {
           log.warn(
-            { err, sesTemplateName },
+            { err, sesTemplateName: claim.templateName },
             "Failed to delete template from SES"
           );
         }
       })
     );
+    await deleteSesTemplateClaims(organizationId, released);
   } catch (err) {
     log.warn({ err, organizationId }, "Template SES cleanup failed");
   }

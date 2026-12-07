@@ -64,13 +64,55 @@ export async function templateExists(
 }
 
 /**
- * Creates or updates an SES template in the customer's AWS account
+ * Thrown when an SES template of that name already exists in the customer's
+ * account and region and Wraps may not update it: Wraps holds no claim on the
+ * name there.
+ */
+export class SESTemplateNotOwnedError extends Error {
+  readonly templateName: string;
+
+  constructor(templateName: string) {
+    super(
+      `A template named "${templateName}" already exists in SES, and Wraps has no record of creating it in this AWS account and region, so Wraps won't overwrite it. Rename this template, then publish again.`
+    );
+    this.name = "SESTemplateNotOwnedError";
+    this.templateName = templateName;
+  }
+}
+
+/**
+ * The message for a publish refused with SESTemplateNotOwnedError. A template
+ * pushed from the CLI was written to SES with the customer's own credentials,
+ * so the fix is to push it again, not to rename it.
+ */
+export function sesTemplateRefusalMessage(
+  error: SESTemplateNotOwnedError,
+  template: { pushedFromCli: boolean }
+): string {
+  if (template.pushedFromCli) {
+    return `This template was pushed from the CLI, and "${error.templateName}" already exists in SES in this AWS account and region, so Wraps won't overwrite it. Update it with \`wraps email templates push\`.`;
+  }
+  return error.message;
+}
+
+/**
+ * Creates an SES template in the customer's AWS account, or updates one that
+ * already exists when the caller may update it.
+ *
+ * `mayUpdate` is asked only after SES reports that the name already exists,
+ * so a claim recorded by a publish that created the template moments earlier
+ * counts. It resolves true only when Wraps holds a claim on this name in this
+ * account and region (it created the template, or published it before claims
+ * existed). Without one, the existing template is left untouched and
+ * SESTemplateNotOwnedError is thrown. Returns which call succeeded; on
+ * "created" the caller records the claim straight away.
  */
 export async function upsertSESTemplate(
   credentials: SESCredentials,
   region: string,
-  params: SESTemplateParams
-): Promise<void> {
+  params: SESTemplateParams,
+  options: { mayUpdate: () => Promise<boolean> }
+): Promise<"created" | "updated"> {
   const ses = createSESClient(credentials, region);
   const { templateName, subject, htmlPart, textPart } = params;
 
@@ -80,7 +122,6 @@ export async function upsertSESTemplate(
     Text: textPart,
   };
 
-  // Try create first, fall back to update if it already exists
   try {
     await ses.send(
       new CreateEmailTemplateCommand({
@@ -88,16 +129,22 @@ export async function upsertSESTemplate(
         TemplateContent: templateContent,
       })
     );
+    return "created";
   } catch (error) {
     const err = error as { name?: string; message?: string };
     if (err.name === "AlreadyExistsException") {
+      if (!(await options.mayUpdate())) {
+        throw new SESTemplateNotOwnedError(templateName);
+      }
       await ses.send(
         new UpdateEmailTemplateCommand({
           TemplateName: templateName,
           TemplateContent: templateContent,
         })
       );
-    } else if (
+      return "updated";
+    }
+    if (
       err.name === "AccessDeniedException" ||
       err.message?.includes("is not authorized to perform")
     ) {
@@ -106,9 +153,8 @@ export async function upsertSESTemplate(
           "Update your role by re-deploying the CloudFormation stack from the Wraps dashboard, " +
           "or run: wraps platform update-role"
       );
-    } else {
-      throw error;
     }
+    throw error;
   }
 }
 

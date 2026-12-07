@@ -8,8 +8,12 @@
  * exception type only in the message.
  */
 
+import {
+  CreateEmailTemplateCommand,
+  UpdateEmailTemplateCommand,
+} from "@aws-sdk/client-sesv2";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { testRenderSESTemplate } from "./ses-templates";
+import { testRenderSESTemplate, upsertSESTemplate } from "./ses-templates";
 
 const { mockSend } = vi.hoisted(() => ({
   mockSend: vi.fn(async (..._args: unknown[]) => ({})),
@@ -138,6 +142,74 @@ describe("testRenderSESTemplate", () => {
     expect(await runTestRender()).toEqual({
       status: "skipped",
       reason: "socket hang up",
+    });
+  });
+});
+
+describe("upsertSESTemplate", () => {
+  const params = {
+    templateName: "Welcome",
+    subject: "Hi",
+    htmlPart: "<p>Hi</p>",
+    textPart: "Hi",
+  };
+
+  beforeEach(() => {
+    vi.mocked(CreateEmailTemplateCommand).mockClear();
+    vi.mocked(UpdateEmailTemplateCommand).mockClear();
+  });
+
+  it("returns created when SES creates the template, sends no Update, and doesn't ask whether it may update", async () => {
+    const mayUpdate = vi.fn(async () => false);
+
+    const outcome = await upsertSESTemplate(credentials, "us-east-1", params, {
+      mayUpdate,
+    });
+
+    expect(outcome).toBe("created");
+    expect(mayUpdate).not.toHaveBeenCalled();
+    expect(CreateEmailTemplateCommand).toHaveBeenCalledTimes(1);
+    expect(UpdateEmailTemplateCommand).not.toHaveBeenCalled();
+  });
+
+  it("refuses to update a template of that name that Wraps may not update", async () => {
+    mockSend.mockRejectedValueOnce(
+      sesError("AlreadyExistsException", "Template Welcome already exists")
+    );
+
+    await expect(
+      upsertSESTemplate(credentials, "us-east-1", params, {
+        mayUpdate: async () => false,
+      })
+    ).rejects.toThrow(/already exists .*Wraps won't overwrite it.*Rename/s);
+    expect(CreateEmailTemplateCommand).toHaveBeenCalledTimes(1);
+    expect(UpdateEmailTemplateCommand).not.toHaveBeenCalled();
+  });
+
+  it("updates the template when the caller may update it, and returns updated", async () => {
+    mockSend.mockRejectedValueOnce(
+      sesError("AlreadyExistsException", "Template Welcome already exists")
+    );
+
+    // Asked after the Create was refused, before any Update.
+    let askedAfter: { creates: number; updates: number } | undefined;
+
+    const outcome = await upsertSESTemplate(credentials, "us-east-1", params, {
+      mayUpdate: async () => {
+        askedAfter = {
+          creates: vi.mocked(CreateEmailTemplateCommand).mock.calls.length,
+          updates: vi.mocked(UpdateEmailTemplateCommand).mock.calls.length,
+        };
+        return true;
+      },
+    });
+
+    expect(outcome).toBe("updated");
+    expect(askedAfter).toEqual({ creates: 1, updates: 0 });
+    expect(UpdateEmailTemplateCommand).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(UpdateEmailTemplateCommand).mock.calls[0]?.[0]).toEqual({
+      TemplateName: "Welcome",
+      TemplateContent: { Subject: "Hi", Html: "<p>Hi</p>", Text: "Hi" },
     });
   });
 });

@@ -14,6 +14,7 @@ import {
   db,
   eq,
   member,
+  sesTemplateClaim,
   template,
   user,
   workflow,
@@ -297,6 +298,9 @@ async function clearAll() {
     .delete(batchSend)
     .where(inArray(batchSend.organizationId, [ids.org, ids.otherOrg]));
   await clearWorkflowState(ids.org, ids.otherOrg);
+  await db
+    .delete(sesTemplateClaim)
+    .where(inArray(sesTemplateClaim.organizationId, [ids.org, ids.otherOrg]));
   // template_version cascades from template's FK.
   await db
     .delete(template)
@@ -672,10 +676,27 @@ describe("bulk delete is all-or-nothing", () => {
   });
 });
 
+/** Record that Wraps created `name` in the account's region. */
+async function claimCreated(
+  awsAccountId: string,
+  region: string,
+  name: string
+) {
+  await db.insert(sesTemplateClaim).values({
+    organizationId: ids.org,
+    awsAccountId,
+    region,
+    templateName: name,
+    createdByWrapsAt: new Date(),
+  });
+}
+
 describe("SES cleanup", () => {
-  it("deletes the stored name in every AWS account of the org, each with its own region", async () => {
+  it("deletes the stored name in each AWS account where Wraps created it, each with its own region", async () => {
     const name = uniq("ses");
     const id = await newTemplate({ sesTemplateName: name });
+    await claimCreated(ids.awsAccount, "us-east-1", name);
+    await claimCreated(EXTRA_AWS, "eu-west-1", name);
 
     const res = await call(
       asOwner(),
@@ -723,6 +744,8 @@ describe("SES cleanup", () => {
     const name = uniq("both");
     const a = await newTemplate({ sesTemplateName: name });
     const b = await newTemplate({ sesTemplateName: name });
+    await claimCreated(ids.awsAccount, "us-east-1", name);
+    await claimCreated(EXTRA_AWS, "eu-west-1", name);
 
     const res = await call(asOwner(), "DELETE", "/v1/templates?confirm=true", {
       ids: [a, b],
@@ -752,7 +775,9 @@ describe("SES cleanup", () => {
   });
 
   it("still returns 200 and deletes the row when SES fails", async () => {
-    const id = await newTemplate({ sesTemplateName: uniq("fail") });
+    const name = uniq("fail");
+    const id = await newTemplate({ sesTemplateName: name });
+    await claimCreated(ids.awsAccount, "us-east-1", name);
     mockDeleteSESTemplate.mockRejectedValueOnce(new Error("SES unavailable"));
 
     const res = await call(
@@ -764,6 +789,7 @@ describe("SES cleanup", () => {
     expect(res.status).toBe(200);
     expect(res.body).toEqual({ success: true, id });
     expect(await templateExists(id)).toBe(false);
+    expect(mockDeleteSESTemplate).toHaveBeenCalledTimes(1);
   });
 });
 
