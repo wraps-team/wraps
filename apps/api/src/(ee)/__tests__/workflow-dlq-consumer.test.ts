@@ -331,7 +331,8 @@ describe("schedule-trigger job", () => {
         workflowId: "wf-1",
         cronExpression: "0 9 * * 1",
         timezone: "America/New_York",
-      })
+      }),
+      { legacyRetire: "best-effort" }
     );
     expect(log.info).toHaveBeenCalledWith(
       "DLQ: schedule-trigger — chain repaired",

@@ -187,12 +187,15 @@ async function handleScheduleTrigger(
   }
 
   try {
-    await createNextWorkflowSchedule({
-      workflowId: wf.id,
-      organizationId: wf.organizationId,
-      cronExpression: config.schedule,
-      timezone: config.timezone,
-    });
+    await createNextWorkflowSchedule(
+      {
+        workflowId: wf.id,
+        organizationId: wf.organizationId,
+        cronExpression: config.schedule,
+        timezone: config.timezone,
+      },
+      { legacyRetire: "best-effort" }
+    );
     log.info("DLQ: schedule-trigger — chain repaired", {
       workflowId: wf.id,
     });

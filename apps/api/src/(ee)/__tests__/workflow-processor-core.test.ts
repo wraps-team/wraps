@@ -381,12 +381,15 @@ describe("Schedule Trigger Fan-out", () => {
 
     await handler(makeSQSEvent(scheduleJob));
 
-    expect(mockCreateNextWorkflowSchedule).toHaveBeenCalledWith({
-      workflowId: "wf-1",
-      organizationId: "org-1",
-      cronExpression: "0 9 * * 1",
-      timezone: "UTC",
-    });
+    expect(mockCreateNextWorkflowSchedule).toHaveBeenCalledWith(
+      {
+        workflowId: "wf-1",
+        organizationId: "org-1",
+        cronExpression: "0 9 * * 1",
+        timezone: "UTC",
+      },
+      { legacyRetire: "best-effort" }
+    );
   });
 });
 

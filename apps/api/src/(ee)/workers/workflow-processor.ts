@@ -412,12 +412,15 @@ async function processScheduleTrigger(
   // Isolated in try/catch — failure must NOT propagate to SQS retry,
   // which would duplicate the contact fan-out that already succeeded above.
   try {
-    await createNextWorkflowSchedule({
-      workflowId,
-      organizationId,
-      cronExpression: config.schedule,
-      timezone: config.timezone,
-    });
+    await createNextWorkflowSchedule(
+      {
+        workflowId,
+        organizationId,
+        cronExpression: config.schedule,
+        timezone: config.timezone,
+      },
+      { legacyRetire: "best-effort" }
+    );
     log.info("Schedule trigger: complete, next schedule chained", {
       workflowId,
       executionsTriggered: contacts.length,

@@ -35,36 +35,48 @@ const mockSend = vi.hoisted(() => vi.fn());
 // Names that GetScheduleCommand was constructed for — the reconciler builds one
 // per workflow the staleness filter selected.
 const getScheduleNames = vi.hoisted(() => [] as string[]);
+// Every command constructed, in order.
+const sent = vi.hoisted(
+  () => [] as Array<{ kind: string; params: { Name?: string } }>
+);
 
 vi.mock("@aws-sdk/client-scheduler", () => ({
   SchedulerClient: class MockSchedulerClient {
     send = mockSend;
   },
   CreateScheduleCommand: class MockCreateScheduleCommand {
+    kind = "create";
     params: unknown;
     constructor(params: { Name?: string }) {
       this.params = params;
+      sent.push({ kind: "create", params });
     }
   },
   DeleteScheduleCommand: class MockDeleteScheduleCommand {
+    kind = "delete";
     params: unknown;
     constructor(params: { Name?: string }) {
       this.params = params;
+      sent.push({ kind: "delete", params });
     }
   },
   GetScheduleCommand: class MockGetScheduleCommand {
+    kind = "get";
     params: unknown;
     constructor(params: { Name?: string }) {
       this.params = params;
+      sent.push({ kind: "get", params });
       if (params?.Name) {
         getScheduleNames.push(params.Name);
       }
     }
   },
   UpdateScheduleCommand: class MockUpdateScheduleCommand {
+    kind = "update";
     params: unknown;
     constructor(params: { Name?: string }) {
       this.params = params;
+      sent.push({ kind: "update", params });
     }
   },
 }));
@@ -80,14 +92,14 @@ import {
 const TEST_PREFIX = "wf-sched-db";
 const ids = baseOrgIds(TEST_PREFIX);
 
-// getScheduleName() keys on id.slice(0,8), so the FIRST 8 chars must differ
-// between the two workflows for their schedule names to differ. We lead with a
-// distinct 8-char token, then namespace with TEST_PREFIX for traceability.
+// Workflow ids are UUIDs; these two differ from their first character, so
+// neither id appears in any schedule name derived from the other.
 // (clearWorkflowState deletes by org id, so the id text doesn't affect cleanup.)
-const STALE_WF_ID = `stale001-${TEST_PREFIX}-workflow`;
-const FRESH_WF_ID = `fresh001-${TEST_PREFIX}-workflow`;
-const STALE_SCHEDULE_NAME = `wraps-wf-sched-${STALE_WF_ID.slice(0, 8)}`;
-const FRESH_SCHEDULE_NAME = `wraps-wf-sched-${FRESH_WF_ID.slice(0, 8)}`;
+const STALE_WF_ID = "5a1e0001-0000-4000-8000-000000000001";
+const FRESH_WF_ID = "f7e50001-0000-4000-8000-000000000002";
+const STALE_SCHEDULE_NAME = `wraps-wf-sched-${STALE_WF_ID}`;
+const namesFor = (workflowId: string) =>
+  getScheduleNames.filter((name) => name.includes(workflowId.slice(0, 8)));
 
 const TRIGGER_CONFIG = { schedule: "0 9 * * *", timezone: "UTC" };
 
@@ -157,10 +169,9 @@ describe("reconcileScheduleChains — staleness filter direction (real DB, Unit 
     expect(result.repaired).toBe(0);
     expect(result.errors).toBe(0);
 
-    // GetScheduleCommand built ONLY for the stale workflow's schedule name.
+    // GetScheduleCommand built ONLY for the stale workflow's schedules.
     expect(getScheduleNames).toContain(STALE_SCHEDULE_NAME);
-    expect(getScheduleNames).not.toContain(FRESH_SCHEDULE_NAME);
-    expect(getScheduleNames).toHaveLength(1);
+    expect(namesFor(FRESH_WF_ID)).toEqual([]);
   });
 
   it("processes a stale workflow that the FRESH-only path would have missed", async () => {
@@ -188,7 +199,7 @@ describe("reconcileScheduleChains — staleness filter direction (real DB, Unit 
     const result = await reconcileScheduleChains();
 
     expect(result.checked).toBe(1);
-    expect(getScheduleNames).toEqual([STALE_SCHEDULE_NAME]);
+    expect(getScheduleNames).toContain(STALE_SCHEDULE_NAME);
 
     // Sanity: the row really persisted with the stale timestamp.
     const [row] = await db
@@ -196,5 +207,120 @@ describe("reconcileScheduleChains — staleness filter direction (real DB, Unit 
       .from(workflow)
       .where(eq(workflow.id, STALE_WF_ID));
     expect(row.updatedAt.getTime()).toBeLessThan(Date.now() - 5 * 60 * 1000);
+  });
+});
+
+describe("reconcileScheduleChains — legacy short-name schedules (real DB)", () => {
+  const originalEnv = process.env;
+  const WF_ID = "1e9ac701-0000-4000-8000-000000000003";
+  const NEW_NAME = `wraps-wf-sched-${WF_ID}`;
+  const LEGACY_NAME = `wraps-wf-sched-${WF_ID.slice(0, 8)}`;
+
+  function notFound(): Error {
+    const error = new Error("Schedule not found");
+    error.name = "ResourceNotFoundException";
+    return error;
+  }
+
+  /** Get answers for the names in `existing`, NotFound otherwise. */
+  function scheduler(existing: Record<string, object>) {
+    mockSend.mockImplementation(
+      async (cmd: { kind: string; params: { Name?: string } }) => {
+        if (cmd.kind !== "get") {
+          return {};
+        }
+        const found = existing[cmd.params.Name ?? ""];
+        if (!found) {
+          throw notFound();
+        }
+        return found;
+      }
+    );
+  }
+
+  const targeting = (workflowId: string, organizationId: string) => ({
+    Target: {
+      Input: JSON.stringify({
+        type: "schedule-trigger",
+        workflowId,
+        organizationId,
+      }),
+    },
+  });
+
+  const named = (kind: string) =>
+    sent.filter((c) => c.kind === kind).map((c) => c.params.Name);
+
+  async function reconcileOne() {
+    const { reconcileScheduleChains } = await import(
+      "../services/workflow-scheduler"
+    );
+    const result = await reconcileScheduleChains();
+    return result.details.find((d) => d.workflowId === WF_ID)?.action;
+  }
+
+  beforeAll(async () => {
+    await seedBaseOrg(TEST_PREFIX);
+  });
+
+  beforeEach(async () => {
+    await clearWorkflowState(ids.org, ids.otherOrg);
+    vi.clearAllMocks();
+    getScheduleNames.length = 0;
+    sent.length = 0;
+    process.env = { ...originalEnv };
+    process.env.SCHEDULER_ROLE_ARN = "arn:aws:iam::role/scheduler";
+    process.env.WORKFLOW_QUEUE_ARN = "arn:aws:sqs:us-east-1:queue";
+    process.env.SCHEDULER_GROUP_NAME = "wraps-workflows";
+    process.env.NODE_ENV = "development";
+    await db.insert(workflow).values(
+      workflowRow(ids, {
+        id: WF_ID,
+        name: "Legacy Scheduled WF",
+        status: "enabled",
+        triggerType: "schedule",
+        triggerConfig: TRIGGER_CONFIG,
+        updatedAt: new Date(Date.now() - 10 * 60 * 1000),
+      })
+    );
+  });
+
+  afterAll(async () => {
+    process.env = originalEnv;
+    await cleanupBaseOrg(TEST_PREFIX);
+  });
+
+  it("retires a legacy schedule targeting the workflow when the new one exists", async () => {
+    scheduler({
+      [NEW_NAME]: targeting(WF_ID, ids.org),
+      [LEGACY_NAME]: targeting(WF_ID, ids.org),
+    });
+
+    expect(await reconcileOne()).toBe("legacy_retired");
+    expect(named("delete")).toEqual([LEGACY_NAME]);
+    expect(named("create")).toEqual([]);
+  });
+
+  it("creates nothing while only a legacy schedule targeting the workflow is pending", async () => {
+    scheduler({ [LEGACY_NAME]: targeting(WF_ID, ids.org) });
+
+    expect(await reconcileOne()).toBe("legacy_pending");
+    expect(named("create")).toEqual([]);
+    expect(named("delete")).toEqual([]);
+  });
+
+  it("creates the new schedule when the legacy name targets another org", async () => {
+    scheduler({ [LEGACY_NAME]: targeting(WF_ID, ids.otherOrg) });
+
+    expect(await reconcileOne()).toBe("repaired");
+    expect(named("create")).toEqual([NEW_NAME]);
+    expect(named("delete")).toEqual([]);
+  });
+
+  it("creates the new schedule when neither name exists", async () => {
+    scheduler({});
+
+    expect(await reconcileOne()).toBe("repaired");
+    expect(named("create")).toEqual([NEW_NAME]);
   });
 });

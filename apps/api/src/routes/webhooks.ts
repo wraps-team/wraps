@@ -46,6 +46,11 @@ import {
 } from "../lib/bounce-diagnostics";
 import { recordSendingIdentity } from "../lib/identity-backstop";
 import { log } from "../lib/logger";
+import {
+  findOwnMessageSend,
+  logMessageIdHeldByAnotherOrg,
+  type OwnMessageSend,
+} from "../lib/own-message-send";
 import { logNonHomeRegionEvent } from "../lib/region-mismatch";
 import {
   CONTACT_LINKED_EVENTS,
@@ -236,25 +241,9 @@ export const webhooksRoutes = new Elysia({ prefix: "/webhooks" }).post(
     log.info("Webhook: processing event", { eventType, messageId });
 
     // 5. Find the messageSend record, scoped to the authenticated AWS account's org
-    const [foundMessage] = await db
-      .select({
-        id: messageSend.id,
-        status: messageSend.status,
-        batchSendId: messageSend.batchSendId,
-        contactId: messageSend.contactId,
-        openedAt: messageSend.openedAt,
-        clickedAt: messageSend.clickedAt,
-        recipient: messageSend.recipient,
-        sourceType: messageSend.sourceType,
-      })
-      .from(messageSend)
-      .where(
-        and(
-          eq(messageSend.messageId, messageId),
-          eq(messageSend.organizationId, account.organizationId)
-        )
-      )
-      .limit(1);
+    const findOwnMessage = (client: Pick<typeof db, "select">) =>
+      findOwnMessageSend(client, account.organizationId, messageId);
+    let foundMessage = await findOwnMessage(db);
 
     if (!foundMessage) {
       // Message not found — likely sent via SDK (direct SES), not through our
@@ -263,6 +252,11 @@ export const webhooksRoutes = new Elysia({ prefix: "/webhooks" }).post(
       // whichever lifecycle event arrives first (e.g. Delivery before Send) and
       // let onConflictDoNothing keep it. Once the row exists, subsequent events
       // find it above and flow through normal status processing.
+      //
+      // A message id is unique per org. When the insert creates nothing,
+      // either an event for this message in this org got there first (this
+      // event is then processed against that row, below) or another org holds
+      // the id (this org's contact update still applies, with no row).
       const recipient = mail.destination?.[0];
       const lifecycle = sdkLogLifecycleFields(eventType, event.detail);
       let insertedRow = false;
@@ -305,43 +299,58 @@ export const webhooksRoutes = new Elysia({ prefix: "/webhooks" }).post(
 
         let inserted: { id: string }[];
         let contactChange: LifecycleChange | null = null;
+        let racedRow: OwnMessageSend | undefined;
         if (linkable) {
           const written = await db.transaction(async (tx) => {
             const rows = await insertRow(tx);
-            let change: LifecycleChange | null = null;
-            if (rows.length > 0) {
-              if (eventType === "Delivery") {
-                await clearSoftBounceByRecipient({
-                  organizationId: account.organizationId,
-                  recipient,
-                  deliveredAt: event.detail.delivery?.timestamp
-                    ? new Date(event.detail.delivery.timestamp)
-                    : new Date(),
-                  client: tx,
-                });
-              } else if (contactId) {
-                change = await applyLifecycleToContact({
-                  organizationId: account.organizationId,
-                  contactId,
-                  eventType,
-                  detail: event.detail,
-                  client: tx,
-                });
+            if (rows.length === 0) {
+              const own = await findOwnMessage(tx);
+              if (own) {
+                return { rows, change: null, own };
               }
+              logMessageIdHeldByAnotherOrg(account.organizationId, messageId);
             }
-            return { rows, change };
+            let change: LifecycleChange | null = null;
+            if (eventType === "Delivery") {
+              await clearSoftBounceByRecipient({
+                organizationId: account.organizationId,
+                recipient,
+                deliveredAt: event.detail.delivery?.timestamp
+                  ? new Date(event.detail.delivery.timestamp)
+                  : new Date(),
+                client: tx,
+              });
+            } else if (contactId) {
+              change = await applyLifecycleToContact({
+                organizationId: account.organizationId,
+                contactId,
+                eventType,
+                detail: event.detail,
+                client: tx,
+              });
+            }
+            return { rows, change, own: undefined };
           });
           inserted = written.rows;
           contactChange = written.change;
+          racedRow = written.own;
         } else {
           inserted = await insertRow(db);
+          if (inserted.length === 0) {
+            racedRow = await findOwnMessage(db);
+            if (!racedRow) {
+              logMessageIdHeldByAnotherOrg(account.organizationId, messageId);
+            }
+          }
         }
         insertedRow = inserted.length > 0;
         insertedId = inserted[0]?.id;
+        foundMessage = racedRow;
 
         // contact_updated once the row and the contact write have committed.
-        // Only the event that created the row carries a change, so a
-        // duplicate emits nothing. A failed emit is logged, never a 500.
+        // Only the event that created the row, or one for an id another org
+        // holds, carries a change; a duplicate emits nothing, and a repeated
+        // status write changes nothing. A failed emit is logged, never a 500.
         if (contactChange) {
           await emitEmailStatusChange(
             account.organizationId,
@@ -351,54 +360,59 @@ export const webhooksRoutes = new Elysia({ prefix: "/webhooks" }).post(
           );
         }
       }
-      // Only the event that created the row records its diagnostic. A duplicate
-      // lifecycle event inserts nothing and so records nothing new. The diagnostic
-      // write is best-effort: a failure is logged and the event carries on.
-      if (recipient && insertedId) {
-        const sdkDiagnostic = sdkDiagnosticFor(
-          eventType,
-          event.detail,
-          recipient
-        );
-        if (sdkDiagnostic) {
-          try {
-            await recordMessageSendDiagnostic(
-              {
-                organizationId: account.organizationId,
-                messageSendId: insertedId,
-                ...sdkDiagnostic,
-              },
-              db
-            );
-          } catch (error) {
-            log.error("Webhook: diagnostic write failed", error, {
-              messageId,
-            });
+      // foundMessage is set here only when this event lost the insert race to
+      // its own org's row; it then falls through and is processed like any
+      // later event for the message.
+      if (!foundMessage) {
+        // Only the event that created the row records its diagnostic. A duplicate
+        // lifecycle event inserts nothing and so records nothing new. The diagnostic
+        // write is best-effort: a failure is logged and the event carries on.
+        if (recipient && insertedId) {
+          const sdkDiagnostic = sdkDiagnosticFor(
+            eventType,
+            event.detail,
+            recipient
+          );
+          if (sdkDiagnostic) {
+            try {
+              await recordMessageSendDiagnostic(
+                {
+                  organizationId: account.organizationId,
+                  messageSendId: insertedId,
+                  ...sdkDiagnostic,
+                },
+                db
+              );
+            } catch (error) {
+              log.error("Webhook: diagnostic write failed", error, {
+                messageId,
+              });
+            }
           }
         }
-      }
-      // Count delivery and track activation in parallel. Billing must only
-      // fire when this call actually created the row — a duplicate SDK
-      // Delivery event hits onConflictDoNothing (0 rows), so it must not
-      // double-count messageUsageMonthly. trackFirstEmailDelivered is itself
-      // an idempotent per-org claim, so it can stay unconditional.
-      if (eventType === "Delivery") {
-        const sdkSideEffects: Promise<unknown>[] = [
-          trackFirstEmailDelivered(account.organizationId, "sdk"),
-        ];
-        if (insertedRow) {
-          sdkSideEffects.push(incrementDeliveryCount(account.organizationId));
-        }
-        for (const r of await Promise.allSettled(sdkSideEffects)) {
-          if (r.status === "rejected") {
-            log.error("Webhook: SDK delivery side effect failed", r.reason, {
-              messageId,
-            });
+        // Count delivery and track activation in parallel. Billing must only
+        // fire when this call actually created the row — a duplicate SDK
+        // Delivery event hits onConflictDoNothing (0 rows), so it must not
+        // double-count messageUsageMonthly. trackFirstEmailDelivered is itself
+        // an idempotent per-org claim, so it can stay unconditional.
+        if (eventType === "Delivery") {
+          const sdkSideEffects: Promise<unknown>[] = [
+            trackFirstEmailDelivered(account.organizationId, "sdk"),
+          ];
+          if (insertedRow) {
+            sdkSideEffects.push(incrementDeliveryCount(account.organizationId));
+          }
+          for (const r of await Promise.allSettled(sdkSideEffects)) {
+            if (r.status === "rejected") {
+              log.error("Webhook: SDK delivery side effect failed", r.reason, {
+                messageId,
+              });
+            }
           }
         }
+        log.info("Webhook: message not found", { messageId });
+        return { status: "ignored", reason: "message not found" };
       }
-      log.info("Webhook: message not found", { messageId });
-      return { status: "ignored", reason: "message not found" };
     }
 
     let message: MessageRecord = { ...foundMessage, singleRecipient };

@@ -353,6 +353,43 @@ describe("Batch sender orphan adoption on messageId collision (real DB)", () => 
     expect(claimed?.deliveredAt).toBeNull();
   });
 
+  it("adopts the orphan when the collision is reported on the per-org message id index", async () => {
+    await resetBatch();
+    const messageId = `${TEST_PREFIX}-msg-6`;
+    const orphanId = `${TEST_PREFIX}-orphan-6`;
+
+    await db.insert(messageSend).values({
+      id: orphanId,
+      organizationId: fixture.ids.org,
+      awsAccountId: fixture.ids.awsAccount,
+      channel: "email",
+      sourceType: "transactional",
+      batchSendId: null,
+      contactId: null,
+      recipient: "orphan6@example.com",
+      messageId,
+      status: "sent",
+      sentAt: new Date("2026-07-02T15:15:30.000Z"),
+    } as typeof messageSend.$inferInsert);
+
+    // The test database has only the global index, so the per-org index's
+    // violation is injected with the text Postgres reports for it.
+    currentMessageId = messageId;
+    const updateSpy = injectPersistentSentUpdateFailure(
+      'duplicate key value violates unique constraint "message_send_org_message_id_idx"'
+    );
+    try {
+      await runWorker();
+    } finally {
+      updateSpy.mockRestore();
+    }
+
+    expect(await loadById(orphanId)).toBeUndefined();
+    const claimed = await loadClaimedRow();
+    expect(claimed?.messageId).toBe(messageId);
+    expect(claimed?.status).toBe("sent");
+  });
+
   it("collision against a NON-orphan row (batchSendId already set): warns, leaves row claimed, nothing adopted", async () => {
     await resetBatch();
     const messageId = `${TEST_PREFIX}-msg-3`;

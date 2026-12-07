@@ -59,62 +59,45 @@ describe("formatScheduleExpression", () => {
 // =============================================================================
 
 describe("generateScheduleName", () => {
-  it("should generate name with prefix and truncated IDs", () => {
-    const executionId = "exec-12345678-abcd-efgh-ijkl";
-    const stepId = "step-87654321-wxyz-uvst-qrpo";
-    const result = generateScheduleName("wraps-wf", executionId, stepId);
+  // Execution ids are UUIDs. These two share their first 8 characters.
+  const EXEC_1 = "aaaaaaaa-0000-4000-8000-000000000001";
+  const EXEC_2 = "aaaaaaaa-0000-4000-8000-000000000002";
+  // EventBridge Scheduler: at most 64 characters of [0-9A-Za-z-_.].
+  const VALID_NAME = /^[0-9A-Za-z\-_.]{1,64}$/;
 
-    expect(result).toBe("wraps-wf-exec-123-step-876");
-  });
-
-  it("should use first 8 characters of each ID", () => {
-    const executionId = "abcdefgh-ijkl-mnop-qrst-uvwxyz123456";
-    const stepId = "12345678-9abc-defg-hijk-lmnopqrstuvw";
-    const result = generateScheduleName("prefix", executionId, stepId);
-
-    expect(result).toBe("prefix-abcdefgh-12345678");
-  });
-
-  it("should handle different prefixes", () => {
-    const executionId = "execution-id-here";
-    const stepId = "step-id-here-too";
-
-    expect(generateScheduleName("wraps-wf", executionId, stepId)).toBe(
-      "wraps-wf-executio-step-id-"
-    );
-    expect(generateScheduleName("wraps-wf-to", executionId, stepId)).toBe(
-      "wraps-wf-to-executio-step-id-"
+  it("gives two executions different names for the same step", () => {
+    expect(generateScheduleName("wraps-wf", EXEC_1, "wait")).not.toBe(
+      generateScheduleName("wraps-wf", EXEC_2, "wait")
     );
   });
 
-  it("should produce names under 64 character limit", () => {
-    const longExecutionId = "a".repeat(100);
-    const longStepId = "b".repeat(100);
-    const result = generateScheduleName(
-      "wraps-wf",
-      longExecutionId,
-      longStepId
+  it("gives two steps of one execution different names", () => {
+    expect(generateScheduleName("wraps-wf-to", EXEC_1, "n1-wait-0")).not.toBe(
+      generateScheduleName("wraps-wf-to", EXEC_1, "n1-wait-1")
     );
-
-    expect(result.length).toBeLessThanOrEqual(64);
   });
 
-  it("should handle short IDs", () => {
-    const shortExecId = "abc";
-    const shortStepId = "xyz";
-    const result = generateScheduleName("test", shortExecId, shortStepId);
-
-    expect(result).toBe("test-abc-xyz");
+  it("carries the full execution id", () => {
+    expect(generateScheduleName("wraps-wf", EXEC_1, "wait")).toContain(
+      `-${EXEC_1}-`
+    );
   });
 
-  it("should handle UUIDs", () => {
-    const uuid1 = "f47ac10b-58cc-4372-a567-0e02b2c3d479";
-    const uuid2 = "550e8400-e29b-41d4-a716-446655440000";
-    const result = generateScheduleName("wraps-wf", uuid1, uuid2);
-
-    expect(result).toBe("wraps-wf-f47ac10b-550e8400");
-    expect(result.length).toBeLessThanOrEqual(64);
+  it("is deterministic for one execution and step", () => {
+    expect(generateScheduleName("wraps-wf", EXEC_1, "wait")).toBe(
+      generateScheduleName("wraps-wf", EXEC_1, "wait")
+    );
   });
+
+  it.each(["wraps-wf", "wraps-wf-to"])(
+    "is a valid EventBridge schedule name with prefix %s",
+    (prefix) => {
+      const longStepId = `${"step-".repeat(40)}end`;
+      const name = generateScheduleName(prefix, EXEC_1, longStepId);
+      expect(name).toMatch(VALID_NAME);
+      expect(name.startsWith(`${prefix}-`)).toBe(true);
+    }
+  );
 });
 
 // =============================================================================

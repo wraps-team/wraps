@@ -48,7 +48,12 @@ describe("onStripeEvent", () => {
     // Swallowing causes Stripe to see 200 and skip retry — customer pays but plan never activates.
     const event = {
       type: "invoice.payment_failed",
-      data: { object: { customer: "cus_explode" } },
+      data: {
+        object: {
+          customer: "cus_explode",
+          parent: { subscription_details: { subscription: "sub_explode" } },
+        },
+      },
     } as unknown as Stripe.Event;
 
     // Mock the DB call inside handlePaymentFailed to throw
@@ -65,7 +70,12 @@ describe("onStripeEvent", () => {
 
     const event = {
       type: "invoice.payment_failed",
-      data: { object: { customer: "cus_explode" } },
+      data: {
+        object: {
+          customer: "cus_explode",
+          parent: { subscription_details: { subscription: "sub_explode" } },
+        },
+      },
     } as unknown as Stripe.Event;
 
     const { db } = await import("@wraps/db");
