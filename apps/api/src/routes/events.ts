@@ -99,9 +99,7 @@ export const eventsRoutes = createAuthenticatedRoutes("/v1/events")
   .post(
     "/",
     async (ctx) => {
-      const gate = await requirePermission(ctx, "events", ["write"], {
-        keyScopes: ["events:write"],
-      });
+      const gate = await requirePermission(ctx, "events", ["write"]);
       if (!gate.ok) {
         return gate.body;
       }
@@ -348,9 +346,7 @@ export const eventsRoutes = createAuthenticatedRoutes("/v1/events")
   .post(
     "/batch",
     async (ctx) => {
-      const gate = await requirePermission(ctx, "events", ["write"], {
-        keyScopes: ["events:write"],
-      });
+      const gate = await requirePermission(ctx, "events", ["write"]);
       if (!gate.ok) {
         return gate.body;
       }

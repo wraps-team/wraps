@@ -17,6 +17,7 @@ import {
   member,
   organization,
   user,
+  workflow,
 } from "@wraps/db";
 import { Elysia } from "elysia";
 import {
@@ -70,23 +71,23 @@ const DENIED: Role[] = ["marketing", "read-only", "billing"];
 const userId = (role: Role) => `${PREFIX}-user-${role}`;
 
 function sessionApp(role: Role) {
-  const auth = {
+  const auth: AuthContext = {
     apiKeyId: null,
     organizationId: ORG_ID,
     userId: userId(role),
     planId: "starter",
-  } as AuthContext;
+  };
   return new Elysia().derive(() => ({ auth })).use(eventsRoutes);
 }
 
 function keyApp(scopes: string[]) {
-  const auth = {
+  const auth: AuthContext = {
     apiKeyId: `${PREFIX}-key`,
     apiKeyScopes: scopes,
     organizationId: ORG_ID,
     userId: null,
     planId: "starter",
-  } as unknown as AuthContext;
+  };
   return new Elysia().derive(() => ({ auth })).use(eventsRoutes);
 }
 
@@ -99,6 +100,10 @@ function post(app: ReturnType<typeof sessionApp>, path: string, body: object) {
     })
   );
 }
+
+const DENIED_BODY = {
+  error: "You don't have permission to perform this action",
+};
 
 const single = {
   name: "signup.started",
@@ -122,6 +127,7 @@ async function rowCounts() {
 }
 
 async function clearRows() {
+  await db.delete(workflow).where(eq(workflow.organizationId, ORG_ID));
   await db.delete(contactEvent).where(eq(contactEvent.organizationId, ORG_ID));
   await db.delete(contact).where(eq(contact.organizationId, ORG_ID));
 }
@@ -174,7 +180,22 @@ describe("event ingest role gate", () => {
       id: `${PREFIX}-known`,
       organizationId: ORG_ID,
       email: "known@example.com",
-    } as typeof contact.$inferInsert);
+      emailHash: `${PREFIX}-hash-known`,
+      emailStatus: "active",
+      status: "active",
+    });
+    await db.insert(workflow).values({
+      id: `${PREFIX}-workflow`,
+      organizationId: ORG_ID,
+      name: "Signup flow",
+      status: "enabled",
+      triggerType: "event",
+      triggerConfig: { eventName: "signup.started" },
+      steps: [],
+      transitions: [],
+      allowReentry: true,
+      createdBy: userId("owner"),
+    } as typeof workflow.$inferInsert);
   });
 
   afterAll(async () => {
@@ -191,6 +212,7 @@ describe("event ingest role gate", () => {
       const before = await rowCounts();
       const res = await post(sessionApp(role), "/", single);
       expect(res.status).toBe(403);
+      expect(await res.json()).toEqual(DENIED_BODY);
       expect(await rowCounts()).toEqual(before);
       expect(mocks.enqueueWorkflowStep).not.toHaveBeenCalled();
       expect(mocks.enqueueWorkflowStepBatch).not.toHaveBeenCalled();
@@ -200,6 +222,7 @@ describe("event ingest role gate", () => {
       const before = await rowCounts();
       const res = await post(sessionApp(role), "/batch", batch);
       expect(res.status).toBe(403);
+      expect(await res.json()).toEqual(DENIED_BODY);
       expect(await rowCounts()).toEqual(before);
       expect(mocks.enqueueWorkflowStep).not.toHaveBeenCalled();
       expect(mocks.enqueueWorkflowStepBatch).not.toHaveBeenCalled();
@@ -212,20 +235,23 @@ describe("event ingest role gate", () => {
       expect(one.status).toBe(200);
       const many = await post(sessionApp(role), "/batch", batch);
       expect(many.status).toBe(200);
+      expect(
+        mocks.enqueueWorkflowStep.mock.calls.length +
+          mocks.enqueueWorkflowStepBatch.mock.calls.length
+      ).toBeGreaterThan(0);
       expect((await rowCounts()).events).toBeGreaterThan(0);
     });
   }
 
   it("refuses an API key without events:write and accepts one with it", async () => {
-    expect((await post(keyApp(["events:read"]), "/", single)).status).toBe(403);
-    expect((await post(keyApp(["events:read"]), "/batch", batch)).status).toBe(
-      403
-    );
-    expect((await post(keyApp(["events:write"]), "/", single)).status).toBe(
-      200
-    );
-    expect((await post(keyApp(["events:write"]), "/batch", batch)).status).toBe(
-      200
-    );
+    for (const path of ["/", "/batch"]) {
+      const body = path === "/" ? single : batch;
+      const denied = await post(keyApp(["events:read"]), path, body);
+      expect(denied.status).toBe(403);
+      expect(await denied.json()).toEqual(DENIED_BODY);
+      expect((await post(keyApp(["events:write"]), path, body)).status).toBe(
+        200
+      );
+    }
   });
 });

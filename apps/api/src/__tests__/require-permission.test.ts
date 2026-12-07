@@ -112,7 +112,11 @@ describe("keyScopesFor", () => {
   it("has no scope for admin resources or unknown actions", () => {
     expect(keyScopesFor("apiKeys", ["read"])).toBeNull();
     expect(keyScopesFor("orgSettings", ["read"])).toBeNull();
-    expect(keyScopesFor("events", ["write"])).toBeNull();
+    expect(keyScopesFor("events", ["delete"])).toBeNull();
+  });
+
+  it("maps events write to the events:write scope", () => {
+    expect(keyScopesFor("events", ["write"])).toEqual(["events:write"]);
   });
 });
 
