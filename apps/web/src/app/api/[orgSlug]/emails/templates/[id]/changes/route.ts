@@ -13,6 +13,10 @@ type RouteContext = {
   params: Promise<{ orgSlug: string; id: string }>;
 };
 
+// A template id never starts with a dot: `..` would resolve the upstream URL
+// out of /v1/templates once it is in the path.
+const TEMPLATE_ID = /^[A-Za-z0-9_-][A-Za-z0-9_.-]{0,63}$/;
+
 const NO_STORE = { "Cache-Control": "no-store" };
 
 /**
@@ -48,7 +52,7 @@ export async function GET(_request: Request, context: RouteContext) {
     );
   }
 
-  if (!orgInRollout(org.id, "template-editor")) {
+  if (!(orgInRollout(org.id, "template-editor") && TEMPLATE_ID.test(id))) {
     return NextResponse.json(
       { error: "not_found", message: "Not found" },
       { status: 404, headers: NO_STORE }

@@ -248,7 +248,10 @@ function withHash(
 }
 
 /** The template's own (not a draft's) computed bundleHash, or null when it doesn't parse. */
-function templateHash(row: Template, library: LibraryFiles): string | null {
+function templateHash(
+  row: Pick<Template, "id" | "slug" | "cliProjectPath" | "source">,
+  library: LibraryFiles
+): string | null {
   const hash = tryBundleHash(
     moduleSetOf(entryPathFor(row), library, row.source as string)
   );
@@ -1113,13 +1116,10 @@ export async function templateOpsHead(
     )
     .limit(OPS_PAGE_DRAFTS);
   const library = await loadLibraryFiles(ctx.db, org);
-  const hash = tryBundleHash(
-    moduleSetOf(entryPathFor(row), library, row.source as string)
-  );
   return {
     kind: "ok",
     lastSeq: last?.seq ?? 0,
-    currentBundleHash: hash.ok ? hash.hash : null,
+    currentBundleHash: templateHash(row, library),
     updatedAt: row.updatedAt,
     draftsUpdatedAt: draftRows[0]?.newest ?? null,
     drafts: draftRows

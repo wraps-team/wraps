@@ -129,18 +129,31 @@ describe("useTemplateChanges", () => {
     const { result } = render({ onChange: (c) => seen.push(c) });
     await tick(0);
     expect(seen).toEqual([]);
+    const kindsAfter = async () => {
+      await tick(POLL_MS);
+      return seen.splice(0).map((c) => c.kind);
+    };
+    // A staged-or-committed op that also moved the saved hash.
+    expect(await kindsAfter()).toEqual(["ops", "source"]);
+    expect(await kindsAfter()).toEqual(["drafts"]);
+    // A code-tab save: no new seq, new hash.
+    expect(await kindsAfter()).toEqual(["source"]);
+    // hash-c -> null (drafts cleared too).
+    expect(await kindsAfter()).toEqual(["drafts", "source"]);
+    // Null -> null with a new updatedAt: two broken saves in a row.
+    expect(await kindsAfter()).toEqual(["source"]);
+    expect(result.current.change).toMatchObject({ kind: "source", n: 7 });
+  });
+
+  it("reports only ops when lastSeq moves and the saved template does not", async () => {
+    const seen: string[] = [];
+    const heads = [head(), head({ lastSeq: 2 })];
+    let i = 0;
+    fetchMock.mockImplementation(async () => json(heads[Math.min(i++, 1)]));
+    render({ onChange: (c) => seen.push(c.kind) });
+    await tick(0);
     await tick(POLL_MS);
-    expect(seen.map((c) => c.kind)).toEqual(["ops"]);
-    await tick(POLL_MS);
-    expect(seen.map((c) => c.kind)).toEqual(["ops", "drafts"]);
-    await tick(POLL_MS);
-    expect(seen.map((c) => c.kind)).toEqual(["ops", "drafts", "source"]);
-    // hash-c -> null (drafts cleared too), then null -> null with a new updatedAt.
-    await tick(POLL_MS);
-    await tick(POLL_MS);
-    const kinds = seen.map((c) => c.kind);
-    expect(kinds.slice(3)).toEqual(["drafts", "source", "source"]);
-    expect(result.current.change).toMatchObject({ kind: "source", n: 6 });
+    expect(seen).toEqual(["ops"]);
   });
 
   it("reports drafts when only a draft's updatedAt moves (keep, undo, discard)", async () => {
@@ -269,5 +282,92 @@ describe("useTemplateChanges", () => {
     unmount();
     await tick(POLL_MS * 10);
     expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("returns to 2 s when the window regains focus without a visibility change", async () => {
+    fetchMock.mockImplementation(async () => json(head()));
+    render();
+    await tick(0);
+    for (let n = 0; n < 5; n++) {
+      await tick(POLL_MS);
+    }
+    const idleCalls = fetchMock.mock.calls.length;
+    await tick(POLL_MS);
+    expect(fetchMock).toHaveBeenCalledTimes(idleCalls);
+    act(() => {
+      window.dispatchEvent(new Event("focus"));
+    });
+    await tick(0);
+    expect(fetchMock).toHaveBeenCalledTimes(idleCalls + 1);
+    await tick(POLL_MS);
+    expect(fetchMock).toHaveBeenCalledTimes(idleCalls + 2);
+  });
+
+  it("showing the tab inside a Retry-After window waits for the window to end", async () => {
+    fetchMock.mockImplementationOnce(async () =>
+      json({ error: "rate_limited" }, 429, { "retry-after": "30" })
+    );
+    fetchMock.mockImplementation(async () => json(head()));
+    render();
+    await tick(0);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    setVisibility("hidden");
+    await tick(5000);
+    setVisibility("visible");
+    await tick(0);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    await tick(24_999);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    await tick(1);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("switching template stops the old poll, polls the new one and reports no change for its first read", async () => {
+    const seen: string[] = [];
+    fetchMock.mockImplementation(async (url: string) =>
+      json(url.includes("tpl_a") ? head() : head({ lastSeq: 9 }))
+    );
+    const { rerender, result } = renderHook(
+      ({ id }) =>
+        useTemplateChanges("acme", id, { onChange: (c) => seen.push(c.kind) }),
+      { initialProps: { id: "tpl_a" } }
+    );
+    await tick(0);
+    expect(result.current.head?.lastSeq).toBe(1);
+    rerender({ id: "tpl_b" });
+    await tick(0);
+    fetchMock.mockClear();
+    await tick(POLL_MS * 3);
+    const urls = fetchMock.mock.calls.map((c) => c[0] as string);
+    expect(urls.length).toBeGreaterThan(0);
+    expect(urls.every((u) => u.includes("/tpl_b/changes"))).toBe(true);
+    expect(result.current.head?.lastSeq).toBe(9);
+    expect(seen).toEqual([]);
+  });
+
+  it("a 422 body that resolves after a template switch does not stop the new template", async () => {
+    // fetch answers at once; only the 422 body is slow.
+    let release: (body: unknown) => void = () => undefined;
+    fetchMock.mockImplementationOnce(async () => ({
+      status: 422,
+      ok: false,
+      headers: new Headers(),
+      json: () =>
+        new Promise((resolve) => {
+          release = resolve;
+        }),
+    }));
+    fetchMock.mockImplementation(async () => json(head({ lastSeq: 5 })));
+    const { rerender, result } = renderHook(
+      ({ id }) => useTemplateChanges("acme", id),
+      { initialProps: { id: "tpl_a" } }
+    );
+    await tick(0);
+    rerender({ id: "tpl_b" });
+    await tick(0);
+    release({ error: "unsupported_template" });
+    await tick(0);
+    expect(result.current.stopped).toBeNull();
+    expect(result.current.head?.lastSeq).toBe(5);
   });
 });

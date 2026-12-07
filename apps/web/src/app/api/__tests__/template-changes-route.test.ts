@@ -2,6 +2,7 @@ import { resetRolloutCacheForTests } from "@wraps/auth/rollout";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const ORG = { id: "org-in", slug: "in-org", userRole: "owner" };
+const VIEWER = { id: "org-in", slug: "no-read-org", userRole: "no-such-role" };
 const OUTSIDE = { id: "org-out", slug: "out-org", userRole: "owner" };
 
 const getSession = vi.hoisted(() => vi.fn());
@@ -16,7 +17,8 @@ vi.mock("@/lib/logger", () => ({
 }));
 vi.mock("@/lib/organization", () => ({
   getOrganizationWithMembership: vi.fn(
-    async (slug: string) => [ORG, OUTSIDE].find((o) => o.slug === slug) ?? null
+    async (slug: string) =>
+      [ORG, OUTSIDE, VIEWER].find((o) => o.slug === slug) ?? null
   ),
 }));
 
@@ -60,12 +62,12 @@ describe("GET /api/[orgSlug]/emails/templates/[id]/changes", () => {
         headers: { "content-type": "application/json" },
       })
     );
-    const res = await call(ORG.slug, "tpl 1");
+    const res = await call(ORG.slug, "tpl_1");
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual(head);
     expect(res.headers.get("cache-control")).toBe("no-store");
     const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
-    expect(url).toBe("https://api.test/v1/templates/tpl%201/ops/head");
+    expect(url).toBe("https://api.test/v1/templates/tpl_1/ops/head");
     expect(init.cache).toBe("no-store");
     expect(init.headers).toMatchObject({
       Authorization: "Bearer session-token",
@@ -100,6 +102,18 @@ describe("GET /api/[orgSlug]/emails/templates/[id]/changes", () => {
     getSession.mockResolvedValueOnce(null);
     expect((await call(ORG.slug)).status).toBe(401);
     expect((await call("someone-elses-org")).status).toBe(403);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("is a 404 for an id that could leave /v1/templates, and never calls the API", async () => {
+    for (const id of ["..", ".", "a/b", "%2e%2e", "x".repeat(65)]) {
+      expect((await call(ORG.slug, id)).status).toBe(404);
+    }
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("is 403 for a member whose role lacks templates:read, with no API call", async () => {
+    expect((await call(VIEWER.slug)).status).toBe(403);
     expect(fetchMock).not.toHaveBeenCalled();
   });
 

@@ -129,6 +129,14 @@ function get(path: string, token: string) {
 const head = (id: string, token = SESSION_TOKEN) =>
   get(`/v1/templates/${id}/ops/head`, token);
 
+/** Wait out the last seconds of a minute, so a seeded counter and the calls after it share one key. */
+async function withinMinute() {
+  const left = 60 - new Date().getUTCSeconds();
+  if (left <= 8) {
+    await new Promise((resolve) => setTimeout(resolve, (left + 1) * 1000));
+  }
+}
+
 const planKeys = () =>
   [...counters.keys()].filter((k) => k.startsWith("minute:"));
 const headKeys = () =>
@@ -258,6 +266,7 @@ describe("the head poll's limiter", () => {
   });
 
   it("the 121st session poll in a minute is 429 with the limiter's headers, whichever template it targets", async () => {
+    await withinMinute();
     const a = await seedTemplate();
     const b = await seedTemplate();
     // 118 polls already counted this minute (a loop of 121 real requests can
@@ -279,6 +288,7 @@ describe("the head poll's limiter", () => {
   });
 
   it("an API-key poll moves the plan's minute counter, and is 429 over the free plan's 50", async () => {
+    await withinMinute();
     const id = await seedTemplate();
     const first = await head(id, apiKeySecret);
     expect(first.status).toBe(200);

@@ -15,8 +15,10 @@ export type TemplateHead = {
  * - `ops`: `lastSeq` moved, so call `GET /ops?after=`.
  * - `drafts`: the open drafts, or any draft's `updatedAt` (keep, undo and
  *   discard), changed: refetch drafts or the tree.
- * - `source`: the saved template changed with no new op (a code-tab save, the
- *   CLI, a keep): its `currentBundleHash` or `updatedAt` moved.
+ * - `source`: the saved template changed: its `currentBundleHash` or
+ *   `updatedAt` moved, whatever `lastSeq` did (a code-tab save, the CLI, a
+ *   keep, or a commit). A committed op reports `ops` and `source` together:
+ *   one redundant tree refetch is cheaper than a missed save.
  */
 export type TemplateChangeKind = "ops" | "drafts" | "source";
 export type TemplateChange = { kind: TemplateChangeKind };
@@ -58,11 +60,9 @@ export function diffHeads(
   ) {
     kinds.push("drafts");
   }
-  // An op's own write moves the hash too; `ops` already covers that.
   if (
-    !opsMoved &&
-    (next.currentBundleHash !== prev.currentBundleHash ||
-      next.updatedAt !== prev.updatedAt)
+    next.currentBundleHash !== prev.currentBundleHash ||
+    next.updatedAt !== prev.updatedAt
   ) {
     kinds.push("source");
   }
@@ -70,9 +70,14 @@ export function diffHeads(
 }
 
 /**
+ * The first read is the baseline: it reports no change, and neither does the
+ * first read after `enabled` turns back on. Anything that changed between the
+ * caller loading its own state and that first read is the caller's to catch,
+ * by comparing `head` with what it holds.
+ *
  * Polls the template's change head every 2 s while the tab is visible and
  * `enabled`; pauses when hidden; slows to 10 s after five unchanged polls and
- * returns to 2 s on a change or when the tab regains focus; backs off on 429
+ * returns to 2 s on a change or when the tab or window regains focus; backs off on 429
  * and on errors; stops on 404 and on 422 `unsupported_template`.
  */
 export function useTemplateChanges(
@@ -101,6 +106,8 @@ export function useTemplateChanges(
     let failures = 0;
     let changes = 0;
     let done = false;
+    // Earliest time the next poll may run after a 429 or an error.
+    let notBefore = 0;
 
     const visible = () => document.visibilityState === "visible";
     const clear = () => {
@@ -124,9 +131,12 @@ export function useTemplateChanges(
         IDLE_POLL_MS * 2 ** (failures - 1),
         MAX_BACKOFF_MS
       );
-      schedule(
-        Math.min(Math.max(retryAfterMs ?? 0, exponential), MAX_BACKOFF_MS)
+      const wait = Math.min(
+        Math.max(retryAfterMs ?? 0, exponential),
+        MAX_BACKOFF_MS
       );
+      notBefore = Date.now() + wait;
+      schedule(wait);
     };
 
     async function poll() {
@@ -151,6 +161,9 @@ export function useTemplateChanges(
           const body = (await res.json().catch(() => null)) as {
             error?: string;
           } | null;
+          if (done || mine.signal.aborted) {
+            return;
+          }
           if (body?.error === "unsupported_template") {
             stop("unsupported_template");
             return;
@@ -197,16 +210,17 @@ export function useTemplateChanges(
       if (done) {
         return;
       }
+      clear();
       if (visible()) {
-        // Focus resets the cadence and reads now.
+        // Focus resets the cadence and reads now, unless a 429 or an error
+        // backoff is still running.
         unchanged = 0;
-        clear();
-        void poll();
-      } else {
-        clear();
+        schedule(Math.max(0, notBefore - Date.now()));
       }
     };
     document.addEventListener("visibilitychange", onVisibility);
+    // A window that stays visible (a second monitor) still gains focus.
+    window.addEventListener("focus", onVisibility);
     if (visible()) {
       void poll();
     }
@@ -214,6 +228,7 @@ export function useTemplateChanges(
       done = true;
       clear();
       document.removeEventListener("visibilitychange", onVisibility);
+      window.removeEventListener("focus", onVisibility);
     };
   }, [orgSlug, templateId, enabled]);
 
