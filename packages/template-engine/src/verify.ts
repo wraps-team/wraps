@@ -239,6 +239,13 @@ export type VerifyOptions = {
    * `{{ name }}` and `{{name|fallback}}`.
    */
   stage?: Stage;
+  /**
+   * The ids a `render(..., { nodeIds: true })` may put in `data-node-id`:
+   * the entry's own, from `parse`. Honoured only at the "source" stage; a
+   * `data-node-id` whose decoded value is not in the set is refused, and
+   * without the set every one is. `data-wraps-*` is always refused.
+   */
+  nodeIds?: ReadonlySet<string>;
 };
 
 /** Problems with rendered HTML, or `[]`. Never throws for any input. */
@@ -264,6 +271,7 @@ export function verifyHtml(html: string, options: VerifyOptions = {}): Issue[] {
   }
   let doc: Node;
   const stage = options.stage ?? "compiled";
+  const nodeIds = stage === "source" ? options.nodeIds : undefined;
   const hb = new HandlebarsOrder(stage);
   try {
     const parser = new Parser<DefaultTreeAdapterMap>({
@@ -322,7 +330,7 @@ export function verifyHtml(html: string, options: VerifyOptions = {}): Issue[] {
         add("HTML comment not allowed");
       }
     } else if (n.tagName !== undefined) {
-      checkElement(n, inHead, add);
+      checkElement(n, inHead, add, nodeIds);
       if (n.tagName === "style") {
         styles += 1;
       }
@@ -568,7 +576,8 @@ function countStyleEnds(html: string): number {
 function checkElement(
   n: Node,
   inHead: boolean,
-  add: (m: string) => void
+  add: (m: string) => void,
+  nodeIds: ReadonlySet<string> | undefined
 ): void {
   const tag = n.tagName as string;
   if (!TAGS.has(tag)) {
@@ -598,6 +607,11 @@ function checkElement(
   for (const a of n.attrs ?? []) {
     const name = a.name;
     if (isReservedAttribute(name)) {
+      // parse5 has lower-cased the name and decoded the value, so every
+      // spelling of the attribute is checked as the browser will read it.
+      if (name === "data-node-id" && nodeIds?.has(a.value)) {
+        continue;
+      }
       add(`attribute ${name.slice(0, 32)} is reserved for the editor`);
       continue;
     }

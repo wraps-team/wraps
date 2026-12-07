@@ -20,6 +20,12 @@ export type RenderOptions = {
    * every prop read returns `{{name}}`, as the CLI's push does.
    */
   props?: Record<string, unknown>;
+  /**
+   * Put each entry node's id (`parse`'s) on the element it renders, as
+   * `data-node-id`, for the editor's canvas. Render only: `compile` never
+   * sets it, and `verifyHtml` refuses the attribute in compiled HTML.
+   */
+  nodeIds?: boolean;
 };
 
 export type RenderResult = {
@@ -116,7 +122,11 @@ export function evaluate(
   options: RenderOptions,
   parsed: ParsedEntry = parseEntry(moduleSet)
 ): Evaluated {
-  const runtime = new Runtime(moduleSet.files, parsed.closure.files);
+  const runtime = new Runtime(
+    moduleSet.files,
+    parsed.closure.files,
+    options.nodeIds === true
+  );
   runtime.issues.push(...parsed.issues);
   const accessed = new Set<string>();
   const dropped = { count: 0 };
@@ -217,7 +227,11 @@ export async function renderEvaluated(ev: Evaluated): Promise<RenderResult> {
     const html = await renderEmail(element);
     // The backstop behind the prop allowlist: the finished HTML is checked on
     // an HTML5 parser, and refused (never rewritten) on any finding.
-    const problems = verifyHtml(html, { stage: "source" });
+    // With node ids, only the entry's own ids may appear.
+    const problems = verifyHtml(html, {
+      stage: "source",
+      nodeIds: ev.runtime.nodeIds ? new Set(ev.parsed.nodes.keys()) : undefined,
+    });
     if (problems.length > 0) {
       issues.push(...problems);
       return {
