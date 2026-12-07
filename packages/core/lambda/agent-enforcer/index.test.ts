@@ -279,6 +279,60 @@ describe("agent-enforcer — recipient not on allowlist", () => {
   });
 });
 
+describe("agent-enforcer — callback secret", () => {
+  function sentKey(fetchImpl: typeof fetch): string {
+    const [, init] = (fetchImpl as unknown as ReturnType<typeof vi.fn>).mock
+      .calls[0];
+    return init.headers["x-wraps-agent-key"];
+  }
+
+  it("authenticates the callback with the agent's own secret from CONFIG", async () => {
+    ddbMock
+      .on(GetCommand)
+      .resolves({ Item: { ...configItem(), callbackSecret: "agent-own-key" } });
+
+    const fetchImpl = approvalFetch("ap-own");
+    const res = await makeHandler(fetchImpl)(
+      sendEvent("stranger@notallowed.com"),
+      agentContext("a1")
+    );
+
+    expect(res).toMatchObject({
+      status: "pending_approval",
+      approvalId: "ap-own",
+    });
+    expect(sentKey(fetchImpl)).toBe("agent-own-key");
+  });
+
+  it("needs no account secret in the environment when CONFIG carries the agent's secret", async () => {
+    Reflect.deleteProperty(process.env, "WRAPS_AGENT_WEBHOOK_SECRET");
+    ddbMock
+      .on(GetCommand)
+      .resolves({ Item: { ...configItem(), callbackSecret: "agent-own-key" } });
+
+    const fetchImpl = approvalFetch("ap-own");
+    const res = await makeHandler(fetchImpl)(
+      sendEvent("stranger@notallowed.com"),
+      agentContext("a1")
+    );
+
+    expect(res.status).toBe("pending_approval");
+    expect(sentKey(fetchImpl)).toBe("agent-own-key");
+  });
+
+  it("uses the environment secret when CONFIG carries no agent secret", async () => {
+    ddbMock.on(GetCommand).resolves({ Item: configItem() });
+
+    const fetchImpl = approvalFetch("ap-env");
+    await makeHandler(fetchImpl)(
+      sendEvent("stranger@notallowed.com"),
+      agentContext("a1")
+    );
+
+    expect(sentKey(fetchImpl)).toBe("secret-key");
+  });
+});
+
 describe("agent-enforcer — hourly cap reached", () => {
   it("inspects the conditional write and flags to pending_approval", async () => {
     ddbMock.on(GetCommand).resolves({ Item: configItem() });
