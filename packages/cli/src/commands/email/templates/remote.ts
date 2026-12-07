@@ -913,7 +913,7 @@ export async function templatesDelete(
   if (!options.yes) {
     fail(command, {
       code: "CONFIRMATION_REQUIRED",
-      message: `Deleting ${ids.length} template(s) removes them and their versions. A published SES copy is removed too, unless another template still uses that name. If any template is still used by a draft, scheduled, queued or processing broadcast, or an enabled workflow, the whole delete is refused. Nothing was deleted.`,
+      message: `Deleting ${ids.length} template(s) removes them and their versions. A published SES copy is removed too if Wraps created it, unless another template still uses that name. If any template is still used by a draft, scheduled, queued or processing broadcast, or an enabled workflow, the whole delete is refused. Nothing was deleted.`,
       suggestion: `Preview with \`wraps email templates delete ${ids.join(" ")} --dry-run\`, then re-run with --yes.`,
     });
     return;

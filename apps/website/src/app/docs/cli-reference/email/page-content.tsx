@@ -59,7 +59,7 @@ const EMAIL_DATA_COMMANDS: EmailDataCommand[] = [
   {
     command: "email templates delete <id...>",
     summary:
-      "Delete up to 100 templates, with their versions. A published SES copy is removed too, unless another template uses the same SES name.",
+      "Delete up to 100 templates, with their versions. A published SES copy is removed too if Wraps created it, unless another template uses the same SES name.",
     flags:
       "--yes (required), --dry-run (previews the delete and makes no request)",
     data: "dryRun, route (single or bulk), deleted, notFound, count, and wouldDelete in a dry run",
