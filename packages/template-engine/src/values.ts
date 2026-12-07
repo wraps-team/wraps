@@ -66,6 +66,12 @@ export const LIMITS = {
   variableName: 64,
   /** Characters of the `testData` export once serialised. */
   testDataBytes: 256_000,
+  /** `setInline` runs in one op, marks on one run, and the length of a run's text, an atom's `src` and a link's `href`. */
+  inlineRuns: 2000,
+  inlineMarks: 8,
+  inlineTextChars: 50_000,
+  inlineSrcChars: 2000,
+  inlineHrefChars: 2048,
 };
 
 /** Characters or array elements of work per extra step. */
