@@ -1246,8 +1246,8 @@ export const auth = betterAuth<BetterAuthOptions>({
     inbox(notificationsOptions),
     sso({
       domainVerification: { enabled: true },
-      // Links logins on the provider's verified domain onto unverified users;
-      // better-auth's default gate (verified local email) decides the rest.
+      // Links logins on the provider's verified domain onto existing users;
+      // any other login falls back to better-auth's own account-linking check.
       resolveUser: resolveSsoUser,
       organizationProvisioning: { disabled: false, defaultRole: "member" },
       provisionUser: async ({ user, userInfo }) => {
