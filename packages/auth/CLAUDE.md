@@ -277,6 +277,8 @@ Three tiers: `starter`, `growth`, `scale`. Limits use `-1` for unlimited.
 
 All handlers use `getSubscriptionOrgAdmins(query)` to find the subscription, org, and admin members.
 
+A webhook resolves the org by the subscription id the event names, and falls back to the customer only when all of that customer's live rows belong to one org.
+
 ### Gotcha: Subscription Race Condition
 `customer.subscription.created` fires before better-auth creates the DB record. The handler gracefully handles missing subscriptions — `checkout.session.completed` acts as a fallback.
 
