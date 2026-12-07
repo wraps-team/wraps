@@ -28,9 +28,9 @@ function sources(dir: string): string[] {
   return out;
 }
 
-/** The bare specifier with or without a subpath, or any path into the engine's sources (relative or deep). */
-const ENGINE = String.raw`["'](?:@wraps\/template-engine(?:\/[^"']*)?|[^"']*template-engine\/src[^"']*)["']`;
-/** Every way a file could reach the engine's `compile` or `render`. */
+/** The engine's root specifier: the only entry that exports `compile` and `render`. */
+const ENGINE = String.raw`["']@wraps\/template-engine["']`;
+/** Import forms that reach the engine's `compile` or `render`; `deep` also covers its sources and unknown subpaths. */
 const FORMS = {
   /** `import { compile } from`, `import { render } from` */
   named: new RegExp(
@@ -38,17 +38,20 @@ const FORMS = {
   ),
   /** `import * as engine from`, then `engine.compile` */
   namespace: new RegExp(String.raw`import\s*\*\s*as\s+\w+\s*from\s*${ENGINE}`),
-  /** `export { compile } from`, `export { render } from` or `export * from` */
+  /** `export { compile } from`, `export { render } from`, `export * from` or `export * as ns from` */
   reexport: new RegExp(
-    String.raw`export\s*(\*|\{[^}]*\b(compile|render)\b[^}]*\})\s*from\s*${ENGINE}`
+    String.raw`export\s*(\*(?:\s*as\s+\w+)?|\{[^}]*\b(compile|render)\b[^}]*\})\s*from\s*${ENGINE}`
   ),
   /** any `import("@wraps/template-engine")`, destructured or not */
   dynamic: new RegExp(String.raw`import\(\s*${ENGINE}\s*\)`),
   /** `require("@wraps/template-engine")` */
   require: new RegExp(String.raw`require\(\s*${ENGINE}\s*\)`),
-  /** any import, re-export or require of a path into `template-engine/src` */
+  /**
+   * any import, re-export or require, of any name, of a path into the engine's
+   * `src/` or `dist/` (relative or bare) or of a subpath other than `handlebars-rule`
+   */
   deep: new RegExp(
-    String.raw`(?:from|import\(|require\()\s*["'][^"']*template-engine\/src[^"']*["']`
+    String.raw`(?:from|import\(|require\()\s*["'](?:[^"']*template-engine\/(?:src|dist)\/[^"']*|@wraps\/template-engine\/(?!handlebars-rule["'])[^"']+)["']`
   ),
 };
 
@@ -101,15 +104,18 @@ describe("who may import the engine's compile or render", () => {
       ],
       ["require", 'const e = require("@wraps/template-engine");'],
       [
-        "named",
+        "deep",
         'import { render } from "../../../packages/template-engine/src/render";',
       ],
+      ["deep", 'import * as engine from "../../template-engine/src/index";'],
+      ["deep", 'const e = await import("../template-engine/src/compile");'],
+      ["deep", 'import { render } from "@wraps/template-engine/render";'],
+      ["deep", 'import { foo } from "@wraps/template-engine/render";'],
       [
-        "namespace",
-        'import * as engine from "../../template-engine/src/index";',
+        "deep",
+        'import { x } from "../../../packages/template-engine/dist/render.js";',
       ],
-      ["dynamic", 'const e = await import("../template-engine/src/compile");'],
-      ["named", 'import { render } from "@wraps/template-engine/render";'],
+      ["reexport", 'export * as e from "@wraps/template-engine";'],
       ["deep", 'import { anything } from "@wraps/template-engine/src/render";'],
       ["deep", 'export { x } from "../template-engine/src/internal";'],
     ];
@@ -122,10 +128,15 @@ describe("who may import the engine's compile or render", () => {
         re.test('import { parse } from "@wraps/template-engine";')
       )
     ).toBe(false);
-    expect(
-      Object.values(FORMS).some((re) =>
-        re.test('import { sourceHash } from "@wraps/template-engine";')
-      )
-    ).toBe(false);
+    for (const line of [
+      'import { sourceHash } from "@wraps/template-engine";',
+      'import { scanHandlebars } from "@wraps/template-engine/handlebars-rule";',
+      'import * as h from "@wraps/template-engine/handlebars-rule";',
+    ]) {
+      expect(
+        Object.values(FORMS).some((re) => re.test(line)),
+        line
+      ).toBe(false);
+    }
   });
 });
