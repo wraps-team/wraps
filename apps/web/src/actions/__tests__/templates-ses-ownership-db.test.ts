@@ -70,7 +70,22 @@ type SentCommand = { kind: string; input: { TemplateName?: string } };
 
 const { sent, sesBehaviour } = vi.hoisted(() => ({
   sent: [] as Array<SentCommand & { region: string }>,
-  sesBehaviour: { existing: new Set<string>() },
+  sesBehaviour: {
+    existing: new Set<string>(),
+    /**
+     * Hold an AlreadyExists answer until Wraps has recorded creating that
+     * name: SES answers the losing Create of two concurrent ones only after
+     * it created the winner's template, and real round trips are slower than
+     * the winner's claim insert.
+     */
+    answerAlreadyExistsAfterClaim: false,
+    /**
+     * Hold each Create of a name until this many Creates of it are in flight,
+     * as when two publishes reach SES at the same moment. 0 = off.
+     */
+    concurrentCreates: 0,
+    createsSent: new Map<string, number>(),
+  },
 }));
 
 vi.mock("@aws-sdk/client-sesv2", () => {
@@ -88,15 +103,62 @@ vi.mock("@aws-sdk/client-sesv2", () => {
     constructor(config: { region: string }) {
       this.region = config.region;
     }
-    send(command: SentCommand) {
+    async send(command: SentCommand) {
       sent.push({ ...command, region: this.region });
-      const key = `${this.region}:${command.input.TemplateName}`;
+      const name = command.input.TemplateName;
+      const key = `${this.region}:${name}`;
+      if (
+        command.kind === "Create" &&
+        sesBehaviour.concurrentCreates > 0 &&
+        !name?.startsWith("wraps-probe-")
+      ) {
+        const createsSent = (sesBehaviour.createsSent.get(key) ?? 0) + 1;
+        sesBehaviour.createsSent.set(key, createsSent);
+        await vi.waitFor(
+          () => {
+            if (
+              (sesBehaviour.createsSent.get(key) ?? 0) <
+              sesBehaviour.concurrentCreates
+            ) {
+              throw new Error(`waiting for concurrent Creates of ${key}`);
+            }
+          },
+          { timeout: 5000, interval: 10 }
+        );
+      }
       if (command.kind === "Create" && sesBehaviour.existing.has(key)) {
+        if (sesBehaviour.answerAlreadyExistsAfterClaim && name) {
+          const { db, sesTemplateClaim } = await import("@wraps/db");
+          const { and, eq, isNotNull } = await import("drizzle-orm");
+          await vi.waitFor(
+            async () => {
+              const rows = await db
+                .select({ id: sesTemplateClaim.id })
+                .from(sesTemplateClaim)
+                .where(
+                  and(
+                    eq(sesTemplateClaim.templateName, name),
+                    isNotNull(sesTemplateClaim.createdByWrapsAt)
+                  )
+                );
+              if (rows.length === 0) {
+                throw new Error(`no claim on ${name} yet`);
+              }
+            },
+            { timeout: 5000, interval: 20 }
+          );
+        }
         const error = new Error(`Template ${key} already exists`);
         error.name = "AlreadyExistsException";
-        return Promise.reject(error);
+        throw error;
       }
-      return Promise.resolve({});
+      if (command.kind === "Create") {
+        sesBehaviour.existing.add(key);
+      }
+      if (command.kind === "Delete") {
+        sesBehaviour.existing.delete(key);
+      }
+      return {};
     }
   }
   return {
@@ -143,9 +205,8 @@ vi.mock("@/lib/activation-tracking", () => ({
   trackTemplatePublished: vi.fn(),
 }));
 
-const { publishTemplateToSES, bulkDeleteTemplates } = await import(
-  "../templates"
-);
+const { publishTemplateToSES, bulkDeleteTemplates, bulkUpdateTemplateStatus } =
+  await import("../templates");
 const publishRoute = await import(
   "@/app/api/[orgSlug]/emails/templates/[id]/publish/route"
 );
@@ -251,6 +312,9 @@ beforeEach(async () => {
     .where(eq(template.organizationId, testOrganization.id));
   sent.length = 0;
   sesBehaviour.existing.clear();
+  sesBehaviour.answerAlreadyExistsAfterClaim = false;
+  sesBehaviour.concurrentCreates = 0;
+  sesBehaviour.createsSent.clear();
 });
 
 afterAll(async () => {
@@ -334,6 +398,37 @@ describe("dashboard publish action only updates an SES template Wraps created", 
     );
     expect(named("Create")).toContain("Welcome");
     expect(named("Update")).toEqual([]);
+  });
+});
+
+describe("bulk publish of two templates with the same SES name", () => {
+  it("creates the SES template once and updates it for the other, with no errors", async () => {
+    const first = `${PREFIX}-bulk-a`;
+    const second = `${PREFIX}-bulk-b`;
+    await seedTemplate(first);
+    await seedTemplate(second);
+    sesBehaviour.concurrentCreates = 2;
+    sesBehaviour.answerAlreadyExistsAfterClaim = true;
+
+    const result = await bulkUpdateTemplateStatus(
+      testOrganization.id,
+      [first, second],
+      "PUBLISHED"
+    );
+
+    expect(result).toMatchObject({ success: true, published: 2, errors: [] });
+    expect(named("Create").filter((n) => n === "Welcome")).toHaveLength(2);
+    expect(named("Update")).toEqual(["Welcome"]);
+    expect(await storedRow(first)).toEqual({
+      status: "PUBLISHED",
+      ses: "Welcome",
+    });
+    expect(await storedRow(second)).toEqual({
+      status: "PUBLISHED",
+      ses: "Welcome",
+    });
+    const [claim] = await claims();
+    expect(claim?.createdByWraps).not.toBeNull();
   });
 });
 

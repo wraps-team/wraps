@@ -159,12 +159,15 @@ describe("upsertSESTemplate", () => {
     vi.mocked(UpdateEmailTemplateCommand).mockClear();
   });
 
-  it("returns created when SES creates the template, and sends no Update", async () => {
+  it("returns created when SES creates the template, sends no Update, and doesn't ask whether it may update", async () => {
+    const mayUpdate = vi.fn(async () => false);
+
     const outcome = await upsertSESTemplate(credentials, "us-east-1", params, {
-      mayUpdate: false,
+      mayUpdate,
     });
 
     expect(outcome).toBe("created");
+    expect(mayUpdate).not.toHaveBeenCalled();
     expect(CreateEmailTemplateCommand).toHaveBeenCalledTimes(1);
     expect(UpdateEmailTemplateCommand).not.toHaveBeenCalled();
   });
@@ -175,7 +178,9 @@ describe("upsertSESTemplate", () => {
     );
 
     await expect(
-      upsertSESTemplate(credentials, "us-east-1", params, { mayUpdate: false })
+      upsertSESTemplate(credentials, "us-east-1", params, {
+        mayUpdate: async () => false,
+      })
     ).rejects.toThrow(
       /already exists .*Wraps won't overwrite it.*Rename/s
     );
@@ -188,11 +193,21 @@ describe("upsertSESTemplate", () => {
       sesError("AlreadyExistsException", "Template Welcome already exists")
     );
 
+    // Asked after the Create was refused, before any Update.
+    let askedAfter: { creates: number; updates: number } | undefined;
+
     const outcome = await upsertSESTemplate(credentials, "us-east-1", params, {
-      mayUpdate: true,
+      mayUpdate: async () => {
+        askedAfter = {
+          creates: vi.mocked(CreateEmailTemplateCommand).mock.calls.length,
+          updates: vi.mocked(UpdateEmailTemplateCommand).mock.calls.length,
+        };
+        return true;
+      },
     });
 
     expect(outcome).toBe("updated");
+    expect(askedAfter).toEqual({ creates: 1, updates: 0 });
     expect(UpdateEmailTemplateCommand).toHaveBeenCalledTimes(1);
     expect(vi.mocked(UpdateEmailTemplateCommand).mock.calls[0]?.[0]).toEqual({
       TemplateName: "Welcome",

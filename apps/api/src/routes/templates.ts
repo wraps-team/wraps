@@ -829,7 +829,7 @@ export const templatesRoutes = createAuthenticatedRoutes("/v1/templates")
             htmlPart: sesHtml,
             textPart: sesText,
           },
-          { mayUpdate: await maySesTemplateBeUpdated(target) }
+          { mayUpdate: () => maySesTemplateBeUpdated(target) }
         );
       } catch (error) {
         if (error instanceof SESTemplateNotOwnedError) {

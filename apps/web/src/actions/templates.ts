@@ -214,7 +214,7 @@ export const publishTemplateToSES = orgAction(
         htmlPart: sesHtml,
         textPart: sesText,
       },
-      { mayUpdate: true }
+      { mayUpdate: async () => true }
     );
     const renderCheck = await testRenderSESTemplate(
       credentials,
@@ -280,7 +280,7 @@ export const publishTemplateToSES = orgAction(
           htmlPart: sesHtml,
           textPart: sesText,
         },
-        { mayUpdate: await maySesTemplateBeUpdated(target) }
+        { mayUpdate: () => maySesTemplateBeUpdated(target) }
       );
     } catch (error) {
       if (error instanceof SESTemplateNotOwnedError) {

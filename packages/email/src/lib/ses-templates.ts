@@ -99,9 +99,11 @@ export function sesTemplateRefusalMessage(
  * Creates an SES template in the customer's AWS account, or updates one that
  * already exists when the caller may update it.
  *
- * `mayUpdate` is true only when Wraps holds a claim on this name in this
+ * `mayUpdate` is asked only after SES reports that the name already exists,
+ * so a claim recorded by a publish that created the template moments earlier
+ * counts. It resolves true only when Wraps holds a claim on this name in this
  * account and region (it created the template, or published it before claims
- * existed). Without one, an existing template is left untouched and
+ * existed). Without one, the existing template is left untouched and
  * SESTemplateNotOwnedError is thrown. Returns which call succeeded; on
  * "created" the caller records the claim straight away.
  */
@@ -109,7 +111,7 @@ export async function upsertSESTemplate(
   credentials: SESCredentials,
   region: string,
   params: SESTemplateParams,
-  options: { mayUpdate: boolean }
+  options: { mayUpdate: () => Promise<boolean> }
 ): Promise<"created" | "updated"> {
   const ses = createSESClient(credentials, region);
   const { templateName, subject, htmlPart, textPart } = params;
@@ -131,7 +133,7 @@ export async function upsertSESTemplate(
   } catch (error) {
     const err = error as { name?: string; message?: string };
     if (err.name === "AlreadyExistsException") {
-      if (!options.mayUpdate) {
+      if (!(await options.mayUpdate())) {
         throw new SESTemplateNotOwnedError(templateName);
       }
       await ses.send(

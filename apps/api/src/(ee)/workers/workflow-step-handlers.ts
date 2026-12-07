@@ -959,7 +959,7 @@ async function autoPublishTemplate(
         htmlPart: sesHtml,
         textPart: sesText,
       },
-      { mayUpdate: await maySesTemplateBeUpdated(target) }
+      { mayUpdate: () => maySesTemplateBeUpdated(target) }
     );
     // Recorded as soon as our Create succeeds, before anything else can fail.
     if (outcome === "created") {

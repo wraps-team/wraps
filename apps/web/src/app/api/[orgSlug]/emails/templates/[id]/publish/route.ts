@@ -188,7 +188,7 @@ export async function POST(_request: Request, context: RouteContext) {
           htmlPart: sesHtml,
           textPart: sesText,
         },
-        { mayUpdate: await maySesTemplateBeUpdated(target) }
+        { mayUpdate: () => maySesTemplateBeUpdated(target) }
       );
     } catch (error) {
       if (error instanceof SESTemplateNotOwnedError) {
