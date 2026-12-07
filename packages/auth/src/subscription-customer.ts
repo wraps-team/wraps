@@ -17,15 +17,25 @@ export function stripeCustomerIdOf(stripeSubscription: {
   return typeof customer === "string" ? customer : customer.id;
 }
 
-/** Record which Stripe customer a subscription row is billed to. */
+/**
+ * Record which Stripe customer a subscription row is billed to. Writes only
+ * while the row still names that subscription and has no customer.
+ */
 export async function setSubscriptionCustomer(
   rowId: string,
+  stripeSubscriptionId: string,
   stripeCustomerId: string
 ): Promise<void> {
   await db
     .update(schema.subscription)
     .set({ stripeCustomerId, updatedAt: new Date() })
-    .where(eq(schema.subscription.id, rowId));
+    .where(
+      and(
+        eq(schema.subscription.id, rowId),
+        eq(schema.subscription.stripeSubscriptionId, stripeSubscriptionId),
+        isNull(schema.subscription.stripeCustomerId)
+      )
+    );
 }
 
 /**
@@ -48,9 +58,16 @@ export async function fillMissingCustomers(
       row.stripeSubscriptionId
     );
     const stripeCustomerId = stripeCustomerIdOf(stripeSubscription);
-    if (stripeCustomerId) {
-      await setSubscriptionCustomer(row.id, stripeCustomerId);
+    if (!stripeCustomerId) {
+      throw new Error(
+        `Stripe subscription ${row.stripeSubscriptionId} names no customer`
+      );
     }
+    await setSubscriptionCustomer(
+      row.id,
+      row.stripeSubscriptionId,
+      stripeCustomerId
+    );
     filled.push({ ...row, stripeCustomerId });
   }
   return filled;
@@ -106,7 +123,11 @@ export async function backfillSubscriptionCustomers(
       continue;
     }
     if (options.apply && stripeCustomerId) {
-      await setSubscriptionCustomer(row.id, stripeCustomerId);
+      await setSubscriptionCustomer(
+        row.id,
+        found.stripeSubscriptionId,
+        stripeCustomerId
+      );
     }
     results.push({ ...found, stripeCustomerId });
   }

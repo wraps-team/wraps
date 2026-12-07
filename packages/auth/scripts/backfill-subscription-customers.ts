@@ -55,8 +55,16 @@ async function main(): Promise<number> {
 
 main().then(
   (code) => process.exit(code),
-  (error) => {
-    console.error(error);
+  (error: unknown) => {
+    const { message, code } = (error ?? {}) as {
+      message?: unknown;
+      code?: unknown;
+    };
+    console.error(
+      `Backfill failed: ${String(message ?? "unknown error")}${
+        code ? ` (${String(code)})` : ""
+      }`
+    );
     process.exit(1);
   }
 );

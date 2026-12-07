@@ -1363,6 +1363,7 @@ export const auth = betterAuth<BetterAuthOptions>({
                 ) {
                   await setSubscriptionCustomer(
                     subscription.id,
+                    stripeSubscription.id,
                     stripeCustomerId
                   );
                 }

@@ -747,6 +747,22 @@ describe("organization billing through the Stripe plugin", () => {
       );
     });
 
+    it("a failed Stripe read refuses the billing action and writes nothing", async () => {
+      stripeMock.subscriptions.retrieve.mockRejectedValue(
+        new Error("Stripe is unavailable")
+      );
+
+      const res = await post("reusedAdmin", "/subscription/billing-portal", {
+        referenceId: orgs.reused,
+        customerType: "organization",
+        returnUrl,
+      });
+
+      expect(res.status).toBeGreaterThanOrEqual(400);
+      expect(stripe().billingPortal.sessions.create).not.toHaveBeenCalled();
+      expect(await rowCustomer(`${orgs.reused}-sub`)).toBeNull();
+    });
+
     it("the org is not given a customer of its own", async () => {
       const res = await post("reusedPayer", "/subscription/upgrade", {
         referenceId: orgs.reused,
@@ -790,6 +806,48 @@ describe("organization billing through the Stripe plugin", () => {
     });
     expect(applied).toEqual(expected);
     expect(await rowCustomer(`${orgs.reused}-sub`)).toBe(customers.reusedPayer);
+  });
+
+  it("a completed checkout leaves a customer the row already records", async () => {
+    const existing = `cus_${PREFIX}_${stamp}_existing`;
+    await db
+      .update(subscription)
+      .set({ stripeCustomerId: existing })
+      .where(eq(subscription.id, `${orgs.free}-sub`));
+    stripeSubsByCustomer.set(customers.created, [
+      stripeSubscription(stripeSubs.checkout, customers.created),
+    ]);
+    const event = {
+      id: "evt_checkout_existing",
+      type: "checkout.session.completed",
+      data: {
+        object: {
+          id: "cs_test",
+          mode: "subscription",
+          subscription: stripeSubs.checkout,
+          customer: customers.created,
+          client_reference_id: orgs.free,
+          metadata: {
+            subscriptionId: `${orgs.free}-sub`,
+            referenceId: orgs.free,
+          },
+        },
+      },
+    };
+
+    const res = await auth.handler(
+      new Request(`${ORIGIN}/api/auth/stripe/webhook`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "stripe-signature": "t=1,v1=test",
+        },
+        body: JSON.stringify(event),
+      })
+    );
+
+    expect(res.status).toBe(200);
+    expect(await rowCustomer(`${orgs.free}-sub`)).toBe(existing);
   });
 
   it("a completed checkout records the customer on the row it reused", async () => {
