@@ -1,4 +1,5 @@
 import type { GenericEndpointContext } from "@better-auth/core";
+import { BASE_ERROR_CODES } from "@better-auth/core/error";
 import { passkey } from "@better-auth/passkey";
 import {
   type SCIMCanonicalUser,
@@ -56,6 +57,7 @@ import { notificationsOptions } from "./notifications-config";
 import { notifyUser } from "./notify";
 import { findScimProviderByToken } from "./scim-token";
 import { stepUp } from "./step-up/plugin";
+import { safeReturnTo } from "./step-up/return-to";
 import {
   isSignInPath,
   markSessionVerified,
@@ -982,6 +984,45 @@ async function refuseScimWriteToDepartedUser(
 }
 
 /**
+ * A password-reset link carries a live reset token, so its redirect may go
+ * only to a safe relative path or a Wraps origin (`BETTER_AUTH_URL`,
+ * `CORS_ORIGIN`). Checked when the reset is requested (`redirectTo`) and when
+ * the emailed link is followed (`callbackURL`), for HTTP requests only. An
+ * empty value is allowed: better-auth then uses its own error page.
+ */
+function assertResetRedirectAllowed(ctx: GenericEndpointContext): void {
+  if (!ctx.request) {
+    return;
+  }
+  let targets: unknown[];
+  let error: (typeof BASE_ERROR_CODES)[keyof typeof BASE_ERROR_CODES];
+  if (ctx.path === "/request-password-reset") {
+    targets = [ctx.body?.redirectTo];
+    error = BASE_ERROR_CODES.INVALID_REDIRECT_URL;
+  } else if (ctx.path === "/reset-password/:token") {
+    // Every value: a repeated parameter must not slip one past the check.
+    targets = new URL(ctx.request.url).searchParams.getAll("callbackURL");
+    error = BASE_ERROR_CODES.INVALID_CALLBACK_URL;
+  } else {
+    return;
+  }
+  const allowedOrigins = [ctx.context.baseURL, process.env.CORS_ORIGIN]
+    .filter((v): v is string => !!v && URL.canParse(v))
+    .map((v) => new URL(v).origin);
+  const allowed = (target: unknown): boolean =>
+    target === undefined ||
+    target === null ||
+    target === "" ||
+    (typeof target === "string" &&
+      (safeReturnTo(target, ctx.context.baseURL) !== null ||
+        (URL.canParse(target) &&
+          allowedOrigins.includes(new URL(target).origin))));
+  if (!targets.every(allowed)) {
+    throw APIError.from("FORBIDDEN", error);
+  }
+}
+
+/**
  * One `hooks.before` middleware runs for every endpoint. It runs before
  * `bearer()` turns an `Authorization` header into a session cookie, so it
  * cannot see a bearer session: gated paths refuse the header outright.
@@ -991,6 +1032,7 @@ const stepUpGate = createAuthMiddleware(async (ctx) => {
   if (ctx.request && DISABLED_PATHS.includes(ctx.path)) {
     throw new APIError("NOT_FOUND");
   }
+  assertResetRedirectAllowed(ctx);
   if (!STEP_UP_GATED_PATHS.has(ctx.path)) {
     return;
   }
@@ -1130,6 +1172,8 @@ export const auth = betterAuth<BetterAuthOptions>({
   emailAndPassword: {
     enabled: true,
     requireEmailVerification: false,
+    // A completed reset signs out every session, CLI device sessions included.
+    revokeSessionsOnPasswordReset: true,
     sendResetPassword: async ({ user, url }) => {
       try {
         const wraps = await getWrapsClient();

@@ -171,6 +171,11 @@ its last provider), which `disabledPaths` does not affect.
 anyway (its router skips only `SERVER_ONLY`), which would make it an
 unthrottled password oracle for any session cookie. Nothing in the app calls it.
 
+The same hook checks password-reset redirects (`assertResetRedirectAllowed`), on
+HTTP requests only: `redirectTo` and every `callbackURL` must be a safe relative
+path or the `BETTER_AUTH_URL` / `CORS_ORIGIN` origin, so reset links are not
+vetted by `trustedOrigins` alone (which carries the IdP wildcards for SSO discovery).
+
 ### SCIM and SSO identity rules
 
 Each org's SCIM directory is one connection, keyed by the org id. The rules,
