@@ -652,6 +652,41 @@ describe("in-process calls are bounded at the size caps (guarantee (c))", () => 
 
 // The variable schema's guard scan (plan 099a) also reads the transformed
 // subject, which isn't verified, so it must stay linear on any text.
+describe("setStyle's Tailwind rewrite is linear in the className (plan 091c)", () => {
+  // A template-controlled className: a long unclosed arbitrary value. The
+  // token path is skipped past MAX_CLASS_LENGTH, and every row's regex is bounded.
+  const withClass = (cls: string): ModuleSet => ({
+    entry: "templates/t.tsx",
+    files: {
+      "templates/t.tsx": `import { Html, Text } from "@react-email/components";\nexport default function T() { return <Html><Text className="${cls}">hi</Text></Html>; }\n`,
+    },
+  });
+  const key = (ms: ModuleSet) =>
+    [...parse(ms).nodes.values()].find(
+      (n) => n.kind === "element" && n.tag === "Text"
+    )?.id as string;
+
+  it.each([
+    ["text-[", "fontSize", "18px"],
+    ["border-[", "borderWidth", "2px"],
+    ["w-", "width", "10px"],
+    ["p-[", "padding", "4px"],
+    ["bg-", "backgroundColor", "#112233"],
+  ])(
+    "%s... at the file cap: %s",
+    (prefix, k, value) => {
+      const run = (n: number) => {
+        const ms = withClass(`${prefix}${"1".repeat(n)}`);
+        return apply(ms, [{ op: "setStyle", id: key(ms), key: k, value }], {
+          bundleHash: bundleHash(ms),
+        });
+      };
+      expect(scales((f) => Math.round(400_000 * f), run).diffs).toHaveLength(1);
+    },
+    90_000
+  );
+});
+
 describe("bareUnguardedNames is linear", () => {
   const near = `{{${"a".repeat(63)}`; // a name at the cap, never closed
   const worst = (f: number) => {

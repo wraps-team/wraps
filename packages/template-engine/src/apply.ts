@@ -25,6 +25,7 @@ import {
   classNameProblem,
   isAllowedUrl,
   isBlockedName,
+  MAX_CLASS_LENGTH,
   propProblem,
   URL_PROPS,
 } from "./props";
@@ -783,6 +784,7 @@ function styleOutcome(
     tw &&
     cls?.kind === "literal" &&
     typeof cls.value === "string" &&
+    cls.value.length <= MAX_CLASS_LENGTH &&
     cls.range &&
     cls.value.search(tw.existing) !== -1
   ) {
@@ -1186,14 +1188,23 @@ const equalWidth = (count: number) => Math.round(10_000 / count) / 100;
 
 const WIDTH_TOKEN = tailwindRewrite("width", "1px")?.existing as RegExp;
 
+/** True when `n` is the react-email component `name`, whatever the template calls it locally. */
+function isReactEmail(s: Session, n: IElement, name: string): boolean {
+  return n.origin === "react-email" && allowlistTag(s, n) === name;
+}
+
+/** JSX whitespace: NBSP and `{" "}` are content. */
+const ASCII_SPACE = /^[ \t\r\n]*$/;
+
 /** True when any Column in the entry already writes its width as a Tailwind class. */
 function columnsUseClassWidth(s: Session): boolean {
   for (const n of s.cur.byStart.values()) {
-    if (isElement(n) && n.tag === "Column") {
+    if (isElement(n) && isReactEmail(s, n, "Column")) {
       const c = n.props.find((p) => p.name === "className");
       if (
         c?.kind === "literal" &&
         typeof c.value === "string" &&
+        c.value.length <= MAX_CLASS_LENGTH &&
         c.value.search(WIDTH_TOKEN) !== -1
       ) {
         return true;
@@ -1225,26 +1236,28 @@ function rowSource(widths: string[], asClass: boolean, textCls?: string) {
 }
 
 /**
- * A Column is empty when its only children are whitespace or one palette Text
- * whose source is still exactly what the palette wrote.
+ * A Column is empty when its inner source, minus ASCII whitespace, is nothing
+ * or exactly one palette Text: `paletteText` with no class, or with the class
+ * of a Text beside the Row (the class `insert` copied). Read from the raw
+ * source, so `&nbsp;`, `{" "}` and `{/* comments *\/}` count as content, and a
+ * placeholder restyled afterwards does too.
  */
-function columnIsEmpty(src: string, col: IElement): boolean {
-  const kids = col.children.filter(
-    (c) => !(isText(c) && WHITESPACE_ONLY.test(c.value))
-  );
-  if (kids.length === 0) {
+function columnIsEmpty(
+  src: string,
+  col: IElement,
+  textClasses: readonly string[]
+): boolean {
+  if (col.closeStart === null) {
     return true;
   }
-  const only = kids[0];
-  if (kids.length !== 1 || !(only && isElement(only) && only.tag === "Text")) {
-    return false;
-  }
-  const cls = only.props.find((p) => p.name === "className");
-  const textCls =
-    cls?.kind === "literal" && typeof cls.value === "string"
-      ? cls.value
-      : undefined;
-  return src.slice(only.range[0], only.outer[1]) === paletteText(textCls);
+  const inner = src
+    .slice(col.openEnd, col.closeStart)
+    .replace(/^[ \t\r\n]+|[ \t\r\n]+$/g, "");
+  return (
+    inner === "" ||
+    inner === paletteText() ||
+    textClasses.some((c) => inner === paletteText(c))
+  );
 }
 
 function setColumns(
@@ -1256,16 +1269,16 @@ function setColumns(
     throw new Refused("setColumns: widths must sum to 100");
   }
   const row0 = s.resolveElement(op.id);
-  if (row0.tag !== "Row" || row0.kind === "libraryComponent") {
+  if (!isReactEmail(s, row0, "Row")) {
     throw new Refused(`setColumns needs a <Row>, not <${row0.tag}>`);
   }
   const columnsOf = (): IElement[] => {
     const row = s.resolveElement(op.id);
     const cols: IElement[] = [];
     for (const c of row.children) {
-      if (isElement(c) && c.tag === "Column") {
+      if (isElement(c) && isReactEmail(s, c, "Column")) {
         cols.push(c);
-      } else if (!(isText(c) && WHITESPACE_ONLY.test(c.value))) {
+      } else if (!(isText(c) && ASCII_SPACE.test(c.value))) {
         throw new Refused(
           "the <Row> holds something other than <Column>s; edit it as code"
         );
@@ -1275,8 +1288,18 @@ function setColumns(
   };
   const before = s.source;
   const have = columnsOf();
+  const textClasses: string[] = [];
+  const beside = s.cur.parent.get(row0);
+  for (const c of beside?.children ?? []) {
+    if (isElement(c) && c.tag === "Text") {
+      const cl = c.props.find((p) => p.name === "className");
+      if (cl?.kind === "literal" && typeof cl.value === "string") {
+        textClasses.push(cl.value);
+      }
+    }
+  }
   for (const col of have.slice(widths.length)) {
-    if (!columnIsEmpty(before, col)) {
+    if (!columnIsEmpty(before, col, textClasses)) {
       throw new Refused(
         "a Column that would be removed has content; move or remove its blocks first"
       );
@@ -1308,7 +1331,7 @@ function setColumns(
     });
   }
   if (widths.length > have.length) {
-    const textCls = firstTextClass(have);
+    const textCls = textClasses[0];
     for (let i = have.length; i < widths.length; i++) {
       const row = s.resolveElement(op.id);
       const plan = insertionPlan(
@@ -1339,21 +1362,6 @@ function setColumns(
     }
   }
   return [{ op: "replaceSource", path: s.entry, text: before }];
-}
-
-/** The className of the first literal-class Text inside the Columns, for new Columns to copy. */
-function firstTextClass(cols: readonly IElement[]): string | undefined {
-  for (const col of cols) {
-    for (const c of col.children) {
-      if (isElement(c) && c.tag === "Text") {
-        const cls = c.props.find((p) => p.name === "className");
-        if (cls?.kind === "literal" && typeof cls.value === "string") {
-          return cls.value;
-        }
-      }
-    }
-  }
-  return;
 }
 
 /** The removal range for a node: the node plus the whitespace line break before it. */

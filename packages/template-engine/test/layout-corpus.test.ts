@@ -17,6 +17,7 @@ const files = loadFiles(CORPUS);
 const templates = corpusTemplates();
 const OP_PREFIX = /^op \d+ \(\w+\): /;
 const tallies: Record<string, { applied: number; refused: number }> = {};
+const refusalMessages: string[] = [];
 
 const isEl = (n: { kind: string }): n is ElementNode =>
   n.kind === "element" || n.kind === "libraryComponent";
@@ -35,7 +36,11 @@ async function check(
   } catch (err) {
     if (err instanceof Error && err.name === "OpError") {
       t.refused += 1;
-      return err.message.replace(OP_PREFIX, "");
+      const message = err.message.replace(OP_PREFIX, "");
+      if (label.startsWith("setColumns")) {
+        refusalMessages.push(message);
+      }
+      return message;
     }
     throw err;
   }
@@ -159,6 +164,21 @@ describe("layout ops over the corpus", () => {
 
   it("reports what ran", () => {
     writeReport("layout-ops", tallies);
+    // Nothing but setColumns may be refused on a corpus node, and its only
+    // refusal is the one for a Column that has content.
+    for (const [label, t] of Object.entries(tallies)) {
+      if (label.startsWith("setStyle") || label.startsWith("insert")) {
+        expect(t.refused, label).toBe(0);
+        expect(t.applied, label).toBeGreaterThan(0);
+      }
+    }
+    expect(refusalMessages.length).toBeGreaterThan(0);
+    for (const m of refusalMessages) {
+      expect(m).toMatch(/has content/);
+    }
+    for (const k of ["fontSize", "textAlign", "color", "backgroundColor"]) {
+      expect(tallies[`setStyle ${k} (token)`]?.applied, k).toBeGreaterThan(0);
+    }
     expect(Object.keys(tallies)).toContain("insert Columns 3");
     expect(tallies["insert Columns 3"]?.applied).toBeGreaterThan(0);
     expect(tallies["setColumns 2"]?.applied).toBeGreaterThan(0);

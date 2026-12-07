@@ -19,10 +19,14 @@ const START = "(?<![\\w:-])";
 const END = "(?![\\w-])";
 const HEX = "#[0-9a-fA-F]{3,8}";
 const ARB = "\\[[^\\]\\s]{1,64}\\]";
-const LENGTH_ARB = "\\[-?\\d*\\.?\\d+(?:px|rem|em|pt|%|vw|vh)?\\]";
+const NUM = "(?:\\d{1,8}(?:\\.\\d{1,8})?|\\.\\d{1,8})";
+const LENGTH_ARB = `\\[-?${NUM}(?:px|rem|em|pt|%|vw|vh)?\\]`;
 const SCALE = "(?:\\d+(?:\\.5)?|px)";
-const COLOR_NAME =
-  "(?:white|black|transparent|current|(?![xytrblse]-)[a-z]+-\\d{2,3})";
+// Tailwind's default palette (tailwindcss/colors); `[a-z]+` would also take
+// `bg-opacity-50` and `border-spacing-10`.
+const PALETTE =
+  "slate|gray|zinc|neutral|stone|mauve|olive|mist|taupe|red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose";
+const COLOR_NAME = `(?:white|black|transparent|current|(?:${PALETTE})-\\d{2,3})`;
 
 const SIDES: Record<string, string> = {
   Top: "t",
@@ -190,7 +194,8 @@ export function tailwindRewrite(
     return null;
   }
   const token = row.make(value);
-  if (token === null) {
+  // The token must be one of this row's own (`text-[#fff]` is a colour, not a size).
+  if (token === null || !new RegExp(`^${row.token}$`).test(token)) {
     return null;
   }
   return {

@@ -256,6 +256,74 @@ describe("setStyle on a Tailwind token", () => {
     });
   });
 
+  describe("a value of another property's type goes inline", () => {
+    it.each([
+      ["fontSize", "#ff0000", "text-lg"],
+      ["fontSize", "inherit", "text-lg"],
+      ["borderWidth", "red", "border-2"],
+      ["borderWidth", "#123456", "border-2"],
+      ["color", "16px", "text-gray-700"],
+      ["backgroundColor", "16px", "bg-white"],
+      ["borderColor", "2px", "border-gray-200"],
+      ["textAlign", "18px", "text-center"],
+    ])("%s %s on %s", async (key, value, cls) => {
+      const ms = tpl(`<Text className="${cls}">Hi</Text>`);
+      const r = await setStyle(ms, key, value);
+      expect(classOf(r.moduleSet)).toBe(cls);
+      expect(src(r.moduleSet)).toContain(`${key}: ${JSON.stringify(value)}`);
+    });
+  });
+
+  it("keeps opacity and spacing utilities, which are not colours", async () => {
+    const bg = await setStyle(
+      tpl(`<Text className="bg-white bg-opacity-50">Hi</Text>`),
+      "backgroundColor",
+      "#112233"
+    );
+    expect(classOf(bg.moduleSet)).toBe("bg-[#112233] bg-opacity-50");
+    const tx = await setStyle(
+      tpl(`<Text className="text-gray-700 text-opacity-75">Hi</Text>`),
+      "color",
+      "#112233"
+    );
+    expect(classOf(tx.moduleSet)).toBe("text-[#112233] text-opacity-75");
+    const bd = await setStyle(
+      tpl(
+        `<Text className="border-gray-200 border-opacity-50 border-spacing-10">Hi</Text>`
+      ),
+      "borderColor",
+      "#112233"
+    );
+    expect(classOf(bd.moduleSet)).toBe(
+      "border-[#112233] border-opacity-50 border-spacing-10"
+    );
+    const only = await setStyle(
+      tpl(`<Text className="border-spacing-10">Hi</Text>`),
+      "borderColor",
+      "#112233"
+    );
+    expect(classOf(only.moduleSet)).toBe("border-spacing-10");
+  });
+
+  it("leaves a className over the class cap to the inline path", () => {
+    const long = `text-lg ${"x ".repeat(1100)}`;
+    const ms = tpl(`<Text className="${long}">Hi</Text>`);
+    const r = apply(
+      ms,
+      [
+        {
+          op: "setStyle",
+          id: find(ms, "Text").id,
+          key: "fontSize",
+          value: "20px",
+        },
+      ],
+      { bundleHash: bundleHash(ms) }
+    );
+    expect(classOf(r.moduleSet)).toBe(long);
+    expect(src(r.moduleSet)).toContain('fontSize: "20px"');
+  });
+
   it("refuses a rewrite that breaks the Button padding cap", () => {
     const ms = tpl(
       `<Button className="p-4" href="https://example.com">Go</Button>`
@@ -439,7 +507,7 @@ describe("setColumns", () => {
     const r = await setCols(twoCols(), [40, 30, 30]);
     expect(cols(r.moduleSet)).toBe(3);
     expect(src(r.moduleSet)).toMatch(
-      /<Column style=\{\{ width: "30%" \}\}>\s*<Text className="m-0">New paragraph<\/Text>\s*<\/Column>\s*<\/Row>/
+      /<Column style=\{\{ width: "30%" \}\}>\s*<Text>New paragraph<\/Text>\s*<\/Column>\s*<\/Row>/
     );
   });
 
