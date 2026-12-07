@@ -76,9 +76,9 @@ const { sent, sesBehaviour } = vi.hoisted(() => ({
      * Hold an AlreadyExists answer until Wraps has recorded creating that
      * name: SES answers the losing Create of two concurrent ones only after
      * it created the winner's template, and real round trips are slower than
-     * the winner's claim insert.
+     * the winner's claim insert. Holds the org id to look in, or null.
      */
-    answerAlreadyExistsAfterClaim: false,
+    answerAlreadyExistsAfterClaimIn: null as string | null,
     /**
      * Hold each Create of a name until this many Creates of it are in flight,
      * as when two publishes reach SES at the same moment. 0 = off.
@@ -127,7 +127,8 @@ vi.mock("@aws-sdk/client-sesv2", () => {
         );
       }
       if (command.kind === "Create" && sesBehaviour.existing.has(key)) {
-        if (sesBehaviour.answerAlreadyExistsAfterClaim && name) {
+        const claimOrg = sesBehaviour.answerAlreadyExistsAfterClaimIn;
+        if (claimOrg && name) {
           const { db, sesTemplateClaim } = await import("@wraps/db");
           const { and, eq, isNotNull } = await import("drizzle-orm");
           await vi.waitFor(
@@ -137,6 +138,7 @@ vi.mock("@aws-sdk/client-sesv2", () => {
                 .from(sesTemplateClaim)
                 .where(
                   and(
+                    eq(sesTemplateClaim.organizationId, claimOrg),
                     eq(sesTemplateClaim.templateName, name),
                     isNotNull(sesTemplateClaim.createdByWrapsAt)
                   )
@@ -312,7 +314,7 @@ beforeEach(async () => {
     .where(eq(template.organizationId, testOrganization.id));
   sent.length = 0;
   sesBehaviour.existing.clear();
-  sesBehaviour.answerAlreadyExistsAfterClaim = false;
+  sesBehaviour.answerAlreadyExistsAfterClaimIn = null;
   sesBehaviour.concurrentCreates = 0;
   sesBehaviour.createsSent.clear();
 });
@@ -408,7 +410,7 @@ describe("bulk publish of two templates with the same SES name", () => {
     await seedTemplate(first);
     await seedTemplate(second);
     sesBehaviour.concurrentCreates = 2;
-    sesBehaviour.answerAlreadyExistsAfterClaim = true;
+    sesBehaviour.answerAlreadyExistsAfterClaimIn = testOrganization.id;
 
     const result = await bulkUpdateTemplateStatus(
       testOrganization.id,
