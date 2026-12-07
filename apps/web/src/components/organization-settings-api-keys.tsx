@@ -101,6 +101,25 @@ const PERMISSION_CATEGORIES = [
     name: "Email",
     permissions: ["send:email"] as ApiKeyPermission[],
   },
+  {
+    name: "Events",
+    permissions: ["events:write"] as ApiKeyPermission[],
+  },
+  {
+    name: "Inbound",
+    permissions: ["inbound:read"] as ApiKeyPermission[],
+  },
+  {
+    name: "Connections",
+    permissions: [
+      "connections:read",
+      "connections:write",
+    ] as ApiKeyPermission[],
+  },
+  {
+    name: "Agents",
+    permissions: ["agents:read", "agents:write"] as ApiKeyPermission[],
+  },
 ];
 
 export function OrganizationSettingsApiKeys({

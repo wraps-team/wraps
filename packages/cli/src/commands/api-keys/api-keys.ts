@@ -110,6 +110,12 @@ const PERMISSIONS = [
   "workflows:write",
   "analytics:read",
   "send:email",
+  "connections:read",
+  "connections:write",
+  "agents:read",
+  "agents:write",
+  "inbound:read",
+  "events:write",
 ] as const;
 
 const KEY_TYPES = ["live", "test", "restricted"] as const;

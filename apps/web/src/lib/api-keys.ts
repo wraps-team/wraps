@@ -23,6 +23,12 @@ export const API_KEY_PERMISSIONS = [
   "workflows:write",
   "analytics:read",
   "send:email",
+  "connections:read",
+  "connections:write",
+  "agents:read",
+  "agents:write",
+  "inbound:read",
+  "events:write",
 ] as const;
 
 export type ApiKeyPermission = (typeof API_KEY_PERMISSIONS)[number];
@@ -41,6 +47,12 @@ export const FULL_ACCESS_PERMISSIONS: ApiKeyPermission[] = [
   "workflows:write",
   "analytics:read",
   "send:email",
+  "connections:read",
+  "connections:write",
+  "agents:read",
+  "agents:write",
+  "inbound:read",
+  "events:write",
 ];
 
 export const READ_ONLY_PERMISSIONS: ApiKeyPermission[] = [
@@ -50,6 +62,9 @@ export const READ_ONLY_PERMISSIONS: ApiKeyPermission[] = [
   "campaigns:read",
   "workflows:read",
   "analytics:read",
+  "connections:read",
+  "agents:read",
+  "inbound:read",
 ];
 
 // Result types
