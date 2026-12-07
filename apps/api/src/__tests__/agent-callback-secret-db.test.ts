@@ -47,19 +47,24 @@ let putRejections: Error[] = [];
 // Next Puts whose item is written but whose response never arrives.
 let putLostResponses: Error[] = [];
 // Replaces the default "write, then acknowledge" for each Put while set.
-let putHook: ((input: PutInput) => Promise<void>) | null = null;
+let putHook:
+  | ((input: PutInput, abortSignal?: AbortSignal) => Promise<void>)
+  | null = null;
 
 vi.mock("@aws-sdk/lib-dynamodb", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@aws-sdk/lib-dynamodb")>()),
   DynamoDBDocumentClient: {
     from: () => ({
-      send: async (cmd: { input: PutInput }) => {
+      send: async (
+        cmd: { input: PutInput },
+        options?: { abortSignal?: AbortSignal }
+      ) => {
         const rejection = putRejections.shift();
         if (rejection) {
           throw rejection;
         }
         if (putHook) {
-          await putHook(cmd.input);
+          await putHook(cmd.input, options?.abortSignal);
           return {};
         }
         puts.push(cmd.input);
@@ -102,6 +107,7 @@ vi.mock("@aws-sdk/client-sts", () => ({
 const { agentsRoutes } = await import("../routes/agents");
 const { agentsWebhookRoutes } = await import("../routes/agents-webhook");
 const { log } = await import("../lib/logger");
+const { syncAgentPolicy } = await import("../services/agent-enforcer");
 
 // ── Fixtures ─────────────────────────────────────────────────────────────────
 
@@ -628,4 +634,104 @@ describe("moving an agent to another AWS account", () => {
       (await callback(newAccountSecret, id, { name: "cbs-move" })).status
     ).toBe(200);
   });
+
+  it("clears every secret of the old account, even when the move's first CONFIG write fails", async () => {
+    const id = await seedAgent("cbs-move-fail");
+    await patchPolicy(id, 5);
+    const previous = configSecret(id);
+    await patchPolicy(id, 6);
+    const current = configSecret(id);
+    putLostResponses = [
+      Object.assign(new Error("socket hang up"), { name: "TimeoutError" }),
+    ];
+    await patchPolicy(id, 7);
+    const pending = configSecret(id);
+    // The old account's secrets all authenticate before the move.
+    for (const secret of [previous, current, pending]) {
+      expect(
+        (await callback(secret, id, { name: "cbs-move-fail" })).status
+      ).toBe(200);
+    }
+
+    putRejections = [
+      Object.assign(new Error("Requested resource not found"), {
+        name: "ResourceNotFoundException",
+      }),
+    ];
+    expect((await policySync(id, SECOND_ACCOUNT_NUMBER)).syncStatus).toBe(
+      "failed"
+    );
+
+    for (const secret of [previous, current, pending]) {
+      expect(
+        (await callback(secret, id, { name: "cbs-move-fail" })).status
+      ).toBe(401);
+    }
+    expect(
+      (await callback(SECOND_ACCOUNT_SECRET, id, { name: "cbs-move-fail" }))
+        .status
+    ).toBe(200);
+  });
+
+  it("a sync of the agent as it was before the move makes no CONFIG write", async () => {
+    const id = await seedAgent("cbs-move-stale");
+    await patchPolicy(id);
+    const [beforeMove] = await db
+      .select()
+      .from(agent)
+      .where(and(eq(agent.id, id), eq(agent.organizationId, ids.org)));
+    await policySync(id, SECOND_ACCOUNT_NUMBER);
+    const newAccountSecret = configSecret(id);
+    const writesAfterMove = configWrites(id).length;
+
+    await syncAgentPolicy(beforeMove);
+
+    expect(configWrites(id)).toHaveLength(writesAfterMove);
+    await expireGrace(id);
+    // The new account's account secret first: the agent's own secret, once
+    // used, would refuse it.
+    expect(
+      (await callback(SECOND_ACCOUNT_SECRET, id, { name: "cbs-move-stale" }))
+        .status
+    ).toBe(200);
+    expect(
+      (await callback(newAccountSecret, id, { name: "cbs-move-stale" })).status
+    ).toBe(200);
+  });
+});
+
+describe("a CONFIG write that hangs", () => {
+  it("fails the sync within its budget and frees the agent for a kill", async () => {
+    const id = await seedAgent("cbs-hang");
+    let hangReached: () => void = () => undefined;
+    const hanging = new Promise<void>((resolve) => {
+      hangReached = resolve;
+    });
+    let writes = 0;
+    putHook = (input, abortSignal) => {
+      writes += 1;
+      if (writes > 1) {
+        puts.push(input);
+        return Promise.resolve();
+      }
+      hangReached();
+      // Never answers; only the caller's abort ends it.
+      return new Promise<void>((_, reject) => {
+        abortSignal?.addEventListener("abort", () =>
+          reject(
+            Object.assign(new Error("Request aborted"), { name: "AbortError" })
+          )
+        );
+      });
+    };
+
+    const patch = patchPolicy(id, 5);
+    await hanging;
+    const killed = await kill(id);
+    const patched = await patch;
+
+    expect(patched.syncStatus).toBe("failed");
+    expect(killed.syncStatus).toBe("synced");
+    expect(configWrites(id).at(-1)?.Item?.killed).toBe(true);
+  }, 30_000);
 });

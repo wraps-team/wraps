@@ -19,6 +19,7 @@ import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { DynamoDBClient } from "@aws-sdk/client-dynamodb";
 import { InvokeCommand, LambdaClient } from "@aws-sdk/client-lambda";
 import { DynamoDBDocumentClient, PutCommand } from "@aws-sdk/lib-dynamodb";
+import { NodeHttpHandler } from "@smithy/node-http-handler";
 import {
   type AgentConfigItem,
   type AgentEmailPayload,
@@ -202,10 +203,24 @@ export function classifySyncFailure(error: unknown): {
   return { cause, warning: `${SYNC_FAILURE_LEDE} ${detail}`, detail };
 }
 
+/**
+ * The CONFIG Put runs while the sync holds the agent row, and a kill waits on
+ * that row, so the Put gets a short budget: two attempts of at most 5 s each,
+ * and {@link CONFIG_PUT_BUDGET_MS} in all (the per-attempt timeout starts only
+ * once a socket is connected).
+ */
+const CONFIG_PUT_MAX_ATTEMPTS = 2;
+const CONFIG_PUT_REQUEST_TIMEOUT_MS = 5000;
+const CONFIG_PUT_BUDGET_MS = 10_000;
+
 function docClientFor(creds: Awaited<ReturnType<typeof getCredentials>>) {
   return DynamoDBDocumentClient.from(
     new DynamoDBClient({
-      ...awsDefaults,
+      requestHandler: new NodeHttpHandler({
+        requestTimeout: CONFIG_PUT_REQUEST_TIMEOUT_MS,
+        connectionTimeout: CONFIG_PUT_REQUEST_TIMEOUT_MS,
+      }),
+      maxAttempts: CONFIG_PUT_MAX_ATTEMPTS,
       region: creds.region,
       credentials: {
         accessKeyId: creds.accessKeyId,
@@ -357,6 +372,12 @@ export async function syncAgentPolicy(agentRow: Agent): Promise<void> {
   let putDone = false;
   try {
     await db.transaction(async (tx) => {
+      // Bound how long this sync waits for the row, and how long the server
+      // keeps the row locked if this process stalls mid-transaction.
+      await tx.execute(sql`SET LOCAL lock_timeout = '5s'`);
+      await tx.execute(
+        sql`SET LOCAL idle_in_transaction_session_timeout = '20s'`
+      );
       const [row] = await tx
         .select()
         .from(agent)
@@ -381,7 +402,8 @@ export async function syncAgentPolicy(agentRow: Agent): Promise<void> {
         new PutCommand({
           TableName: POLICY_TABLE,
           Item: { pk: key.pk, sk: key.sk, ...config },
-        })
+        }),
+        { abortSignal: AbortSignal.timeout(CONFIG_PUT_BUDGET_MS) }
       );
       putDone = true;
 
