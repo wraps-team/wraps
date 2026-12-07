@@ -12,7 +12,7 @@ import {
   timestamp,
   uniqueIndex,
 } from "drizzle-orm/pg-core";
-import { apiKey } from "./app";
+import { apiKey, awsAccount } from "./app";
 import { organization, user } from "./auth";
 
 // Enums
@@ -192,6 +192,55 @@ export const templateVersion = pgTable(
     index("template_version_template_created_at_idx").on(
       table.templateId,
       table.createdAt
+    ),
+  ]
+);
+
+// The SES templates Wraps may write, per AWS account and region. Wraps updates
+// a template in a customer's SES account only when a claim exists for that
+// account, region and name, and deletes it only when `createdByWrapsAt` is set:
+// our own Create succeeded there. A claim with a null `createdByWrapsAt` was
+// recorded for a template Wraps published before claims existed; it allows
+// updates, never a delete. SES names come from the display name and are shared
+// by same-name templates, so a claim is keyed by name, and `templateId` (the
+// template that recorded it) is kept for the audit trail only.
+export const sesTemplateClaim = pgTable(
+  "ses_template_claim",
+  {
+    id: text("id")
+      .primaryKey()
+      .$defaultFn(() => crypto.randomUUID()),
+
+    organizationId: text("organization_id")
+      .notNull()
+      .references(() => organization.id, { onDelete: "cascade" }),
+
+    // aws_account.id (the row id), not the 12-digit account number.
+    awsAccountId: text("aws_account_id")
+      .notNull()
+      .references(() => awsAccount.id, { onDelete: "cascade" }),
+
+    region: text("region").notNull(),
+    templateName: text("template_name").notNull(),
+
+    templateId: text("template_id").references(() => template.id, {
+      onDelete: "set null",
+    }),
+
+    createdByWrapsAt: timestamp("created_by_wraps_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (table) => [
+    uniqueIndex("ses_template_claim_account_region_name_idx").on(
+      table.awsAccountId,
+      table.region,
+      table.templateName
+    ),
+    index("ses_template_claim_org_name_idx").on(
+      table.organizationId,
+      table.templateName
     ),
   ]
 );
