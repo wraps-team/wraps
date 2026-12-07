@@ -9,8 +9,8 @@
  * This helper centralizes the body shape so the bug can't recur.
  */
 
-import { describe, expect, it } from "vitest";
-import { buildSaveSourcePayload } from "../save-source-payload";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { buildSaveSourcePayload, postSaveSource } from "../save-source-payload";
 
 const fixture = {
   compiledHtml: "<html><body>Hi {{firstName}}</body></html>",
@@ -24,14 +24,23 @@ const fixture = {
 
 describe("buildSaveSourcePayload", () => {
   it("forwards source, compiledHtml, compiledText, variables, and testData", () => {
-    const payload = buildSaveSourcePayload("source.tsx contents", fixture);
+    const payload = buildSaveSourcePayload(
+      "source.tsx contents",
+      fixture,
+      "h1"
+    );
     expect(payload).toEqual({
       source: "source.tsx contents",
       compiledHtml: fixture.compiledHtml,
       compiledText: fixture.compiledText,
       variables: fixture.variables,
       testData: fixture.testData,
+      ifMatch: "h1",
     });
+  });
+
+  it("sends a null ifMatch when the row has no sourceHash", () => {
+    expect(buildSaveSourcePayload("src", fixture, null).ifMatch).toBeNull();
   });
 
   it("preserves a non-empty variables array", () => {
@@ -39,7 +48,7 @@ describe("buildSaveSourcePayload", () => {
       ...fixture,
       variables: [{ name: "firstName" }, { name: "lastName" }],
     };
-    const payload = buildSaveSourcePayload("src", compiled);
+    const payload = buildSaveSourcePayload("src", compiled, null);
     expect(payload.variables).toHaveLength(2);
     expect(payload.variables).toEqual([
       { name: "firstName" },
@@ -52,14 +61,60 @@ describe("buildSaveSourcePayload", () => {
       ...fixture,
       testData: { firstName: "Jane", company: "Acme" },
     };
-    const payload = buildSaveSourcePayload("src", compiled);
+    const payload = buildSaveSourcePayload("src", compiled, null);
     expect(payload.testData).toEqual({ firstName: "Jane", company: "Acme" });
   });
 
   it("handles empty variables and testData without dropping the keys", () => {
     const compiled = { ...fixture, variables: [], testData: {} };
-    const payload = buildSaveSourcePayload("src", compiled);
+    const payload = buildSaveSourcePayload("src", compiled, null);
     expect(payload.variables).toEqual([]);
     expect(payload.testData).toEqual({});
+  });
+});
+
+describe("postSaveSource", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("resolves a 409 to a conflict and does not retry", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          error: "conflict",
+          sourceHash: "newer",
+          updatedAt: "2026-01-01T00:00:00.000Z",
+          lastEditedFrom: "mcp",
+        }),
+        { status: 409 }
+      )
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const result = await postSaveSource(
+      "acme",
+      "t1",
+      buildSaveSourcePayload("src", fixture, "older")
+    );
+    expect(result).toEqual({
+      kind: "conflict",
+      sourceHash: "newer",
+      updatedAt: "2026-01-01T00:00:00.000Z",
+      lastEditedFrom: "mcp",
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body).ifMatch).toBe("older");
+  });
+
+  it("throws the server message on other failures", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi
+        .fn()
+        .mockResolvedValue(
+          new Response(JSON.stringify({ error: "boom" }), { status: 500 })
+        )
+    );
+    await expect(
+      postSaveSource("acme", "t1", buildSaveSourcePayload("s", fixture, null))
+    ).rejects.toThrow("boom");
   });
 });

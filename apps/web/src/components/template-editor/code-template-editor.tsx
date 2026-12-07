@@ -24,7 +24,10 @@ import {
 } from "@/hooks/use-template-queries";
 import type { CompileResult } from "@/lib/compile-template";
 import { renderForPreview } from "@/lib/handlebars";
-import { buildSaveSourcePayload } from "@/lib/save-source-payload";
+import {
+  buildSaveSourcePayload,
+  postSaveSource,
+} from "@/lib/save-source-payload";
 import { cn } from "@/lib/utils";
 import { useTemplateStore } from "@/stores/template-store";
 import { CodeTemplateAIPanel } from "./code-template-ai-panel";
@@ -34,6 +37,7 @@ import {
   type CodeTemplateView,
 } from "./code-template-toolbar";
 import { EditorErrorBoundary } from "./editor-error-boundary";
+import { showSaveConflictToast } from "./save-conflict-toast";
 import type { SaveStatus } from "./save-status-indicator";
 import { VersionHistoryPanel } from "./version-history-panel";
 
@@ -78,6 +82,16 @@ export function CodeTemplateEditor({
   const [emailType, setEmailType] = useState<EmailType>(
     template.emailType ?? "marketing"
   );
+
+  // The sourceHash this editor last loaded or saved. Every save sends it as
+  // `ifMatch`, so a commit made elsewhere (MCP, CLI) is refused with a 409
+  // instead of being overwritten. It deliberately does not follow `template`
+  // prop refreshes: those can carry someone else's commit.
+  const [heldHash, setHeldHash] = useState<string | null>(
+    template.sourceHash ?? null
+  );
+  // Bumped by "Load latest" to remount the code view with fresh state.
+  const [codeViewKey, setCodeViewKey] = useState(0);
 
   // Initialize brand kit selection from persisted template data
   const { setSelectedBrandKitId } = useTemplateStore((state) => state.actions);
@@ -283,33 +297,79 @@ export function CodeTemplateEditor({
   );
 
   // Handle source save from code editor or AI
-  const handleSourceSaved = useCallback(() => {
-    // Invalidate template query cache to refresh data
-    queryClient.invalidateQueries({
-      queryKey: templateKeys.detail(orgSlug, templateId),
-    });
-    setSaveStatus("saved");
-    setLastSavedAt(new Date());
+  const handleSourceSaved = useCallback(
+    (saved?: Pick<Template, "sourceHash">) => {
+      // Hold the saved row's hash so the next autosave doesn't 409 against itself
+      if (saved) {
+        setHeldHash(saved.sourceHash ?? null);
+      }
+      // Invalidate template query cache to refresh data
+      queryClient.invalidateQueries({
+        queryKey: templateKeys.detail(orgSlug, templateId),
+      });
+      setSaveStatus("saved");
+      setLastSavedAt(new Date());
+    },
+    [queryClient, orgSlug, templateId]
+  );
+
+  // Conflict action: refetch the template and drop local edits
+  const handleLoadLatest = useCallback(async () => {
+    try {
+      const latest = await queryClient.fetchQuery({
+        queryKey: templateKeys.detail(orgSlug, templateId),
+        queryFn: async () => {
+          const response = await fetch(
+            `/api/${orgSlug}/emails/templates/${templateId}`
+          );
+          if (!response.ok) {
+            throw new Error("Failed to load template");
+          }
+          return response.json() as Promise<Template>;
+        },
+        staleTime: 0,
+      });
+      setHeldHash(latest.sourceHash ?? null);
+      setCodeViewKey((k) => k + 1);
+      setSaveStatus("saved");
+      toast.success("Loaded the latest version");
+    } catch (error) {
+      toast.error("Failed to load the latest version", {
+        description: error instanceof Error ? error.message : "Unknown error",
+      });
+    }
   }, [queryClient, orgSlug, templateId]);
 
   // Handle AI "Apply" — save source and update preview
   const handleAIApply = useCallback(
-    async (source: string, compiled: CompileResult) => {
+    async (
+      source: string,
+      compiled: CompileResult,
+      ifMatchOverride?: string | null
+    ) => {
       setSaveStatus("saving");
       try {
-        const resp = await fetch(
-          `/api/${orgSlug}/emails/templates/${templateId}/save-source`,
-          {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify(buildSaveSourcePayload(source, compiled)),
-          }
+        const result = await postSaveSource<Template>(
+          orgSlug,
+          templateId,
+          buildSaveSourcePayload(
+            source,
+            compiled,
+            ifMatchOverride === undefined ? heldHash : ifMatchOverride
+          )
         );
 
-        if (!resp.ok) {
-          const data = await resp.json();
-          throw new Error(data.error || "Save failed");
+        if (result.kind === "conflict") {
+          setSaveStatus("error");
+          showSaveConflictToast(result, {
+            onOverwrite: () =>
+              handleAIApply(source, compiled, result.sourceHash),
+            onLoadLatest: handleLoadLatest,
+          });
+          return;
         }
+
+        setHeldHash(result.template.sourceHash ?? null);
 
         // Optimistically update the cache so preview refreshes immediately
         queryClient.setQueryData(
@@ -319,6 +379,7 @@ export function CodeTemplateEditor({
               ? {
                   ...old,
                   source,
+                  sourceHash: result.template.sourceHash ?? old.sourceHash,
                   compiledHtml: compiled.compiledHtml,
                   variables: compiled.variables,
                   testData: compiled.testData,
@@ -338,7 +399,7 @@ export function CodeTemplateEditor({
         });
       }
     },
-    [orgSlug, templateId, queryClient]
+    [orgSlug, templateId, queryClient, heldHash, handleLoadLatest]
   );
 
   return (
@@ -390,6 +451,9 @@ export function CodeTemplateEditor({
                   />
                 ) : (
                   <CodeTemplateCodeView
+                    ifMatch={heldHash}
+                    key={codeViewKey}
+                    onLoadLatest={handleLoadLatest}
                     onPreviewUpdate={setPreviewHtml}
                     onSourceSaved={handleSourceSaved}
                     orgSlug={orgSlug}
