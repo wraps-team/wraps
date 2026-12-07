@@ -554,6 +554,52 @@ describe("setColumns", () => {
     expect(undoA.moduleSet.files).toEqual(ms.files);
   });
 
+  describe("a Row and Columns imported under other names", () => {
+    const aliased = (row: string): ModuleSet => ({
+      entry: ENTRY,
+      files: {
+        [ENTRY]: `import { Body, Container, Html, Row as R, Column as C, Text } from "@react-email/components";
+export default function T() {
+  return (
+<Html><Body><Container>
+${row}
+</Container></Body></Html>
+  );
+}
+`,
+      },
+    });
+    const setAliased = (ms: ModuleSet, widths: number[]) =>
+      roundTrip(ms, [{ op: "setColumns", id: find(ms, "R").id, widths }]);
+
+    it("grows, adding a Column import for the new Column", async () => {
+      const ms = aliased(
+        `<R><C style={{ width: "50%" }}><Text>a</Text></C><C style={{ width: "50%" }}><Text>b</Text></C></R>`
+      );
+      const r = await setAliased(ms, [40, 30, 30]);
+      const out = src(r.moduleSet);
+      expect(out).toContain('<C style={{ width: "40%" }}>');
+      expect(out).toContain('<Column style={{ width: "30%" }}>');
+      const names = out
+        .match(/import \{([^}]*)\} from "@react-email\/components"/)?.[1]
+        ?.split(",")
+        .map((x) => x.trim());
+      expect(names).toContain("Column");
+      expect(names).toContain("Column as C");
+      expect(r.html.match(/width:30%/g)).toHaveLength(2);
+    });
+
+    it("shrinks over an empty trailing Column", async () => {
+      const ms = aliased(
+        `<R><C style={{ width: "50%" }}><Text>a</Text></C><C style={{ width: "50%" }}></C></R>`
+      );
+      const r = await setAliased(ms, [100]);
+      const out = src(r.moduleSet);
+      expect(out.match(/<C /g)).toHaveLength(1);
+      expect(out).toContain('<C style={{ width: "100%" }}>');
+    });
+  });
+
   describe("refusals", () => {
     const refused =
       (ms: ModuleSet, widths: number[], id = find(ms, "Row").id) =>
@@ -591,11 +637,62 @@ describe("setColumns", () => {
       const ms = twoCols();
       expect(refused(ms, widths as number[])).toThrow(OpError);
     });
+    // A trailing Column must hold nothing, or the palette placeholder exactly
+    // as written, to be removed: NBSP, JSX spaces and comments are content.
+    const trailing = (inner: string, beside = "") =>
+      tpl(
+        `${beside}<Row><Column style={{ width: "50%" }}><Text>a</Text></Column><Column style={{ width: "50%" }}>${inner}</Column></Row>`
+      );
+    it.each([
+      ["&nbsp;", "&nbsp;"],
+      ['{" "}', '{" "}'],
+      ["{/* c */}", "{/* c */}"],
+      ["a literal U+00A0", "\u00a0"],
+    ])("refuses to remove a Column holding %s", (_, inner) => {
+      const ms = trailing(inner);
+      expect(refused(ms, [100])).toThrow(/move or remove its blocks first/);
+    });
+    it("refuses a placeholder restyled after insert, and removes one still in its sibling's class", async () => {
+      const beside = '<Text className="m-0">intro</Text>';
+      const restyled = trailing(
+        '<Text className="text-center">New paragraph</Text>',
+        beside
+      );
+      expect(refused(restyled, [100])).toThrow(
+        /move or remove its blocks first/
+      );
+      const asInserted = trailing(
+        '<Text className="m-0">New paragraph</Text>',
+        beside
+      );
+      const r = await setCols(asInserted, [100]);
+      expect(cols(r.moduleSet)).toBe(1);
+    });
     it("refuses a node that is not a Row", () => {
       const ms = twoCols();
       expect(refused(ms, [100], find(ms, "Container").id)).toThrow(
         /needs a <Row>/
       );
+    });
+    it("refuses a locally defined Row", () => {
+      const ms: ModuleSet = {
+        entry: ENTRY,
+        files: {
+          [ENTRY]: `import { Body, Column, Container, Html, Text } from "@react-email/components";
+function Row({ children }: { children: unknown }) {
+  return <table>{children}</table>;
+}
+export default function T() {
+  return (
+<Html><Body><Container>
+<Row><Column style={{ width: "50%" }}><Text>a</Text></Column><Column style={{ width: "50%" }}></Column></Row>
+</Container></Body></Html>
+  );
+}
+`,
+        },
+      };
+      expect(refused(ms, [100])).toThrow(/needs a <Row>/);
     });
     it("leaves the input untouched when it refuses", () => {
       const ms = twoCols();

@@ -1196,6 +1196,22 @@ function isReactEmail(s: Session, n: IElement, name: string): boolean {
 /** JSX whitespace: NBSP and `{" "}` are content. */
 const ASCII_SPACE = /^[ \t\r\n]*$/;
 
+const isAsciiSpace = (c: number) =>
+  c === 0x20 || c === 0x09 || c === 0x0a || c === 0x0d;
+
+/** Trims ASCII whitespace only (not U+00A0), in linear time. */
+function trimAsciiWhitespace(s: string): string {
+  let start = 0;
+  let end = s.length;
+  while (start < end && isAsciiSpace(s.charCodeAt(start))) {
+    start += 1;
+  }
+  while (end > start && isAsciiSpace(s.charCodeAt(end - 1))) {
+    end -= 1;
+  }
+  return s.slice(start, end);
+}
+
 /** True when any Column in the entry already writes its width as a Tailwind class. */
 function columnsUseClassWidth(s: Session): boolean {
   for (const n of s.cur.byStart.values()) {
@@ -1250,9 +1266,7 @@ function columnIsEmpty(
   if (col.closeStart === null) {
     return true;
   }
-  const inner = src
-    .slice(col.openEnd, col.closeStart)
-    .replace(/^[ \t\r\n]+|[ \t\r\n]+$/g, "");
+  const inner = trimAsciiWhitespace(src.slice(col.openEnd, col.closeStart));
   return (
     inner === "" ||
     inner === paletteText() ||
