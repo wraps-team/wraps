@@ -6,7 +6,8 @@ import type Stripe from "stripe";
 
 const ENDED_STATUSES = new Set(["canceled", "incomplete_expired"]);
 
-const isOwner = (role: string) => role.split(",").includes("owner");
+/** Roles are comma-separated (`"admin,owner"`). */
+export const isOwner = (role: string) => role.split(",").includes("owner");
 
 /**
  * Cancel every live Stripe subscription billed to an organization, now, with
@@ -48,14 +49,18 @@ export async function cancelOrganizationSubscriptions(
 
 /**
  * Account deletion's side of org ownership. An org the user is the only
- * member of is closed: subscriptions canceled, then the org deleted. An org
- * with other members but no other owner blocks the deletion, before
- * better-auth touches the user's sessions. Orgs with another owner are left
- * alone; the membership cascades with the user.
+ * member of is closed: subscriptions canceled, its SCIM connection retired,
+ * then the org deleted. An org with other members but no other owner blocks
+ * the deletion, before better-auth touches the user's sessions. Orgs with
+ * another owner are left alone; the membership cascades with the user.
+ *
+ * `retireScimConnection` is passed in because this module can't import the
+ * auth instance that owns the SCIM plugin.
  */
 export async function closeOrganizationsOwnedBy(
   stripe: Stripe | null,
-  userId: string
+  userId: string,
+  retireScimConnection: (organizationId: string) => Promise<void>
 ): Promise<void> {
   // biome-ignore lint/plugin: every org this user belongs to, across orgs by design
   const memberships = await db
@@ -101,12 +106,14 @@ export async function closeOrganizationsOwnedBy(
     });
   }
 
-  // Every cancel before any delete: a Stripe failure partway leaves all orgs in
-  // place, and a retry skips what Stripe already canceled.
+  // Every cancel before any retire or delete: a Stripe failure partway leaves
+  // all orgs in place, and a retry skips what Stripe already canceled.
+  // Retiring a SCIM connection is permanent, so it waits for the cancels too.
   for (const organizationId of toClose) {
     await cancelOrganizationSubscriptions(stripe, organizationId);
   }
   for (const organizationId of toClose) {
+    await retireScimConnection(organizationId);
     await db.delete(organization).where(eq(organization.id, organizationId));
   }
 }

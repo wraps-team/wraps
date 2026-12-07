@@ -11,11 +11,15 @@ const authModes = ["signin", "signup"] as const;
 
 // Codes arriving via `?error=` on redirects from better-auth
 // (onAPIError.errorURL points here). The SSO callback forwards its codes raw
-// — including ones with spaces — while better-auth's own /error endpoint
-// sends sanitized ones like UNKNOWN.
+// — including ones with spaces — while the Google, GitHub and SAML callbacks
+// join them with underscores, and better-auth's own /error endpoint sends
+// sanitized ones like UNKNOWN.
 const AUTH_ERROR_MESSAGES: Record<string, string> = {
   "account not linked":
     "Sign-in succeeded at your identity provider, but the account couldn't be linked to your existing Wraps account. Ask your organization admin to verify the SSO domain in Settings → SSO & SCIM, then try again.",
+  // Google, GitHub or SAML: the existing account's email isn't verified, or the SSO domain isn't verified.
+  account_not_linked:
+    "This sign-in couldn't be linked to your existing Wraps account. Sign in with your password (or reset it), then link this provider from Settings → Account. If you sign in through your company's SSO, ask your organization admin to verify the SSO domain in Settings → SSO & SCIM.",
   "unable to link account":
     "Sign-in succeeded at your identity provider, but linking it to your Wraps account failed. Please try again or contact your administrator.",
   "signup disabled":

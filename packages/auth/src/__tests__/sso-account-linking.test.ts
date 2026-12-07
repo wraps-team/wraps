@@ -1,14 +1,12 @@
 /**
- * First SSO login for a user that already exists locally goes through
- * better-auth's implicit-linking gate (`handleOAuthUserInfo`). Three of its
- * clauses can each independently produce "account not linked", and two of
- * them default the wrong way for Wraps:
+ * First OAuth or SSO login for a user that already exists locally goes
+ * through better-auth's implicit-linking gate (`handleOAuthUserInfo`).
  *
- * - `requireLocalEmailVerified` defaults to true, but SCIM-provisioned users
- *   are created with `emailVerified: false` by @better-auth/scim, and
- *   email/password signups are unverified too (`requireEmailVerification` is
- *   off). With the default, a domain-verified IdP's entire directory is
- *   locked out of SSO — the torbox.app incident (2026-08).
+ * - `requireLocalEmailVerified` stays at better-auth's default (true): a
+ *   Google, GitHub or SSO login links only onto a verified local email. SSO
+ *   logins on the provider's verified domain link onto unverified users
+ *   (SCIM creates them unverified) through `sso({ resolveUser })`, which
+ *   `social-account-linking-db.test.ts` drives.
  *
  * - Errors from the SSO callback default-redirect to better-auth's
  *   `/api/auth/error`, whose sanitizer rejects codes containing spaces and
@@ -34,20 +32,14 @@ function accountLinking(): {
 }
 
 describe("SSO account linking", () => {
-  it("links trusted-provider logins to unverified local users", () => {
-    expect(
-      accountLinking().requireLocalEmailVerified,
-      "account.accountLinking.requireLocalEmailVerified must be explicitly " +
-        "false: better-auth defaults it to true, which refuses to link SSO " +
-        "logins onto SCIM-provisioned users (always emailVerified: false) — " +
-        "every one of them gets 'account not linked'."
-    ).toBe(false);
+  it("links only onto a verified local email by default", () => {
+    expect(accountLinking().requireLocalEmailVerified).not.toBe(false);
   });
 
   it("keeps implicit linking available to the gate", () => {
     // The same gate also refuses on `enabled: false` or
-    // `disableImplicitLinking: true`; either would silently re-break SSO for
-    // provisioned users while the requireLocalEmailVerified pin still passes.
+    // `disableImplicitLinking: true`; either would stop every implicit link,
+    // verified local emails included.
     expect(accountLinking().enabled).not.toBe(false);
     expect(accountLinking().disableImplicitLinking).not.toBe(true);
   });

@@ -1,7 +1,17 @@
 import type { GenericEndpointContext } from "@better-auth/core";
 import { passkey } from "@better-auth/passkey";
-import { type SCIMCanonicalUser, scim } from "@better-auth/scim";
-import { sso } from "@better-auth/sso";
+import {
+  type SCIMCanonicalUser,
+  type SCIMProjectedUserState,
+  type SCIMTransactionContext,
+  scim,
+} from "@better-auth/scim";
+import {
+  type SSOUserResolution,
+  type SSOUserResolutionContext,
+  type SSOUserResolutionInput,
+  sso,
+} from "@better-auth/sso";
 import { stripe } from "@better-auth/stripe";
 import { inbox } from "@byo-oss/notifications";
 import { captureException } from "@sentry/nextjs";
@@ -33,12 +43,13 @@ import {
   twoFactor,
 } from "better-auth/plugins";
 import { userAc } from "better-auth/plugins/admin/access";
-import { desc } from "drizzle-orm";
+import { desc, ne } from "drizzle-orm";
 import Stripe from "stripe";
 import { ac, roles } from "./access";
 import {
   cancelOrganizationSubscriptions,
   closeOrganizationsOwnedBy,
+  isOwner,
 } from "./close-organization";
 import { sendLoginAlertSms } from "./login-alert-sms";
 import { notificationsOptions } from "./notifications-config";
@@ -305,13 +316,21 @@ export async function writeLoginAuditLogs(
 
 /**
  * Decides whether SCIM provisioning may attach to a Wraps user that already
- * exists with the pushed email address.
+ * exists with the pushed email address, and on what basis.
  *
  * Without a policy the plugin refuses every match, so SCIM `Create` 409s on
  * most of an org's team the day they turn it on. The plugin's `true` shortcut
  * is not usable here: in a multi-tenant app it would let any org's SCIM token
  * claim — and then deactivate or delete — an account belonging to someone
  * outside that org, purely by pushing their email address.
+ *
+ * - `"domain"`: the address is at a domain this org has proven it owns via
+ *   DNS TXT (same domain-claim model as Google Workspace, Okta and Slack).
+ *   Checked first, so a member on the domain keeps this basis.
+ * - `"member"`: already a member of the org, off its verified domains. The
+ *   user row is global and other orgs share it, so this basis links without
+ *   handing the org's directory the user's profile.
+ * - `null`: neither; the org's directory may not attach.
  *
  * Exported for testing; called from `resolveScimUser` below, which is what
  * the plugin's `identity.resolveUser` hook is actually wired to.
@@ -324,57 +343,54 @@ export async function shouldLinkScimUser({
   user: { id: string };
   email: string;
   provider: { organizationId?: string };
-}): Promise<boolean> {
+}): Promise<"domain" | "member" | null> {
   const organizationId = provider.organizationId;
   // Personal (non-org) tokens have no tenant to check the claim against.
   if (!organizationId) {
-    return false;
+    return null;
   }
 
-  // Already in the org — the membership predates SCIM, so letting the org's
-  // token manage it grants nothing the org didn't already have.
+  const domain = email.split("@")[1]?.toLowerCase();
+  if (domain) {
+    // Compared in JS, not SQL: `domain` is stored exactly as the admin typed
+    // it into the SSO form, so an `eq` would miss on casing.
+    const providers = await db.query.ssoProvider.findMany({
+      where: eq(ssoSchema.ssoProvider.organizationId, organizationId),
+    });
+    if (
+      providers.some(
+        (p) => p.domainVerified && p.domain.toLowerCase() === domain
+      )
+    ) {
+      return "domain";
+    }
+  }
+
   const membership = await db.query.member.findFirst({
     where: and(
       eq(member.userId, user.id),
       eq(member.organizationId, organizationId)
     ),
   });
-  if (membership) {
-    return true;
-  }
-
-  // Otherwise only claim an address at a domain this org has proven it owns via
-  // DNS TXT. Same domain-claim model as Google Workspace, Okta, and Slack.
-  const domain = email.split("@")[1]?.toLowerCase();
-  if (!domain) {
-    return false;
-  }
-  // Compared in JS, not SQL: `domain` is stored exactly as the admin typed it
-  // into the SSO form, so an `eq` would miss on casing.
-  const providers = await db.query.ssoProvider.findMany({
-    where: eq(ssoSchema.ssoProvider.organizationId, organizationId),
-  });
-  return providers.some(
-    (p) => p.domainVerified && p.domain.toLowerCase() === domain
-  );
+  return membership ? "member" : null;
 }
 
 /**
  * better-auth 1.7's `identity.resolveUser` hook: given an incoming SCIM
  * resource, decide whether to create a new user or link an existing one.
- * Unlike the 1.6 shouldLinkUser-style hook this replaces, the plugin hands
- * us no candidate user — it used to do the email lookup itself, so this
- * function does it now.
+ * The plugin hands us no candidate user, so this function does the email
+ * lookup, then applies `shouldLinkScimUser`'s policy.
  *
- * `shouldLinkScimUser`'s policy is unchanged and still the security core of
- * this feature; this function only adapts its result to the new
- * create/link/throw contract.
+ * The link's `profile` is the org directory's authority over the global user
+ * row: `manage` lets its pushes rewrite the user's email and name, `preserve`
+ * links without that. Only a verified-domain basis gets `manage`.
  */
 export async function resolveScimUser(input: {
   provisioningDomainId: string;
   resource: SCIMCanonicalUser;
 }): Promise<
-  { action: "create" } | { action: "link"; userId: string; profile: "manage" }
+  | { action: "create" }
+  | { action: "link"; userId: string; profile: "manage" | "preserve" }
 > {
   const organizationId = input.provisioningDomainId;
   const email = input.resource.primaryEmail?.toLowerCase();
@@ -389,14 +405,18 @@ export async function resolveScimUser(input: {
     return { action: "create" };
   }
 
-  const mayLink = await shouldLinkScimUser({
+  const basis = await shouldLinkScimUser({
     user: { id: existing.id },
     email,
     provider: { organizationId },
   });
 
-  if (mayLink) {
-    return { action: "link", userId: existing.id, profile: "manage" };
+  if (basis) {
+    return {
+      action: "link",
+      userId: existing.id,
+      profile: basis === "domain" ? "manage" : "preserve",
+    };
   }
 
   // Policy refuses. We cannot return `create` — the email is taken and the
@@ -416,6 +436,11 @@ export async function resolveScimUser(input: {
     scimType: "uniqueness",
     detail: "A user with this email exists outside this organization",
   });
+}
+
+/** The SCIM plugin connection an org's token resolves to. */
+function scimConnectionId(organizationId: string): string {
+  return `scim-${organizationId}`;
 }
 
 /**
@@ -438,7 +463,7 @@ export async function verifyScimBearerToken({ token }: { token: string }) {
   }
   return {
     connection: {
-      id: `scim-${row.organizationId}`,
+      id: scimConnectionId(row.organizationId),
       provisioningDomainId: row.organizationId,
     },
     credentialId: row.id,
@@ -449,6 +474,162 @@ export async function verifyScimBearerToken({ token }: { token: string }) {
       "scim.groups.write",
     ] as const,
   };
+}
+
+/**
+ * The SCIM projection: an org's directory decides who stays in that org.
+ * When a user has no active source left in the org (`active: false` after a
+ * deactivate, or after a DELETE), their member row in that org is deleted
+ * through the SCIM transaction, so it rolls back with the SCIM write. Rows in
+ * other orgs are never touched, and an active source grants nothing: users
+ * join an org through invites and SSO sign-in.
+ *
+ * The org's last owner is kept and the kept row is reported. While the org's
+ * connection is being retired (org close or delete) the owner is kept
+ * silently: the org row is about to go.
+ *
+ * Exported for testing; wired in as `scim({ projection: { reconcileUser } })`.
+ */
+export async function reconcileScimMembership(
+  input: SCIMProjectedUserState,
+  { database }: SCIMTransactionContext
+): Promise<void> {
+  if (input.active) {
+    return;
+  }
+  const organizationId = input.provisioningDomainId;
+  const row = await database.findOne<{ id: string; role: string }>({
+    model: "member",
+    where: [
+      { field: "organizationId", value: organizationId },
+      { field: "userId", value: input.userId },
+    ],
+  });
+  if (!row) {
+    return;
+  }
+  if (isOwner(row.role)) {
+    const owners = await database.findMany<{ userId: string; role: string }>({
+      model: "member",
+      where: [
+        { field: "organizationId", value: organizationId },
+        { field: "role", value: "owner", operator: "contains" },
+      ],
+    });
+    const otherOwner = owners.some(
+      (m) => m.userId !== input.userId && isOwner(m.role)
+    );
+    if (!otherOwner) {
+      const retiring = await database.findOne({
+        model: "scimConnectionBinding",
+        where: [
+          { field: "provisioningDomainId", value: organizationId },
+          { field: "decommissionStatus", value: "active", operator: "ne" },
+        ],
+      });
+      if (!retiring) {
+        reportAuthSideEffectFailure(
+          "scim-last-owner",
+          new Error(
+            `SCIM deprovisioning kept the last owner: org ${organizationId}, user ${input.userId}`
+          )
+        );
+      }
+      return;
+    }
+  }
+  await database.delete({
+    model: "member",
+    where: [{ field: "id", value: row.id }],
+  });
+}
+
+/**
+ * Whether an address is on one of an SSO provider's domains: the provider's
+ * comma-separated list, each matching itself and its subdomains, as the SSO
+ * plugin's own trust check reads it.
+ */
+function isOnProviderDomain(email: string, domains: string): boolean {
+  const host = email.split("@")[1]?.trim().toLowerCase();
+  if (!host) {
+    return false;
+  }
+  return domains
+    .split(",")
+    .map((d) => d.trim().toLowerCase())
+    .filter(Boolean)
+    .some((d) => host === d || host.endsWith(`.${d}`));
+}
+
+/**
+ * SSO sign-in's link decision (`sso({ resolveUser })`, OIDC and SAML). A
+ * login whose address is on the provider's verified domain links onto the
+ * Wraps user with that email even when its email is unverified: SCIM creates
+ * users unverified, and the org proved it owns the domain. `preserve` keeps
+ * the local name and email. Every other login is left to better-auth's
+ * account-linking gate, which links only onto a verified local email.
+ *
+ * Reads through the SSO plugin's transaction handle. Exported for testing.
+ */
+export async function resolveSsoUser(
+  input: SSOUserResolutionInput,
+  { database }: SSOUserResolutionContext
+): Promise<SSOUserResolution> {
+  const provider = await database.findOne<{
+    domain: string;
+    domainVerified: boolean;
+  }>({
+    model: "ssoProvider",
+    where: [{ field: "providerId", value: input.providerId }],
+  });
+  const email = input.providerUser.email.toLowerCase();
+  if (
+    !(provider?.domainVerified && isOnProviderDomain(email, provider.domain))
+  ) {
+    return { action: "continue" };
+  }
+  const local = await database.findOne<{ id: string }>({
+    model: "user",
+    where: [{ field: "email", value: email }],
+  });
+  if (!local) {
+    return { action: "continue" };
+  }
+  return { action: "link", userId: local.id, profile: "preserve" };
+}
+
+// `betterAuth<BetterAuthOptions>` erases plugin endpoint types from `auth.api`.
+type ScimServerApi = {
+  decommissionSCIMConnection(input: {
+    body: { connectionId: string; provisioningDomainId: string };
+  }): Promise<{ status: "reconciling" | "complete" }>;
+};
+
+/**
+ * Retire an org's SCIM connection when the org goes: its sources stop
+ * counting, the profiles it managed are released for other orgs, its member
+ * rows go (`reconcileScimMembership`) and users with no other active source
+ * are signed out. Permanent for the connection, so callers run it only once
+ * the org's deletion no longer depends on anything else (after the Stripe
+ * cancels). A connection another worker is still retiring is reported.
+ */
+async function retireScimConnection(organizationId: string): Promise<void> {
+  const result = await (
+    auth.api as unknown as ScimServerApi
+  ).decommissionSCIMConnection({
+    body: {
+      connectionId: scimConnectionId(organizationId),
+      provisioningDomainId: organizationId,
+    },
+  });
+  if (result.status !== "complete") {
+    reportAuthSideEffectFailure(
+      "scim-decommission",
+      new Error(
+        `SCIM connection for org ${organizationId} is still ${result.status}`
+      )
+    );
+  }
 }
 
 // Only initialize Stripe client if the secret key is available
@@ -698,8 +879,107 @@ const STEP_UP_GATED_PATHS: ReadonlySet<string> = new Set([
 const DISABLED_PATHS = [
   "/organization/invite-member",
   "/sso/update-provider",
+  // The dashboard action revokes the org's SCIM token with its last provider.
+  "/sso/delete-provider",
   "/verify-password",
 ];
+
+const SCIM_USER_PATH = "/scim/v2/Users/:userId";
+const SCIM_USER_WRITES = new Set(["PATCH", "PUT", "DELETE"]);
+const BEARER_TOKEN = /^Bearer\s+(.+)$/i;
+/**
+ * The SCIM plugin's `onResponse` gives a response carrying this header the
+ * SCIM media type. A before-hook throw skips the plugin's after-hook that
+ * normally sets it, so the guard's 404 sets it itself.
+ */
+const SCIM_RESPONSE_MARKER = "x-better-auth-scim-response";
+
+/**
+ * An org's SCIM directory can't act on a linked user who is no longer a
+ * member of the org, isn't on one of its verified SSO domains, and belongs to
+ * another org: PATCH, PUT and DELETE on `/Users/:userId` answer the plugin's
+ * SCIM 404 and change nothing.
+ *
+ * With deprovisioning removing membership, that covers this case: once org
+ * A's IdP deactivates an off-domain user who belongs to another org, A's IdP
+ * can't reactivate or delete them through SCIM. They rejoin A through an SSO
+ * sign-in with A's provider only if their account is already linked to it
+ * (the SSO plugin adds the org's member on every sign-in); otherwise an admin
+ * re-invites them. A user on A's verified domain, or in no other org, can
+ * still be reactivated through SCIM, which restores the SCIM record but not
+ * the member row: that also comes back with an SSO sign-in or an invite.
+ *
+ * Runs in `hooks.before`, ahead of the plugin's authentication, so it
+ * resolves the bearer token with the plugin's own verifier and falls through
+ * on an unknown token for the plugin to answer 401. `:userId` is the
+ * `scim_user` id within the org's connection.
+ */
+async function refuseScimWriteToDepartedUser(
+  ctx: GenericEndpointContext
+): Promise<void> {
+  const request = ctx.request;
+  if (
+    !request ||
+    ctx.path !== SCIM_USER_PATH ||
+    !SCIM_USER_WRITES.has(request.method)
+  ) {
+    return;
+  }
+  const token = request.headers.get("authorization")?.match(BEARER_TOKEN)?.[1];
+  const scimUserId = ctx.params?.userId;
+  if (!(token && typeof scimUserId === "string")) {
+    return;
+  }
+  const verified = await verifyScimBearerToken({ token });
+  if (!verified) {
+    return;
+  }
+  const { id: connectionId, provisioningDomainId: organizationId } =
+    verified.connection;
+  const linked = await db.query.scimUser.findFirst({
+    where: and(
+      eq(scimSchema.scimUser.id, scimUserId),
+      eq(scimSchema.scimUser.connectionId, connectionId)
+    ),
+    columns: { userId: true },
+  });
+  const target = linked
+    ? await db.query.user.findFirst({
+        where: eq(schema.user.id, linked.userId),
+        columns: { id: true, email: true },
+      })
+    : undefined;
+  if (!target) {
+    return;
+  }
+  const basis = await shouldLinkScimUser({
+    user: { id: target.id },
+    email: target.email,
+    provider: { organizationId },
+  });
+  if (basis) {
+    return;
+  }
+  const elsewhere = await db.query.member.findFirst({
+    where: and(
+      eq(member.userId, target.id),
+      ne(member.organizationId, organizationId)
+    ),
+    columns: { id: true },
+  });
+  if (!elsewhere) {
+    return;
+  }
+  throw new APIError(
+    "NOT_FOUND",
+    {
+      schemas: ["urn:ietf:params:scim:api:messages:2.0:Error"],
+      status: "404",
+      detail: "SCIM User not found",
+    },
+    { [SCIM_RESPONSE_MARKER]: "1" }
+  );
+}
 
 /**
  * One `hooks.before` middleware runs for every endpoint. It runs before
@@ -707,6 +987,7 @@ const DISABLED_PATHS = [
  * cannot see a bearer session: gated paths refuse the header outright.
  */
 const stepUpGate = createAuthMiddleware(async (ctx) => {
+  await refuseScimWriteToDepartedUser(ctx);
   if (ctx.request && DISABLED_PATHS.includes(ctx.path)) {
     throw new APIError("NOT_FOUND");
   }
@@ -781,7 +1062,11 @@ export const auth = betterAuth<BetterAuthOptions>({
     deleteUser: {
       enabled: true,
       beforeDelete: async (user) => {
-        await closeOrganizationsOwnedBy(stripeClient, user.id);
+        await closeOrganizationsOwnedBy(
+          stripeClient,
+          user.id,
+          retireScimConnection
+        );
       },
       afterDelete: async (user) => {
         await trackUserDeleted({
@@ -789,27 +1074,6 @@ export const auth = betterAuth<BetterAuthOptions>({
           name: user.name,
         });
       },
-    },
-  },
-  account: {
-    accountLinking: {
-      // SSO sign-in for a user that already exists locally goes through
-      // better-auth's implicit-linking gate, whose default
-      // `requireLocalEmailVerified: true` refuses any local user with
-      // `emailVerified: false`. That is every SCIM-provisioned user
-      // (@better-auth/scim creates them unverified) and every email/password
-      // signup (`requireEmailVerification` is false below), so a
-      // domain-verified IdP's entire directory got "account not linked" on
-      // first SSO login.
-      //
-      // Turning it off does not open linking to arbitrary providers: the gate
-      // still requires the provider be trusted, which for SSO means
-      // `domainVerified` plus the asserted email landing on that verified
-      // domain — the IdP is authoritative for the address being linked, a
-      // stronger claim than our own verification email. Accepted residual
-      // risk: a password account pre-registered on a victim's email before
-      // their first SSO login gets linked onto, with the password still valid.
-      requireLocalEmailVerified: false,
     },
   },
   // Land auth-flow error redirects on the sign-in page, which maps the codes
@@ -955,16 +1219,16 @@ export const auth = betterAuth<BetterAuthOptions>({
       roles,
       organizationHooks: {
         // The subscription row cascades with the org; Stripe would keep billing.
+        // The SCIM connection is retired after the cancels: it is permanent.
         beforeDeleteOrganization: async ({ organization: org }) => {
           await cancelOrganizationSubscriptions(stripeClient, org.id);
+          await retireScimConnection(org.id);
         },
       },
     }),
-    // Carried only for SCIM deprovisioning. `banned` is the sole enforced
-    // disabled-user state in better-auth, and @better-auth/scim maps SCIM
-    // `active: false` onto it — without this plugin the SCIM plugin rejects
-    // every IdP deactivate push with 400, and reports every user as active
-    // because it reads `active` back from `!user.banned`.
+    // Not used for SCIM: @better-auth/scim never writes `banned`, and SCIM
+    // deprovisioning removes org membership instead (`reconcileScimMembership`).
+    // Its columns are in the schema; dropping the plugin is a separate change.
     //
     // Keeping it from becoming a platform-admin surface takes `roles`, not
     // `adminRoles`. `adminRoles` only decides whether a *target* account is
@@ -982,6 +1246,9 @@ export const auth = betterAuth<BetterAuthOptions>({
     inbox(notificationsOptions),
     sso({
       domainVerification: { enabled: true },
+      // Links logins on the provider's verified domain onto existing users;
+      // any other login falls back to better-auth's own account-linking check.
+      resolveUser: resolveSsoUser,
       organizationProvisioning: { disabled: false, defaultRole: "member" },
       provisionUser: async ({ user, userInfo }) => {
         if (userInfo.given_name || userInfo.family_name) {
@@ -1003,6 +1270,7 @@ export const auth = betterAuth<BetterAuthOptions>({
       connections: [],
       authentication: { verifyBearerToken: verifyScimBearerToken },
       identity: { resolveUser: resolveScimUser },
+      projection: { reconcileUser: reconcileScimMembership },
     }),
     bearer(),
     deviceAuthorization({
@@ -1094,20 +1362,6 @@ export const auth = betterAuth<BetterAuthOptions>({
             );
           } catch (error) {
             reportAuthSideEffectFailure("user-create-hook", error);
-          }
-        },
-      },
-      update: {
-        // SCIM deactivation. The IdP sends `active: false`, but nothing ever
-        // lands on the user row under that name — @better-auth/scim maps it
-        // onto the admin plugin's `banned` column before writing. Keyed off
-        // `active` this hook never fired once, so a deactivated employee kept
-        // every live session until it expired on its own.
-        after: async (user) => {
-          if ((user as { banned?: boolean | null }).banned === true) {
-            await db
-              .delete(schema.session)
-              .where(eq(schema.session.userId, user.id));
           }
         },
       },

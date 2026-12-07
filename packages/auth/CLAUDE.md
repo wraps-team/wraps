@@ -161,13 +161,42 @@ which would refuse passkey register after a step-up on any session over a day
 old. The gate covers what it guarded (passkey register, `/unlink-account`,
 `/delete-user` without a password, `/list-sessions`).
 
-`disabledPaths` 404s `/organization/invite-member`, `/sso/update-provider` and
-`/verify-password` over HTTP; the hook repeats that for HTTP requests only.
-Invites go through `apps/web/src/actions/members.ts` and SSO through
-`auth.api.registerSSOProvider`, which `disabledPaths` does not affect.
+`disabledPaths` 404s `/organization/invite-member`, `/sso/update-provider`,
+`/sso/delete-provider` and `/verify-password` over HTTP; the hook repeats that
+for HTTP requests only. Invites go through `apps/web/src/actions/members.ts`
+and SSO through `auth.api.registerSSOProvider` and `auth.api.deleteSSOProvider`
+(from `apps/web/src/actions/sso.ts`, which revokes the org's SCIM token with
+its last provider), which `disabledPaths` does not affect.
 `/verify-password` is `scope: "server"`, but better-call routes it over HTTP
 anyway (its router skips only `SERVER_ONLY`), which would make it an
 unthrottled password oracle for any session cookie. Nothing in the app calls it.
+
+### SCIM and SSO identity rules
+
+Each org's SCIM directory is one connection, keyed by the org id. The rules,
+all in `index.ts` with real-DB tests in `src/__tests__/scim-*-db.test.ts`:
+
+1. **Profile authority.** An org's SCIM links an existing user with `manage`
+   (it owns name and email) only when the email is on one of the org's
+   verified SSO domains; a link through membership alone is `preserve`.
+   (`resolveScimUser`)
+2. **Deprovisioning removes membership.** A deactivate or DELETE in an org's
+   directory deletes the user's member row in that org only, inside the SCIM
+   transaction. The org's last owner is kept and reported as
+   `scim-last-owner`. (`reconcileScimMembership`, wired as the SCIM projection)
+3. **No writes to departed users.** PATCH, PUT and DELETE on
+   `/scim/v2/Users/:userId` answer a SCIM 404 for a linked user who is no
+   longer a member of the org, isn't on its verified domain, and belongs to
+   another org. (`refuseScimWriteToDepartedUser`, first line of `stepUpGate`)
+4. **The connection goes with the org.** Closing or deleting an org retires
+   its SCIM connection after the Stripe cancels (`retireScimConnection`).
+   Removing the org's last SSO provider revokes its SCIM token, before the
+   provider is deleted (`deleteSsoProvider` in `apps/web`).
+5. **Linking needs a verified email or domain.** Google and GitHub link onto
+   an existing account only when its email is verified (better-auth's
+   default). SSO links onto an existing account only for an email on the
+   provider's verified domain, with `preserve` (`resolveSsoUser`). Anything
+   else redirects with `account_not_linked`.
 
 ### Step-up re-verify (`stepUp()` plugin, `src/step-up/plugin.ts`)
 

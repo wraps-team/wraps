@@ -119,7 +119,7 @@ export function OrganizationSettingsSso({
     if (!existingProvider) return;
     if (
       !confirm(
-        "Remove this SSO provider? Users will no longer be able to sign in via SSO."
+        "Remove this SSO provider? Users will no longer be able to sign in via SSO. If it's your organization's last SSO provider, its SCIM token is revoked too and your identity provider must be set up again."
       )
     ) {
       return;
