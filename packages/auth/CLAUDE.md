@@ -304,8 +304,10 @@ unrelated `stripe_organization_id`). `authorizeBillingReference` is its
   subscription's existing customer.
 - A checkout can complete on an org's reused free-plan row, which names the
   subscription and no customer. `onSubscriptionComplete` records the customer
-  Stripe billed; for older rows the check reads it from Stripe and saves it
-  before deciding. `scripts/backfill-subscription-customers.ts` fills the rest
+  Stripe billed. For the org being acted on, the check reads a missing
+  customer from Stripe and saves it before deciding. It does not fill other
+  orgs' rows, so the payer check relies on the backfill: no live paid row may
+  lack its customer when this ships. `scripts/backfill-subscription-customers.ts` fills the rest
   (dry run by default, `--apply` writes).
 - Organization mode adds org hooks: a rename updates the org customer's name
   in Stripe, and delete refuses while the org customer has a subscription that
@@ -313,7 +315,11 @@ unrelated `stripe_organization_id`). `authorizeBillingReference` is its
   no-ops for an org with no org customer.
 - Ship order: like `session.verified_at`, every org read selects the declared
   column, so apply the migration adding it in production before the PR that
-  declares it merges or deploys.
+  declares it merges or deploys. Then run
+  `scripts/backfill-subscription-customers.ts` (dry run, then `--apply`) right
+  before merge and again right after deploy; the count of live paid rows with
+  no customer must be 0 both times, and any row the script skips blocks the
+  merge.
 
 ### Gotcha: Subscription Race Condition
 `customer.subscription.created` fires before better-auth creates the DB record. The handler gracefully handles missing subscriptions — `checkout.session.completed` acts as a fallback.
