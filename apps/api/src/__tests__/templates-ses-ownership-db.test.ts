@@ -288,7 +288,7 @@ describe("publish only updates an SES template Wraps created", () => {
     expect(sentOf("Update")).toEqual([key]);
     const [claim] = await claims();
     expect(claim?.account).toBe(ids.awsAccount);
-    expect(claim?.createdByWraps).not.toBeNull();
+    expect(claim?.createdByWraps).toBeInstanceOf(Date);
   });
 
   it("updates a template it published before claims existed (a claim with no creation time)", async () => {
@@ -376,7 +376,7 @@ describe("publishing a template pushed from the CLI", () => {
     expect(res.status).toBe(200);
     expect(sentOf("Create")).toEqual([`${ids.awsAccount}:us-east-1:Welcome`]);
     const [claim] = await claims();
-    expect(claim?.createdByWraps).not.toBeNull();
+    expect(claim?.createdByWraps).toBeInstanceOf(Date);
   });
 
   it("refuses when SES already holds it, points to the CLI push, and sends no Update", async () => {

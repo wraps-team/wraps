@@ -378,7 +378,7 @@ describe("dashboard publish action only updates an SES template Wraps created", 
 
     expect(named("Update")).toEqual(["Welcome"]);
     const [claim] = await claims();
-    expect(claim?.createdByWraps).not.toBeNull();
+    expect(claim?.createdByWraps).toBeInstanceOf(Date);
   });
 
   it("refuses a template pushed from the CLI that SES already holds, and points to the CLI push", async () => {
@@ -428,7 +428,7 @@ describe("bulk publish of two templates with the same SES name", () => {
       ses: "Welcome",
     });
     const [claim] = await claims();
-    expect(claim?.createdByWraps).not.toBeNull();
+    expect(claim?.createdByWraps).toBeInstanceOf(Date);
   });
 });
 

@@ -223,7 +223,7 @@ describe("workflow auto-publish only updates an SES template Wraps created", () 
       .from(sesTemplateClaim)
       .where(eq(sesTemplateClaim.organizationId, ids.org));
     expect(claim?.account).toBe(ids.awsAccount);
-    expect(claim?.createdByWraps).not.toBeNull();
+    expect(claim?.createdByWraps).toBeInstanceOf(Date);
   });
 
   it("updates a same-name SES template Wraps holds a claim on in the workflow's account", async () => {
