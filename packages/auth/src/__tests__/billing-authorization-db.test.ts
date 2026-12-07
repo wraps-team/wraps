@@ -808,17 +808,17 @@ describe("organization billing through the Stripe plugin", () => {
     expect(await rowCustomer(`${orgs.reused}-sub`)).toBe(customers.reusedPayer);
   });
 
-  it("a completed checkout leaves a customer the row already records", async () => {
-    const existing = `cus_${PREFIX}_${stamp}_existing`;
+  it("a completed checkout records the customer Stripe billed over a stale one", async () => {
+    const stale = `cus_${PREFIX}_${stamp}_stale`;
     await db
       .update(subscription)
-      .set({ stripeCustomerId: existing })
+      .set({ stripeCustomerId: stale })
       .where(eq(subscription.id, `${orgs.free}-sub`));
     stripeSubsByCustomer.set(customers.created, [
       stripeSubscription(stripeSubs.checkout, customers.created),
     ]);
     const event = {
-      id: "evt_checkout_existing",
+      id: "evt_checkout_stale",
       type: "checkout.session.completed",
       data: {
         object: {
@@ -847,7 +847,7 @@ describe("organization billing through the Stripe plugin", () => {
     );
 
     expect(res.status).toBe(200);
-    expect(await rowCustomer(`${orgs.free}-sub`)).toBe(existing);
+    expect(await rowCustomer(`${orgs.free}-sub`)).toBe(customers.created);
   });
 
   it("a completed checkout records the customer on the row it reused", async () => {

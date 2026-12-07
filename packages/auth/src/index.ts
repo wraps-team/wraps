@@ -1349,8 +1349,8 @@ export const auth = betterAuth<BetterAuthOptions>({
                 },
               }),
               authorizeReference: createBillingAuthorizer(stripeClient),
-              // A checkout can complete on a row reused from the free plan,
-              // which has no customer; record the one Stripe billed.
+              // A checkout can complete on a reused row whose customer is
+              // missing or stale; record the one Stripe billed.
               onSubscriptionComplete: async ({
                 subscription,
                 stripeSubscription,
@@ -1364,7 +1364,8 @@ export const auth = betterAuth<BetterAuthOptions>({
                   await setSubscriptionCustomer(
                     subscription.id,
                     stripeSubscription.id,
-                    stripeCustomerId
+                    stripeCustomerId,
+                    { replace: true }
                   );
                 }
               },

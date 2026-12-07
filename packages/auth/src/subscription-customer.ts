@@ -19,12 +19,15 @@ export function stripeCustomerIdOf(stripeSubscription: {
 
 /**
  * Record which Stripe customer a subscription row is billed to. Writes only
- * while the row still names that subscription and has no customer.
+ * while the row still names that subscription, and, unless `replace` is set,
+ * only while it has no customer. A completed checkout passes `replace`: Stripe
+ * has just billed that customer for that subscription.
  */
 export async function setSubscriptionCustomer(
   rowId: string,
   stripeSubscriptionId: string,
-  stripeCustomerId: string
+  stripeCustomerId: string,
+  { replace = false }: { replace?: boolean } = {}
 ): Promise<void> {
   await db
     .update(schema.subscription)
@@ -33,7 +36,7 @@ export async function setSubscriptionCustomer(
       and(
         eq(schema.subscription.id, rowId),
         eq(schema.subscription.stripeSubscriptionId, stripeSubscriptionId),
-        isNull(schema.subscription.stripeCustomerId)
+        replace ? undefined : isNull(schema.subscription.stripeCustomerId)
       )
     );
 }
