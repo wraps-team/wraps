@@ -14,6 +14,7 @@ import {
   sourceHash,
   verifyHtml,
 } from "../src/index";
+import { applyPatches } from "../src/inline/plan";
 import { VERIFY_CAPS } from "../src/verify";
 
 // Four files at the per-file cap would pass the closure cap; a quarter each.
@@ -821,5 +822,27 @@ describe("parseInline and setInline are linear (guarantee (c))", () => {
       withBudget(() => typeAtEnd(m, id, "X"))
     );
     expect(out.inverse.length).toBeGreaterThan(0);
+  }, 120_000);
+
+  // wrapTouched adds a patch per ~80 columns of a long touched line, so a 500k-character line takes thousands
+  it("applyPatches on one 500k-character line with thousands of patches", () => {
+    const out = scales(
+      (f) => {
+        const len = Math.round(500_000 * f);
+        const count = Math.round(6000 * f);
+        const step = Math.floor(len / count);
+        return {
+          source: "a".repeat(len),
+          patches: Array.from({ length: count }, (_, k) => ({
+            start: k * step,
+            end: k * step + 1,
+            text: "\n  ",
+          })),
+        };
+      },
+      ({ source, patches }) => applyPatches(source, patches)
+    );
+    expect(out.length).toBeGreaterThan(500_000);
+    expect(out.split("\n").length).toBe(6001);
   }, 120_000);
 });

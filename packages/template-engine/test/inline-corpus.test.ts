@@ -477,3 +477,45 @@ describe("setInline on the corpus", () => {
     }
   });
 });
+
+describe("a new mark copies the template's all-literal style", () => {
+  it("a new bold in activation-first-api-key keeps the colour its other bolds have", () => {
+    const entry = templates.find((e) =>
+      e.endsWith("activation-first-api-key.tsx")
+    ) as string;
+    const ms = msFor(entry);
+    const block = textBlocks(parseEntry(ms)).find((b) => {
+      const r = parseInline(ms, b.id);
+      return (
+        r.ok &&
+        r.runs.some(
+          (x) =>
+            x.type === "text" &&
+            x.text === "Contacts" &&
+            x.marks.some((m) => m.type === "bold")
+        )
+      );
+    });
+    expect(block).toBeDefined();
+    const parsed = parseInline(ms, (block as { id: string }).id);
+    if (!parsed.ok) {
+      throw new Error(parsed.reason);
+    }
+    const runs = parsed.runs.flatMap((x): InlineRun[] =>
+      x.type === "text" && !x.marks.length && x.text.startsWith("Create")
+        ? [
+            { ...x, text: "Create", marks: [{ type: "bold" }] },
+            { ...x, text: x.text.slice("Create".length) },
+          ]
+        : [x]
+    );
+    const res = run(ms, [
+      { op: "setInline", id: (block as { id: string }).id, runs },
+    ]);
+    const out = res.moduleSet.files[entry] as string;
+    expect(out).toContain(
+      `<strong style={{ color: "#fbbf24" }}>Create</strong>`
+    );
+    exact(ms, res, `${entry} new bold`);
+  });
+});

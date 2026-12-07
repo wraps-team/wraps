@@ -127,6 +127,13 @@ function literalOf(a: t.JSXAttribute): { value: unknown } | null {
   ) {
     return { value: a.value.expression.value };
   }
+  if (
+    a.value.type === "JSXExpressionContainer" &&
+    a.value.expression.type === "ObjectExpression"
+  ) {
+    // Only an all-literal `style` gets this far (vocab.ts); propProblem checks its name, not its entries.
+    return { value: {} };
+  }
   return null;
 }
 

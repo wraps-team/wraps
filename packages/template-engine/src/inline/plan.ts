@@ -66,11 +66,15 @@ export function applyPatches(
       throw new InlineRefused("overlapping patches");
     }
   }
-  let out = source;
-  for (const p of sorted) {
-    out = out.slice(0, p.start) + p.text + out.slice(p.end);
+  const parts: string[] = [];
+  let cursor = 0;
+  for (let i = sorted.length - 1; i >= 0; i--) {
+    const p = sorted[i] as Patch;
+    parts.push(source.slice(cursor, p.start), p.text);
+    cursor = p.end;
   }
-  return out;
+  parts.push(source.slice(cursor));
+  return parts.join("");
 }
 
 /** Map an old offset through patches (against the same source, non-overlapping). */

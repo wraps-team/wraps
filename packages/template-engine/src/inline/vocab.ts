@@ -72,17 +72,32 @@ export const blockSigOf = (doc: InlineDoc, el: t.JSXElement) =>
     .map((a) => collapse(doc.file.source.slice(st(a), en(a))))
     .join(" ")}`;
 
+/** A `style={{ ... }}` whose every entry is a plain key with a string or number literal: it names nothing in scope. */
+const isLiteralStyle = (a: t.JSXAttribute) =>
+  a.name.type === "JSXIdentifier" &&
+  a.name.name === "style" &&
+  a.value?.type === "JSXExpressionContainer" &&
+  a.value.expression.type === "ObjectExpression" &&
+  a.value.expression.properties.every(
+    (p) =>
+      p.type === "ObjectProperty" &&
+      !p.computed &&
+      (p.key.type === "Identifier" || p.key.type === "StringLiteral") &&
+      (p.value.type === "StringLiteral" || p.value.type === "NumericLiteral")
+  );
+
 /**
- * An attribute a new mark may copy: a string, or a bare flag. An expression-valued or spread attribute isn't
- * copied (its source may name identifiers that don't exist here, and it can't be checked), only the template's
- * literal ones.
+ * An attribute a new mark may copy: a string, a bare flag, or an all-literal `style` object. Any other
+ * expression-valued or spread attribute isn't copied (its source may name identifiers that don't exist here, and
+ * it can't be checked), only the template's literal ones.
  */
 const isLiteralAttr = (a: t.JSXAttribute | t.JSXSpreadAttribute) =>
   a.type === "JSXAttribute" &&
   (a.value == null ||
     a.value.type === "StringLiteral" ||
     (a.value.type === "JSXExpressionContainer" &&
-      a.value.expression.type === "StringLiteral"));
+      a.value.expression.type === "StringLiteral") ||
+    isLiteralStyle(a));
 
 const isHref = (a: t.JSXAttribute | t.JSXSpreadAttribute) =>
   a.type === "JSXAttribute" &&

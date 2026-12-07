@@ -10,7 +10,9 @@ export const inlineMarkSchema = z
       .string()
       .max(32)
       .optional()
-      .describe("`e<start>` of the element the mark came from; keeps its tag"),
+      .describe(
+        "`e<offset>` of the element the mark came from, counted from the end of the block's opening tag; keeps its tag"
+      ),
     href: z.string().max(LIMITS.inlineHrefChars).optional(),
     hrefExpr: z
       .string()

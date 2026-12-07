@@ -654,12 +654,34 @@ export default function T() {
     ).toThrow(/new <CodeInline>: the renderer doesn't allow this component/);
   });
 
-  it("copies only the template's literal attributes onto a new mark", () => {
+  it("copies only the template's literal attributes (strings, flags, all-literal style) onto a new mark", () => {
     const src = `import { Html, Text, Link } from "@react-email/components";
 export default function T({ go }) {
   return (
     <Html>
-      <Text className="p">Read the <Link className="u" style={{ color: "red" }} onClick={go} href="https://a.dev">docs</Link> now.</Text>
+      <Text className="p">Read the <Link className="u" style={{ color: "red" }} data-tone={go} onClick={go} href="https://a.dev">docs</Link> now.</Text>
+      <Text className="p">Another paragraph, with words in it.</Text>
+    </Html>
+  );
+}
+`;
+    const e = edit(src, 1, (runs) =>
+      markRange(runs, 0, 0, 7, [{ type: "link", href: "https://b.dev" }])
+    );
+    expect(e.source).toContain(
+      `<Link className="u" style={{ color: "red" }} href="https://b.dev">Another</Link>`
+    );
+    expect(e.source).not.toMatch(
+      /<Link className="u"[^>]*href="https:\/\/b.dev"[^>]*(data-tone|onClick)/
+    );
+  });
+
+  it("drops a style object that names a variable or calls something", () => {
+    const src = `import { Html, Text, Link } from "@react-email/components";
+export default function T({ tone }) {
+  return (
+    <Html>
+      <Text className="p">Read the <Link className="u" style={{ color: tone }} href="https://a.dev">docs</Link> now.</Text>
       <Text className="p">Another paragraph, with words in it.</Text>
     </Html>
   );
@@ -670,9 +692,6 @@ export default function T({ go }) {
     );
     expect(e.source).toContain(
       `<Link className="u" href="https://b.dev">Another</Link>`
-    );
-    expect(e.source).not.toMatch(
-      /<Link className="u" href="https:\/\/b.dev"[^>]*(style|onClick)/
     );
   });
 });
