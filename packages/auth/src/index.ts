@@ -995,11 +995,14 @@ function assertResetRedirectAllowed(ctx: GenericEndpointContext): void {
     return;
   }
   let targets: unknown[];
+  let error: (typeof BASE_ERROR_CODES)[keyof typeof BASE_ERROR_CODES];
   if (ctx.path === "/request-password-reset") {
     targets = [ctx.body?.redirectTo];
+    error = BASE_ERROR_CODES.INVALID_REDIRECT_URL;
   } else if (ctx.path === "/reset-password/:token") {
     // Every value: a repeated parameter must not slip one past the check.
     targets = new URL(ctx.request.url).searchParams.getAll("callbackURL");
+    error = BASE_ERROR_CODES.INVALID_CALLBACK_URL;
   } else {
     return;
   }
@@ -1015,7 +1018,7 @@ function assertResetRedirectAllowed(ctx: GenericEndpointContext): void {
         (URL.canParse(target) &&
           allowedOrigins.includes(new URL(target).origin))));
   if (!targets.every(allowed)) {
-    throw APIError.from("FORBIDDEN", BASE_ERROR_CODES.INVALID_REDIRECT_URL);
+    throw APIError.from("FORBIDDEN", error);
   }
 }
 

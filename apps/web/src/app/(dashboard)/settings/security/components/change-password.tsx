@@ -68,13 +68,14 @@ export function ChangePassword() {
     typeof passwordState.error === "string" &&
     passwordState.error.toLowerCase().includes("data breach");
 
-  // Reset password form and close dialog on success
+  // Reset password form, close dialog and say what changed on success
   useEffect(() => {
     if (isPasswordSuccess) {
       passwordForm.reset();
       setShowPasswordDialog(false);
+      toast.success(passwordState.message);
     }
-  }, [isPasswordSuccess, passwordForm.reset, passwordForm]);
+  }, [isPasswordSuccess, passwordState, passwordForm.reset, passwordForm]);
 
   const isEmailVerified = session?.user?.emailVerified;
 
