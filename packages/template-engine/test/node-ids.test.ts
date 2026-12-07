@@ -211,6 +211,9 @@ export default function T() { return <Html>${"<B />".repeat(uses)}</Html>; }`
       for (const nodeIds of [false, true]) {
         const one = await render(shared(1), { nodeIds });
         expect(one.issues).toEqual([]);
+        // One build plus one re-placement fits; a double charge would not.
+        const two = await render(shared(2), { nodeIds });
+        expect(two.issues).toEqual([]);
         const four = await render(shared(4), { nodeIds });
         expect(four.html).toBe("");
         expect(four.issues.map((i) => i.message)).toContain(

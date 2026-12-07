@@ -1215,7 +1215,8 @@ function withNodeId(rt: Runtime, out: unknown, id: string): unknown {
   rt.emit(bytes);
   const props: Record<string, unknown> = {
     ...el.props,
-    key: el.key,
+    // React stringifies any key that isn't undefined: null would become "null".
+    ...(el.key === null ? {} : { key: el.key }),
     [NODE_ID]: id,
   };
   const copy = createElement(

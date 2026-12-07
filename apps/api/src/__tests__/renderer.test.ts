@@ -354,7 +354,7 @@ describe("TemplateRenderer handler", () => {
       ]);
     }, 60_000);
 
-    it("never adds ids to a compile, whatever the input carries", async () => {
+    it("refuses nodeIds on a compile input (the compile schema stays strict)", async () => {
       const run = await runRenderer(bundle, [
         { event: { ...event(WITH_FOOTER), nodeIds: true }, tenantId: ORG },
       ]);
