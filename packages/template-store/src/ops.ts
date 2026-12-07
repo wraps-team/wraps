@@ -1033,6 +1033,101 @@ export async function listTemplateOps(
   };
 }
 
+export type TemplateOpsHeadResult =
+  | {
+      kind: "ok";
+      lastSeq: number;
+      /** Null when the template doesn't parse. */
+      currentBundleHash: string | null;
+      /** The template row's `updatedAt`: moves on a save even while the hash stays null. */
+      updatedAt: Date;
+      /** Newest `updatedAt` across all of the template's drafts, null with none. */
+      draftsUpdatedAt: Date | null;
+      /** Open drafts only. */
+      drafts: Array<{ turnId: string; status: string; updatedAt: Date }>;
+    }
+  | NotFound
+  | Unsupported;
+
+/**
+ * What a poller compares to know whether anything changed, without the op
+ * rows `listTemplateOps` loads: the newest `seq`, the computed bundleHash,
+ * the template's `updatedAt`, and the open drafts. Keep, undo and discard
+ * each set the draft's `updatedAt`, so `draftsUpdatedAt` moves for them even
+ * though `lastSeq` does not.
+ */
+export async function templateOpsHead(
+  ctx: StoreContext,
+  id: string
+): Promise<TemplateOpsHeadResult> {
+  const org = ctx.organizationId;
+  // Only what `skipsEngine`, `entryPathFor` and the bundleHash need.
+  const [row] = await ctx.db
+    .select({
+      id: template.id,
+      slug: template.slug,
+      cliProjectPath: template.cliProjectPath,
+      source: template.source,
+      channel: template.channel,
+      sourceFormat: template.sourceFormat,
+      updatedAt: template.updatedAt,
+    })
+    .from(template)
+    .where(and(eq(template.id, id), eq(template.organizationId, org)))
+    .limit(1);
+  if (!row) {
+    return { kind: "not_found" };
+  }
+  if (skipsEngine(row)) {
+    return { kind: "unsupported" };
+  }
+  const [last] = await ctx.db
+    .select({
+      seq: sqlExpr<number>`coalesce(max(${templateOp.seq}), 0)`.mapWith(Number),
+    })
+    .from(templateOp)
+    .where(
+      and(eq(templateOp.organizationId, org), eq(templateOp.templateId, row.id))
+    );
+  // One read for both: the window max covers every draft before LIMIT, and
+  // open drafts (at most MAX_OPEN_DRAFTS) sort first so none is cut off.
+  const draftRows = await ctx.db
+    .select({
+      turnId: templateDraft.turnId,
+      status: templateDraft.status,
+      updatedAt: templateDraft.updatedAt,
+      newest: sqlExpr<Date>`max(${templateDraft.updatedAt}) over ()`.mapWith(
+        templateDraft.updatedAt
+      ),
+    })
+    .from(templateDraft)
+    .where(
+      and(
+        eq(templateDraft.organizationId, org),
+        eq(templateDraft.templateId, row.id)
+      )
+    )
+    .orderBy(
+      sqlExpr`(${templateDraft.status} = 'open') desc`,
+      desc(templateDraft.updatedAt)
+    )
+    .limit(OPS_PAGE_DRAFTS);
+  const library = await loadLibraryFiles(ctx.db, org);
+  const hash = tryBundleHash(
+    moduleSetOf(entryPathFor(row), library, row.source as string)
+  );
+  return {
+    kind: "ok",
+    lastSeq: last?.seq ?? 0,
+    currentBundleHash: hash.ok ? hash.hash : null,
+    updatedAt: row.updatedAt,
+    draftsUpdatedAt: draftRows[0]?.newest ?? null,
+    drafts: draftRows
+      .filter((d) => d.status === "open")
+      .map(({ turnId, status, updatedAt }) => ({ turnId, status, updatedAt })),
+  };
+}
+
 export type OpenDraft = {
   turnId: string;
   source: string;

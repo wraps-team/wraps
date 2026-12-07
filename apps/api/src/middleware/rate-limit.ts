@@ -53,6 +53,11 @@ function secondsUntilUtcMidnight(now: Date): number {
   return HOURS_PER_DAY * MINUTES_PER_HOUR * MINUTE_SECONDS - elapsed;
 }
 
+/** The plan's per-minute request limit; an unknown plan gets the free one. */
+export function planMinuteLimit(planId: string | null): number {
+  return (isPlanId(planId) ? PLAN_LIMITS[planId] : PLAN_LIMITS.free).minute;
+}
+
 export const rateLimitMiddleware = new Elysia({ name: "rate-limit" }).derive(
   { as: "scoped" },
   async (ctx) => {

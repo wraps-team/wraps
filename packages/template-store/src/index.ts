@@ -45,6 +45,8 @@ export {
   type OpsInvalid,
   projectOps,
   type ReplaceSourceSummary,
+  type TemplateOpsHeadResult,
+  templateOpsHead,
   type UndoDraftChangeResult,
   undoDraftChange,
 } from "./ops";
