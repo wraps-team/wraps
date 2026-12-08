@@ -398,7 +398,9 @@ function createSession(queryClient: QueryClient, initial: Options) {
     set({
       tree,
       treeError: null,
-      ...(state.notice?.message === NOTICES.treeUnknown ? { notice: null } : {}),
+      ...(state.notice?.message === NOTICES.treeUnknown
+        ? { notice: null }
+        : {}),
       selectedId,
       ...(shifted ? { frame: { ...state.frame, shifted: true } } : {}),
     });
