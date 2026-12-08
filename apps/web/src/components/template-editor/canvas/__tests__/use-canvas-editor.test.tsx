@@ -1,0 +1,661 @@
+/**
+ * @vitest-environment jsdom
+ */
+
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { act, cleanup, renderHook } from "@testing-library/react";
+import type { ReactNode } from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  IDLE_KEEP_MS,
+  KEEP_RETRY_MS,
+  NOTICES,
+  RENDER_DEBOUNCE_MS,
+  useCanvasEditor,
+} from "../use-canvas-editor";
+
+const BASE = "/api/acme/emails/templates/tpl_1/editor";
+
+type Call = { method: string; path: string; body: unknown; keepalive: boolean };
+type Reply = { status: number; body: unknown; headers?: HeadersInit };
+type Override = (call: Call) => Reply | Promise<Reply> | undefined;
+
+/**
+ * A stateful stand-in for the API. Like the real engine, every edit changes
+ * each node's hash part (`0.1#h<version>`), so an id read before an edit is
+ * stale after it. `override` answers a call first when it returns a reply.
+ */
+function fakeApi() {
+  const s = {
+    version: 1,
+    seq: 0,
+    calls: [] as Call[],
+    override: undefined as Override | undefined,
+  };
+  const hash = () => `hash-${s.version}`;
+  const tree = () => ({
+    bundleHash: hash(),
+    entry: "templates/t.tsx",
+    codeOnly: false,
+    codeOnlyReasons: [],
+    codeNodes: [],
+    issues: [],
+    rootId: `0#r${s.version}`,
+    nodes: [
+      {
+        id: `0#r${s.version}`,
+        kind: "element",
+        tag: "Html",
+        childIds: [`0.0#a${s.version}`, `0.1#b${s.version}`],
+      },
+      {
+        id: `0.0#a${s.version}`,
+        kind: "element",
+        tag: "Heading",
+        childIds: [],
+      },
+      { id: `0.1#b${s.version}`, kind: "element", tag: "Text", childIds: [] },
+    ],
+  });
+  const fetchMock = vi.fn(async (url: string, init: RequestInit = {}) => {
+    const call: Call = {
+      method: init.method ?? "GET",
+      path: url.slice(BASE.length),
+      body: init.body ? JSON.parse(init.body as string) : undefined,
+      keepalive: init.keepalive === true,
+    };
+    s.calls.push(call);
+    const reply =
+      (await s.override?.(call)) ??
+      ((): Reply => {
+        const p = call.path;
+        if (p.startsWith("/tree")) {
+          return { status: 200, body: tree() };
+        }
+        if (p === "/ops") {
+          s.version++;
+          s.seq++;
+          const b = call.body as { turnId: string };
+          return {
+            status: 200,
+            body: { seq: s.seq, turnId: b.turnId, bundleHash: hash() },
+          };
+        }
+        if (p === "/render") {
+          return {
+            status: 200,
+            body: { html: `<p>v${s.version}</p>`, issues: [] },
+          };
+        }
+        if (p.endsWith("/undo")) {
+          s.version++;
+          const seq = (call.body as { seq: number }).seq;
+          return {
+            status: 200,
+            body: {
+              seq,
+              bundleHash: hash(),
+              lastSeq: seq > 1 ? seq - 1 : null,
+            },
+          };
+        }
+        if (p.endsWith("/keep")) {
+          return {
+            status: 200,
+            body: { turnId: p.split("/")[2], bundleHash: `kept-${s.version}` },
+          };
+        }
+        if (call.method === "DELETE") {
+          return { status: 200, body: { discarded: true } };
+        }
+        return { status: 500, body: {} };
+      })();
+    return new Response(JSON.stringify(reply.body), {
+      status: reply.status,
+      headers: reply.headers,
+    });
+  });
+  const of = (pred: (c: Call) => boolean) => s.calls.filter(pred);
+  return {
+    s,
+    fetchMock,
+    ops: () => of((c) => c.path === "/ops"),
+    keeps: () => of((c) => c.path.endsWith("/keep")),
+    undos: () => of((c) => c.path.endsWith("/undo")),
+    discards: () => of((c) => c.method === "DELETE"),
+    trees: () => of((c) => c.path.startsWith("/tree")),
+    renders: () => of((c) => c.path === "/render"),
+    writes: () => of((c) => c.method !== "GET" && c.path !== "/render"),
+  };
+}
+
+let api: ReturnType<typeof fakeApi>;
+
+async function tick(ms = 0) {
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(ms);
+  });
+}
+
+function setVisibility(state: "visible" | "hidden") {
+  Object.defineProperty(document, "visibilityState", {
+    configurable: true,
+    get: () => state,
+  });
+  document.dispatchEvent(new Event("visibilitychange"));
+}
+
+async function mount(onKept = vi.fn()) {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  const wrapper = ({ children }: { children: ReactNode }) => (
+    <QueryClientProvider client={client}>{children}</QueryClientProvider>
+  );
+  const hook = renderHook(
+    () => useCanvasEditor({ orgSlug: "acme", templateId: "tpl_1", onKept }),
+    { wrapper }
+  );
+  await tick();
+  return { ...hook, onKept };
+}
+
+type Hook = Awaited<ReturnType<typeof mount>>;
+
+/** A setStyle on whatever is selected when the queue reaches it. */
+const styleSelected = (h: Hook, key: string, value: string) =>
+  act(async () => {
+    h.result.current.edit(({ selectedId }) =>
+      selectedId
+        ? { ops: [{ op: "setStyle", id: selectedId, key, value }] }
+        : null
+    );
+  });
+
+async function selectHeading(h: Hook) {
+  await act(async () => {
+    h.result.current.select(`0.0#a${api.s.version}`);
+  });
+}
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  api = fakeApi();
+  vi.stubGlobal("fetch", api.fetchMock);
+  setVisibility("visible");
+});
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
+
+describe("useCanvasEditor", () => {
+  it("loads the tree without a turnId and renders it with node ids", async () => {
+    const h = await mount();
+    expect(api.trees()[0]?.path).toBe("/tree");
+    expect(h.result.current.tree?.rootId).toBe("0#r1");
+    await tick(0);
+    expect(api.renders()[0]?.body).toEqual({ nodeIds: true });
+    expect(h.result.current.frame.html).toBe("<p>v1</p>");
+  });
+
+  it("an edit sends ops with the turnId and the tree's bundleHash, and no commit", async () => {
+    const h = await mount();
+    await selectHeading(h);
+    await styleSelected(h, "textAlign", "center");
+    await tick();
+    const [op] = api.ops();
+    const body = op?.body as Record<string, unknown>;
+    expect(body).toMatchObject({
+      bundleHash: "hash-1",
+      ops: [
+        { op: "setStyle", id: "0.0#a1", key: "textAlign", value: "center" },
+      ],
+    });
+    expect(body.turnId).toMatch(/^[A-Za-z0-9_-]{1,64}$/);
+    expect(body).not.toHaveProperty("commit");
+  });
+
+  it("reads the tree and renders with the turnId once the draft is open", async () => {
+    const h = await mount();
+    await selectHeading(h);
+    await styleSelected(h, "textAlign", "center");
+    await tick(RENDER_DEBOUNCE_MS);
+    const turnId = (api.ops()[0]?.body as { turnId: string }).turnId;
+    expect(api.trees().at(-1)?.path).toBe(`/tree?turnId=${turnId}`);
+    expect(api.renders().at(-1)?.body).toEqual({ nodeIds: true, turnId });
+  });
+
+  it("a second setStyle on the same block sends the re-mapped id", async () => {
+    const h = await mount();
+    await selectHeading(h);
+    await styleSelected(h, "textAlign", "center");
+    await styleSelected(h, "padding", "16px");
+    await tick();
+    const ids = api
+      .ops()
+      .map((c) => (c.body as { ops: [{ id: string }] }).ops[0].id);
+    expect(ids).toEqual(["0.0#a1", "0.0#a2"]);
+    expect(h.result.current.selectedId).toBe("0.0#a3");
+  });
+
+  it("a second edit made before the tree refetch sends the first op's response bundleHash", async () => {
+    const h = await mount();
+    await selectHeading(h);
+    let releaseTree: (() => void) | undefined;
+    api.s.override = (c) => {
+      if (c.path.startsWith("/tree?turnId=") && !releaseTree) {
+        // The refetch after the first op is slow and answers with an old hash.
+        return new Promise<Reply>((resolve) => {
+          releaseTree = () => {
+            resolve({
+              status: 200,
+              body: {
+                bundleHash: "stale-tree-hash",
+                entry: "t",
+                codeOnly: false,
+                codeOnlyReasons: [],
+                codeNodes: [],
+                issues: [],
+                rootId: "0#r2",
+                nodes: [
+                  { id: "0#r2", kind: "element", childIds: ["0.0#a2"] },
+                  { id: "0.0#a2", kind: "element", childIds: [] },
+                ],
+              },
+            });
+          };
+        });
+      }
+      return undefined;
+    };
+    await styleSelected(h, "textAlign", "center");
+    await styleSelected(h, "padding", "16px");
+    await tick();
+    expect(api.ops()).toHaveLength(1);
+    await act(async () => releaseTree?.());
+    await tick();
+    expect(api.ops()).toHaveLength(2);
+    expect((api.ops()[1]?.body as { bundleHash: string }).bundleHash).toBe(
+      "hash-2"
+    );
+  });
+
+  it("5 s idle sends keep once, with no body", async () => {
+    const h = await mount();
+    await selectHeading(h);
+    await styleSelected(h, "textAlign", "center");
+    await tick(IDLE_KEEP_MS - 1);
+    expect(api.keeps()).toHaveLength(0);
+    await tick(1);
+    await tick(IDLE_KEEP_MS * 3);
+    expect(api.keeps()).toHaveLength(1);
+    expect(api.keeps()[0]?.body).toBeUndefined();
+    expect(h.onKept).toHaveBeenCalledWith(
+      expect.objectContaining({ bundleHash: "kept-2" })
+    );
+  });
+
+  it("an idle keep with no open draft makes no request", async () => {
+    await mount();
+    await tick(IDLE_KEEP_MS * 2);
+    expect(api.writes()).toHaveLength(0);
+  });
+
+  it("unmount sends the keep with keepalive", async () => {
+    const h = await mount();
+    await selectHeading(h);
+    await styleSelected(h, "textAlign", "center");
+    await tick();
+    h.unmount();
+    await tick();
+    expect(api.keeps()).toHaveLength(1);
+    expect(api.keeps()[0]?.keepalive).toBe(true);
+    expect(api.keeps()[0]?.body).toBeUndefined();
+  });
+
+  it("unmount with no open draft sends nothing", async () => {
+    const h = await mount();
+    h.unmount();
+    await tick();
+    expect(api.writes()).toHaveLength(0);
+  });
+
+  it("pagehide starts the keepalive keep inside the event when the queue is idle", async () => {
+    const h = await mount();
+    await selectHeading(h);
+    await styleSelected(h, "textAlign", "center");
+    await tick();
+    const before = api.keeps().length;
+    window.dispatchEvent(new Event("pagehide"));
+    // No awaiting: the fetch has already been called.
+    expect(api.keeps().length).toBe(before + 1);
+    expect(api.keeps().at(-1)?.keepalive).toBe(true);
+    h.unmount();
+  });
+
+  it("a 409 on ops refetches the tree, adopts its hash and says so", async () => {
+    const h = await mount();
+    await selectHeading(h);
+    api.s.override = (c) => {
+      if (c.path === "/ops" && api.ops().length === 1) {
+        api.s.version = 5; // someone else committed
+        return {
+          status: 409,
+          body: { error: "conflict", reason: "bundleHash" },
+        };
+      }
+      return undefined;
+    };
+    const treesBefore = api.trees().length;
+    await styleSelected(h, "textAlign", "center");
+    await tick();
+    expect(api.trees().length).toBe(treesBefore + 1);
+    expect(h.result.current.notice?.message).toBe(NOTICES.refreshed);
+    expect(h.result.current.selectedId).toBe("0.0#a5");
+    api.s.override = undefined;
+    await styleSelected(h, "textAlign", "center");
+    await tick();
+    expect(api.ops()[1]?.body).toMatchObject({
+      bundleHash: "hash-5",
+      ops: [{ id: "0.0#a5" }],
+    });
+  });
+
+  it("a 422 shows the op error inline", async () => {
+    const h = await mount();
+    await selectHeading(h);
+    api.s.override = (c) =>
+      c.path === "/ops"
+        ? {
+            status: 422,
+            body: { error: "invalid_op", message: "op 0: nope", opIndex: 0 },
+          }
+        : undefined;
+    await styleSelected(h, "textAlign", "center");
+    await tick();
+    expect(h.result.current.opError).toBe("op 0: nope");
+    expect(h.result.current.notice).toBeNull();
+  });
+
+  it("undo sends the top seq, then the next one down", async () => {
+    const h = await mount();
+    await selectHeading(h);
+    await styleSelected(h, "textAlign", "center");
+    await styleSelected(h, "padding", "16px");
+    await tick();
+    await act(async () => {
+      h.result.current.undo();
+    });
+    await tick();
+    await act(async () => {
+      h.result.current.undo();
+    });
+    await tick();
+    expect(api.undos().map((c) => c.body)).toEqual([{ seq: 2 }, { seq: 1 }]);
+    expect(h.result.current.canUndo).toBe(false);
+  });
+
+  it("Cmd+Z outside a text field undoes; inside one, or with no open draft, it makes no request", async () => {
+    const h = await mount();
+    const press = (target: EventTarget) =>
+      act(async () => {
+        target.dispatchEvent(
+          new KeyboardEvent("keydown", {
+            key: "z",
+            metaKey: true,
+            bubbles: true,
+          })
+        );
+      });
+    await press(window);
+    await tick();
+    expect(api.writes()).toHaveLength(0);
+
+    await selectHeading(h);
+    await styleSelected(h, "textAlign", "center");
+    await tick();
+    const input = document.createElement("input");
+    document.body.append(input);
+    await press(input);
+    await tick();
+    expect(api.undos()).toHaveLength(0);
+    input.remove();
+
+    await press(window);
+    await tick();
+    expect(api.undos()).toHaveLength(1);
+  });
+
+  it("an idle keep after undo-all sends DELETE, not keep", async () => {
+    const h = await mount();
+    await selectHeading(h);
+    await styleSelected(h, "textAlign", "center");
+    await tick();
+    await act(async () => {
+      h.result.current.undo();
+    });
+    await tick(IDLE_KEEP_MS);
+    await tick();
+    expect(api.keeps()).toHaveLength(0);
+    const turnId = (api.ops()[0]?.body as { turnId: string }).turnId;
+    expect(api.discards().map((c) => c.path)).toEqual([`/drafts/${turnId}`]);
+  });
+
+  it("a keep 409 sends DELETE, rotates the turnId and says the edits were dropped", async () => {
+    const h = await mount();
+    await selectHeading(h);
+    await styleSelected(h, "textAlign", "center");
+    await tick();
+    api.s.override = (c) =>
+      c.path.endsWith("/keep")
+        ? { status: 409, body: { error: "conflict", reason: "bundleHash" } }
+        : undefined;
+    await tick(IDLE_KEEP_MS);
+    await tick();
+    const first = (api.ops()[0]?.body as { turnId: string }).turnId;
+    expect(api.discards().map((c) => c.path)).toEqual([`/drafts/${first}`]);
+    expect(h.result.current.notice?.message).toBe(NOTICES.droppedElsewhere);
+    expect(api.trees().at(-1)?.path).toBe("/tree");
+    api.s.override = undefined;
+    await selectHeading(h);
+    await styleSelected(h, "textAlign", "left");
+    await tick();
+    const second = (api.ops()[1]?.body as { turnId: string }).turnId;
+    expect(second).not.toBe(first);
+  });
+
+  it("an op queued behind a keep uses the new turnId", async () => {
+    const h = await mount();
+    await selectHeading(h);
+    await styleSelected(h, "textAlign", "center");
+    await tick();
+    let releaseKeep: (() => void) | undefined;
+    api.s.override = (c) =>
+      c.path.endsWith("/keep")
+        ? new Promise<Reply>((resolve) => {
+            releaseKeep = () =>
+              resolve({
+                status: 200,
+                body: { turnId: "x", bundleHash: "kept" },
+              });
+          })
+        : undefined;
+    await act(async () => {
+      h.result.current.flush();
+    });
+    await styleSelected(h, "padding", "8px");
+    await tick();
+    expect(api.ops()).toHaveLength(1);
+    await act(async () => releaseKeep?.());
+    await tick();
+    const [a, b] = api
+      .ops()
+      .map((c) => c.body as { turnId: string; bundleHash: string });
+    expect(b?.turnId).not.toBe(a?.turnId);
+    expect(b?.bundleHash).toBe("kept");
+  });
+
+  it("a draft_limit 422 keeps the draft, then retries the op under the new turnId", async () => {
+    const h = await mount();
+    await selectHeading(h);
+    await styleSelected(h, "textAlign", "center");
+    await tick();
+    let limited = false;
+    api.s.override = (c) => {
+      if (c.path === "/ops" && !limited) {
+        limited = true;
+        return { status: 422, body: { error: "draft_limit", message: "full" } };
+      }
+      return undefined;
+    };
+    await styleSelected(h, "padding", "8px");
+    await tick();
+    expect(api.keeps()).toHaveLength(1);
+    const turns = api.ops().map((c) => (c.body as { turnId: string }).turnId);
+    expect(turns).toHaveLength(3);
+    expect(turns[1]).toBe(turns[0]);
+    expect(turns[2]).not.toBe(turns[0]);
+    expect(h.result.current.opError).toBeNull();
+  });
+
+  it("a draft_limit with no open draft retries nothing and shows the error", async () => {
+    const h = await mount();
+    await selectHeading(h);
+    api.s.override = (c) =>
+      c.path === "/ops"
+        ? { status: 422, body: { error: "draft_limit", message: "20 drafts" } }
+        : undefined;
+    await styleSelected(h, "padding", "8px");
+    await tick();
+    expect(api.ops()).toHaveLength(1);
+    expect(api.keeps()).toHaveLength(0);
+    expect(h.result.current.opError).toBe("20 drafts");
+  });
+
+  it("a blur of the window sends no keep", async () => {
+    const h = await mount();
+    await selectHeading(h);
+    await styleSelected(h, "textAlign", "center");
+    await tick();
+    window.dispatchEvent(new Event("blur"));
+    window.dispatchEvent(new Event("focus"));
+    await tick();
+    expect(api.keeps()).toHaveLength(0);
+  });
+
+  it("the page going hidden keeps the draft; coming back refetches the tree", async () => {
+    const h = await mount();
+    await selectHeading(h);
+    await styleSelected(h, "textAlign", "center");
+    await tick();
+    setVisibility("hidden");
+    await tick();
+    expect(api.keeps()).toHaveLength(1);
+    const trees = api.trees().length;
+    setVisibility("visible");
+    await tick();
+    expect(api.trees().length).toBe(trees + 1);
+    expect(api.trees().at(-1)?.path).toBe("/tree");
+  });
+
+  it("a keep 429 says it is retrying and retries once after 10 s", async () => {
+    const h = await mount();
+    await selectHeading(h);
+    await styleSelected(h, "textAlign", "center");
+    await tick();
+    let limited = false;
+    api.s.override = (c) => {
+      if (c.path.endsWith("/keep") && !limited) {
+        limited = true;
+        return { status: 429, body: { error: "rate" } };
+      }
+      return undefined;
+    };
+    await tick(IDLE_KEEP_MS);
+    expect(h.result.current.notice?.message).toBe(NOTICES.retrying);
+    expect(api.keeps()).toHaveLength(1);
+    await tick(KEEP_RETRY_MS);
+    expect(api.keeps()).toHaveLength(2);
+    expect(h.onKept).toHaveBeenCalledTimes(1);
+  });
+
+  it("a render 429 keeps the last good frame and renders again once the budget allows", async () => {
+    const h = await mount();
+    await tick(0);
+    expect(h.result.current.frame.html).toBe("<p>v1</p>");
+    let limited = false;
+    api.s.override = (c) => {
+      if (c.path === "/render" && !limited) {
+        limited = true;
+        return {
+          status: 429,
+          body: { error: "rate" },
+          headers: { "retry-after": "3" },
+        };
+      }
+      return undefined;
+    };
+    await selectHeading(h);
+    await styleSelected(h, "textAlign", "center");
+    await tick(RENDER_DEBOUNCE_MS);
+    expect(h.result.current.frame.html).toBe("<p>v1</p>");
+    expect(h.result.current.frame.error).toMatch(/Too many renders/);
+    await tick(3000);
+    expect(h.result.current.frame.html).toBe("<p>v2</p>");
+    expect(h.result.current.frame.error).toBeNull();
+  });
+
+  it("a render that fails keeps the last good frame and shows the issues", async () => {
+    const h = await mount();
+    await tick(0);
+    api.s.override = (c) =>
+      c.path === "/render"
+        ? {
+            status: 200,
+            body: { html: "", issues: [{ at: "module", message: "boom" }] },
+          }
+        : undefined;
+    await selectHeading(h);
+    await styleSelected(h, "textAlign", "center");
+    await tick(RENDER_DEBOUNCE_MS);
+    expect(h.result.current.frame.html).toBe("<p>v1</p>");
+    expect(h.result.current.frame.issues).toEqual([
+      { at: "module", message: "boom" },
+    ]);
+  });
+
+  it("insert below selects the new block at parentPath.(index+1)", async () => {
+    const h = await mount();
+    await selectHeading(h);
+    await act(async () => {
+      h.result.current.edit(() => ({
+        ops: [
+          {
+            op: "insert",
+            parentId: "0#r1",
+            index: 1,
+            node: { palette: "Button" },
+          },
+        ],
+        select: { kind: "path", path: "0.1" },
+      }));
+    });
+    await tick();
+    expect(h.result.current.selectedId).toBe("0.1#b2");
+  });
+
+  it("remove clears the selection", async () => {
+    const h = await mount();
+    await selectHeading(h);
+    await act(async () => {
+      h.result.current.edit(({ selectedId }) => ({
+        ops: [{ op: "remove", id: selectedId }],
+        select: { kind: "clear" },
+      }));
+    });
+    await tick();
+    expect(h.result.current.selectedId).toBeNull();
+  });
+});
