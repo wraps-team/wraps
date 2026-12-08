@@ -242,6 +242,7 @@ describe("useCanvasEditor", () => {
       ],
     });
     expect(body.turnId).toMatch(/^[A-Za-z0-9_-]{1,64}$/);
+    expect(body.client).toBe("canvas");
     expect(body).not.toHaveProperty("commit");
   });
 

@@ -449,7 +449,7 @@ function createSession(queryClient: QueryClient, initial: Options) {
     const sentTurn = turnId;
     const r = await callEditor(url("/ops"), {
       method: "POST",
-      body: { ops: edit.ops, bundleHash, turnId: sentTurn },
+      body: { ops: edit.ops, bundleHash, turnId: sentTurn, client: "canvas" },
     });
     if (r.status === 200) {
       const parsed = opsResponseSchema.safeParse(r.body);
