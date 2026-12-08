@@ -28,9 +28,11 @@ import {
   classNameProblem,
   isAllowedUrl,
   isBlockedName,
+  MAX_CLASS_LENGTH,
   propProblem,
   URL_PROPS,
 } from "./props";
+import { tailwindRewrite } from "./tailwind-style";
 import type { ModuleSet } from "./types";
 import { LIMITS } from "./values";
 
@@ -722,13 +724,28 @@ function setPropOn(
   });
 }
 
-const HEX = "#[0-9a-fA-F]{3,8}";
+/** True when the element's literal className holds `token` as a whole class. */
+function hasClassToken(el: IElement, token: string): boolean {
+  const c = el.props.find((x) => x.name === "className");
+  return (
+    c?.kind === "literal" &&
+    typeof c.value === "string" &&
+    c.value.split(/\s+/).includes(token)
+  );
+}
 
 function setStyle(
   s: Session,
   op: { id: string; key: string; value: string | number }
 ): OpOutcome {
-  const n = s.resolveElement(op.id);
+  return styleOutcome(s, s.resolveElement(op.id), op);
+}
+
+function styleOutcome(
+  s: Session,
+  n: IElement,
+  op: { key: string; value: string | number }
+): OpOutcome {
   if (n.kind === "libraryComponent") {
     throw new Refused(
       `<${n.tag}> is a library component; its style lives in ${n.definedIn ?? "its definition"}`
@@ -750,11 +767,7 @@ function setStyle(
         return true;
       }
     }
-    const cls = el.props.find((x) => x.name === "className");
-    return (
-      cls?.kind === "literal" &&
-      String(cls.value).includes(`-[${String(op.value)}]`)
-    );
+    return false;
   };
   const entry =
     style?.kind === "style"
@@ -773,33 +786,33 @@ function setStyle(
       check
     );
   }
-  // Colours: rewrite the matching Tailwind token in className, as the UI spike does.
-  if (op.key === "backgroundColor" || op.key === "color") {
-    const cls = n.props.find((x) => x.name === "className");
-    if (cls?.kind === "literal" && typeof cls.value === "string" && cls.range) {
-      const prefix = op.key === "backgroundColor" ? "bg" : "text";
-      const re = new RegExp(
-        `(?<![\\w:-])${prefix}-(\\[${HEX}\\]|(?:white|black|transparent)|[a-z]+-\\d{2,3})(?![\\w-])`
-      );
-      if (
-        re.test(cls.value) &&
-        typeof op.value === "string" &&
-        /^#[0-9a-fA-F]{3,8}$/.test(op.value)
-      ) {
-        const nextCls = cls.value.replace(re, `${prefix}-[${op.value}]`);
-        const range = cls.range;
-        const text =
-          cls.form === "string"
-            ? encodeAttrValue(nextCls)
-            : JSON.stringify(nextCls);
-        return openingTagOutcome(
-          s,
-          n,
-          [{ start: range[0], end: range[1], text }],
-          check
-        );
-      }
+  // A Tailwind token already on the node: rewrite it in place (tailwind-style.ts).
+  const cls = n.props.find((x) => x.name === "className");
+  const tw = tailwindRewrite(op.key, op.value);
+  if (
+    tw &&
+    cls?.kind === "literal" &&
+    typeof cls.value === "string" &&
+    cls.value.length <= MAX_CLASS_LENGTH &&
+    cls.range &&
+    cls.value.search(tw.existing) !== -1
+  ) {
+    const nextCls = cls.value.replace(tw.existing, tw.token);
+    const problem = classNameProblem(nextCls);
+    if (problem) {
+      throw new Refused(problem);
     }
+    const range = cls.range;
+    const text =
+      cls.form === "string"
+        ? encodeAttrValue(nextCls)
+        : JSON.stringify(nextCls);
+    return openingTagOutcome(
+      s,
+      n,
+      [{ start: range[0], end: range[1], text }],
+      (el) => check(el) || hasClassToken(el, tw.token)
+    );
   }
   if (style?.kind === "style") {
     const [o0, o1] = style.objRange;
@@ -908,8 +921,7 @@ const PALETTE: Record<
 > = {
   Text: {
     name: "Text",
-    make: (cls) =>
-      `<Text${cls ? ` className="${cls}"` : ""}>New paragraph</Text>`,
+    make: (cls) => paletteText(cls),
   },
   Heading: {
     name: "Heading",
@@ -926,7 +938,16 @@ const PALETTE: Record<
       `<Img src="https://placehold.co/560x200/png" alt="" width="560" />`,
   },
   Divider: { name: "Hr", make: () => "<Hr />" },
+  Section: {
+    name: "Section",
+    make: (cls) => `<Section>\n  ${paletteText(cls)}\n</Section>`,
+  },
 };
+
+/** The text a palette Text starts with; `setColumns` reads a Column holding only this as empty. */
+const PLACEHOLDER = "New paragraph";
+const paletteText = (cls?: string) =>
+  `<Text${cls ? ` className="${cls}"` : ""}>${PLACEHOLDER}</Text>`;
 
 function importsRegion(tree: EntryTree): [number, number] | null {
   const imports = tree.file.ast.program.body.filter(
@@ -940,8 +961,8 @@ function importsRegion(tree: EntryTree): [number, number] | null {
   return [first.start ?? 0, last.end ?? 0];
 }
 
-/** A patch adding `name` to the @react-email/components import, or a new import after the last one. */
-function ensureImport(tree: EntryTree, name: string): Patch[] {
+/** One patch adding every missing one of `names` to the @react-email/components import. */
+function ensureImports(tree: EntryTree, names: readonly string[]): Patch[] {
   const src = tree.file.source;
   const body = tree.file.ast.program.body;
   const imp = body.find(
@@ -950,10 +971,16 @@ function ensureImport(tree: EntryTree, name: string): Patch[] {
       n.source.value === "@react-email/components" &&
       n.importKind !== "type"
   );
+  const have = new Set(
+    imp?.type === "ImportDeclaration"
+      ? imp.specifiers.map((sp) => sp.local.name)
+      : []
+  );
+  const missing = [...new Set(names)].filter((x) => !have.has(x));
+  if (missing.length === 0) {
+    return [];
+  }
   if (imp?.type === "ImportDeclaration") {
-    if (imp.specifiers.some((sp) => sp.local.name === name)) {
-      return [];
-    }
     const last = imp.specifiers.at(-1);
     if (!last || last.type !== "ImportSpecifier") {
       throw new Refused(
@@ -965,10 +992,22 @@ function ensureImport(tree: EntryTree, name: string): Patch[] {
       const comma = src[lastEnd] === ",";
       const ind = indentOf(src, last.start ?? 0);
       return comma
-        ? [{ start: lastEnd + 1, end: lastEnd + 1, text: `\n${ind}${name},` }]
-        : [{ start: lastEnd, end: lastEnd, text: `,\n${ind}${name}` }];
+        ? [
+            {
+              start: lastEnd + 1,
+              end: lastEnd + 1,
+              text: missing.map((x) => `\n${ind}${x},`).join(""),
+            },
+          ]
+        : [
+            {
+              start: lastEnd,
+              end: lastEnd,
+              text: `,\n${ind}${missing.join(`,\n${ind}`)}`,
+            },
+          ];
     }
-    return [{ start: lastEnd, end: lastEnd, text: `, ${name}` }];
+    return [{ start: lastEnd, end: lastEnd, text: `, ${missing.join(", ")}` }];
   }
   const region = importsRegion(tree);
   if (!region) {
@@ -980,7 +1019,7 @@ function ensureImport(tree: EntryTree, name: string): Patch[] {
     {
       start: region[1],
       end: region[1],
-      text: `\nimport { ${name} } from "@react-email/components";`,
+      text: `\nimport { ${missing.join(", ")} } from "@react-email/components";`,
     },
   ];
 }
@@ -1076,19 +1115,32 @@ function insert(s: Session, op: Extract<Op, { op: "insert" }>): OpOutcome {
   let snippet: string;
   let extra: Patch[] = [];
   if ("palette" in op.node) {
-    const item = PALETTE[op.node.palette] as (typeof PALETTE)[string];
     const sib = parent.children.find((c) => isElement(c) && c.tag === "Text") as
       | IElement
       | undefined;
     const cls = sib?.props.find(
       (p) => p.name === "className" && p.kind === "literal"
     );
-    snippet = item.make(
+    const textCls =
       cls?.kind === "literal" && typeof cls.value === "string"
         ? cls.value
-        : undefined
-    );
-    extra = ensureImport(s.cur.tree, item.name);
+        : undefined;
+    if (op.node.palette === "Columns") {
+      const count = op.node.count;
+      snippet = rowSource(
+        Array.from({ length: count }, () => `${equalWidth(count)}%`),
+        columnsUseClassWidth(s),
+        textCls
+      );
+      extra = ensureImports(s.cur.tree, ["Row", "Column", "Text"]);
+    } else {
+      const item = PALETTE[op.node.palette] as (typeof PALETTE)[string];
+      snippet = item.make(textCls);
+      extra = ensureImports(s.cur.tree, [
+        item.name,
+        ...(item.name === "Section" ? ["Text"] : []),
+      ]);
+    }
   } else {
     const source = s.resolveElement(op.node.cloneOf);
     const raw = src.slice(source.outer[0], source.outer[1]);
@@ -1136,6 +1188,203 @@ function insert(s: Session, op: Extract<Op, { op: "insert" }>): OpOutcome {
     extra,
     parent.children.length + 1
   );
+}
+
+// --- columns ---------------------------------------------------------------
+
+/** Equal share of 100 for `count` Columns, to two decimals (33.33 for three). */
+const equalWidth = (count: number) => Math.round(10_000 / count) / 100;
+
+const WIDTH_TOKEN = tailwindRewrite("width", "1px")?.existing as RegExp;
+
+/** True when `n` is the react-email component `name`, whatever the template calls it locally. */
+function isReactEmail(s: Session, n: IElement, name: string): boolean {
+  return n.origin === "react-email" && allowlistTag(s, n) === name;
+}
+
+/** JSX whitespace: NBSP and `{" "}` are content. */
+const ASCII_SPACE = /^[ \t\r\n]*$/;
+
+const isAsciiSpace = (c: number) =>
+  c === 0x20 || c === 0x09 || c === 0x0a || c === 0x0d;
+
+/** Trims ASCII whitespace only (not U+00A0), in linear time. */
+function trimAsciiWhitespace(s: string): string {
+  let start = 0;
+  let end = s.length;
+  while (start < end && isAsciiSpace(s.charCodeAt(start))) {
+    start += 1;
+  }
+  while (end > start && isAsciiSpace(s.charCodeAt(end - 1))) {
+    end -= 1;
+  }
+  return s.slice(start, end);
+}
+
+/** True when any Column in the entry already writes its width as a Tailwind class. */
+function columnsUseClassWidth(s: Session): boolean {
+  for (const n of s.cur.byStart.values()) {
+    if (isElement(n) && isReactEmail(s, n, "Column")) {
+      const c = n.props.find((p) => p.name === "className");
+      if (
+        c?.kind === "literal" &&
+        typeof c.value === "string" &&
+        c.value.length <= MAX_CLASS_LENGTH &&
+        c.value.search(WIDTH_TOKEN) !== -1
+      ) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+/** A `<Column>` holding one palette Text, its width written as a class or inline. */
+function columnSource(width: string, asClass: boolean, textCls?: string) {
+  const attr = asClass
+    ? `className="w-[${width}]"`
+    : `style={{ width: "${width}" }}`;
+  return `<Column ${attr}>\n  ${paletteText(textCls)}\n</Column>`;
+}
+
+/** A `<Row>` of Columns with the given widths (percent strings). */
+function rowSource(widths: string[], asClass: boolean, textCls?: string) {
+  const cols = widths
+    .map((w) =>
+      columnSource(w, asClass, textCls)
+        .split("\n")
+        .map((l) => `  ${l}`)
+        .join("\n")
+    )
+    .join("\n");
+  return `<Row>\n${cols}\n</Row>`;
+}
+
+/**
+ * A Column is empty when its inner source, minus ASCII whitespace, is nothing
+ * or exactly one palette Text: `paletteText` with no class, or with the class
+ * of a Text beside the Row (the class `insert` copied). Read from the raw
+ * source, so `&nbsp;`, `{" "}` and `{/* comments *\/}` count as content, and a
+ * placeholder restyled afterwards does too.
+ */
+function columnIsEmpty(
+  src: string,
+  col: IElement,
+  textClasses: readonly string[]
+): boolean {
+  if (col.closeStart === null) {
+    return true;
+  }
+  const inner = trimAsciiWhitespace(src.slice(col.openEnd, col.closeStart));
+  return (
+    inner === "" ||
+    inner === paletteText() ||
+    textClasses.some((c) => inner === paletteText(c))
+  );
+}
+
+function setColumns(
+  s: Session,
+  op: { id: string; widths: number[] }
+): InternalOp[] {
+  const { widths } = op;
+  if (widths.reduce((a, b) => a + b, 0) !== 100) {
+    throw new Refused("setColumns: widths must sum to 100");
+  }
+  const row0 = s.resolveElement(op.id);
+  if (!isReactEmail(s, row0, "Row")) {
+    throw new Refused(`setColumns needs a <Row>, not <${row0.tag}>`);
+  }
+  const columnsOf = (): IElement[] => {
+    const row = s.resolveElement(op.id);
+    const cols: IElement[] = [];
+    for (const c of row.children) {
+      if (isElement(c) && isReactEmail(s, c, "Column")) {
+        cols.push(c);
+      } else if (!(isText(c) && ASCII_SPACE.test(c.value))) {
+        throw new Refused(
+          "the <Row> holds something other than <Column>s; edit it as code"
+        );
+      }
+    }
+    return cols;
+  };
+  const before = s.source;
+  const have = columnsOf();
+  const textClasses: string[] = [];
+  const beside = s.cur.parent.get(row0);
+  for (const c of beside?.children ?? []) {
+    if (isElement(c) && c.tag === "Text") {
+      const cl = c.props.find((p) => p.name === "className");
+      if (cl?.kind === "literal" && typeof cl.value === "string") {
+        textClasses.push(cl.value);
+      }
+    }
+  }
+  for (const col of have.slice(widths.length)) {
+    if (!columnIsEmpty(before, col, textClasses)) {
+      throw new Refused(
+        "a Column that would be removed has content; move or remove its blocks first"
+      );
+    }
+  }
+  const asClass = columnsUseClassWidth(s);
+  const pct = (i: number) => `${widths[i]}%`;
+  for (let i = 0; i < Math.min(have.length, widths.length); i++) {
+    const col = (columnsOf() as IElement[])[i] as IElement;
+    s.commit(styleOutcome(s, col, { key: "width", value: pct(i) }));
+  }
+  // Trailing Columns, last first so each index stays put.
+  for (let i = have.length - 1; i >= widths.length; i--) {
+    const col = columnsOf()[i] as IElement;
+    const r = removalOf(s, col);
+    const kids = r.parent.children.length;
+    const parentPos = r.parent.outer[0];
+    s.commit({
+      file: s.entry,
+      patches: [{ start: r.start, end: r.end, text: "" }],
+      dead: [col],
+      validate: (next) => {
+        const p = next.byStart.get(parentPos);
+        if (!(p && isElement(p) && p.children.length === kids - 1)) {
+          throw new Refused("removing the Column changed its siblings");
+        }
+      },
+      inverse: () => [],
+    });
+  }
+  if (widths.length > have.length) {
+    const textCls = textClasses[0];
+    for (let i = have.length; i < widths.length; i++) {
+      const row = s.resolveElement(op.id);
+      const plan = insertionPlan(
+        s.source,
+        row,
+        row.children,
+        row.children.length
+      );
+      const snippet = columnSource(pct(i), asClass, textCls);
+      const body = plan.indent
+        ? snippet
+            .split("\n")
+            .map((l, k) => (k === 0 || !l ? l : plan.indent + l))
+            .join("\n")
+        : snippet;
+      s.commit(
+        insertionOutcome(
+          s,
+          row,
+          plan.at,
+          plan.gap,
+          body,
+          plan.trail,
+          ensureImports(s.cur.tree, ["Column", "Text"]),
+          row.children.length + 1
+        )
+      );
+    }
+  }
+  return [{ op: "replaceSource", path: s.entry, text: before }];
 }
 
 /** The removal range for a node: the node plus the whitespace line break before it. */
@@ -1542,6 +1791,8 @@ function runOp(s: Session, op: AnyOp): InternalOp[] {
     }
     case "setStyle":
       return s.commit(setStyle(s, op));
+    case "setColumns":
+      return setColumns(s, op);
     case "insert":
       return s.commit(insert(s, op));
     case "remove":

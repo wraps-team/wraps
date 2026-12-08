@@ -17,10 +17,17 @@ export const PALETTE_KINDS = [
   "Button",
   "Image",
   "Divider",
+  "Section",
 ] as const;
 
 const insertNode = z.union([
   z.object({ palette: z.enum(PALETTE_KINDS) }).strict(),
+  z
+    .object({
+      palette: z.literal("Columns"),
+      count: z.union([z.literal(2), z.literal(3), z.literal(4)]),
+    })
+    .strict(),
   z
     .object({
       cloneOf: id,
@@ -50,6 +57,17 @@ export const opSchema = z.discriminatedUnion("op", [
     .object({ op: z.literal("insert"), parentId: id, index, node: insertNode })
     .strict(),
   z.object({ op: z.literal("remove"), id }).strict(),
+  z
+    .object({
+      op: z.literal("setColumns"),
+      id,
+      widths: z
+        .array(z.number().int().min(1).max(100))
+        .min(1)
+        .max(4)
+        .describe("Whole-number percents that sum to 100, one per Column"),
+    })
+    .strict(),
   z.object({ op: z.literal("move"), id, parentId: id, index }).strict(),
   z
     .object({

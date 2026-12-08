@@ -652,6 +652,116 @@ describe("in-process calls are bounded at the size caps (guarantee (c))", () => 
   });
 });
 
+describe("setStyle's Tailwind rewrite is linear in the className (plan 091c)", () => {
+  // A template-controlled className: a long unclosed arbitrary value. Past
+  // MAX_CLASS_LENGTH the token path is skipped, so no row regex reads these
+  // classes: this proves the cap. The describe below runs the rows themselves.
+  const withClass = (cls: string): ModuleSet => ({
+    entry: "templates/t.tsx",
+    files: {
+      "templates/t.tsx": `import { Html, Text } from "@react-email/components";\nexport default function T() { return <Html><Text className="${cls}">hi</Text></Html>; }\n`,
+    },
+  });
+  const key = (ms: ModuleSet) =>
+    [...parse(ms).nodes.values()].find(
+      (n) => n.kind === "element" && n.tag === "Text"
+    )?.id as string;
+
+  it.each([
+    ["text-[", "fontSize", "18px"],
+    ["border-[", "borderWidth", "2px"],
+    ["w-", "width", "10px"],
+    ["p-[", "padding", "4px"],
+    ["bg-", "backgroundColor", "#112233"],
+  ])(
+    "%s... at the file cap: %s",
+    (prefix, k, value) => {
+      const run = (n: number) => {
+        const ms = withClass(`${prefix}${"1".repeat(n)}`);
+        return apply(ms, [{ op: "setStyle", id: key(ms), key: k, value }], {
+          bundleHash: bundleHash(ms),
+        });
+      };
+      expect(scales((f) => Math.round(400_000 * f), run).diffs).toHaveLength(1);
+    },
+    90_000
+  );
+});
+
+describe("setStyle's Tailwind rows run on a className at MAX_CLASS_LENGTH (plan 091c)", () => {
+  // Under the cap the row regex reads the whole class: a long unclosed token,
+  // then the row's own token at the end. The rewrite of that last token (and
+  // no inline style) shows the row ran over the unclosed run.
+  it.each([
+    ["text-[", "text-lg", "fontSize", "20px", "text-[20px]"],
+    ["border-[", "border-2", "borderWidth", "3px", "border-[3px]"],
+    ["w-[", "w-1/2", "width", "10px", "w-[10px]"],
+    ["p-[", "p-4", "padding", "4px", "p-[4px]"],
+    ["bg-[", "bg-white", "backgroundColor", "#112233", "bg-[#112233]"],
+  ])(
+    "%s... then %s: %s",
+    (prefix, last, k, value, token) => {
+      // The longest class, before or after the rewrite, that the cap allows.
+      const run =
+        2048 - prefix.length - 1 - Math.max(last.length, token.length);
+      const prepare = (f: number) => {
+        const cls = `${prefix}${"1".repeat(Math.round(run * f))} ${last}`;
+        const ms: ModuleSet = {
+          entry: "templates/t.tsx",
+          files: {
+            "templates/t.tsx": `import { Html, Text } from "@react-email/components";\nexport default function T() { return <Html><Text className="${cls}">hi</Text></Html>; }\n`,
+          },
+        };
+        const id = [...parse(ms).nodes.values()].find(
+          (n) => n.kind === "element" && n.tag === "Text"
+        )?.id as string;
+        return { cls, ms, id, hash: bundleHash(ms) };
+      };
+      const full = prepare(1);
+      expect(full.cls.length).toBeGreaterThan(2040);
+      const r = scales(prepare, (p) =>
+        apply(p.ms, [{ op: "setStyle", id: p.id, key: k, value }], {
+          bundleHash: p.hash,
+        })
+      );
+      const out = r.moduleSet.files["templates/t.tsx"] as string;
+      expect(out).toContain(`${full.cls.slice(0, -last.length)}${token}"`);
+      expect(out).not.toContain("style=");
+    },
+    90_000
+  );
+});
+
+describe("setColumns' Column emptiness check is linear (plan 091c)", () => {
+  // A Column of `x`, a run of spaces, `y`: trimming it must not backtrack.
+  const prepare = (f: number) => {
+    const ms: ModuleSet = {
+      entry: "templates/t.tsx",
+      files: {
+        "templates/t.tsx": `import { Html, Row, Column, Text } from "@react-email/components";\nexport default function T() { return <Html><Row><Column><Text>a</Text></Column><Column>x${" ".repeat(Math.round(400_000 * f))}y</Column></Row></Html>; }\n`,
+      },
+    };
+    const id = [...parse(ms).nodes.values()].find(
+      (n) => n.kind === "element" && n.tag === "Row"
+    )?.id as string;
+    return { ms, id, hash: bundleHash(ms) };
+  };
+
+  it("refuses to shrink over a Column of 400,000 spaces between text, fast and linearly", () => {
+    const error = scales(prepare, (p) => {
+      try {
+        apply(p.ms, [{ op: "setColumns", id: p.id, widths: [100] }], {
+          bundleHash: p.hash,
+        });
+        return "applied";
+      } catch (err) {
+        return String(err);
+      }
+    });
+    expect(error).toMatch(/move or remove its blocks first/);
+  }, 90_000);
+});
+
 // The variable schema's guard scan (plan 099a) also reads the transformed
 // subject, which isn't verified, so it must stay linear on any text.
 describe("bareUnguardedNames is linear", () => {
