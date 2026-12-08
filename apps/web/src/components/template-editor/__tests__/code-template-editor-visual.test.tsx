@@ -119,19 +119,23 @@ vi.mock("../code-template-preview", () => ({
 vi.mock("../version-history-panel", () => ({
   VersionHistoryPanel: () => null,
 }));
-// Shows the current view and one button per tab the editor asks for.
+// Shows the current view and save status, and one button per tab the
+// editor asks for.
 vi.mock("../code-template-toolbar", () => ({
   CodeTemplateToolbar: ({
     view,
     views,
+    saveStatus,
     onViewChange,
   }: {
     view: string;
     views?: string[];
+    saveStatus: string;
     onViewChange: (v: string) => void;
   }) => (
     <div>
       <output aria-label="current view">{view}</output>
+      <output aria-label="save status">{saveStatus}</output>
       {(views ?? ["design", "code"]).map((v) => (
         <button key={v} onClick={() => onViewChange(v)} type="button">
           tab {v}
@@ -141,6 +145,7 @@ vi.mock("../code-template-toolbar", () => ({
   ),
 }));
 
+import { KEEP_RETRY_MS, NOTICES } from "../canvas/use-canvas-editor";
 import { CodeTemplateEditor } from "../code-template-editor";
 
 const template = {
@@ -240,6 +245,20 @@ function renderEditor() {
 }
 
 const currentView = () => screen.getByLabelText("current view").textContent;
+const saveStatus = () => screen.getByLabelText("save status").textContent;
+const keepsOf = (api: ReturnType<typeof stubApi>) =>
+  api.of((c) => c.url.endsWith("/keep"));
+
+/** Keep answers: 429 for the first `limited` calls, then 200. */
+function keepLimited(limited: number) {
+  let n = 0;
+  return async () => {
+    n += 1;
+    return n <= limited
+      ? json(429, { error: "rate" })
+      : json(200, { turnId: "t", bundleHash: "bh-kept" });
+  };
+}
 
 /** Select the heading in the canvas and centre it; resolves once the op is sent. */
 async function centreHeading(api: ReturnType<typeof stubApi>) {
@@ -417,5 +436,32 @@ describe("CodeTemplateEditor: the Visual view", () => {
     )) as HTMLTextAreaElement;
     expect(currentView()).toBe("code");
     expect(source.value).toBe("kept source");
+  });
+
+  it("a switch whose keep gets a 429 stays on Visual with an error, and retries once after 10 s", async () => {
+    const api = stubApi(editableTree, keepLimited(1));
+    renderEditor();
+    await centreHeading(api);
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      fireEvent.click(screen.getByText("tab code"));
+      await waitFor(() => expect(saveStatus()).toBe("error"));
+      expect(keepsOf(api)).toHaveLength(1);
+      expect(currentView()).toBe("visual");
+      expect(screen.queryByLabelText("source")).toBeNull();
+      expect(screen.getByText(NOTICES.retrying)).toBeTruthy();
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(KEEP_RETRY_MS);
+      });
+      await waitFor(() => expect(keepsOf(api)).toHaveLength(2));
+      expect(currentView()).toBe("visual");
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(KEEP_RETRY_MS * 3);
+      });
+      expect(keepsOf(api)).toHaveLength(2);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

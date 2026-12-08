@@ -206,6 +206,9 @@ function createSession(queryClient: QueryClient, initial: Options) {
 
   function armIdleKeep() {
     clearTimeout(idleTimer);
+    if (disposed) {
+      return;
+    }
     idleTimer = setTimeout(() => {
       keep();
     }, IDLE_KEEP_MS);
@@ -406,6 +409,9 @@ function createSession(queryClient: QueryClient, initial: Options) {
       }
       keepRetried = true;
       set({ notice: { tone: "info", message: NOTICES.retrying } });
+      if (disposed) {
+        return;
+      }
       keepRetryTimer = setTimeout(() => {
         keep();
       }, KEEP_RETRY_MS);
@@ -580,6 +586,13 @@ function createSession(queryClient: QueryClient, initial: Options) {
       return enqueue(undoTask);
     },
     keep,
+    /** Keeps the open draft; resolves true when no draft is left open. */
+    flush(): Promise<boolean> {
+      return enqueue(async () => {
+        await keepTask(false);
+        return !open;
+      });
+    },
     /** Re-read the tree when the page comes back; re-render if it moved. */
     refreshVisible() {
       return enqueue(async () => {
@@ -598,6 +611,8 @@ function createSession(queryClient: QueryClient, initial: Options) {
       const kept = keep(true);
       disposed = true;
       clearTimeout(renderTimer);
+      clearTimeout(idleTimer);
+      clearTimeout(keepRetryTimer);
       return kept;
     },
     revive() {
@@ -661,14 +676,14 @@ export function useCanvasEditor(options: Options) {
     };
   }, [session]);
 
-  const flush = useCallback(() => session.keep(false), [session]);
+  const flush = useCallback(() => session.flush(), [session]);
 
   return {
     ...state,
     select: session.select,
     edit: session.edit,
     undo: session.undo,
-    /** Keep the open draft now (a view switch); resolves when it is kept. */
+    /** Keep the open draft now (a view switch); resolves false when it is still open. */
     flush,
     dismissNotice: session.dismissNotice,
   };

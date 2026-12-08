@@ -646,6 +646,71 @@ describe("useCanvasEditor", () => {
     expect(h.onKept).toHaveBeenCalledTimes(1);
   });
 
+  it("flush resolves false while the keep didn't land, and true once it did", async () => {
+    const h = await mount();
+    await selectHeading(h);
+    await styleSelected(h, "textAlign", "center");
+    await tick();
+    api.s.override = (c) =>
+      c.path.endsWith("/keep") ? { status: 429, body: {} } : undefined;
+    let closed: boolean | undefined;
+    await act(async () => {
+      closed = await h.result.current.flush();
+    });
+    expect(closed).toBe(false);
+    api.s.override = undefined;
+    await act(async () => {
+      closed = await h.result.current.flush();
+    });
+    expect(closed).toBe(true);
+    expect(api.keeps()).toHaveLength(2);
+  });
+
+  it("unmount while the queue is busy cancels a pending keep retry", async () => {
+    const h = await mount();
+    await selectHeading(h);
+    await styleSelected(h, "textAlign", "center");
+    await tick();
+    let releaseOps: (() => void) | undefined;
+    api.s.override = (c) => {
+      if (c.path.endsWith("/keep")) {
+        return { status: 429, body: {} };
+      }
+      if (c.path === "/ops") {
+        return new Promise<Reply>((resolve) => {
+          releaseOps = () =>
+            resolve({ status: 422, body: { error: "invalid_op" } });
+        });
+      }
+      return undefined;
+    };
+    await tick(IDLE_KEEP_MS);
+    expect(api.keeps()).toHaveLength(1);
+    // A retry is armed; an edit holds the queue while the canvas unmounts.
+    await styleSelected(h, "padding", "16px");
+    await tick();
+    h.unmount();
+    await tick(KEEP_RETRY_MS);
+    await act(async () => releaseOps?.());
+    await tick(KEEP_RETRY_MS * 3);
+    // The idle keep and the unmount keep; the retry never fires.
+    expect(api.keeps()).toHaveLength(2);
+  });
+
+  it("an unmount keep that gets a 429 arms no retry on the unmounted canvas", async () => {
+    const h = await mount();
+    await selectHeading(h);
+    await styleSelected(h, "textAlign", "center");
+    await tick();
+    api.s.override = (c) =>
+      c.path.endsWith("/keep") ? { status: 429, body: {} } : undefined;
+    h.unmount();
+    await tick();
+    expect(api.keeps()).toHaveLength(1);
+    await tick(KEEP_RETRY_MS * 3);
+    expect(api.keeps()).toHaveLength(1);
+  });
+
   it("a render 429 keeps the last good frame and renders again once the budget allows", async () => {
     const h = await mount();
     await tick(0);

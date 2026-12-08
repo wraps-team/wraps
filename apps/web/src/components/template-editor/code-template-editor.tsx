@@ -101,7 +101,7 @@ export function CodeTemplateEditor({
   }, [chosenView, tree.isFetched, tree.data]);
   const view = chosenView ?? "design";
   // The Visual view's keep-now, set while it is mounted.
-  const canvasFlushRef = useRef<(() => Promise<void>) | null>(null);
+  const canvasFlushRef = useRef<(() => Promise<boolean>) | null>(null);
   const [showSendTestModal, setShowSendTestModal] = useState(false);
   const [showVersionHistory, setShowVersionHistory] = useState(false);
   const [showCelebration, setShowCelebration] = useState(false);
@@ -124,21 +124,38 @@ export function CodeTemplateEditor({
   // Bumped to remount the code view from the current base.
   const [codeViewKey, setCodeViewKey] = useState(0);
 
+  /**
+   * Keeps the Visual view's open draft, when it is mounted. False when the
+   * draft is still open (a 429, a failure, or a conflict that dropped it):
+   * the status shows the error and the canvas keeps its notice up.
+   */
+  const keepCanvasDraft = useCallback(async () => {
+    const flush = canvasFlushRef.current;
+    if (!flush) {
+      return true;
+    }
+    setSaveStatus("saving");
+    const closed = await flush();
+    if (closed) {
+      setSaveStatus((s) => (s === "saving" ? "saved" : s));
+    } else {
+      setSaveStatus("error");
+    }
+    return closed;
+  }, []);
+
   // A conflict toast acts on the tab that raised it: dismiss it when the tab
   // changes or the editor goes away. Leaving Visual keeps its draft first, so
-  // the next view starts from the kept source.
+  // the next view starts from the kept source; if it didn't land, stay.
   const handleViewChange = useCallback(
     async (next: CodeTemplateView) => {
       dismissSaveConflictToast(templateId);
-      const flush = canvasFlushRef.current;
-      if (next !== "visual" && flush) {
-        setSaveStatus("saving");
-        await flush();
-        setSaveStatus((s) => (s === "saving" ? "saved" : s));
+      if (next !== "visual" && !(await keepCanvasDraft())) {
+        return;
       }
       setChosenView(next);
     },
-    [templateId]
+    [templateId, keepCanvasDraft]
   );
   useEffect(() => () => dismissSaveConflictToast(templateId), [templateId]);
 

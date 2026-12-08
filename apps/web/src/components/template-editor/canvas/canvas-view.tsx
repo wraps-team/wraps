@@ -32,7 +32,7 @@ type CanvasViewProps = {
   /** After each keep: the editor reloads the template so Code and AI see it. */
   onKept: (result: KeepResult) => Promise<void> | void;
   /** Set to the canvas's flush while mounted; a view switch awaits it. */
-  flushRef: RefObject<(() => Promise<void>) | null>;
+  flushRef: RefObject<(() => Promise<boolean>) | null>;
   onOpenCode: () => void;
 };
 
