@@ -287,6 +287,19 @@ describe("CodeTemplateEditor: the Visual view", () => {
     expect(screen.queryByText("AI panel")).toBeNull();
   });
 
+  it("toggles the frame between 600 px desktop and 375 px mobile", async () => {
+    stubApi(editableTree);
+    renderEditor();
+    const frame = await screen.findByTitle("Template canvas");
+    const width = () =>
+      frame.parentElement?.style.getPropertyValue("--canvas-w");
+    expect(width()).toBe("600px");
+    fireEvent.click(screen.getByRole("button", { name: "Mobile" }));
+    expect(width()).toBe("375px");
+    fireEvent.click(screen.getByRole("button", { name: "Desktop" }));
+    expect(width()).toBe("600px");
+  });
+
   it("opens on Design for a code-only tree; Visual shows why and offers Code", async () => {
     stubApi({
       ...editableTree,
