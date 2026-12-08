@@ -4,10 +4,21 @@ import { Loader2 } from "lucide-react";
 import dynamic from "next/dynamic";
 import { useTemplate } from "@/hooks/use-template-queries";
 import { cn } from "@/lib/utils";
+import { useProductsStore } from "@/stores/products-store";
 
 // Dynamic import for code template editor (React Email TSX templates)
 const CodeTemplateEditor = dynamic(
   () => import("./code-template-editor").then((m) => m.CodeTemplateEditor),
+  { ssr: false }
+);
+
+// Orgs outside the `template-editor` rollout keep the code tab as it was
+// before the If-Match save change. Delete when `template-editor` goes GA.
+const LegacyCodeTemplateEditor = dynamic(
+  () =>
+    import("./legacy-code-template-editor").then(
+      (m) => m.LegacyCodeTemplateEditor
+    ),
   { ssr: false }
 );
 
@@ -42,6 +53,10 @@ export function TemplateEditor({
     isError,
     error,
   } = useTemplate(orgSlug, templateId);
+  // `null` until the layout's hydrator has run.
+  const hasTemplateEditor = useProductsStore(
+    (s) => s.status?.hasTemplateEditor ?? null
+  );
 
   // Loading state
   if (isLoading) {
@@ -96,7 +111,24 @@ export function TemplateEditor({
     );
   }
 
-  // React Email templates — AI + Code editor
+  // React Email templates — AI + Code editor. Wait for the rollout flag rather
+  // than mount one editor and swap it for the other.
+  if (hasTemplateEditor === null) {
+    return null;
+  }
+
+  if (!hasTemplateEditor) {
+    return (
+      <LegacyCodeTemplateEditor
+        className={className}
+        key={template.id}
+        orgSlug={orgSlug}
+        template={template}
+        templateId={templateId}
+      />
+    );
+  }
+
   return (
     <CodeTemplateEditor
       className={className}
