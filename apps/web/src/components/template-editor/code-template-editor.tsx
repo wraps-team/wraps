@@ -324,6 +324,10 @@ export function CodeTemplateEditor({
 
   // Handle duplicate
   const handleDuplicate = useCallback(async () => {
+    // Duplicate copies the stored source: keep the open Visual draft first.
+    if (!(await keepCanvasDraft())) {
+      return;
+    }
     try {
       const duplicated = await duplicateMutation.mutateAsync(templateId);
       toast.success("Template duplicated", {
@@ -335,7 +339,7 @@ export function CodeTemplateEditor({
         description: error instanceof Error ? error.message : "Unknown error",
       });
     }
-  }, [duplicateMutation, templateId, router, orgSlug]);
+  }, [keepCanvasDraft, duplicateMutation, templateId, router, orgSlug]);
 
   // Handle delete
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);

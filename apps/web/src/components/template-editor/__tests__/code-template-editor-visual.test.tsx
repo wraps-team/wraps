@@ -123,7 +123,7 @@ vi.mock("../version-history-panel", () => ({
   VersionHistoryPanel: () => null,
 }));
 // Shows the current view and save status, one button per tab the editor
-// asks for, and Publish and Send test.
+// asks for, and Publish, Send test and Duplicate.
 vi.mock("../code-template-toolbar", () => ({
   CodeTemplateToolbar: ({
     view,
@@ -132,6 +132,7 @@ vi.mock("../code-template-toolbar", () => ({
     onViewChange,
     onPublish,
     onSendTest,
+    onDuplicate,
   }: {
     view: string;
     views?: string[];
@@ -139,6 +140,7 @@ vi.mock("../code-template-toolbar", () => ({
     onViewChange: (v: string) => void;
     onPublish: () => void;
     onSendTest: () => void;
+    onDuplicate: () => void;
   }) => (
     <div>
       <output aria-label="current view">{view}</output>
@@ -149,6 +151,9 @@ vi.mock("../code-template-toolbar", () => ({
       <button onClick={onSendTest} type="button">
         send test
       </button>
+      <button onClick={onDuplicate} type="button">
+        duplicate
+      </button>
       {(views ?? ["design", "code"]).map((v) => (
         <button key={v} onClick={() => onViewChange(v)} type="button">
           tab {v}
@@ -158,7 +163,10 @@ vi.mock("../code-template-toolbar", () => ({
   ),
 }));
 
-import { usePublishTemplate } from "@/hooks/use-template-queries";
+import {
+  useDuplicateTemplate,
+  usePublishTemplate,
+} from "@/hooks/use-template-queries";
 import { KEEP_RETRY_MS, NOTICES } from "../canvas/use-canvas-editor";
 import { CodeTemplateEditor } from "../code-template-editor";
 
@@ -520,5 +528,68 @@ describe("CodeTemplateEditor: the Visual view", () => {
     fireEvent.click(screen.getByText("publish"));
     await waitFor(() => expect(publish).toHaveBeenCalledTimes(1));
     expect(keepsOf(api)).toHaveLength(3);
+  });
+  it("Duplicate keeps the canvas draft first, and stops when it didn't land", async () => {
+    const duplicate = useDuplicateTemplate("acme").mutateAsync as ReturnType<
+      typeof vi.fn
+    >;
+    const api = stubApi(editableTree, keepLimited(1));
+    renderEditor();
+    await centreHeading(api);
+
+    fireEvent.click(screen.getByText("duplicate"));
+    await waitFor(() => expect(saveStatus()).toBe("error"));
+    expect(keepsOf(api)).toHaveLength(1);
+    expect(duplicate).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByText("duplicate"));
+    await waitFor(() => expect(duplicate).toHaveBeenCalledTimes(1));
+    expect(keepsOf(api)).toHaveLength(2);
+  });
+
+  it("a keep whose template reload fails stays on Visual", async () => {
+    const api = stubApi(editableTree);
+    const inner = globalThis.fetch;
+    vi.stubGlobal("fetch", (url: string, init?: RequestInit) =>
+      url === "/api/acme/emails/templates/t1"
+        ? Promise.resolve(json(500, { error: "boom" }))
+        : inner(url, init)
+    );
+    renderEditor();
+    await centreHeading(api);
+
+    fireEvent.click(screen.getByText("tab code"));
+    await waitFor(() => expect(saveStatus()).toBe("error"));
+    expect(keepsOf(api)).toHaveLength(1);
+    expect(currentView()).toBe("visual");
+    expect(screen.queryByLabelText("source")).toBeNull();
+  });
+
+  it("Undo is disabled while a structural change is applying", async () => {
+    const api = stubApi(editableTree);
+    renderEditor();
+    await centreHeading(api);
+    const undo = screen.getByRole("button", { name: "Undo" });
+    await waitFor(() =>
+      expect((undo as HTMLButtonElement).disabled).toBe(false)
+    );
+
+    const inner = globalThis.fetch;
+    let releaseOps: (() => void) | undefined;
+    vi.stubGlobal("fetch", (url: string, init?: RequestInit) =>
+      url.endsWith("/editor/ops") && !releaseOps
+        ? new Promise<Response>((resolve) => {
+            releaseOps = () => resolve(inner(url, init));
+          })
+        : inner(url, init)
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+    await waitFor(() => expect(releaseOps).toBeDefined());
+    expect((undo as HTMLButtonElement).disabled).toBe(true);
+
+    await act(async () => releaseOps?.());
+    await waitFor(() =>
+      expect((undo as HTMLButtonElement).disabled).toBe(false)
+    );
   });
 });
