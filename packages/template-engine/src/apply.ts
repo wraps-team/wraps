@@ -3,6 +3,9 @@
 
 import { createTwoFilesPatch } from "diff";
 import { bundleHash as computeBundleHash } from "./hash";
+import { elementAt, type InlineRun } from "./inline/analyze";
+import { InlineRefused } from "./inline/errors";
+import { applyPatches as applyInlinePatches, planInline } from "./inline/plan";
 import {
   type AnyOp,
   type InternalOp,
@@ -338,6 +341,12 @@ class Session {
       throw new Refused(`node "${id}" can no longer be located`);
     }
     return node;
+  }
+
+  /** The node `id` and the source it addresses: the state the list (or the last rebase) started from. */
+  baseNode(id: string): { node: INode; source: string } | undefined {
+    const node = this.base.tree.nodes.get(id);
+    return node ? { node, source: this.base.tree.file.source } : undefined;
   }
 
   resolveElement(id: string): IElement {
@@ -1369,6 +1378,146 @@ function restoreImports(
   };
 }
 
+/**
+ * Replace the children of `n` (`[openEnd, closeStart)`), plus `extra` patches
+ * before it (imports). The inverse is `restoreChildren` of the old bytes, and
+ * `restoreImports` when `oldImports` is given. The element keeps its id: an id
+ * is its path plus a hash of its tag and literal props. Every child is dead
+ * afterwards: addressing one in the same list is refused.
+ */
+function childrenOutcome(
+  s: Session,
+  n: IElement,
+  text: string,
+  extra: Patch[],
+  oldImports: string | null
+): OpOutcome {
+  if (n.closeStart === null) {
+    throw new Refused(`<${n.tag}> is self-closing; it has no children`);
+  }
+  const src = s.source;
+  const oldChildren = src.slice(n.openEnd, n.closeStart);
+  const oldOpen = src.slice(n.range[0], n.openEnd);
+  const pos = n.outer[0];
+  const patches: Patch[] = [
+    ...extra,
+    { start: n.openEnd, end: n.closeStart, text },
+  ];
+  const newPos = mapPos(extra, pos) as number;
+  const delta = text.length - oldChildren.length;
+  const at = (next: TreeIndex): IElement => {
+    const el = next.byStart.get(newPos);
+    if (
+      !(
+        el &&
+        isElement(el) &&
+        el.tag === n.tag &&
+        el.closeStart !== null &&
+        next.tree.file.source.slice(el.range[0], el.openEnd) === oldOpen &&
+        el.range[1] - el.range[0] === n.range[1] - n.range[0] + delta
+      )
+    ) {
+      throw new Refused("the new children changed the element's own tag");
+    }
+    return el;
+  };
+  return {
+    file: s.entry,
+    patches,
+    dead: n.children,
+    validate: (next) => {
+      at(next);
+    },
+    inverse: (next) => {
+      const out: InternalOp[] = [
+        { op: "restoreChildren", id: at(next).id, source: oldChildren },
+      ];
+      if (oldImports !== null) {
+        out.push({ op: "restoreImports", source: oldImports });
+      }
+      return out;
+    },
+  };
+}
+
+function restoreChildren(
+  s: Session,
+  op: Extract<InternalOp, { op: "restoreChildren" }>
+): OpOutcome {
+  return childrenOutcome(s, s.resolveElement(op.id), op.source, [], null);
+}
+
+/** `setInline`: the planner's new children for the block, and the imports it needed. */
+function setInlineOp(
+  s: Session,
+  op: Extract<Op, { op: "setInline" }>
+): OpOutcome {
+  const n = s.resolveElement(op.id);
+  const src = s.source;
+  if (n.isFragment || n.selfClosing || n.closeStart === null) {
+    throw new Refused(
+      `<${n.tag || "fragment"}> has no children to edit as rich text`
+    );
+  }
+  // Keys address the children as the list found them: an earlier edit inside this block would shift them.
+  const was = s.baseNode(op.id);
+  if (
+    was &&
+    isElement(was.node) &&
+    was.node.closeStart !== null &&
+    was.source.slice(was.node.openEnd, was.node.closeStart) !==
+      src.slice(n.openEnd, n.closeStart)
+  ) {
+    throw new Refused(
+      "the block's children were already edited earlier in this list; send this setInline in its own apply"
+    );
+  }
+  // Analysing the block walks the whole template, even when nothing changes: charge it like a parse.
+  s.charge(src);
+  let plan: ReturnType<typeof planInline>;
+  try {
+    plan = planInline(s.cur.tree, n, op.runs as InlineRun[], {
+      parseNext: (source) => {
+        s.charge(source);
+        return parseEntryTree(s.files, s.entry, source, false);
+      },
+      ensureImport,
+    });
+  } catch (err) {
+    if (err instanceof InlineRefused) {
+      throw new Refused(err.message);
+    }
+    throw err;
+  }
+  const blk = elementAt(plan.next, plan.blockStart);
+  if (plan.noop) {
+    return { file: s.entry, patches: [], inverse: () => [] };
+  }
+  if (!blk || blk.closeStart === null) {
+    throw new Refused("internal: the edited block can't be found again");
+  }
+  const text = plan.next.file.source.slice(blk.openEnd, blk.closeStart);
+  const outcome = childrenOutcome(
+    s,
+    n,
+    text,
+    plan.importPatches,
+    plan.importPatches.length > 0
+      ? (() => {
+          const r = importsRegion(s.cur.tree);
+          return r ? src.slice(r[0], r[1]) : null;
+        })()
+      : null
+  );
+  // Exactness: the edit may touch the block's children and the imports only.
+  if (applyInlinePatches(src, outcome.patches) !== plan.next.file.source) {
+    throw new Refused(
+      "internal: the edit reached outside the block's children"
+    );
+  }
+  return outcome;
+}
+
 // ---------------------------------------------------------------------------
 
 function runOp(s: Session, op: AnyOp): InternalOp[] {
@@ -1405,6 +1554,10 @@ function runOp(s: Session, op: AnyOp): InternalOp[] {
       return s.commit(restoreOpeningTag(s, op));
     case "restoreImports":
       return s.commit(restoreImports(s, op));
+    case "setInline":
+      return s.commit(setInlineOp(s, op));
+    case "restoreChildren":
+      return s.commit(restoreChildren(s, op));
     case "replaceSource": {
       if (!Object.hasOwn(s.files, op.path)) {
         throw new Refused(

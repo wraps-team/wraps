@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { inlineRunsSchema } from "./inline/schema";
 
 const id = z
   .string()
@@ -60,6 +61,15 @@ export const opSchema = z.discriminatedUnion("op", [
     .strict(),
   z
     .object({
+      op: z.literal("setInline"),
+      id,
+      runs: inlineRunsSchema.describe(
+        "The block's rich text as runs (the same shape parseInline returns)"
+      ),
+    })
+    .strict(),
+  z
+    .object({
       op: z.literal("replaceSource"),
       path: z.string().min(1),
       text: z.string(),
@@ -99,6 +109,9 @@ export const internalOpSchema = z.discriminatedUnion("op", [
     })
     .strict(),
   z.object({ op: z.literal("restoreImports"), source: z.string() }).strict(),
+  z
+    .object({ op: z.literal("restoreChildren"), id, source: z.string() })
+    .strict(),
   z
     .object({
       op: z.literal("replaceSource"),

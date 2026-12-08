@@ -20,7 +20,7 @@ import { isAllowedUrl, isReservedAttribute, URL_PROPS } from "./props";
 import type { Issue } from "./types";
 import { LIMITS } from "./values";
 
-const TAGS = new Set([
+export const TAGS = new Set([
   // Document shell from @react-email/render and Html, Head, Body.
   "html",
   "head",

@@ -10,9 +10,11 @@ import {
   LIMITS,
   type ModuleSet,
   parse,
+  parseInline,
   sourceHash,
   verifyHtml,
 } from "../src/index";
+import { applyPatches } from "../src/inline/plan";
 import { VERIFY_CAPS } from "../src/verify";
 
 // Four files at the per-file cap would pass the closure cap; a quarter each.
@@ -665,4 +667,182 @@ describe("bareUnguardedNames is linear", () => {
     const names = scales(worst, bareUnguardedNames);
     expect([...names].sort()).toEqual(["b", "c"]);
   }, 30_000);
+});
+
+// setInline and parseInline run in-process too (inline rich text). Each case below is a worst case a review found for
+// a regex or scan in src/inline/: it must stay linear in the template's text and in the op's text.
+describe("parseInline and setInline are linear (guarantee (c))", () => {
+  const N = 400_000;
+  const ENTRY = "templates/t.tsx";
+  const wrapIn = (block: string): ModuleSet => ({
+    entry: ENTRY,
+    files: {
+      [ENTRY]: `import { Html, Text, Link } from "@react-email/components";\nexport default function T() {\n  return (\n    <Html>\n${block}\n    </Html>\n  );\n}\n`,
+    },
+  });
+  const blockIdOf = (m: ModuleSet) => {
+    const root = parse(m).root;
+    const html = root && "children" in root ? root.children : [];
+    return (html[0] as { id: string }).id;
+  };
+  // an apply that re-parses a 400k entry several times needs more than one call's budget
+  const withBudget = <R>(fn: () => R): R => {
+    const budget = LIMITS.applyParseBytes;
+    LIMITS.applyParseBytes = budget * 1000;
+    try {
+      return fn();
+    } finally {
+      LIMITS.applyParseBytes = budget;
+    }
+  };
+  const typeAtEnd = (m: ModuleSet, id: string, text: string) => {
+    const r = parseInline(m, id);
+    if (!r.ok) {
+      throw new Error(r.reason);
+    }
+    return apply(
+      m,
+      [
+        {
+          op: "setInline",
+          id,
+          runs: [...r.runs, { type: "text", text, marks: [] }],
+        },
+      ],
+      { bundleHash: bundleHash(m) }
+    );
+  };
+
+  // a new link on the first character: it needs the template's vocabulary, which reads every mark's attributes
+  const linkFirstChar = (m: ModuleSet, id: string) => {
+    const r = parseInline(m, id);
+    if (!r.ok) {
+      throw new Error(r.reason);
+    }
+    const i = r.runs.findIndex((x) => x.type === "text" && !x.marks.length);
+    const t = r.runs[i] as { text: string };
+    return apply(
+      m,
+      [
+        {
+          op: "setInline",
+          id,
+          runs: [
+            ...r.runs.slice(0, i),
+            {
+              type: "text",
+              text: t.text.slice(0, 1),
+              marks: [{ type: "link", href: "https://b.dev" }],
+            },
+            { type: "text", text: t.text.slice(1), marks: [] },
+            ...r.runs.slice(i + 1),
+          ],
+        },
+      ],
+      { bundleHash: bundleHash(m) }
+    );
+  };
+
+  type Case = { m: ModuleSet; id: string };
+  const prepare = (build: (scale: number) => string) => (f: number) => {
+    const m = wrapIn(build(f));
+    return { m, id: blockIdOf(m) } as Case;
+  };
+
+  const refusedOrApplied = (fn: () => unknown) => {
+    try {
+      fn();
+    } catch {
+      // refusing is fine; only the time matters
+    }
+  };
+
+  it("an unclosed {{#if a}} repeated through 400k characters of a string literal (parseInline)", () => {
+    const build = (f: number) =>
+      `      <Text>{"${"{{#if a}}".repeat(Math.round((N * f) / 9))}"}</Text>`;
+    const parsed = scales(prepare(build), ({ m, id }) => parseInline(m, id));
+    expect(parsed.ok).toBe(true);
+  }, 120_000);
+
+  it("the same, in the text of an op (50k characters of {{#if a}} in one run)", () => {
+    const build = () => "      <Text>a paragraph\n        of two lines</Text>";
+    const out = scales(
+      (f) => ({
+        ...prepare(build)(f),
+        text: "{{#if a}}".repeat(Math.floor((LIMITS.inlineTextChars * f) / 9)),
+      }),
+      ({ m, id, text }) => {
+        let message = "applied";
+        refusedOrApplied(() => {
+          try {
+            typeAtEnd(m, id, text);
+          } catch (err) {
+            message = String(err);
+            throw err;
+          }
+        });
+        return message;
+      }
+    );
+    expect(out).toMatch(/hb atom must equal one already in the block/);
+  }, 120_000);
+
+  it("a 400k whitespace attribute on a mark, and on the block", () => {
+    const onMark = (f: number) =>
+      `      <Text className="p">a <Link className="${" ".repeat(Math.round(400_000 * f))}" href="https://a.dev">docs</Link> b\n        and more words on a second line</Text>`;
+    const onBlock = (f: number) =>
+      `      <Text className="${" ".repeat(Math.round(400_000 * f))}">a <Link href="https://a.dev">docs</Link> b\n        and more words on a second line</Text>`;
+    for (const build of [onMark, onBlock]) {
+      const parsed = scales(prepare(build), ({ m, id }) => parseInline(m, id));
+      expect(parsed.ok).toBe(true);
+      // a mark's 400k className is refused when copied (propProblem); the block's is never copied
+      scales(prepare(build), ({ m, id }) =>
+        withBudget(() => refusedOrApplied(() => linkFirstChar(m, id)))
+      );
+    }
+  }, 120_000);
+
+  it("50k spaces then x in op text, at the end of a multi-line paragraph", () => {
+    const build = () =>
+      "      <Text>\n        the first line of a paragraph\n        and the second line of it\n      </Text>";
+    const out = scales(
+      (f) => ({
+        ...prepare(build)(f),
+        n: Math.floor(LIMITS.inlineTextChars * f) - 1,
+      }),
+      ({ m, id, n }) => typeAtEnd(m, id, `${" ".repeat(n)}x`)
+    );
+    expect(out.inverse.length).toBeGreaterThan(0);
+  }, 120_000);
+
+  it('one long source line of {" "} runs that an edit touches', () => {
+    const build = (f: number) =>
+      `      <Text>${'a{" "}'.repeat(Math.round(9000 * f))}</Text>`;
+    const out = scales(prepare(build), ({ m, id }) =>
+      withBudget(() => typeAtEnd(m, id, "X"))
+    );
+    expect(out.inverse.length).toBeGreaterThan(0);
+  }, 120_000);
+
+  // wrapTouched adds a patch per ~80 columns of a long touched line, so a 500k-character line takes thousands
+  it("applyPatches on one 500k-character line with thousands of patches", () => {
+    const out = scales(
+      (f) => {
+        const len = Math.round(500_000 * f);
+        const count = Math.round(6000 * f);
+        const step = Math.floor(len / count);
+        return {
+          source: "a".repeat(len),
+          patches: Array.from({ length: count }, (_, k) => ({
+            start: k * step,
+            end: k * step + 1,
+            text: "\n  ",
+          })),
+        };
+      },
+      ({ source, patches }) => applyPatches(source, patches)
+    );
+    expect(out.length).toBeGreaterThan(500_000);
+    expect(out.split("\n").length).toBe(6001);
+  }, 120_000);
 });

@@ -2,7 +2,7 @@
 
 Parses, edits, renders and compiles React Email TSX templates without executing them. The TSX is the document: edits are byte-range patches to the source, and the visual editor, the API and the MCP server all go through `apply`. Design: template-editor design §1.1, §2.1-2.4, §2.7, §5.3.
 
-Public API (`src/index.ts`): `parse`, `apply`, `render`, `compile`, `verifyHtml`, `bundleHash`, `bundleHashOf` (the same hash over a closure the caller already has), `sourceHash`, `opSchema`, `internalOpSchema`, `LIMITS`, `deriveVariableSchema` and its `VariableSchemaEntry` type (plan 099a: one entry per variable, `required` read from the compiled HTML only, never the subject; `compile` returns it as `variableSchema`, `[]` when the compile failed; `test/__snapshots__/corpus-variable-schema.json` pins the corpus's, regenerate with `vitest -u` only for a deliberate change), and `isSenderSupplied` / `SENDER_SUPPLIED_VARIABLES` (re-exported from `@wraps/template-render`, where the batch sender can import them without the engine).
+Public API (`src/index.ts`): `parse`, `apply`, `render`, `compile`, `verifyHtml`, `bundleHash`, `bundleHashOf` (the same hash over a closure the caller already has), `sourceHash`, `opSchema`, `internalOpSchema`, `LIMITS`, `parseInline` (a block's runs, for `setInline`) with the `InlineRun`/`InlineMark` types and `inlineRunsSchema`, `deriveVariableSchema` and its `VariableSchemaEntry` type (plan 099a: one entry per variable, `required` read from the compiled HTML only, never the subject; `compile` returns it as `variableSchema`, `[]` when the compile failed; `test/__snapshots__/corpus-variable-schema.json` pins the corpus's, regenerate with `vitest -u` only for a deliberate change), and `isSenderSupplied` / `SENDER_SUPPLIED_VARIABLES` (re-exported from `@wraps/template-render`, where the batch sender can import them without the engine).
 
 Subpath `./handlebars-rule` (`src/handlebars-rule.ts`, plan 099b): exposes `bareUnguardedNames` to the send workers without loading the engine. It must stay import-free; `test/handlebars-rule-subpath.test.ts` checks that.
 
@@ -136,9 +136,18 @@ A caller that publishes or sends must refuse unless `codeOnly === false && issue
 
 ### 5. `allowInternal` is about edit integrity, not privilege
 
-`restoreOpeningTag`, `restoreNode`, `restoreImports`, raw `setText` and `remove` with `before`/`after` carry raw source. They appear only in `inverse` and are accepted only when the caller passes `{ allowInternal: true }`. The API and MCP validate with `opSchema`, which rejects them, so never expose `internalOpSchema` to an external caller.
+`restoreOpeningTag`, `restoreChildren`, `restoreNode`, `restoreImports`, raw `setText` and `remove` with `before`/`after` carry raw source. They appear only in `inverse` and are accepted only when the caller passes `{ allowInternal: true }`. The API and MCP validate with `opSchema`, which rejects them, so never expose `internalOpSchema` to an external caller.
 
 They give no extra power over the source, because public `replaceSource` already rewrites a whole file. What they guard is that undo restores exact bytes. Keep `inverse` lists on the server (plan 089).
+
+`restoreChildren {id, source}` is `setInline`'s inverse: it replaces `[openEnd, closeStart)` of one element and refuses a source that changes the element's own tag or range. An element's id survives a children-only edit, so the inverse addresses the same id.
+
+`setInline {id, runs}` (rich text inside one block, `src/inline/`) writes only that block's children, plus a `Link` import when a new link needs one (its inverse ends with `restoreImports`). It writes some strings into the TSX, so it validates like `setProp` (`src/inline/validate.ts`): a `code`, `ref` or `hb` atom and a link's `hrefExpr` must already be in the block; a new `var` must be `{{NAME}}` under the source-stage rule; every `href` passes `isAllowedUrl`; the attributes of a new mark element pass `propProblem`. Library components that act as marks are the constant `LIB_MARKS` in `src/inline/analyze.ts` (site-kit's `A` and `Code`); `STRING_ONLY` lists the components whose `children` is a string, so no marks nest inside them: those two plus `PrimaryButton` and `SecondaryButton` (a block inside one of those is plain text only). Extend both lists there. More rules of `setInline`:
+- A new mark's tag must pass the real allowlists, not a copy: the interpreter's `HTML_ALLOWED` and `verify`'s `TAGS` for a lowercase tag, `RE_COMPONENTS` for a component (`tagProblem` in `validate.ts`).
+- A new mark copies the template's own tag and its literal attributes: strings, bare flags and an all-literal `style={{ ... }}` object (string or number values, no identifiers or calls). Any other expression or spread attribute is dropped. A strike is a `span` with `style={{ textDecoration: "line-through" }}`, and a `span` with that style reads back as strike.
+- `LIMITS.inlineTotalChars` caps the characters of all runs in one op, on top of the per-run caps.
+- A mark's `key` is `e<offset>` of its element counted from the end of the block's opening tag (`openEnd`), so it survives an earlier op moving the block in the file.
+- A `setInline` is refused when its block's children were already edited earlier in the same list: its marks' keys and the op's `runs` were read from the base source. Send that `setInline` in its own apply.
 
 `replaceSource` accepts only the entry and the files in its import closure, which are the files `bundleHash` covers.
 
