@@ -758,6 +758,38 @@ describe("useCanvasEditor", () => {
     expect(h.result.current.frame.error).toBeNull();
   });
 
+  it("a move queued behind a slow op moves the block it was made on, not the one selected since", async () => {
+    const h = await mount();
+    await selectHeading(h);
+    const release = holdNextOps();
+    await styleSelected(h, "textAlign", "center");
+    await act(async () => {
+      h.result.current.edit(({ targetId }) =>
+        targetId
+          ? {
+              ops: [
+                {
+                  op: "move",
+                  id: targetId,
+                  parentId: `0#r${api.s.version}`,
+                  index: 1,
+                },
+              ],
+              select: { kind: "path", path: "0.1" },
+            }
+          : null
+      );
+    });
+    await act(async () => {
+      h.result.current.select(`0.1#b${api.s.version}`);
+    });
+    await act(async () => release());
+    await tick();
+    expect(api.ops()[1]?.body).toMatchObject({
+      ops: [{ op: "move", id: "0.0#a2" }],
+    });
+  });
+
   it("marks the frame stale from an edit until the next render lands", async () => {
     const h = await mount();
     await tick(0);
