@@ -111,7 +111,10 @@ vi.mock("@/lib/compile-template", () => ({
 vi.mock("../code-template-ai-panel", () => ({
   CodeTemplateAIPanel: () => <div>AI panel</div>,
 }));
-vi.mock("../send-test-modal", () => ({ SendTestModal: () => null }));
+vi.mock("../send-test-modal", () => ({
+  SendTestModal: ({ isOpen }: { isOpen: boolean }) =>
+    isOpen ? <div>send test modal</div> : null,
+}));
 vi.mock("../success-celebration", () => ({ SuccessCelebration: () => null }));
 vi.mock("../code-template-preview", () => ({
   CodeTemplatePreview: () => <div>preview panel</div>,
@@ -119,23 +122,33 @@ vi.mock("../code-template-preview", () => ({
 vi.mock("../version-history-panel", () => ({
   VersionHistoryPanel: () => null,
 }));
-// Shows the current view and save status, and one button per tab the
-// editor asks for.
+// Shows the current view and save status, one button per tab the editor
+// asks for, and Publish and Send test.
 vi.mock("../code-template-toolbar", () => ({
   CodeTemplateToolbar: ({
     view,
     views,
     saveStatus,
     onViewChange,
+    onPublish,
+    onSendTest,
   }: {
     view: string;
     views?: string[];
     saveStatus: string;
     onViewChange: (v: string) => void;
+    onPublish: () => void;
+    onSendTest: () => void;
   }) => (
     <div>
       <output aria-label="current view">{view}</output>
       <output aria-label="save status">{saveStatus}</output>
+      <button onClick={onPublish} type="button">
+        publish
+      </button>
+      <button onClick={onSendTest} type="button">
+        send test
+      </button>
       {(views ?? ["design", "code"]).map((v) => (
         <button key={v} onClick={() => onViewChange(v)} type="button">
           tab {v}
@@ -145,6 +158,7 @@ vi.mock("../code-template-toolbar", () => ({
   ),
 }));
 
+import { usePublishTemplate } from "@/hooks/use-template-queries";
 import { KEEP_RETRY_MS, NOTICES } from "../canvas/use-canvas-editor";
 import { CodeTemplateEditor } from "../code-template-editor";
 
@@ -463,5 +477,29 @@ describe("CodeTemplateEditor: the Visual view", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("Publish and Send test keep the canvas draft first, and stop when it didn't land", async () => {
+    const publish = usePublishTemplate("acme", "t1").mutateAsync as ReturnType<
+      typeof vi.fn
+    >;
+    const api = stubApi(editableTree, keepLimited(2));
+    renderEditor();
+    await centreHeading(api);
+
+    fireEvent.click(screen.getByText("publish"));
+    await waitFor(() => expect(saveStatus()).toBe("error"));
+    expect(keepsOf(api)).toHaveLength(1);
+    expect(publish).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByText("send test"));
+    await waitFor(() => expect(keepsOf(api)).toHaveLength(2));
+    await waitFor(() => expect(saveStatus()).toBe("error"));
+    expect(screen.queryByText("send test modal")).toBeNull();
+
+    // The third keep lands: Publish goes ahead once it has.
+    fireEvent.click(screen.getByText("publish"));
+    await waitFor(() => expect(publish).toHaveBeenCalledTimes(1));
+    expect(keepsOf(api)).toHaveLength(3);
   });
 });

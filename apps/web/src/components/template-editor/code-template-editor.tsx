@@ -272,6 +272,10 @@ export function CodeTemplateEditor({
   // Handle publish
   const handlePublish = useCallback(async () => {
     const isFirstPublish = template.status === "DRAFT";
+    // Publish what the canvas shows: its open draft is kept first.
+    if (!(await keepCanvasDraft())) {
+      return;
+    }
     try {
       // Save subject first if changed
       if (subject !== template.subject) {
@@ -301,6 +305,7 @@ export function CodeTemplateEditor({
     publishMutation,
     template.status,
     template.subject,
+    keepCanvasDraft,
   ]);
 
   // Handle unpublish
@@ -514,7 +519,11 @@ export function CodeTemplateEditor({
             onDuplicate={handleDuplicate}
             onPublish={handlePublish}
             onRename={handleRename}
-            onSendTest={() => setShowSendTestModal(true)}
+            onSendTest={async () => {
+              if (await keepCanvasDraft()) {
+                setShowSendTestModal(true);
+              }
+            }}
             onSubjectChange={handleSubjectChange}
             onToggleVersionHistory={() => setShowVersionHistory((v) => !v)}
             onUnpublish={handleUnpublish}
