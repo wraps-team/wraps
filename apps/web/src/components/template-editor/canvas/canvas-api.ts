@@ -91,36 +91,67 @@ export type ApiResult = {
   retryAfterMs: number | null;
 };
 
-/** One call through the proxy. Never throws for an HTTP status; a network failure is status 0. */
+/** `callEditor`'s default timeout; render and keep pass a longer one. */
+export const EDITOR_TIMEOUT_MS = 10_000;
+
+const FAILED: ApiResult = { status: 0, body: null, retryAfterMs: null };
+
+/**
+ * One call through the proxy. Never throws for an HTTP status; a network
+ * failure, or no answer within `timeoutMs` (the request is aborted), is
+ * status 0. A hung request would otherwise hold the session's queue.
+ */
 export async function callEditor(
   url: string,
   init: {
     method: "GET" | "POST" | "DELETE";
     body?: unknown;
     keepalive?: boolean;
+    timeoutMs?: number;
   }
 ): Promise<ApiResult> {
+  const controller = new AbortController();
+  // Raced as well as passed as the signal, so the call settles on time even
+  // if the request ignores the abort.
+  const timedOut = new Promise<never>((_, reject) => {
+    controller.signal.addEventListener(
+      "abort",
+      () => reject(controller.signal.reason),
+      {
+        once: true,
+      }
+    );
+  });
+  timedOut.catch(() => null);
+  const timer = setTimeout(
+    () => controller.abort(),
+    init.timeoutMs ?? EDITOR_TIMEOUT_MS
+  );
   let res: Response;
-  try {
-    res = await fetch(url, {
-      method: init.method,
-      cache: "no-store",
-      ...(init.keepalive ? { keepalive: true } : {}),
-      ...(init.body === undefined
-        ? {}
-        : {
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify(init.body),
-          }),
-    });
-  } catch {
-    return { status: 0, body: null, retryAfterMs: null };
-  }
   let body: unknown = null;
   try {
-    body = await res.json();
+    res = await Promise.race([
+      fetch(url, {
+        method: init.method,
+        cache: "no-store",
+        // A keepalive request (the page is going away) is left to finish.
+        ...(init.keepalive
+          ? { keepalive: true }
+          : { signal: controller.signal }),
+        ...(init.body === undefined
+          ? {}
+          : {
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify(init.body),
+            }),
+      }),
+      timedOut,
+    ]);
+    body = await Promise.race([res.json().catch(() => null), timedOut]);
   } catch {
-    body = null;
+    return FAILED;
+  } finally {
+    clearTimeout(timer);
   }
   const retryAfter = Number(res.headers.get("retry-after"));
   return {
@@ -180,6 +211,31 @@ export async function fetchTree(
     throw new TreeError(r.status, "The template's tree didn't parse");
   }
   return parsed.data;
+}
+
+/**
+ * The current tree's id for a node id the canvas frame sent, or null to drop
+ * the click. While the frame is stale after a path-keeping edit, an id the
+ * tree no longer has re-maps by path. Once blocks have moved (`shifted`), the
+ * frame's ids and paths name other blocks (an identical block that moved
+ * into a place takes its id), so every click waits for the new render.
+ */
+export function resolveFrameId(
+  id: string,
+  tree: CanvasTree | null,
+  frame: { stale: boolean; shifted: boolean }
+): string | null {
+  if (!tree || frame.shifted) {
+    return null;
+  }
+  if (tree.nodes.some((n) => n.id === id)) {
+    return id;
+  }
+  if (!frame.stale) {
+    return null;
+  }
+  const path = pathOf(id);
+  return tree.nodes.find((n) => pathOf(n.id) === path)?.id ?? null;
 }
 
 /** Whether the Visual view can edit this tree (and so is the default view). */

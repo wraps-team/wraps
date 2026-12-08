@@ -11,7 +11,6 @@ import {
   type RefObject,
   useCallback,
   useEffect,
-  useMemo,
   useState,
 } from "react";
 import { Button } from "@/components/ui/button";
@@ -19,7 +18,7 @@ import {
   type CanvasTree,
   isVisualEditable,
   type KeepResult,
-  pathOf,
+  resolveFrameId,
 } from "./canvas-api";
 import { CanvasFrame } from "./canvas-frame";
 import { CanvasInspector } from "./canvas-inspector";
@@ -32,7 +31,7 @@ type CanvasViewProps = {
   orgSlug: string;
   templateId: string;
   /** After each keep: the editor reloads the template so Code and AI see it. */
-  onKept: (result: KeepResult) => Promise<void> | void;
+  onKept: (result: KeepResult) => Promise<boolean> | boolean;
   /** Set to the canvas's flush while mounted; a view switch awaits it. */
   flushRef: RefObject<(() => Promise<boolean>) | null>;
   onOpenCode: () => void;
@@ -61,26 +60,12 @@ export function CanvasView({
     };
   }, [flushRef, flush]);
 
-  const nodeIds = useMemo(
-    () => new Set(canvas.tree?.nodes.map((n) => n.id) ?? []),
-    [canvas.tree]
-  );
-  // While the frame still shows an older tree (every edit changes ids until
-  // the next render lands), a click re-maps by path to the current tree.
+  // The frame can show an older tree than the session's (see `resolveFrameId`).
   const { tree } = canvas;
-  const stale = canvas.frame.stale;
+  const { stale, shifted } = canvas.frame;
   const resolveId = useCallback(
-    (id: string) => {
-      if (nodeIds.has(id)) {
-        return id;
-      }
-      if (!(stale && tree)) {
-        return null;
-      }
-      const path = pathOf(id);
-      return tree.nodes.find((n) => pathOf(n.id) === path)?.id ?? null;
-    },
-    [nodeIds, stale, tree]
+    (id: string) => resolveFrameId(id, tree, { stale, shifted }),
+    [tree, stale, shifted]
   );
 
   if (!canvas.tree) {
@@ -148,7 +133,7 @@ export function CanvasView({
               saving={canvas.saving}
             />
             <Button
-              disabled={!canvas.canUndo}
+              disabled={!canvas.canUndo || canvas.structuralPending}
               onClick={() => canvas.undo()}
               size="sm"
               title="Undo (Cmd+Z)"

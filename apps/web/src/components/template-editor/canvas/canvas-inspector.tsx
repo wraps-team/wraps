@@ -140,7 +140,8 @@ function pxField(node: CanvasNode, key: string) {
 type CanvasInspectorProps = {
   tree: CanvasTree;
   selectedId: string | null;
-  edit: (build: EditBuilder, options?: EditOptions) => unknown;
+  /** Resolves whether the edit was applied (false when refused, dropped or failed). */
+  edit: (build: EditBuilder, options?: EditOptions) => Promise<boolean>;
   /** A structural edit or undo is pending: every edit control is disabled. */
   locked?: boolean;
   opError: string | null;
@@ -498,17 +499,32 @@ function AlignButton({
   );
 }
 
+/** A field's commit handler; resolving true means the edit was applied. */
+type CommitHandler = (next: string) => Promise<boolean> | boolean;
+
 /**
  * A field's commit, shared by the text inputs. It skips a value equal to the
- * last one committed or read from the tree (Enter then blur sends one edit,
- * not two), and shows the tree's value again unless the field has focus.
+ * last one applied or read from the tree, or the one in flight (Enter then
+ * blur sends one edit, not two), and shows the tree's value again unless the
+ * field has focus. A value that isn't applied (refused, dropped or failed)
+ * can be committed again (blur commits it), and the tree's value comes back
+ * once a commit fails with the field unfocused.
  */
 function useCommitField<E extends HTMLInputElement | HTMLTextAreaElement>(
   value: string,
-  onCommit: (next: string) => void
+  onCommit: CommitHandler
 ) {
   const ref = useRef<E>(null);
   const last = useRef(value);
+  const inFlight = useRef<string | null>(null);
+  const tree = useRef(value);
+  tree.current = value;
+  const showTree = () => {
+    const el = ref.current;
+    if (el && el !== el.ownerDocument.activeElement) {
+      el.value = tree.current;
+    }
+  };
   useEffect(() => {
     last.current = value;
     const el = ref.current;
@@ -516,12 +532,20 @@ function useCommitField<E extends HTMLInputElement | HTMLTextAreaElement>(
       el.value = value;
     }
   }, [value]);
-  const commit = (next: string) => {
-    if (next === last.current) {
+  const commit = async (next: string) => {
+    if (next === last.current || next === inFlight.current) {
       return;
     }
-    last.current = next;
-    onCommit(next);
+    inFlight.current = next;
+    const applied = await onCommit(next);
+    if (inFlight.current === next) {
+      inFlight.current = null;
+    }
+    if (applied) {
+      last.current = next;
+    } else {
+      showTree();
+    }
   };
   return { ref, commit };
 }
@@ -538,7 +562,7 @@ function TextField({
   value: string;
   disabled: boolean;
   hint?: string;
-  onCommit: (value: string) => void;
+  onCommit: CommitHandler;
 }) {
   const id = useId();
   const { ref, commit } = useCommitField<HTMLTextAreaElement>(value, onCommit);
@@ -577,7 +601,7 @@ function CommitInput({
   value: string;
   placeholder?: string;
   inputMode?: "numeric";
-  onCommit: (value: string) => void;
+  onCommit: CommitHandler;
 }) {
   const id = useId();
   const field = useCommitField<HTMLInputElement>(value, onCommit);

@@ -407,6 +407,8 @@ export function CodeTemplateEditor({
 
   // A Visual keep changed the stored source: follow it, so Code, the AI panel
   // and the preview don't work from the source before it.
+  // Resolves false when the kept source couldn't be reloaded: the flush then
+  // fails, so a view switch doesn't open Code on the old source.
   const handleCanvasKept = useCallback(async () => {
     try {
       await reloadBase();
@@ -415,8 +417,10 @@ export function CodeTemplateEditor({
       });
       setSaveStatus("saved");
       setLastSavedAt(new Date());
+      return true;
     } catch {
       setSaveStatus("error");
+      return false;
     }
   }, [reloadBase, queryClient, orgSlug, templateId]);
 

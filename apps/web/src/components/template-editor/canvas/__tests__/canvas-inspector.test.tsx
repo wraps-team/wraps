@@ -2,7 +2,14 @@
  * @vitest-environment jsdom
  */
 
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { CanvasTree } from "../canvas-api";
@@ -84,7 +91,11 @@ const tree: CanvasTree = {
 };
 
 /** Runs each queued builder against the tree with the selection given, like the hook. */
-function mount(selectedId: string | null, locked = false) {
+function mount(
+  selectedId: string | null,
+  locked = false,
+  applied: () => boolean = () => true
+) {
   const edits: CanvasEdit[] = [];
   const structural: boolean[] = [];
   const edit = vi.fn((build: EditBuilder, options?: EditOptions) => {
@@ -93,6 +104,7 @@ function mount(selectedId: string | null, locked = false) {
       edits.push(e);
       structural.push(options?.structural === true);
     }
+    return Promise.resolve(e !== null && applied());
   });
   const onOpenCode = vi.fn();
   render(
@@ -300,6 +312,30 @@ describe("CanvasInspector", () => {
     fireEvent.keyDown(box, { key: "Enter" });
     fireEvent.blur(box);
     expect(edits).toHaveLength(1);
+  });
+
+  it("a value that isn't applied can be committed again: Enter is refused, then blur sends it", async () => {
+    let applied = false;
+    const { edits } = mount("0.0.0#h", false, () => applied);
+    const box = screen.getByLabelText("Text") as HTMLTextAreaElement;
+    box.focus();
+    fireEvent.change(box, { target: { value: "New title" } });
+    fireEvent.keyDown(box, { key: "Enter" });
+    await act(async () => undefined);
+    // Refused while the field has focus: the typing stays.
+    expect(box.value).toBe("New title");
+    applied = true;
+    fireEvent.blur(box);
+    expect(edits).toHaveLength(2);
+  });
+
+  it("a value that isn't applied leaves an unfocused field: it shows the tree's value again", async () => {
+    const { edits } = mount("0.0.0#h", false, () => false);
+    const box = screen.getByLabelText("Text") as HTMLTextAreaElement;
+    fireEvent.change(box, { target: { value: "Never applied" } });
+    fireEvent.blur(box);
+    expect(edits).toHaveLength(1);
+    await waitFor(() => expect(box.value).toBe("Welcome"));
   });
 
   it("keeps the person's typing and focus when an edit changes the block's id", () => {

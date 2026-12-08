@@ -40,8 +40,9 @@ import {
  *   tree's on load.
  * - Node ids change after an edit (they hash literal props and are
  *   positional), so after each ops or undo call the tree is refetched inside
- *   the queue and the selection is re-mapped by index path. An edit's ops are
- *   built when the queue reaches it, from the selection at that moment.
+ *   the queue. Ids are re-mapped by index path only after this session's own
+ *   setText / setProp / setStyle, which keep every block's path (see
+ *   `adoptTree`). An edit targets the block selected when it was made.
  * - Undo pops the open draft's staged seqs; there is no undo after a keep.
  * - Auto-keep: 5 s idle, a view switch (`flush`), the page going hidden, and
  *   unmount or `pagehide` (a `keepalive` fetch with no body).
@@ -50,13 +51,33 @@ import {
 export const IDLE_KEEP_MS = 5000;
 export const RENDER_DEBOUNCE_MS = 300;
 export const KEEP_RETRY_MS = 10_000;
+/** Render and keep compile, so they get longer than other calls (`callEditor`'s default). */
+export const SLOW_TIMEOUT_MS = 15_000;
 
 export const NOTICES = {
   refreshed: "Template changed, refreshed",
   droppedElsewhere:
     "Template changed elsewhere; your last unsaved edits were dropped",
   retrying: "Too many changes, retrying",
+  blockChanged: "That block changed, edit not applied",
 } as const;
+
+/** The ops that keep every block's index path: only after these is an id re-mapped by path. */
+const PATH_KEEPING_OPS = new Set(["setText", "setProp", "setStyle"]);
+
+const keepsPaths = (ops: unknown[]) =>
+  ops.every((op) =>
+    PATH_KEEPING_OPS.has(String((op as { op?: unknown } | null)?.op))
+  );
+
+/** Same nodes in the same order: every id still names the block it named. */
+function sameNodes(a: CanvasTree | null, b: CanvasTree): boolean {
+  return (
+    a !== null &&
+    a.nodes.length === b.nodes.length &&
+    a.nodes.every((n, i) => n.id === b.nodes[i]?.id)
+  );
+}
 
 /** Where the selection goes after an edit lands. Default: the node at the same path. */
 export type SelectAfter =
@@ -68,23 +89,24 @@ export type CanvasEdit = { ops: unknown[]; select?: SelectAfter };
 
 /**
  * Builds an edit when the queue reaches it; null skips it. `targetId` is the
- * block selected when the edit was made, re-mapped by path through every
- * tree refetch since; a later selection never moves it.
+ * block selected when the edit was made, followed through this session's own
+ * path-keeping edits since; a later selection never moves it, and any other
+ * change to the tree drops the edit (see `adoptTree`).
  */
 export type EditBuilder = (ctx: {
   targetId: string | null;
   tree: CanvasTree;
 }) => CanvasEdit | null;
 
-/** A queued edit's target, re-mapped in place as ids change. */
-type Target = { id: string | null };
+/** A queued edit's target, re-mapped in place as ids change; `dropped` once its block can't be followed. */
+type Target = { id: string | null; dropped: boolean };
 
 export type EditOptions = {
   /**
    * The edit adds, removes or moves blocks (insert, remove, move,
    * setColumns), so it shifts its siblings' paths. While one is queued or in
-   * flight, `edit` refuses new edits: their targets re-map by path, and the
-   * path could name a different block once it lands.
+   * flight, `edit` and `undo` refuse: an edit queued behind it would be
+   * dropped once it lands anyway (see `adoptTree`).
    */
   structural?: boolean;
 };
@@ -97,6 +119,12 @@ export type CanvasFrame = {
   rendering: boolean;
   /** The frame shows an older tree's node ids (a render is due or failed). */
   stale: boolean;
+  /**
+   * Blocks moved since the frame's render (a structural edit, an undo or a
+   * change from elsewhere): its ids and paths no longer name the blocks they
+   * show, so clicks are dropped until a render of the current tree lands.
+   */
+  shifted: boolean;
 };
 
 export type CanvasNotice = { tone: "info" | "error"; message: string };
@@ -124,6 +152,7 @@ const INITIAL: CanvasState = {
     error: null,
     rendering: false,
     stale: false,
+    shifted: false,
   },
   notice: null,
   opError: null,
@@ -135,8 +164,11 @@ const INITIAL: CanvasState = {
 type Options = {
   orgSlug: string;
   templateId: string;
-  /** After each successful keep, before the queue moves on. */
-  onKept?: (result: KeepResult) => Promise<void> | void;
+  /**
+   * After each successful keep, before the queue moves on. Resolving false
+   * (the editor couldn't reload the kept template) makes the flush fail.
+   */
+  onKept?: (result: KeepResult) => Promise<boolean> | boolean;
 };
 
 const newTurnId = () => crypto.randomUUID();
@@ -196,6 +228,8 @@ function createSession(queryClient: QueryClient, initial: Options) {
   let keepRetryTimer: ReturnType<typeof setTimeout> | undefined;
   let keepRetried = false;
   let renderRev = 0;
+  // Bumped on every adopted tree: a render that started before it shows an older tree.
+  let treeRev = 0;
   let disposed = false;
   const pendingTargets = new Set<Target>();
   let structural = 0;
@@ -253,15 +287,21 @@ function createSession(queryClient: QueryClient, initial: Options) {
   }
 
   /**
-   * Reads the tree (with the turnId only while the draft is open) and
-   * re-maps the selection. `adoptHash` takes its bundleHash: on load and
-   * after a conflict, never after this session's own ops or undo, whose
-   * responses already carry the hash.
+   * Reads the tree (with the turnId only while the draft is open) and adopts
+   * it (`adoptTree`). `adoptHash` takes its bundleHash: on load and after a
+   * conflict, never after this session's own ops or undo, whose responses
+   * already carry the hash. `keepPaths` only after this session's own
+   * path-keeping edit.
    */
-  async function refreshTree(
-    adoptHash: boolean,
-    after?: SelectAfter
-  ): Promise<CanvasTree | null> {
+  async function refreshTree({
+    adoptHash,
+    keepPaths = false,
+    after,
+  }: {
+    adoptHash: boolean;
+    keepPaths?: boolean;
+    after?: SelectAfter;
+  }): Promise<CanvasTree | null> {
     const readTurn = open ? turnId : null;
     let tree: CanvasTree;
     try {
@@ -275,7 +315,7 @@ function createSession(queryClient: QueryClient, initial: Options) {
       if (err instanceof TreeError && err.status === 404 && readTurn) {
         // The draft is gone (kept or discarded elsewhere): read the template.
         endTurn();
-        return refreshTree(true, after);
+        return refreshTree({ adoptHash: true, after });
       }
       set({
         treeError:
@@ -286,19 +326,71 @@ function createSession(queryClient: QueryClient, initial: Options) {
     if (adoptHash) {
       bundleHash = tree.bundleHash;
     }
+    adoptTree(tree, keepPaths, after);
+    return tree;
+  }
+
+  /**
+   * Adopts a new tree and re-points pending edits and the selection at it.
+   *
+   * Only this session's own setText / setProp / setStyle keep every block's
+   * path, so only then is an id re-mapped by path. Any other new tree (an
+   * insert, remove, move, undo, or a change from elsewhere) is taken as is:
+   * - a pending edit's target is dropped unless the tree is unchanged. A
+   *   path can name another block now, and so can an id: it is the path plus
+   *   a hash of the tag and literal props only, so a block that moves into
+   *   the place with the same tag and props (a section with other children)
+   *   takes it;
+   * - the selection keeps its id if the id still exists, or clears;
+   * - the frame is marked shifted.
+   * An explicit `after` (this session's own insert or move) places the selection.
+   */
+  function adoptTree(
+    tree: CanvasTree,
+    keepPaths: boolean,
+    after?: SelectAfter
+  ) {
+    const unchanged = sameNodes(state.tree, tree);
     for (const target of pendingTargets) {
-      target.id = remap(tree, target.id);
+      if (keepPaths) {
+        const had = target.id !== null;
+        target.id = remap(tree, target.id);
+        target.dropped ||= had && target.id === null;
+      } else if (!unchanged && target.id !== null) {
+        target.id = null;
+        target.dropped = true;
+      }
+    }
+    let selectedId: string | null;
+    if (after && after.kind !== "same") {
+      selectedId = remap(tree, null, after);
+    } else if (keepPaths) {
+      selectedId = remap(tree, state.selectedId);
+    } else {
+      const id = state.selectedId;
+      selectedId =
+        id !== null && tree.nodes.some((n) => n.id === id) ? id : null;
+    }
+    const shifted = !(keepPaths || unchanged);
+    if (!unchanged) {
+      treeRev += 1;
     }
     set({
       tree,
       treeError: null,
-      selectedId: remap(tree, state.selectedId, after),
+      selectedId,
+      ...(shifted ? { frame: { ...state.frame, shifted: true } } : {}),
     });
-    return tree;
+    if (shifted && state.frame.html !== null) {
+      scheduleRender(0);
+    }
   }
 
   function scheduleRender(delay = RENDER_DEBOUNCE_MS) {
     clearTimeout(renderTimer);
+    if (disposed) {
+      return;
+    }
     if (!state.frame.stale) {
       set({ frame: { ...state.frame, stale: true } });
     }
@@ -313,11 +405,13 @@ function createSession(queryClient: QueryClient, initial: Options) {
     }
     renderRev += 1;
     const rev = renderRev;
+    const startTree = treeRev;
     const readTurn = open ? turnId : null;
     set({ frame: { ...state.frame, rendering: true } });
     const r = await callEditor(url("/render"), {
       method: "POST",
       body: { nodeIds: true, ...(readTurn ? { turnId: readTurn } : {}) },
+      timeoutMs: SLOW_TIMEOUT_MS,
     });
     if (rev !== renderRev || disposed) {
       return;
@@ -325,13 +419,16 @@ function createSession(queryClient: QueryClient, initial: Options) {
     if (r.status === 200) {
       const parsed = renderResponseSchema.safeParse(r.body);
       if (parsed.success && parsed.data.html !== "") {
+        // A tree adopted while this render was out may differ from what it shows.
+        const current = startTree === treeRev;
         set({
           frame: {
             html: parsed.data.html,
             issues: parsed.data.issues,
             error: null,
             rendering: false,
-            stale: false,
+            stale: current ? false : state.frame.stale,
+            shifted: current ? false : state.frame.shifted,
           },
         });
         return;
@@ -397,7 +494,7 @@ function createSession(queryClient: QueryClient, initial: Options) {
       // Every change was undone: there is nothing to keep.
       await discardTask(keepalive);
       if (!(keepalive || disposed)) {
-        await refreshTree(true);
+        await refreshTree({ adoptHash: true });
       }
       return true;
     }
@@ -405,7 +502,7 @@ function createSession(queryClient: QueryClient, initial: Options) {
     try {
       const r = await callEditor(
         url(`/drafts/${encodeURIComponent(turnId)}/keep`),
-        { method: "POST", keepalive }
+        { method: "POST", keepalive, timeoutMs: SLOW_TIMEOUT_MS }
       );
       return await afterKeep(r, keepalive);
     } finally {
@@ -428,7 +525,7 @@ function createSession(queryClient: QueryClient, initial: Options) {
           );
         }
         set({ notice: null });
-        await opts.onKept?.(parsed.data);
+        return (await opts.onKept?.(parsed.data)) !== false;
       }
       return true;
     }
@@ -437,7 +534,7 @@ function createSession(queryClient: QueryClient, initial: Options) {
       // kept. Drop it and carry on from the template as it is now.
       await discardTask(keepalive);
       if (!(keepalive || disposed)) {
-        await refreshTree(true);
+        await refreshTree({ adoptHash: true });
         scheduleRender(0);
       }
       set({ notice: { tone: "error", message: NOTICES.droppedElsewhere } });
@@ -467,7 +564,7 @@ function createSession(queryClient: QueryClient, initial: Options) {
     if (r.status === 404) {
       endTurn();
       if (!(keepalive || disposed)) {
-        await refreshTree(true);
+        await refreshTree({ adoptHash: true });
       }
       return true;
     }
@@ -480,18 +577,23 @@ function createSession(queryClient: QueryClient, initial: Options) {
     return false;
   }
 
+  /** Resolves whether the edit was applied. */
   async function editTask(
     build: EditBuilder,
     target: Target,
     retried: boolean
-  ) {
+  ): Promise<boolean> {
+    if (target.dropped) {
+      set({ notice: { tone: "error", message: NOTICES.blockChanged } });
+      return false;
+    }
     const tree = state.tree;
     if (!tree || tree.rootId === null || bundleHash === null) {
-      return;
+      return false;
     }
     const edit = build({ targetId: target.id, tree });
     if (!edit) {
-      return;
+      return false;
     }
     set({ opError: null });
     const sentTurn = turnId;
@@ -505,43 +607,44 @@ function createSession(queryClient: QueryClient, initial: Options) {
         set({
           opError: "The change was applied but the response didn't parse",
         });
-        await refreshTree(true);
-        return;
+        await refreshTree({ adoptHash: true });
+        return false;
       }
       open = true;
       seqs.push(parsed.data.seq);
       bundleHash = parsed.data.bundleHash;
       set({ canUndo: true, notice: null });
-      await refreshTree(false, edit.select);
+      await refreshTree({
+        adoptHash: false,
+        keepPaths: keepsPaths(edit.ops),
+        after: edit.select,
+      });
       scheduleRender();
       armIdleKeep();
-      return;
+      return true;
     }
     if (r.status === 409) {
-      await refreshTree(true);
+      await refreshTree({ adoptHash: true });
       set({ notice: { tone: "info", message: NOTICES.refreshed } });
-      return;
+      return false;
     }
     // A full draft: keep it, then retry under the new turnId. With no open
-    // draft the limit is the open-drafts cap, and a keep can't help.
+    // draft the limit is the open-drafts cap, and a keep can't help. Only
+    // when the keep itself landed: a keep 409 dropped the draft's edits.
     if (
       r.status === 422 &&
       errorCodeOf(r.body) === "draft_limit" &&
       !retried &&
       open &&
-      (await keepThenClosed())
+      (await keepTask(false)) &&
+      !open
     ) {
       return editTask(build, target, true);
     }
     set({
       opError: messageOf(r.body) ?? "Couldn't apply the change",
     });
-  }
-
-  /** Keeps the open draft; true when the turn closed (the keep landed). */
-  async function keepThenClosed(): Promise<boolean> {
-    await keepTask(false);
-    return !open;
+    return false;
   }
 
   /** Trusts the API's `lastSeq`: every seq above it is no longer staged. */
@@ -558,7 +661,7 @@ function createSession(queryClient: QueryClient, initial: Options) {
     trimSeqs(parsed.data.lastSeq);
     bundleHash = parsed.data.bundleHash;
     set({ opError: null });
-    await refreshTree(false);
+    await refreshTree({ adoptHash: false });
     scheduleRender();
     armIdleKeep();
   }
@@ -586,7 +689,7 @@ function createSession(queryClient: QueryClient, initial: Options) {
     }
     if (r.status === 404) {
       endTurn();
-      await refreshTree(true);
+      await refreshTree({ adoptHash: true });
       return;
     }
     set({ opError: messageOf(r.body) ?? "Couldn't undo" });
@@ -611,7 +714,7 @@ function createSession(queryClient: QueryClient, initial: Options) {
     },
     load() {
       return enqueue(async () => {
-        const tree = await refreshTree(true);
+        const tree = await refreshTree({ adoptHash: true });
         if (tree && tree.rootId !== null && !tree.codeOnly) {
           scheduleRender(0);
         }
@@ -621,26 +724,37 @@ function createSession(queryClient: QueryClient, initial: Options) {
       set({ selectedId: id });
     },
     /**
-     * Queues an edit of the block selected now (see `EditBuilder`). Refused
-     * (nothing is queued) while a structural edit or an undo is pending.
+     * Queues an edit of the block selected now (see `EditBuilder`). Resolves
+     * whether it was applied: false at once when refused (a structural edit
+     * or an undo is pending, and nothing is queued), or later when it was
+     * dropped or failed.
      */
-    edit(build: EditBuilder, options: EditOptions = {}): Promise<void> {
+    edit(build: EditBuilder, options: EditOptions = {}): Promise<boolean> {
       if (structural > 0) {
-        return Promise.resolve();
+        return Promise.resolve(false);
       }
-      const target: Target = { id: state.selectedId };
+      const target: Target = { id: state.selectedId, dropped: false };
       pendingTargets.add(target);
+      let applied = false;
       const task = async () => {
         try {
-          await editTask(build, target, false);
+          applied = await editTask(build, target, false);
         } finally {
           pendingTargets.delete(target);
         }
       };
-      return options.structural ? enqueueStructural(task) : enqueue(task);
+      return (
+        options.structural ? enqueueStructural(task) : enqueue(task)
+      ).then(() => applied);
     },
-    /** An undo can take back an insert, remove or move, so it counts as structural. */
-    undo() {
+    /**
+     * An undo can take back an insert, remove or move, so it counts as
+     * structural; refused while another structural change is pending.
+     */
+    undo(): Promise<void> {
+      if (structural > 0) {
+        return Promise.resolve();
+      }
       return enqueueStructural(undoTask);
     },
     keep,
@@ -652,7 +766,7 @@ function createSession(queryClient: QueryClient, initial: Options) {
     refreshVisible() {
       return enqueue(async () => {
         const before = state.tree?.bundleHash;
-        const tree = await refreshTree(true);
+        const tree = await refreshTree({ adoptHash: true });
         if (tree && tree.bundleHash !== before) {
           scheduleRender(0);
         }
