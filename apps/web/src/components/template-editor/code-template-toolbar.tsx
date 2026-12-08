@@ -79,6 +79,41 @@ const statusConfig: Record<
   ARCHIVED: { label: "Archived", variant: "secondary" },
 };
 
+/** Where the template was last edited: dashboard, the API or MCP, else the CLI. */
+export function EditOriginBadge({
+  lastEditedFrom,
+  cliProjectPath,
+}: {
+  lastEditedFrom: string | null | undefined;
+  cliProjectPath?: string | null;
+}) {
+  let variant: "info" | "secondary" = "secondary";
+  let icon = <Terminal className="h-3 w-3" />;
+  let label = "Last pushed from CLI";
+  let tip = cliProjectPath ? `Source: ${cliProjectPath}` : "Pushed from CLI";
+  if (lastEditedFrom === "dashboard") {
+    variant = "info";
+    icon = <Globe className="h-3 w-3" />;
+    label = "Last edited on dashboard";
+    tip = "Template was last modified on the dashboard";
+  } else if (lastEditedFrom === "api") {
+    icon = <Code2 className="h-3 w-3" />;
+    label = "Last edited via API";
+    tip = "Template was last modified through the API or MCP";
+  }
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <Badge className="shrink-0 gap-1.5" variant={variant}>
+          {icon}
+          {label}
+        </Badge>
+      </TooltipTrigger>
+      <TooltipContent>{tip}</TooltipContent>
+    </Tooltip>
+  );
+}
+
 export function CodeTemplateToolbar({
   template,
   orgSlug,
@@ -174,36 +209,10 @@ export function CodeTemplateToolbar({
             </Tooltip>
           </div>
 
-          {/* Source indicator */}
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <Badge
-                className="shrink-0 gap-1.5"
-                variant={
-                  template.lastEditedFrom === "dashboard" ? "info" : "secondary"
-                }
-              >
-                {template.lastEditedFrom === "dashboard" ? (
-                  <>
-                    <Globe className="h-3 w-3" />
-                    Last edited on dashboard
-                  </>
-                ) : (
-                  <>
-                    <Terminal className="h-3 w-3" />
-                    Last pushed from CLI
-                  </>
-                )}
-              </Badge>
-            </TooltipTrigger>
-            <TooltipContent>
-              {template.lastEditedFrom === "dashboard"
-                ? "Template was last modified on the dashboard"
-                : template.cliProjectPath
-                  ? `Source: ${template.cliProjectPath}`
-                  : "Pushed from CLI"}
-            </TooltipContent>
-          </Tooltip>
+          <EditOriginBadge
+            cliProjectPath={template.cliProjectPath}
+            lastEditedFrom={template.lastEditedFrom}
+          />
 
           <SaveStatusIndicator
             className="shrink-0"

@@ -30,6 +30,12 @@ import {
   FULL_ACCESS_PERMISSIONS,
   READ_ONLY_PERMISSIONS,
 } from "../services/api-keys";
+import {
+  applyOpsWithAudit,
+  keepDraftWithAudit,
+  type OpsActor,
+  opsSource,
+} from "../services/template-ops";
 
 // index.ts starts a local server unless it thinks it runs on Lambda; it
 // reads this once, at import. Cleared after, so the adapter's in-process
@@ -663,6 +669,61 @@ describe("the ops flow", () => {
     expect(
       await db.select().from(templateOp).where(eq(templateOp.templateId, id))
     ).toEqual([]);
+  });
+});
+
+describe("where an ops edit came from", () => {
+  const actorFor = (apiKeyId: string | null): OpsActor => ({
+    auth: { organizationId: ids.org, userId: ids.user, apiKeyId },
+    ipAddress: null,
+    userAgent: null,
+  });
+
+  async function origin(id: string) {
+    const [row] = await db.select().from(template).where(eq(template.id, id));
+    return row?.lastEditedFrom;
+  }
+
+  async function commitAs(actor: OpsActor, text: string) {
+    const id = await seedTemplate();
+    const t = await tree(id);
+    const r = await applyOpsWithAudit(actor, {
+      id,
+      bundleHash: t.bundleHash,
+      ops: [{ op: "setText", id: textId(t, "First line"), text }],
+      commit: true,
+      source: opsSource(actor.auth),
+    });
+    expect(r).toMatchObject({ kind: "ok", committed: true });
+    return id;
+  }
+
+  it("a session commit records dashboard", async () => {
+    expect(await origin(await commitAs(actorFor(null), "S"))).toBe("dashboard");
+  });
+
+  it("an API-key commit records api", async () => {
+    expect(
+      await origin(await commitAs(actorFor(keyIds[0] as string), "K"))
+    ).toBe("api");
+  });
+
+  it("a session keep of an API-key draft records dashboard", async () => {
+    const id = await seedTemplate();
+    const t = await tree(id);
+    const staged = await json("POST", `/v1/templates/${id}/ops`, {
+      body: {
+        bundleHash: t.bundleHash,
+        ops: [{ op: "setText", id: textId(t, "First line"), text: "D" }],
+      },
+    });
+    expect(await origin(id)).not.toBe("dashboard");
+    const kept = await keepDraftWithAudit(actorFor(null), {
+      id,
+      turnId: staged.body.turnId,
+    });
+    expect(kept.kind).toBe("ok");
+    expect(await origin(id)).toBe("dashboard");
   });
 });
 
