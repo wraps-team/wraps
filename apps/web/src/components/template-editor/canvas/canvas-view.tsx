@@ -195,9 +195,9 @@ function CanvasStatus({
 }) {
   let text = notice;
   if (text === null && saving) {
-    text = "Saving…";
+    text = "Saving...";
   } else if (text === null && rendering) {
-    text = "Rendering…";
+    text = "Rendering...";
   }
   return <output className="text-muted-foreground text-xs">{text}</output>;
 }
