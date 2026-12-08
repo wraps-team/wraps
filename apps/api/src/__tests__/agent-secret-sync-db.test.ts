@@ -367,6 +367,36 @@ describe("--apply syncs each agent and keeps going after a failure", () => {
     expect(printed).not.toContain(hash);
   });
 
+  it("stops with exit 1 and no query parameters when listing the agents fails", async () => {
+    const param = "b".repeat(64);
+    const cause = Object.assign(new Error("terminating connection"), {
+      name: "DatabaseError",
+      code: "57P01",
+    });
+    const listing = vi.spyOn(db, "selectDistinct").mockImplementation(() => {
+      throw new DrizzleQueryError(
+        'select distinct "organization_id" from "agent" where "agent"."id" = $1',
+        [param],
+        cause
+      );
+    });
+
+    let result: Awaited<ReturnType<typeof run>>;
+    try {
+      result = await run(["--apply"]);
+    } finally {
+      listing.mockRestore();
+    }
+
+    expect(result.code).toBe(1);
+    expect(result.lines).toEqual([
+      "Could not list agents: DrizzleQueryError: query failed (DatabaseError code 57P01)",
+      "Stopped: 0 listed, 0 synced, 0 failed",
+    ]);
+    expect(result.printed).not.toContain(param);
+    expect(puts).toEqual([]);
+  });
+
   it("refuses an unknown flag before syncing anything", async () => {
     const sync = vi.fn(async () => undefined);
 

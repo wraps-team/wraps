@@ -18,10 +18,10 @@ import { and, asc, DrizzleQueryError, eq, isNotNull } from "drizzle-orm";
 
 import { syncAgentPolicy } from "../services/agent-enforcer";
 
-export const USAGE =
+const USAGE =
   "usage: sync-agent-secrets [--apply] [--org <organizationId>] [--agent <agentId>]";
 
-export type AgentSecretSyncDeps = {
+type AgentSecretSyncDeps = {
   /** Syncs one agent. Defaults to the API's own policy sync. */
   sync?: (agentRow: Agent) => Promise<void>;
   /** Receives each output line. Defaults to stdout. */
@@ -85,7 +85,7 @@ function firstLine(text: string): string {
  * DrizzleQueryError's message ends with the bound values, so only its cause's
  * class and SQLSTATE code are printed.
  */
-export function describeFailure(error: unknown): string {
+function describeFailure(error: unknown): string {
   if (!(error instanceof Error)) {
     return "UnknownError";
   }
@@ -102,11 +102,61 @@ export function describeFailure(error: unknown): string {
   return message ? `${className(error)}: ${message}` : className(error);
 }
 
+type Options = { apply: boolean; filters: Filters };
+
+function parseOptions(argv: string[]): Options {
+  const { values } = parseArgs({
+    args: argv,
+    options: {
+      apply: { type: "boolean" },
+      org: { type: "string" },
+      agent: { type: "string" },
+    },
+    strict: true,
+    allowPositionals: false,
+  });
+  return {
+    apply: values.apply === true,
+    filters: { orgId: values.org, agentId: values.agent },
+  };
+}
+
+type Tally = { candidates: number; synced: number; failed: number };
+
+/** Lists, or with `apply` syncs, each selected agent, one at a time. */
+async function visitAgents(
+  { apply, filters }: Options,
+  sync: (agentRow: Agent) => Promise<void>,
+  out: (line: string) => void,
+  tally: Tally
+): Promise<void> {
+  for (const organizationId of await orgIdsToSync(filters)) {
+    for (const row of await agentsToSync(organizationId, filters)) {
+      tally.candidates += 1;
+      if (!apply) {
+        out(
+          `${organizationId}  ${row.id}  account ${row.awsAccountId}  would sync`
+        );
+        continue;
+      }
+      try {
+        await sync(row);
+        tally.synced += 1;
+        out(`${organizationId}  ${row.id}  synced`);
+      } catch (error) {
+        tally.failed += 1;
+        out(`${organizationId}  ${row.id}  failed: ${describeFailure(error)}`);
+      }
+    }
+  }
+}
+
 /**
  * Runs the tool with the given command-line arguments.
  *
  * @returns The process exit code: 0 when every agent synced (or on a dry
- *   run), 1 when any agent failed, 2 on a usage error.
+ *   run), 1 when any agent failed or the agents could not be listed, 2 on a
+ *   usage error.
  */
 export async function runAgentSecretSync(
   argv: string[],
@@ -116,53 +166,33 @@ export async function runAgentSecretSync(
   const out = deps.out ?? ((line: string) => console.log(line));
   const err = deps.err ?? ((line: string) => console.error(line));
 
-  let values: { apply?: boolean; org?: string; agent?: string };
+  let options: Options;
   try {
-    ({ values } = parseArgs({
-      args: argv,
-      options: {
-        apply: { type: "boolean" },
-        org: { type: "string" },
-        agent: { type: "string" },
-      },
-      strict: true,
-      allowPositionals: false,
-    }));
+    options = parseOptions(argv);
   } catch (error) {
     err(error instanceof Error ? error.message : String(error));
     err(USAGE);
     return 2;
   }
-  const apply = values.apply === true;
-  const filters: Filters = { orgId: values.org, agentId: values.agent };
 
-  let candidates = 0;
-  let synced = 0;
-  let failed = 0;
-  for (const organizationId of await orgIdsToSync(filters)) {
-    for (const row of await agentsToSync(organizationId, filters)) {
-      candidates++;
-      if (!apply) {
-        out(
-          `${organizationId}  ${row.id}  account ${row.awsAccountId}  would sync`
-        );
-        continue;
-      }
-      try {
-        await sync(row);
-        synced++;
-        out(`${organizationId}  ${row.id}  synced`);
-      } catch (error) {
-        failed++;
-        out(`${organizationId}  ${row.id}  failed: ${describeFailure(error)}`);
-      }
-    }
+  const tally: Tally = { candidates: 0, synced: 0, failed: 0 };
+  try {
+    await visitAgents(options, sync, out, tally);
+  } catch (error) {
+    // Listing the agents failed: stop, and print it the same param-free way.
+    err(`Could not list agents: ${describeFailure(error)}`);
+    out(
+      `Stopped: ${tally.candidates} listed, ${tally.synced} synced, ${tally.failed} failed`
+    );
+    return 1;
   }
 
-  if (!apply) {
-    out(`Total: ${candidates} would sync (dry run; pass --apply to sync)`);
+  if (!options.apply) {
+    out(
+      `Total: ${tally.candidates} would sync (dry run; pass --apply to sync)`
+    );
     return 0;
   }
-  out(`Total: ${synced} synced, ${failed} failed`);
-  return failed > 0 ? 1 : 0;
+  out(`Total: ${tally.synced} synced, ${tally.failed} failed`);
+  return tally.failed > 0 ? 1 : 0;
 }
