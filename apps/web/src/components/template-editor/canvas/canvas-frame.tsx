@@ -41,7 +41,7 @@ type CanvasFrameProps = {
   selectedId: string | null;
   width: number;
   onSelect: (id: string) => void;
-  onHover: (id: string | null) => void;
+  onHover?: (id: string | null) => void;
   onUndo: () => void;
 };
 
@@ -87,7 +87,7 @@ export function CanvasFrame({
           return;
         case "wraps-canvas:hover":
           if (m.id === null || cb.nodeIds.has(m.id)) {
-            cb.onHover(m.id);
+            cb.onHover?.(m.id);
           }
           return;
         case "wraps-canvas:height":

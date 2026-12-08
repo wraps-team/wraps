@@ -282,7 +282,7 @@ function stubFetch(
   saves: Array<() => Response | Promise<Response>>,
   { latest = agentTemplate, conversation = [] as unknown[] } = {}
 ) {
-  const fetchMock = vi.fn(async (url: string) => {
+  const fetchMock = vi.fn(async (url: string, _init?: RequestInit) => {
     if (url.endsWith("/save-source")) {
       return (saves.shift() ?? conflict)();
     }
@@ -291,7 +291,17 @@ function stubFetch(
     }
     return json(200, latest);
   });
-  vi.stubGlobal("fetch", fetchMock);
+  // The editor also reads the template's tree to pick its first view. These
+  // tests are about saves, so it is answered (as not visually editable)
+  // outside `fetchMock` and its call counts.
+  vi.stubGlobal(
+    "fetch",
+    vi.fn((url: string, init?: RequestInit) =>
+      url.includes("/editor/tree")
+        ? Promise.resolve(json(422, { error: "unsupported_template" }))
+        : fetchMock(url, init)
+    )
+  );
   const saveBodies = () =>
     fetchMock.mock.calls
       .filter(([url]) => url.endsWith("/save-source"))
@@ -665,12 +675,14 @@ describe("CodeTemplateEditor: AI apply", () => {
     const confirmMock = vi.fn().mockReturnValue(false);
     vi.stubGlobal("confirm", confirmMock);
     let answer: (r: Response) => void = () => undefined;
-    stubFetch([() => new Promise<Response>((resolve) => (answer = resolve))]);
+    const { fetchMock } = stubFetch([
+      () => new Promise<Response>((resolve) => (answer = resolve)),
+    ]);
     renderEditor();
     sendPrompt();
     land("ai source");
     await clickApply();
-    await waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
 
     fireEvent.click(screen.getByText("show code"));
     await screen.findByLabelText("source");

@@ -1,0 +1,408 @@
+// @vitest-environment jsdom
+/**
+ * The Visual view in the rollout editor: which view opens first, what Visual
+ * shows for a template it can't edit, and that a Visual keep moves the base
+ * the Code view mounts from. Mounts the real editor, canvas view, canvas hook,
+ * inspector and code view; the API is a fake behind `fetch`.
+ */
+
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
+import type { Template } from "@wraps/db";
+import { useEffect, useState } from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+vi.mock("sonner", () => ({
+  toast: {
+    success: vi.fn(),
+    error: vi.fn(),
+    warning: vi.fn(),
+    info: vi.fn(),
+    dismiss: vi.fn(),
+  },
+}));
+vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn() }) }));
+vi.mock("next/dynamic", () => ({
+  default: (loader: () => Promise<React.ComponentType<never>>) =>
+    function Dynamic(props: Record<string, unknown>) {
+      const [Component, setComponent] = useState<React.ComponentType<
+        Record<string, unknown>
+      > | null>(null);
+      useEffect(() => {
+        loader().then((c) =>
+          setComponent(() => c as React.ComponentType<Record<string, unknown>>)
+        );
+      }, []);
+      return Component ? <Component {...props} /> : null;
+    },
+}));
+vi.mock("@/actions/organizations", () => ({
+  getSenderDefaultsAction: () => Promise.resolve({ success: false }),
+}));
+vi.mock("@/components/delete-confirm-dialog", () => ({
+  DeleteConfirmDialog: () => null,
+}));
+vi.mock("@/hooks/use-template-queries", () => {
+  const mutation = { mutateAsync: vi.fn(), isPending: false };
+  return {
+    templateKeys: {
+      detail: (o: string, id: string) => ["templates", "detail", o, id],
+    },
+    useDeleteTemplate: () => mutation,
+    useDuplicateTemplate: () => mutation,
+    usePublishTemplate: () => mutation,
+    useUnpublishTemplate: () => mutation,
+    useUpdateTemplate: () => mutation,
+  };
+});
+vi.mock("@/stores/template-store", () => ({
+  useTemplateStore: (select: (s: unknown) => unknown) =>
+    select({ actions: { setSelectedBrandKitId: vi.fn() } }),
+}));
+vi.mock("@wraps/ui/components/ui/resizable", () => ({
+  ResizablePanelGroup: ({ children }: { children: React.ReactNode }) => (
+    <div>{children}</div>
+  ),
+  ResizablePanel: ({ children }: { children: React.ReactNode }) => (
+    <div>{children}</div>
+  ),
+  ResizableHandle: () => null,
+}));
+vi.mock("@wraps/ui/components/ui/tooltip", () => ({
+  Tooltip: ({ children }: { children: React.ReactNode }) => <>{children}</>,
+  TooltipTrigger: ({ children }: { children: React.ReactNode }) => (
+    <>{children}</>
+  ),
+  TooltipContent: () => null,
+}));
+vi.mock("@monaco-editor/react", () => ({
+  default: ({
+    value,
+    onChange,
+  }: {
+    value: string;
+    onChange: (v: string) => void;
+  }) => (
+    <textarea
+      aria-label="source"
+      onChange={(e) => onChange(e.target.value)}
+      value={value}
+    />
+  ),
+}));
+vi.mock("../monaco-react-email", () => ({
+  configureMonacoForReactEmail: () => undefined,
+}));
+vi.mock("@/lib/compile-template", () => ({
+  compileTemplate: vi.fn().mockResolvedValue({
+    compiledHtml: "<p>compiled</p>",
+    compiledText: "compiled",
+    variables: [],
+    testData: {},
+  }),
+}));
+vi.mock("../code-template-ai-panel", () => ({
+  CodeTemplateAIPanel: () => <div>AI panel</div>,
+}));
+vi.mock("../send-test-modal", () => ({ SendTestModal: () => null }));
+vi.mock("../success-celebration", () => ({ SuccessCelebration: () => null }));
+vi.mock("../code-template-preview", () => ({
+  CodeTemplatePreview: () => <div>preview panel</div>,
+}));
+vi.mock("../version-history-panel", () => ({
+  VersionHistoryPanel: () => null,
+}));
+// Shows the current view and one button per tab the editor asks for.
+vi.mock("../code-template-toolbar", () => ({
+  CodeTemplateToolbar: ({
+    view,
+    views,
+    onViewChange,
+  }: {
+    view: string;
+    views?: string[];
+    onViewChange: (v: string) => void;
+  }) => (
+    <div>
+      <output aria-label="current view">{view}</output>
+      {(views ?? ["design", "code"]).map((v) => (
+        <button key={v} onClick={() => onViewChange(v)} type="button">
+          tab {v}
+        </button>
+      ))}
+    </div>
+  ),
+}));
+
+import { CodeTemplateEditor } from "../code-template-editor";
+
+const template = {
+  id: "t1",
+  source: "original source",
+  sourceHash: "hash-1",
+  compiledHtml: "<p>old</p>",
+  testData: {},
+  variables: [],
+  subject: "",
+  previewText: "",
+  emailType: "marketing",
+  brandKitId: null,
+  aiConversationId: null,
+} as unknown as Template;
+const keptTemplate = {
+  ...template,
+  source: "kept source",
+  sourceHash: "hash-kept",
+} as Template;
+
+const editableTree = {
+  bundleHash: "bh-1",
+  entry: "templates/t.tsx",
+  codeOnly: false,
+  codeOnlyReasons: [],
+  codeNodes: [],
+  issues: [],
+  rootId: "0#r",
+  nodes: [
+    { id: "0#r", kind: "element", tag: "Html", childIds: ["0.0#h"] },
+    {
+      id: "0.0#h",
+      kind: "element",
+      tag: "Heading",
+      childIds: ["0.0.0#x"],
+    },
+    { id: "0.0.0#x", kind: "text", value: "Welcome", childIds: [] },
+  ],
+};
+
+const json = (status: number, body: unknown) =>
+  new Response(JSON.stringify(body), { status });
+
+type Route = { method: string; url: string; body: unknown };
+
+function stubApi(
+  tree: unknown | (() => Promise<Response>),
+  keep: () => Promise<Response> = async () =>
+    json(200, { turnId: "t", bundleHash: "bh-kept" })
+) {
+  const calls: Route[] = [];
+  const fetchMock = vi.fn(async (url: string, init: RequestInit = {}) => {
+    const method = init.method ?? "GET";
+    calls.push({
+      method,
+      url,
+      body: init.body ? JSON.parse(init.body as string) : undefined,
+    });
+    if (url.includes("/editor/tree")) {
+      return typeof tree === "function"
+        ? (tree as () => Promise<Response>)()
+        : json(200, tree);
+    }
+    if (url.endsWith("/editor/render")) {
+      return json(200, {
+        html: '<html><body><h1 data-node-id="0.0#h">Welcome</h1></body></html>',
+        issues: [],
+      });
+    }
+    if (url.endsWith("/editor/ops")) {
+      return json(200, { seq: 1, turnId: "t", bundleHash: "bh-2" });
+    }
+    if (url.endsWith("/keep")) {
+      return keep();
+    }
+    if (url.endsWith("/save-source")) {
+      return json(200, { success: true, template: { sourceHash: "hash-3" } });
+    }
+    return json(200, keptTemplate);
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  return {
+    calls,
+    of: (pred: (c: Route) => boolean) => calls.filter(pred),
+  };
+}
+
+function renderEditor() {
+  const queryClient = new QueryClient();
+  queryClient.setQueryData(["templates", "detail", "acme", "t1"], template);
+  return render(
+    <QueryClientProvider client={queryClient}>
+      <CodeTemplateEditor orgSlug="acme" template={template} templateId="t1" />
+    </QueryClientProvider>
+  );
+}
+
+const currentView = () => screen.getByLabelText("current view").textContent;
+
+/** Select the heading in the canvas and centre it; resolves once the op is sent. */
+async function centreHeading(api: ReturnType<typeof stubApi>) {
+  const frame = (await screen.findByTitle(
+    "Template canvas"
+  )) as HTMLIFrameElement;
+  act(() => {
+    window.dispatchEvent(
+      new MessageEvent("message", {
+        data: { type: "wraps-canvas:select", id: "0.0#h" },
+        source: frame.contentWindow,
+      })
+    );
+  });
+  fireEvent.click(await screen.findByRole("button", { name: "Align center" }));
+  await waitFor(() =>
+    expect(api.of((c) => c.url.endsWith("/editor/ops"))).toHaveLength(1)
+  );
+}
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
+beforeEach(() => {
+  vi.clearAllMocks();
+});
+
+describe("CodeTemplateEditor: the Visual view", () => {
+  it("asks the toolbar for Visual, Design and Code tabs", async () => {
+    stubApi(editableTree);
+    renderEditor();
+    expect(screen.getByText("tab visual")).toBeTruthy();
+    expect(screen.getByText("tab design")).toBeTruthy();
+    expect(screen.getByText("tab code")).toBeTruthy();
+    await waitFor(() => expect(currentView()).toBe("visual"));
+  });
+
+  it("opens on Visual when the tree is visually editable, with the canvas in place of the preview", async () => {
+    stubApi(editableTree);
+    renderEditor();
+    await waitFor(() => expect(currentView()).toBe("visual"));
+    expect(await screen.findByTitle("Template canvas")).toBeTruthy();
+    expect(screen.queryByText("preview panel")).toBeNull();
+    expect(screen.queryByText("AI panel")).toBeNull();
+  });
+
+  it("opens on Design for a code-only tree; Visual shows why and offers Code", async () => {
+    stubApi({
+      ...editableTree,
+      codeOnly: true,
+      codeOnlyReasons: ['imports "lodash", which is outside the allowlist'],
+    });
+    renderEditor();
+    await screen.findByText("AI panel");
+    await waitFor(() => expect(currentView()).toBe("design"));
+
+    fireEvent.click(screen.getByText("tab visual"));
+    expect(
+      await screen.findByText(
+        'imports "lodash", which is outside the allowlist'
+      )
+    ).toBeTruthy();
+    expect(screen.queryByTitle("Template canvas")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Open in Code" }));
+    expect(await screen.findByLabelText("source")).toBeTruthy();
+    expect(currentView()).toBe("code");
+  });
+
+  it("opens on Design when the tree has no root; Visual shows the tree's issues", async () => {
+    stubApi({
+      ...editableTree,
+      bundleHash: null,
+      rootId: null,
+      nodes: [],
+      issues: [{ at: "module", message: "Unexpected token (3:4)" }],
+    });
+    renderEditor();
+    await waitFor(() => expect(currentView()).toBe("design"));
+    fireEvent.click(screen.getByText("tab visual"));
+    expect(await screen.findByText("Unexpected token (3:4)")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Open in Code" })).toBeTruthy();
+  });
+
+  it("opens on Design when the tree can't be read", async () => {
+    stubApi(() =>
+      Promise.resolve(json(422, { error: "unsupported_template" }))
+    );
+    renderEditor();
+    await screen.findByText("AI panel");
+    await waitFor(() => expect(currentView()).toBe("design"));
+  });
+
+  it("keeps a tab picked before the tree arrives", async () => {
+    let answer: (r: Response) => void = () => undefined;
+    stubApi(
+      () =>
+        new Promise<Response>((resolve) => {
+          answer = resolve;
+        })
+    );
+    renderEditor();
+    fireEvent.click(screen.getByText("tab code"));
+    await act(async () => answer(json(200, editableTree)));
+    expect(currentView()).toBe("code");
+  });
+
+  it("after a Visual keep, switching to Code mounts the code view with the kept source and hash", async () => {
+    const api = stubApi(editableTree);
+    renderEditor();
+    await centreHeading(api);
+
+    // Leaving Visual keeps the draft first, then reloads the template.
+    fireEvent.click(screen.getByText("tab code"));
+    const source = (await screen.findByLabelText(
+      "source"
+    )) as HTMLTextAreaElement;
+    expect(source.value).toBe("kept source");
+    const keepAt = api.calls.findIndex((c) => c.url.endsWith("/keep"));
+    const reloadAt = api.calls.findIndex(
+      (c, i) => i > keepAt && c.url === "/api/acme/emails/templates/t1"
+    );
+    expect(keepAt).toBeGreaterThan(-1);
+    expect(reloadAt).toBeGreaterThan(keepAt);
+
+    // The next save goes out against the kept hash, not the one before it.
+    fireEvent.change(source, { target: { value: "kept source, edited" } });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /^save$/i }));
+    });
+    await waitFor(() =>
+      expect(api.of((c) => c.url.endsWith("/save-source"))).toHaveLength(1)
+    );
+    expect(
+      api.of((c) => c.url.endsWith("/save-source"))[0]?.body
+    ).toMatchObject({ source: "kept source, edited", ifMatch: "hash-kept" });
+  });
+
+  it("a switch away from Visual waits for the keep before the next view mounts", async () => {
+    let releaseKeep: () => void = () => undefined;
+    const api = stubApi(
+      editableTree,
+      () =>
+        new Promise<Response>((resolve) => {
+          releaseKeep = () =>
+            resolve(json(200, { turnId: "t", bundleHash: "bh-kept" }));
+        })
+    );
+    renderEditor();
+    await centreHeading(api);
+
+    fireEvent.click(screen.getByText("tab code"));
+    await waitFor(() =>
+      expect(api.of((c) => c.url.endsWith("/keep"))).toHaveLength(1)
+    );
+    expect(currentView()).toBe("visual");
+    expect(screen.queryByLabelText("source")).toBeNull();
+
+    await act(async () => releaseKeep());
+    const source = (await screen.findByLabelText(
+      "source"
+    )) as HTMLTextAreaElement;
+    expect(currentView()).toBe("code");
+    expect(source.value).toBe("kept source");
+  });
+});

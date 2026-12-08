@@ -1,0 +1,240 @@
+"use client";
+
+import {
+  ResizableHandle,
+  ResizablePanel,
+  ResizablePanelGroup,
+} from "@wraps/ui/components/ui/resizable";
+import { Code2, Loader2, Monitor, Smartphone, Undo2 } from "lucide-react";
+import {
+  type ReactNode,
+  type RefObject,
+  useEffect,
+  useMemo,
+  useState,
+} from "react";
+import { Button } from "@/components/ui/button";
+import {
+  type CanvasTree,
+  isVisualEditable,
+  type KeepResult,
+} from "./canvas-api";
+import { CanvasFrame } from "./canvas-frame";
+import { CanvasInspector } from "./canvas-inspector";
+import { useCanvasEditor } from "./use-canvas-editor";
+
+const WIDTHS = { desktop: 600, mobile: 375 } as const;
+type Device = keyof typeof WIDTHS;
+
+type CanvasViewProps = {
+  orgSlug: string;
+  templateId: string;
+  /** After each keep: the editor reloads the template so Code and AI see it. */
+  onKept: (result: KeepResult) => Promise<void> | void;
+  /** Set to the canvas's flush while mounted; a view switch awaits it. */
+  flushRef: RefObject<(() => Promise<void>) | null>;
+  onOpenCode: () => void;
+};
+
+/**
+ * The Visual view: the inspector on the left and the canvas in place of the
+ * preview on the right. Edits stage into a draft that keeps itself
+ * (`useCanvasEditor`).
+ */
+export function CanvasView({
+  orgSlug,
+  templateId,
+  onKept,
+  flushRef,
+  onOpenCode,
+}: CanvasViewProps) {
+  const canvas = useCanvasEditor({ orgSlug, templateId, onKept });
+  const [device, setDevice] = useState<Device>("desktop");
+  const { flush } = canvas;
+
+  useEffect(() => {
+    flushRef.current = flush;
+    return () => {
+      flushRef.current = null;
+    };
+  }, [flushRef, flush]);
+
+  const nodeIds = useMemo(
+    () => new Set(canvas.tree?.nodes.map((n) => n.id) ?? []),
+    [canvas.tree]
+  );
+
+  if (!canvas.tree) {
+    return canvas.treeError ? (
+      <Unavailable
+        onOpenCode={onOpenCode}
+        reasons={[canvas.treeError]}
+        title="This template can't be loaded in the visual editor"
+      />
+    ) : (
+      <Centered>
+        <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
+      </Centered>
+    );
+  }
+
+  if (!isVisualEditable(canvas.tree)) {
+    return (
+      <Unavailable
+        onOpenCode={onOpenCode}
+        reasons={reasonsOf(canvas.tree)}
+        title="This template can only be edited as code"
+      />
+    );
+  }
+
+  return (
+    <ResizablePanelGroup className="flex-1" direction="horizontal">
+      <ResizablePanel defaultSize={32} minSize={22}>
+        <CanvasInspector
+          edit={canvas.edit}
+          onOpenCode={onOpenCode}
+          opError={canvas.opError}
+          selectedId={canvas.selectedId}
+          tree={canvas.tree}
+        />
+      </ResizablePanel>
+      <ResizableHandle withHandle />
+      <ResizablePanel defaultSize={68} minSize={40}>
+        <div className="flex h-full flex-col bg-muted/30">
+          <div className="flex items-center gap-2 border-b bg-background px-3 py-1.5">
+            <Button
+              aria-pressed={device === "desktop"}
+              onClick={() => setDevice("desktop")}
+              size="sm"
+              variant="ghost"
+            >
+              <Monitor className="h-4 w-4" />
+              Desktop
+            </Button>
+            <Button
+              aria-pressed={device === "mobile"}
+              onClick={() => setDevice("mobile")}
+              size="sm"
+              variant="ghost"
+            >
+              <Smartphone className="h-4 w-4" />
+              Mobile
+            </Button>
+            <div className="flex-1" />
+            <CanvasStatus
+              notice={canvas.notice?.message ?? null}
+              rendering={canvas.frame.rendering}
+              saving={canvas.saving}
+            />
+            <Button
+              disabled={!canvas.canUndo}
+              onClick={() => canvas.undo()}
+              size="sm"
+              title="Undo (Cmd+Z)"
+              variant="ghost"
+            >
+              <Undo2 className="h-4 w-4" />
+              Undo
+            </Button>
+          </div>
+          {canvas.frame.error || canvas.frame.issues.length > 0 ? (
+            <div
+              className="border-b bg-warning/10 px-3 py-2 text-sm"
+              role="alert"
+            >
+              {canvas.frame.error ? <p>{canvas.frame.error}</p> : null}
+              {canvas.frame.issues.length > 0 ? (
+                <ul className="list-inside list-disc font-mono text-muted-foreground text-xs">
+                  {canvas.frame.issues.map((issue, i) => (
+                    // Issues have no id; their order is the renderer's.
+                    // biome-ignore lint/suspicious/noArrayIndexKey: see above
+                    <li key={i}>{issue.message}</li>
+                  ))}
+                </ul>
+              ) : null}
+            </div>
+          ) : null}
+          <div className="min-h-0 flex-1 overflow-auto p-6">
+            {canvas.frame.html === null ? (
+              <Centered>
+                <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
+              </Centered>
+            ) : (
+              <CanvasFrame
+                html={canvas.frame.html}
+                nodeIds={nodeIds}
+                onSelect={canvas.select}
+                onUndo={canvas.undo}
+                selectedId={canvas.selectedId}
+                width={WIDTHS[device]}
+              />
+            )}
+          </div>
+        </div>
+      </ResizablePanel>
+    </ResizablePanelGroup>
+  );
+}
+
+function reasonsOf(tree: CanvasTree): string[] {
+  if (tree.rootId === null) {
+    return tree.issues.map((i) => i.message);
+  }
+  return tree.codeOnlyReasons;
+}
+
+function CanvasStatus({
+  notice,
+  saving,
+  rendering,
+}: {
+  notice: string | null;
+  saving: boolean;
+  rendering: boolean;
+}) {
+  let text = notice;
+  if (text === null && saving) {
+    text = "Saving…";
+  } else if (text === null && rendering) {
+    text = "Rendering…";
+  }
+  return <output className="text-muted-foreground text-xs">{text}</output>;
+}
+
+function Centered({ children }: { children: ReactNode }) {
+  return (
+    <div className="flex h-full min-h-40 items-center justify-center">
+      {children}
+    </div>
+  );
+}
+
+function Unavailable({
+  title,
+  reasons,
+  onOpenCode,
+}: {
+  title: string;
+  reasons: string[];
+  onOpenCode: () => void;
+}) {
+  return (
+    <div className="flex flex-1 items-center justify-center p-8">
+      <div className="max-w-md space-y-3">
+        <h2 className="font-medium text-base">{title}</h2>
+        {reasons.length > 0 ? (
+          <ul className="list-inside list-disc space-y-1 text-muted-foreground text-sm">
+            {reasons.map((reason) => (
+              <li key={reason}>{reason}</li>
+            ))}
+          </ul>
+        ) : null}
+        <Button onClick={onOpenCode} size="sm" variant="outline">
+          <Code2 className="h-4 w-4" />
+          Open in Code
+        </Button>
+      </div>
+    </div>
+  );
+}

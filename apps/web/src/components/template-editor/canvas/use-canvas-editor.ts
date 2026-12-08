@@ -1,7 +1,13 @@
 "use client";
 
 import { type QueryClient, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import {
   type ApiResult,
   type CanvasIssue,
@@ -631,13 +637,15 @@ export function useCanvasEditor(options: Options) {
     };
   }, [session]);
 
+  const flush = useCallback(() => session.keep(false), [session]);
+
   return {
     ...state,
     select: session.select,
     edit: session.edit,
     undo: session.undo,
     /** Keep the open draft now (a view switch); resolves when it is kept. */
-    flush: () => session.keep(false),
+    flush,
     dismissNotice: session.dismissNotice,
   };
 }
