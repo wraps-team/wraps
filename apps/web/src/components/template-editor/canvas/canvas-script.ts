@@ -1,5 +1,5 @@
 /**
- * The script injected into the canvas iframe (design 5.13). The frame is
+ * The script injected into the canvas iframe. The frame is
  * `sandbox="allow-scripts"` with an opaque origin, so this talks to the
  * dashboard only by `postMessage`, and it does only this:
  *

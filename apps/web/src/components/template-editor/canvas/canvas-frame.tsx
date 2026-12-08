@@ -46,7 +46,7 @@ type CanvasFrameProps = {
 };
 
 /**
- * The rendered template in a sandboxed iframe (design 5.13): scripts only,
+ * The rendered template in a sandboxed iframe: scripts only,
  * never same-origin, so the frame has an opaque origin and reaches the
  * dashboard only by `postMessage`. A message counts only when it comes from
  * this frame's window, parses, and names a node in the current tree.

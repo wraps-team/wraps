@@ -99,7 +99,7 @@ type CanvasInspectorProps = {
 };
 
 /**
- * The selected block's controls (design 4.2, v1 subset). Each control queues
+ * The selected block's controls. Each control queues
  * an edit whose ops are built from the selection when the queue reaches it,
  * so a control used right after another targets the block's new id.
  */

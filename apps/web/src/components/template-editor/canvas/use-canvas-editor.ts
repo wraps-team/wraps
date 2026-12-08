@@ -28,7 +28,7 @@ import {
 } from "./canvas-api";
 
 /**
- * The visual canvas's draft session (design 4.8, as amended by plan review 1).
+ * The visual canvas's draft session.
  *
  * Every edit stages into one draft per `turnId`, with no `commit`. Ops, undo,
  * keep and discard run through one serial queue, so a keep can never race an
