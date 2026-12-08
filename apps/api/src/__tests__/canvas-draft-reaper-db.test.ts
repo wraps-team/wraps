@@ -447,9 +447,11 @@ describe("the canvas draft reaper", () => {
     expect(await opStatuses(ids.org, templateId)).toEqual(["staged"]);
   });
 
-  it("discards a draft whose creator left the org", async () => {
+  it("discards a draft whose creator left the org, even as a writer in another org", async () => {
     const leaver = await addUser("leaver");
     const memberId = await addMember(ids.org, leaver, "member");
+    // Still a templates writer elsewhere: only the draft's own org counts.
+    await addMember(ids.otherOrg, leaver, "owner");
     const { templateId } = await canvasDraft(ids.org, leaver, 2 * HOUR);
     await db
       .delete(member)

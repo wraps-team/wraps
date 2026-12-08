@@ -5,8 +5,9 @@ import { describe, expect, it } from "vitest";
  * Plan 097: the TemplateRenderer's deploy config, read as text (both SST
  * configs sit outside the workspace, and nothing short of a deploy runs
  * them). It pins:
- * - which functions may reach the renderer: only the API, never the workflow
- *   processor or any other handler;
+ * - which functions may reach the renderer: the API, and the
+ *   CanvasDraftReaper cron job, which compiles when it keeps an idle canvas
+ *   draft. Never the workflow processor or any other handler;
  * - what the renderer itself carries: no links, no SST-made grants, an
  *   explicit role and log group, an empty security group, a VPC with no
  *   route out, and an environment of exactly three variables.
@@ -39,6 +40,23 @@ function functionBlock(source: string, name: string) {
   const at = source.indexOf(`new sst.aws.Function("${name}"`);
   expect(at, `sst.aws.Function("${name}")`).toBeGreaterThan(-1);
   return objectAt(source, at);
+}
+
+function cronBlock(source: string, name: string) {
+  const at = source.indexOf(`new sst.aws.CronV2("${name}"`);
+  expect(at, `sst.aws.CronV2("${name}")`).toBeGreaterThan(-1);
+  return objectAt(source, at);
+}
+
+const RENDERER_GRANT =
+  /actions: \["lambda:InvokeFunction"\],\s*resources: \[templateRenderer\.arn\]/;
+
+/** The renderer's name, isolation mode and invoke grant, as the API carries them. */
+function expectRendererCaller(block: string) {
+  expect(block).toContain("TEMPLATE_RENDERER_FUNCTION: templateRenderer.name");
+  // "none" until AWS enables tenant isolation for the account (infra/renderer.ts).
+  expect(block).toContain('TEMPLATE_RENDERER_ISOLATION: "none"');
+  expect(block).toMatch(RENDERER_GRANT);
 }
 
 function workflowProcessorBlock(source: string) {
@@ -186,25 +204,22 @@ describe("SaaS (sst.config.ts + infra/)", () => {
   const api = read("infra/api.ts");
   const renderer = read("infra/renderer.ts");
   const queues = read("infra/queues.ts");
+  const cron = read("infra/cron.ts");
 
-  it("gives the API, and only the API, the renderer's name and invoke grant", () => {
+  it("gives the API and the canvas draft reaper, and no one else, the renderer's name and invoke grant", () => {
     const apiHandler = functionBlock(api, "ApiHandler");
-    expect(apiHandler.text).toContain(
-      "TEMPLATE_RENDERER_FUNCTION: templateRenderer.name"
-    );
-    // "none" until AWS enables tenant isolation for the account (infra/renderer.ts).
-    expect(apiHandler.text).toContain('TEMPLATE_RENDERER_ISOLATION: "none"');
-    expect(apiHandler.text).toMatch(
-      /actions: \["lambda:InvokeFunction"\],\s*resources: \[templateRenderer\.arn\]/
-    );
+    expectRendererCaller(apiHandler.text);
+    const reaper = cronBlock(cron, "CanvasDraftReaper");
+    expectRendererCaller(reaper.text);
+    expect(reaper.text).not.toContain("link:");
 
-    for (const file of [
-      api,
-      queues,
-      read("infra/cron.ts"),
-      read("infra/marketplace.ts"),
-    ]) {
-      const allowed = file === api ? [apiHandler] : [];
+    for (const file of [api, queues, cron, read("infra/marketplace.ts")]) {
+      let allowed: Array<{ start: number; end: number }> = [];
+      if (file === api) {
+        allowed = [apiHandler];
+      } else if (file === cron) {
+        allowed = [reaper];
+      }
       for (const i of indexesOf(
         file,
         /TEMPLATE_RENDERER_FUNCTION|templateRenderer\.arn/
