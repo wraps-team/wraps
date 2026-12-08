@@ -79,6 +79,16 @@ export type EditBuilder = (ctx: {
 /** A queued edit's target, re-mapped in place as ids change. */
 type Target = { id: string | null };
 
+export type EditOptions = {
+  /**
+   * The edit adds, removes or moves blocks (insert, remove, move,
+   * setColumns), so it shifts its siblings' paths. While one is queued or in
+   * flight, `edit` refuses new edits: their targets re-map by path, and the
+   * path could name a different block once it lands.
+   */
+  structural?: boolean;
+};
+
 export type CanvasFrame = {
   /** The last good render; kept when a later render fails. */
   html: string | null;
@@ -100,6 +110,8 @@ export type CanvasState = {
   opError: string | null;
   canUndo: boolean;
   saving: boolean;
+  /** A structural edit or an undo is queued or in flight: new edits are refused. */
+  structuralPending: boolean;
 };
 
 const INITIAL: CanvasState = {
@@ -117,6 +129,7 @@ const INITIAL: CanvasState = {
   opError: null,
   canUndo: false,
   saving: false,
+  structuralPending: false,
 };
 
 type Options = {
@@ -185,6 +198,23 @@ function createSession(queryClient: QueryClient, initial: Options) {
   let renderRev = 0;
   let disposed = false;
   const pendingTargets = new Set<Target>();
+  let structural = 0;
+
+  /** Queues a task that may shift paths; edits are refused until it settles. */
+  function enqueueStructural(task: () => Promise<void>): Promise<void> {
+    structural += 1;
+    set({ structuralPending: true });
+    return enqueue(async () => {
+      try {
+        await task();
+      } finally {
+        structural -= 1;
+        if (structural === 0) {
+          set({ structuralPending: false });
+        }
+      }
+    });
+  }
 
   const url = (path: string) => editorUrl(opts.orgSlug, opts.templateId, path);
 
@@ -590,20 +620,28 @@ function createSession(queryClient: QueryClient, initial: Options) {
     select(id: string | null) {
       set({ selectedId: id });
     },
-    /** Queues an edit of the block selected now (see `EditBuilder`). */
-    edit(build: EditBuilder) {
+    /**
+     * Queues an edit of the block selected now (see `EditBuilder`). Refused
+     * (nothing is queued) while a structural edit or an undo is pending.
+     */
+    edit(build: EditBuilder, options: EditOptions = {}): Promise<void> {
+      if (structural > 0) {
+        return Promise.resolve();
+      }
       const target: Target = { id: state.selectedId };
       pendingTargets.add(target);
-      return enqueue(async () => {
+      const task = async () => {
         try {
           await editTask(build, target, false);
         } finally {
           pendingTargets.delete(target);
         }
-      });
+      };
+      return options.structural ? enqueueStructural(task) : enqueue(task);
     },
+    /** An undo can take back an insert, remove or move, so it counts as structural. */
     undo() {
-      return enqueue(undoTask);
+      return enqueueStructural(undoTask);
     },
     keep,
     /** Keeps the open draft; resolves whether the edits landed (see `keepTask`). */

@@ -29,7 +29,7 @@ import {
 } from "react";
 import { Button } from "@/components/ui/button";
 import { type CanvasNode, type CanvasTree, pathOf } from "./canvas-api";
-import type { CanvasEdit, EditBuilder } from "./use-canvas-editor";
+import type { CanvasEdit, EditBuilder, EditOptions } from "./use-canvas-editor";
 
 type InsertItem = { label: string; node: Record<string, unknown> };
 
@@ -140,7 +140,9 @@ function pxField(node: CanvasNode, key: string) {
 type CanvasInspectorProps = {
   tree: CanvasTree;
   selectedId: string | null;
-  edit: (build: EditBuilder) => unknown;
+  edit: (build: EditBuilder, options?: EditOptions) => unknown;
+  /** A structural edit or undo is pending: every edit control is disabled. */
+  locked?: boolean;
   opError: string | null;
   onOpenCode: () => void;
 };
@@ -154,6 +156,7 @@ export function CanvasInspector({
   tree,
   selectedId,
   edit,
+  locked = false,
   opError,
   onOpenCode,
 }: CanvasInspectorProps) {
@@ -161,12 +164,14 @@ export function CanvasInspector({
 
   /** Queue an edit of the selected block, built against its id when it runs. */
   const onSelected = (
-    make: (n: CanvasNode, t: CanvasTree) => CanvasEdit | null
+    make: (n: CanvasNode, t: CanvasTree) => CanvasEdit | null,
+    options?: EditOptions
   ) =>
     edit(({ targetId: id, tree: t }) => {
       const n = nodeById(t, id);
       return n ? make(n, t) : null;
-    });
+    }, options);
+  const structural: EditOptions = { structural: true };
 
   if (!node) {
     return (
@@ -228,12 +233,15 @@ export function CanvasInspector({
         ops: [{ op: "move", id: n.id, parentId: p.parent.id, index }],
         select: { kind: "path", path: `${p.parentPath}.${index}` },
       };
-    });
+    }, structural);
   const remove = () =>
-    onSelected((n) => ({
-      ops: [{ op: "remove", id: n.id }],
-      select: { kind: "clear" },
-    }));
+    onSelected(
+      (n) => ({
+        ops: [{ op: "remove", id: n.id }],
+        select: { kind: "clear" },
+      }),
+      structural
+    );
   const insertBelow = (insertNode: Record<string, unknown>) =>
     onSelected((n, t) => {
       const p = placementOf(t, n.id);
@@ -251,173 +259,181 @@ export function CanvasInspector({
         ],
         select: { kind: "path", path: `${p.parentPath}.${p.index + 1}` },
       };
-    });
+    }, structural);
 
   const isTextBlock = tag === "Text" || tag === "Heading";
 
   return (
     <InspectorShell opError={opError} title={tag === "Img" ? "Image" : tag}>
-      {isTextBlock || tag === "Button" ? (
-        <Section title="Content">
-          <TextField
-            disabled={text === null}
-            hint={
-              text === null
-                ? "This block has formatting or variables; edit it in the Code view."
-                : undefined
-            }
-            key={`${path}:text`}
-            label={tag === "Button" ? "Label" : "Text"}
-            onCommit={setText}
-            value={text ?? ""}
-          />
-          {tag === "Button" ? (
+      {locked ? (
+        <output className="block text-muted-foreground text-xs">
+          Applying the change...
+        </output>
+      ) : null}
+      {/* Disabling the fieldset disables every control in it. */}
+      <fieldset className="flex min-w-0 flex-col gap-4" disabled={locked}>
+        {isTextBlock || tag === "Button" ? (
+          <Section title="Content">
+            <TextField
+              disabled={text === null}
+              hint={
+                text === null
+                  ? "This block has formatting or variables; edit it in the Code view."
+                  : undefined
+              }
+              key={`${path}:text`}
+              label={tag === "Button" ? "Label" : "Text"}
+              onCommit={setText}
+              value={text ?? ""}
+            />
+            {tag === "Button" ? (
+              <CommitInput
+                key={`${path}:href`}
+                label="Link"
+                onCommit={(v) => setProp("href", v)}
+                value={literalProp(node, "href")}
+              />
+            ) : null}
+          </Section>
+        ) : null}
+
+        {tag === "Img" ? (
+          <Section title="Image">
             <CommitInput
-              key={`${path}:href`}
-              label="Link"
-              onCommit={(v) => setProp("href", v)}
-              value={literalProp(node, "href")}
+              key={`${path}:src`}
+              label="Source URL"
+              onCommit={(v) => setProp("src", v)}
+              value={literalProp(node, "src")}
             />
-          ) : null}
-        </Section>
-      ) : null}
+            <CommitInput
+              key={`${path}:alt`}
+              label="Alt text"
+              onCommit={(v) => setProp("alt", v)}
+              value={literalProp(node, "alt")}
+            />
+            <CommitInput
+              key={`${path}:width`}
+              label="Width"
+              onCommit={(v) => setProp("width", v)}
+              value={literalProp(node, "width")}
+            />
+          </Section>
+        ) : null}
 
-      {tag === "Img" ? (
-        <Section title="Image">
-          <CommitInput
-            key={`${path}:src`}
-            label="Source URL"
-            onCommit={(v) => setProp("src", v)}
-            value={literalProp(node, "src")}
-          />
-          <CommitInput
-            key={`${path}:alt`}
-            label="Alt text"
-            onCommit={(v) => setProp("alt", v)}
-            value={literalProp(node, "alt")}
-          />
-          <CommitInput
-            key={`${path}:width`}
-            label="Width"
-            onCommit={(v) => setProp("width", v)}
-            value={literalProp(node, "width")}
-          />
-        </Section>
-      ) : null}
-
-      <Section title="Style">
-        <div className="space-y-1.5">
-          <span className="font-medium text-muted-foreground text-xs">
-            Align
-          </span>
-          <div className="flex gap-1">
-            <AlignButton
-              icon={<AlignLeft className="h-4 w-4" />}
-              label="Align left"
-              onClick={() => setStyle("textAlign", "left")}
+        <Section title="Style">
+          <div className="space-y-1.5">
+            <span className="font-medium text-muted-foreground text-xs">
+              Align
+            </span>
+            <div className="flex gap-1">
+              <AlignButton
+                icon={<AlignLeft className="h-4 w-4" />}
+                label="Align left"
+                onClick={() => setStyle("textAlign", "left")}
+              />
+              <AlignButton
+                icon={<AlignCenter className="h-4 w-4" />}
+                label="Align center"
+                onClick={() => setStyle("textAlign", "center")}
+              />
+              <AlignButton
+                icon={<AlignRight className="h-4 w-4" />}
+                label="Align right"
+                onClick={() => setStyle("textAlign", "right")}
+              />
+            </div>
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <CommitInput
+              inputMode="numeric"
+              key={`${path}:padding`}
+              label="Padding (px)"
+              onCommit={(v) => v !== "" && setStyle("padding", `${v}px`)}
+              {...pxField(node, "padding")}
             />
-            <AlignButton
-              icon={<AlignCenter className="h-4 w-4" />}
-              label="Align center"
-              onClick={() => setStyle("textAlign", "center")}
-            />
-            <AlignButton
-              icon={<AlignRight className="h-4 w-4" />}
-              label="Align right"
-              onClick={() => setStyle("textAlign", "right")}
+            <CommitInput
+              inputMode="numeric"
+              key={`${path}:fontSize`}
+              label="Font size (px)"
+              onCommit={(v) => v !== "" && setStyle("fontSize", `${v}px`)}
+              {...pxField(node, "fontSize")}
             />
           </div>
-        </div>
-        <div className="grid grid-cols-2 gap-3">
-          <CommitInput
-            inputMode="numeric"
-            key={`${path}:padding`}
-            label="Padding (px)"
-            onCommit={(v) => v !== "" && setStyle("padding", `${v}px`)}
-            {...pxField(node, "padding")}
-          />
-          <CommitInput
-            inputMode="numeric"
-            key={`${path}:fontSize`}
-            label="Font size (px)"
-            onCommit={(v) => v !== "" && setStyle("fontSize", `${v}px`)}
-            {...pxField(node, "fontSize")}
-          />
-        </div>
-        <div className="grid grid-cols-2 gap-3">
-          <ColorField
-            key={`${path}:color`}
-            label="Text colour"
-            onCommit={(v) => setStyle("color", v)}
-            {...styleValue(node, "color")}
-          />
-          <ColorField
-            key={`${path}:backgroundColor`}
-            label="Background"
-            onCommit={(v) => setStyle("backgroundColor", v)}
-            {...styleValue(node, "backgroundColor")}
-          />
-        </div>
-      </Section>
+          <div className="grid grid-cols-2 gap-3">
+            <ColorField
+              key={`${path}:color`}
+              label="Text colour"
+              onCommit={(v) => setStyle("color", v)}
+              {...styleValue(node, "color")}
+            />
+            <ColorField
+              key={`${path}:backgroundColor`}
+              label="Background"
+              onCommit={(v) => setStyle("backgroundColor", v)}
+              {...styleValue(node, "backgroundColor")}
+            />
+          </div>
+        </Section>
 
-      <Section title="Block">
-        <div className="flex flex-wrap gap-1">
-          <Button
-            disabled={!placement || placement.index === 0}
-            onClick={() => move(-1)}
-            size="sm"
-            variant="outline"
-          >
-            <ArrowUp className="h-4 w-4" />
-            Move up
-          </Button>
-          <Button
-            disabled={!placement || placement.index >= siblings - 1}
-            onClick={() => move(1)}
-            size="sm"
-            variant="outline"
-          >
-            <ArrowDown className="h-4 w-4" />
-            Move down
-          </Button>
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild disabled={!placement}>
-              <Button size="sm" variant="outline">
-                <Plus className="h-4 w-4" />
-                Insert below
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="start">
-              {INSERT_ITEMS.map((item) => (
-                <DropdownMenuItem
-                  key={item.label}
-                  onSelect={() => insertBelow(item.node)}
-                >
-                  {item.label}
-                </DropdownMenuItem>
-              ))}
-              <DropdownMenuSeparator />
-              {COLUMN_COUNTS.map((count) => (
-                <DropdownMenuItem
-                  key={count}
-                  onSelect={() => insertBelow({ palette: "Columns", count })}
-                >
-                  {count} columns
-                </DropdownMenuItem>
-              ))}
-            </DropdownMenuContent>
-          </DropdownMenu>
-          <Button
-            disabled={!placement}
-            onClick={remove}
-            size="sm"
-            variant="outline"
-          >
-            <Trash2 className="h-4 w-4" />
-            Delete
-          </Button>
-        </div>
-      </Section>
+        <Section title="Block">
+          <div className="flex flex-wrap gap-1">
+            <Button
+              disabled={!placement || placement.index === 0}
+              onClick={() => move(-1)}
+              size="sm"
+              variant="outline"
+            >
+              <ArrowUp className="h-4 w-4" />
+              Move up
+            </Button>
+            <Button
+              disabled={!placement || placement.index >= siblings - 1}
+              onClick={() => move(1)}
+              size="sm"
+              variant="outline"
+            >
+              <ArrowDown className="h-4 w-4" />
+              Move down
+            </Button>
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild disabled={!placement}>
+                <Button size="sm" variant="outline">
+                  <Plus className="h-4 w-4" />
+                  Insert below
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="start">
+                {INSERT_ITEMS.map((item) => (
+                  <DropdownMenuItem
+                    key={item.label}
+                    onSelect={() => insertBelow(item.node)}
+                  >
+                    {item.label}
+                  </DropdownMenuItem>
+                ))}
+                <DropdownMenuSeparator />
+                {COLUMN_COUNTS.map((count) => (
+                  <DropdownMenuItem
+                    key={count}
+                    onSelect={() => insertBelow({ palette: "Columns", count })}
+                  >
+                    {count} columns
+                  </DropdownMenuItem>
+                ))}
+              </DropdownMenuContent>
+            </DropdownMenu>
+            <Button
+              disabled={!placement}
+              onClick={remove}
+              size="sm"
+              variant="outline"
+            >
+              <Trash2 className="h-4 w-4" />
+              Delete
+            </Button>
+          </div>
+        </Section>
+      </fieldset>
     </InspectorShell>
   );
 }

@@ -112,6 +112,7 @@ export function CanvasView({
       <ResizablePanel defaultSize={32} minSize={22}>
         <CanvasInspector
           edit={canvas.edit}
+          locked={canvas.structuralPending}
           onOpenCode={onOpenCode}
           opError={canvas.opError}
           selectedId={canvas.selectedId}

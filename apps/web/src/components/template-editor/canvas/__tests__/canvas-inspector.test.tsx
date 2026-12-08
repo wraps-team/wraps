@@ -7,7 +7,11 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { CanvasTree } from "../canvas-api";
 import { CanvasInspector } from "../canvas-inspector";
-import type { CanvasEdit, EditBuilder } from "../use-canvas-editor";
+import type {
+  CanvasEdit,
+  EditBuilder,
+  EditOptions,
+} from "../use-canvas-editor";
 
 const tree: CanvasTree = {
   bundleHash: "h1",
@@ -80,25 +84,28 @@ const tree: CanvasTree = {
 };
 
 /** Runs each queued builder against the tree with the selection given, like the hook. */
-function mount(selectedId: string | null) {
+function mount(selectedId: string | null, locked = false) {
   const edits: CanvasEdit[] = [];
-  const edit = vi.fn((build: EditBuilder) => {
+  const structural: boolean[] = [];
+  const edit = vi.fn((build: EditBuilder, options?: EditOptions) => {
     const e = build({ targetId: selectedId, tree });
     if (e) {
       edits.push(e);
+      structural.push(options?.structural === true);
     }
   });
   const onOpenCode = vi.fn();
   render(
     <CanvasInspector
       edit={edit}
+      locked={locked}
       onOpenCode={onOpenCode}
       opError={null}
       selectedId={selectedId}
       tree={tree}
     />
   );
-  return { edits, onOpenCode, edit };
+  return { edits, structural, onOpenCode, edit };
 }
 
 const commitInput = (label: string, value: string) => {
@@ -387,5 +394,51 @@ describe("CanvasInspector", () => {
     expect(screen.getByLabelText("Background").parentElement?.textContent).toBe(
       "bg-blue-500"
     );
+  });
+
+  it("marks move, delete and insert as structural, and field edits not", async () => {
+    const user = userEvent.setup();
+    const { structural } = mount("0.0.1#t");
+    fireEvent.click(screen.getByRole("button", { name: "Align center" }));
+    commitInput("Text", "Changed");
+    fireEvent.click(screen.getByRole("button", { name: "Move down" }));
+    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+    await user.click(screen.getByRole("button", { name: "Insert below" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Text" }));
+    expect(structural).toEqual([false, false, true, true, true]);
+  });
+
+  it("disables every edit and action control while a structural change is pending", () => {
+    mount("0.0.2#btn", true);
+    expect(screen.getByText("Applying the change...")).toBeTruthy();
+    const controls = [
+      screen.getByLabelText("Label"),
+      screen.getByLabelText("Link"),
+      screen.getByLabelText("Padding (px)"),
+      screen.getByLabelText("Font size (px)"),
+      screen.getByLabelText("Text colour"),
+      screen.getByLabelText("Background"),
+      ...[
+        "Align left",
+        "Align center",
+        "Align right",
+        "Move up",
+        "Move down",
+        "Insert below",
+        "Delete",
+      ].map((name) => screen.getByRole("button", { name })),
+    ];
+    for (const control of controls) {
+      expect(control.matches(":disabled")).toBe(true);
+    }
+  });
+
+  it("enables the controls when nothing is pending", () => {
+    mount("0.0.2#btn");
+    expect(screen.queryByText("Applying the change...")).toBeNull();
+    expect(screen.getByLabelText("Label").matches(":disabled")).toBe(false);
+    expect(
+      screen.getByRole("button", { name: "Delete" }).matches(":disabled")
+    ).toBe(false);
   });
 });

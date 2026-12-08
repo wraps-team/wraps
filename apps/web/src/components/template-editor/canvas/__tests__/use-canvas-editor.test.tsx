@@ -790,6 +790,78 @@ describe("useCanvasEditor", () => {
     });
   });
 
+  it("refuses a new edit while an insert is pending, and accepts one once it has landed", async () => {
+    const h = await mount();
+    await selectHeading(h);
+    const release = holdNextOps();
+    await act(async () => {
+      h.result.current.edit(
+        ({ targetId }) =>
+          targetId
+            ? {
+                ops: [
+                  {
+                    op: "insert",
+                    parentId: `0#r${api.s.version}`,
+                    index: 1,
+                    node: { palette: "Text" },
+                  },
+                ],
+                select: { kind: "path", path: "0.1" },
+              }
+            : null,
+        { structural: true }
+      );
+    });
+    expect(h.result.current.structuralPending).toBe(true);
+    const setText = () =>
+      act(async () => {
+        h.result.current.edit(({ targetId }) =>
+          targetId
+            ? { ops: [{ op: "setText", id: targetId, text: "x" }] }
+            : null
+        );
+      });
+    await setText();
+    await act(async () => release());
+    await tick();
+    expect(
+      api.ops().map((c) => (c.body as { ops: [{ op: string }] }).ops[0].op)
+    ).toEqual(["insert"]);
+    expect(h.result.current.structuralPending).toBe(false);
+    await setText();
+    await tick();
+    expect(api.ops()).toHaveLength(2);
+  });
+
+  it("refuses a new edit while an undo is pending", async () => {
+    const h = await mount();
+    await selectHeading(h);
+    await styleSelected(h, "textAlign", "center");
+    await tick();
+    let releaseUndo: (() => void) | undefined;
+    api.s.override = (c) =>
+      c.path.endsWith("/undo")
+        ? new Promise<Reply>((resolve) => {
+            releaseUndo = () =>
+              resolve({
+                status: 200,
+                body: { seq: 1, bundleHash: "hash-u", lastSeq: null },
+              });
+          })
+        : undefined;
+    await act(async () => {
+      h.result.current.undo();
+    });
+    await tick();
+    expect(h.result.current.structuralPending).toBe(true);
+    await styleSelected(h, "padding", "16px");
+    await act(async () => releaseUndo?.());
+    await tick();
+    expect(api.ops()).toHaveLength(1);
+    expect(h.result.current.structuralPending).toBe(false);
+  });
+
   it("marks the frame stale from an edit until the next render lands", async () => {
     const h = await mount();
     await tick(0);
