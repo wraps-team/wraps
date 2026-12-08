@@ -26,6 +26,7 @@ const HANDLER_PATHS: Record<keyof typeof CRON_MONITORS, string> = {
   "account-health": "apps/api/src/workers/account-health.handler",
   "notification-deliveries":
     "apps/api/src/workers/notification-deliveries.handler",
+  "canvas-draft-reaper": "apps/api/src/workers/canvas-draft-reaper.handler",
 };
 
 type TranslatedSchedule =
@@ -72,8 +73,8 @@ function extractAwsSchedule(block: string): string {
 }
 
 describe("cron monitor schedules match infra/cron.ts", () => {
-  it("defines exactly seven monitors", () => {
-    expect(Object.keys(CRON_MONITORS).length).toBe(7);
+  it("defines exactly eight monitors", () => {
+    expect(Object.keys(CRON_MONITORS).length).toBe(8);
   });
 
   it.each(Object.entries(HANDLER_PATHS))(

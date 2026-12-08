@@ -105,23 +105,34 @@ export async function applyOpsWithAudit(
   });
 }
 
-/** Keep a draft; the save and its audit row commit together. */
+/**
+ * Keep a draft; the save and its audit row commit together. `via` names the
+ * keeper in the audit row ("reaper" for the idle-draft job); `idleBefore`
+ * passes through to the store.
+ */
 export async function keepDraftWithAudit(
   actor: OpsActor,
-  input: { id: string; turnId: string; through?: number }
+  input: {
+    id: string;
+    turnId: string;
+    through?: number;
+    idleBefore?: Date;
+    via?: "ops" | "reaper";
+  }
 ): Promise<KeepDraftResult> {
+  const { via = "ops", ...keepInput } = input;
   const email = await actorEmail(actor.auth.userId);
   return db.transaction(async (tx) => {
     const result = await keepDraft(
       templateStoreContext(actor.auth, opsOrigin(actor.auth), tx),
-      input
+      keepInput
     );
     if (result.kind === "ok") {
       await tx.insert(auditLog).values(
         auditValues(actor, email, {
           templateId: input.id,
           metadata: {
-            via: "ops",
+            via,
             // The keeper's source; the draft's own is on its op rows.
             source: opsSource(actor.auth),
             client: null,

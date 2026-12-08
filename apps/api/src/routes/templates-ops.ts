@@ -472,6 +472,8 @@ export const templatesOpsRoutes = createAuthenticatedRoutes("/v1/templates")
           return conflict(ctx, r);
         case "invalid":
           return invalid(ctx, r);
+        case "not_idle":
+          throw new Error("unreachable: the keep route passes no idleBefore");
         default:
           return r satisfies never;
       }
@@ -604,6 +606,9 @@ export const templatesOpsRoutes = createAuthenticatedRoutes("/v1/templates")
       }
       if (r.kind === "unsupported") {
         return unsupported(ctx);
+      }
+      if (r.kind === "not_idle") {
+        throw new Error("unreachable: the discard route passes no idleBefore");
       }
       return { turnId: r.turnId, discarded: true };
     },

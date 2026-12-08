@@ -45,7 +45,8 @@ The engine's rule 2 and 3 (`packages/template-engine/CLAUDE.md`): only `compiled
 - **Drafts store the entry only.** v1 refuses any apply whose diffs touch a file other than the entry (`library_edit_unsupported`), so a draft's module set is always the current library plus `entry`. A draft whose `base_bundle_hash` is no longer the template's current hash is stale: keep refuses it as a `bundleHash` conflict.
 - **Undo is last in, first out.** Only the draft's newest `staged` change undoes, by applying its stored `inverse` with `allowInternal: true`, and only while the draft's hash equals the row's `result_bundle_hash`.
 - **`inverse` never leaves the server.** The list functions select columns without it and show a `replaceSource` op as `{ op, path, chars }`.
-- **Bounds.** 20 open drafts per template, 100 changes per draft (`draft_limit`). Rows are never pruned yet (retention is an open item).
+- **Bounds.** 20 open drafts per template, 100 changes per draft (`draft_limit`). Rows are never pruned yet (retention is an open item). The API's canvas draft reaper scans every `template_draft` row each run; when the table passes 100k rows, add a partial index `ON template_draft (updated_at) WHERE status = 'open'` (a migration plus `index-manifest.ts`).
+- **`idleBefore`.** `keepDraft` and `discardDraft` take an optional `idleBefore`: a draft updated at or after it is `not_idle`, checked under the template lock. Only the reaper passes it.
 
 ## Commands
 
