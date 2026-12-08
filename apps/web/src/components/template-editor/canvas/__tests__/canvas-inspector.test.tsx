@@ -334,4 +334,58 @@ describe("CanvasInspector", () => {
       (screen.getByLabelText("Padding (px)") as HTMLInputElement).value
     ).toBe("20");
   });
+
+  it("shows an unset colour as Not set, not black", () => {
+    mount("0.0.0#h");
+    const swatch = screen.getByLabelText("Text colour");
+    expect(swatch.parentElement?.textContent).toBe("Not set");
+    expect(
+      (screen.getByLabelText("Font size (px)") as HTMLInputElement).placeholder
+    ).toBe("Not set");
+  });
+
+  it("reads styles written as Tailwind classes back from className", () => {
+    const styled: CanvasTree = {
+      ...tree,
+      nodes: tree.nodes.map((n) =>
+        n.id === "0.0.1#t"
+          ? {
+              ...n,
+              props: [
+                {
+                  name: "className",
+                  kind: "literal",
+                  value: "md:p-2 p-[16px] text-lg text-[#ff0000] bg-blue-500",
+                },
+              ],
+            }
+          : n
+      ),
+    };
+    render(
+      <CanvasInspector
+        edit={vi.fn()}
+        onOpenCode={vi.fn()}
+        opError={null}
+        selectedId="0.0.1#t"
+        tree={styled}
+      />
+    );
+    expect(
+      (screen.getByLabelText("Padding (px)") as HTMLInputElement).value
+    ).toBe("16");
+    // A named token can't be a px value: it is the placeholder.
+    const size = screen.getByLabelText("Font size (px)") as HTMLInputElement;
+    expect(size.value).toBe("");
+    expect(size.placeholder).toBe("text-lg");
+    expect(
+      screen.getByLabelText("Text colour").parentElement?.textContent
+    ).toBe("#ff0000");
+    expect(
+      (screen.getByLabelText("Text colour") as HTMLInputElement).value
+    ).toBe("#ff0000");
+    expect(screen.getByLabelText("Background").parentElement?.textContent).toBe(
+      "bg-blue-500"
+    );
+  });
 });

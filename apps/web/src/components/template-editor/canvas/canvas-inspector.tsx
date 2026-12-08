@@ -85,10 +85,57 @@ function literalStyle(node: CanvasNode, key: string): string {
     : "";
 }
 
+// `setStyle` writes a Tailwind token into a literal `className` when it can
+// (`p-[16px]`, `text-[#ff0000]`), so a style is read back from there too.
+// Each pattern matches only its own property's tokens, as the engine's do.
+const PALETTE =
+  "slate|gray|zinc|neutral|stone|mauve|olive|mist|taupe|red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose";
+const COLOR_NAME = `(?:white|black|transparent|current|(?:${PALETTE})-\\d{2,3})`;
+const TOKEN: Record<string, RegExp> = {
+  padding: /(?:^|\s)p-(\[[^\]\s]+\]|\d+(?:\.5)?|px)(?=\s|$)/,
+  fontSize:
+    /(?:^|\s)text-(\[\d+(?:\.\d+)?(?:px|rem|em|pt|%)?\]|xs|sm|base|lg|xl|[2-9]xl)(?=\s|$)/,
+  color: new RegExp(
+    `(?:^|\\s)text-(\\[#[0-9a-fA-F]{3,8}\\]|${COLOR_NAME})(?=\\s|$)`
+  ),
+  backgroundColor: new RegExp(
+    `(?:^|\\s)bg-(\\[#[0-9a-fA-F]{3,8}\\]|${COLOR_NAME})(?=\\s|$)`
+  ),
+};
+
+/**
+ * A style's value: the inline literal, else the Tailwind arbitrary value
+ * (`p-[16px]` -> `16px`). `token` is a named token the inputs can't show as
+ * a value (`p-4`, `text-red-500`); it becomes the placeholder.
+ */
+function styleValue(
+  node: CanvasNode,
+  key: string
+): { value: string; token: string | null } {
+  const inline = literalStyle(node, key);
+  if (inline !== "") {
+    return { value: inline, token: null };
+  }
+  const match = TOKEN[key]?.exec(literalProp(node, "className"));
+  const raw = match?.[1];
+  if (!raw) {
+    return { value: "", token: null };
+  }
+  return raw.startsWith("[")
+    ? { value: raw.slice(1, -1).replace(/_/g, " "), token: null }
+    : { value: "", token: match[0].trim() };
+}
+
 /** A pixel length to its number, for the inputs (`"16px"` -> `"16"`). */
 const PX = /^(\d+(?:\.\d+)?)px$/;
 const HEX6 = /^#[0-9a-fA-F]{6}$/;
 const pxNumber = (v: string) => PX.exec(v)?.[1] ?? "";
+
+/** What a px input shows: the number, or the named token / "Not set" as a placeholder. */
+function pxField(node: CanvasNode, key: string) {
+  const { value, token } = styleValue(node, key);
+  return { value: pxNumber(value), placeholder: token ?? "Not set" };
+}
 
 type CanvasInspectorProps = {
   tree: CanvasTree;
@@ -287,14 +334,14 @@ export function CanvasInspector({
             key={`${path}:padding`}
             label="Padding (px)"
             onCommit={(v) => v !== "" && setStyle("padding", `${v}px`)}
-            value={pxNumber(literalStyle(node, "padding"))}
+            {...pxField(node, "padding")}
           />
           <CommitInput
             inputMode="numeric"
             key={`${path}:fontSize`}
             label="Font size (px)"
             onCommit={(v) => v !== "" && setStyle("fontSize", `${v}px`)}
-            value={pxNumber(literalStyle(node, "fontSize"))}
+            {...pxField(node, "fontSize")}
           />
         </div>
         <div className="grid grid-cols-2 gap-3">
@@ -302,13 +349,13 @@ export function CanvasInspector({
             key={`${path}:color`}
             label="Text colour"
             onCommit={(v) => setStyle("color", v)}
-            value={literalStyle(node, "color")}
+            {...styleValue(node, "color")}
           />
           <ColorField
             key={`${path}:backgroundColor`}
             label="Background"
             onCommit={(v) => setStyle("backgroundColor", v)}
-            value={literalStyle(node, "backgroundColor")}
+            {...styleValue(node, "backgroundColor")}
           />
         </div>
       </Section>
@@ -506,11 +553,13 @@ function TextField({
 function CommitInput({
   label,
   value,
+  placeholder,
   inputMode,
   onCommit,
 }: {
   label: string;
   value: string;
+  placeholder?: string;
   inputMode?: "numeric";
   onCommit: (value: string) => void;
 }) {
@@ -532,6 +581,7 @@ function CommitInput({
             commit(e.currentTarget.value);
           }
         }}
+        placeholder={placeholder}
         ref={field.ref}
       />
     </div>
@@ -540,15 +590,19 @@ function CommitInput({
 
 /**
  * A colour input that commits on the native `change` event (the picker
- * closing), not on every `input` while the person drags.
+ * closing), not on every `input` while the person drags. A native colour
+ * input always holds a colour, so an unset one is dimmed and labelled
+ * "Not set" (or the named Tailwind token) rather than claiming black.
  */
 function ColorField({
   label,
   value,
+  token,
   onCommit,
 }: {
   label: string;
   value: string;
+  token: string | null;
   onCommit: (value: string) => void;
 }) {
   const id = useId();
@@ -565,17 +619,29 @@ function ColorField({
     el?.addEventListener("change", onChange);
     return () => el?.removeEventListener("change", onChange);
   }, []);
-  const hex = HEX6.test(value) ? value : "#000000";
+  const set = HEX6.test(value);
+  useEffect(() => {
+    const el = ref.current;
+    if (el && set) {
+      el.value = value;
+    }
+  }, [set, value]);
+  const shown = set ? value : (token ?? (value || "Not set"));
   return (
     <div className="space-y-1.5">
       <Label htmlFor={id}>{label}</Label>
-      <input
-        className="block h-8 w-full cursor-pointer rounded-md border border-input bg-transparent p-1"
-        defaultValue={hex}
-        id={id}
-        ref={ref}
-        type="color"
-      />
+      <div className="flex items-center gap-2">
+        <input
+          className={`block h-8 w-10 shrink-0 cursor-pointer rounded-md border border-input bg-transparent p-1 ${set ? "" : "opacity-40"}`}
+          defaultValue={set ? value : "#000000"}
+          id={id}
+          ref={ref}
+          type="color"
+        />
+        <span className="truncate font-mono text-muted-foreground text-xs">
+          {shown}
+        </span>
+      </div>
     </div>
   );
 }
