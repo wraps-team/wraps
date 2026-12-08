@@ -29,11 +29,13 @@ import {
   MAX_OPS_PAGE,
   type OpsConflict,
   type OpsInvalid,
+  templateOpsHead,
   undoDraftChange,
 } from "@wraps/template-store";
 import { z } from "zod";
 import { auditIp } from "../lib/audit-ip";
 import { COMPILE_PER_MINUTE, overCompileBudget } from "../lib/compile-budget";
+import { overHeadPollLimit } from "../lib/head-poll-limit";
 import { testDataSchema } from "../lib/renderer-protocol";
 import { requirePermission } from "../lib/require-permission";
 import { requireRollout } from "../lib/require-rollout";
@@ -598,3 +600,43 @@ export const templatesOpsRoutes = createAuthenticatedRoutes("/v1/templates")
     },
     HIDDEN
   );
+
+/**
+ * The change poll's head read. Its own group, without `rateLimitMiddleware`:
+ * an editor polls it every 2 s, so it is counted in the handler after the
+ * rollout gate (an org outside the rollout never reaches a counter), by
+ * `overHeadPollLimit`.
+ */
+export const templatesOpsHeadRoutes = createAuthenticatedRoutes(
+  "/v1/templates"
+).get(
+  "/:id/ops/head",
+  async (ctx) => {
+    const g = await gate(ctx, "read");
+    if (!g.ok) {
+      return g.body;
+    }
+    const auth = getAuth(ctx);
+    if (await overHeadPollLimit(auth, ctx.set)) {
+      return fail(ctx, 429, {
+        error: "rate_limited",
+        message: "Too many change polls; slow down and retry shortly",
+      });
+    }
+    const r = await templateOpsHead(templateStoreContext(auth, "api"), g.id);
+    if (r.kind === "not_found") {
+      return notFound(ctx, "Template");
+    }
+    if (r.kind === "unsupported") {
+      return unsupported(ctx);
+    }
+    return {
+      lastSeq: r.lastSeq,
+      currentBundleHash: r.currentBundleHash,
+      updatedAt: r.updatedAt,
+      draftsUpdatedAt: r.draftsUpdatedAt,
+      drafts: r.drafts,
+    };
+  },
+  HIDDEN
+);

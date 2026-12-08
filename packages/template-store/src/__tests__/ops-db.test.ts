@@ -29,6 +29,8 @@ import {
   listTemplateOps,
   loadTemplateModuleSet,
   MAX_OPEN_DRAFTS,
+  saveTemplateSource,
+  templateOpsHead,
   undoDraftChange,
 } from "../index";
 import {
@@ -710,6 +712,152 @@ describe("reads", () => {
       .where(eq(template.id, t.id));
     const at = await state(t.id);
     expect(at.bundleHash).toBe(bundleHash(at.moduleSet));
+  });
+});
+
+describe("templateOpsHead", () => {
+  async function head(id: string) {
+    const r = await templateOpsHead(ctx(), id);
+    if (r.kind !== "ok") {
+      throw new Error(`head: ${r.kind}`);
+    }
+    return r;
+  }
+  const pause = () => new Promise((r) => setTimeout(r, 15));
+
+  it("reports the same lastSeq, currentBundleHash and open drafts as the op log", async () => {
+    const t = await create(TWO_LINES);
+    await setText(t.id, "First line", "One", { commit: true });
+    await setText(t.id, "Second line", "Two", { turnId: "turn-a" });
+    await setText(t.id, "Second line", "Three", { turnId: "turn-b" });
+    await discardDraft(ctx(), { id: t.id, turnId: "turn-b" });
+    const log = await listTemplateOps(ctx(), { id: t.id });
+    const h = await head(t.id);
+    if (log.kind !== "ok") {
+      throw new Error("log");
+    }
+    expect(h.lastSeq).toBe(log.lastSeq);
+    expect(h.currentBundleHash).toBe(log.currentBundleHash);
+    expect(h.drafts).toEqual(
+      log.drafts
+        .filter((d) => d.status === "open")
+        .map(({ turnId, status, updatedAt }) => ({ turnId, status, updatedAt }))
+    );
+    expect(h.drafts.map((d) => d.turnId)).toEqual(["turn-a"]);
+    expect(h.updatedAt).toEqual((await rowOf(t.id)).updatedAt);
+  });
+
+  it("moves draftsUpdatedAt on keep, undo and discard, without moving lastSeq", async () => {
+    const t = await create(TWO_LINES);
+    expect((await head(t.id)).draftsUpdatedAt).toBeNull();
+    await setText(t.id, "First line", "One", { turnId: "turn-1" });
+    await setText(t.id, "Second line", "Two", { turnId: "turn-2" });
+    await setText(t.id, "Second line", "Three", { turnId: "turn-3" });
+    let prev = await head(t.id);
+
+    await pause();
+    await undoDraftChange(ctx(), { id: t.id, turnId: "turn-1", seq: 1 });
+    let now = await head(t.id);
+    expect(now.lastSeq).toBe(prev.lastSeq);
+    expect(now.draftsUpdatedAt?.getTime()).toBeGreaterThan(
+      prev.draftsUpdatedAt?.getTime() ?? 0
+    );
+    prev = now;
+
+    await pause();
+    await discardDraft(ctx(), { id: t.id, turnId: "turn-3" });
+    now = await head(t.id);
+    expect(now.lastSeq).toBe(prev.lastSeq);
+    expect(now.draftsUpdatedAt?.getTime()).toBeGreaterThan(
+      prev.draftsUpdatedAt?.getTime() ?? 0
+    );
+    expect(now.drafts.map((d) => d.turnId)).toEqual(
+      expect.not.arrayContaining(["turn-3"])
+    );
+    prev = now;
+
+    await pause();
+    await keepDraft(ctx(), { id: t.id, turnId: "turn-2" });
+    now = await head(t.id);
+    expect(now.lastSeq).toBe(prev.lastSeq);
+    expect(now.draftsUpdatedAt?.getTime()).toBeGreaterThan(
+      prev.draftsUpdatedAt?.getTime() ?? 0
+    );
+    // Kept and discarded drafts leave `drafts`, but draftsUpdatedAt still covers them.
+    expect(now.drafts.map((d) => d.turnId)).toEqual(["turn-1"]);
+  });
+
+  it("changes currentBundleHash on a code-tab save, and moves updatedAt when the hash stays null", async () => {
+    const t = await create(TWO_LINES);
+    const before = await head(t.id);
+    await pause();
+    await saveTemplateSource(ctx(), {
+      id: t.id,
+      source: TWO_LINES.replace("Second line", "Saved in the code tab"),
+    });
+    const saved = await head(t.id);
+    expect(saved.lastSeq).toBe(before.lastSeq);
+    expect(saved.currentBundleHash).not.toBe(before.currentBundleHash);
+    expect(saved.updatedAt.getTime()).toBeGreaterThan(
+      before.updatedAt.getTime()
+    );
+
+    await pause();
+    await saveTemplateSource(ctx(), { id: t.id, source: SYNTAX_ERROR });
+    const broken = await head(t.id);
+    await pause();
+    await saveTemplateSource(ctx(), {
+      id: t.id,
+      source: `${SYNTAX_ERROR}\n// again`,
+    });
+    const brokenAgain = await head(t.id);
+    expect(broken.currentBundleHash).toBeNull();
+    expect(brokenAgain.currentBundleHash).toBeNull();
+    expect(brokenAgain.updatedAt.getTime()).toBeGreaterThan(
+      broken.updatedAt.getTime()
+    );
+  });
+
+  it("answers unsupported for an SMS template and not_found for another org's", async () => {
+    const sms = await create("Hi {{name}}", "sms");
+    expect(await templateOpsHead(ctx(), sms.id)).toEqual({
+      kind: "unsupported",
+    });
+    const t = await create(TWO_LINES);
+    await setText(t.id, "First line", "Mine", { turnId: "turn-x" });
+    expect(await templateOpsHead(otherCtx(), t.id)).toEqual({
+      kind: "not_found",
+    });
+    expect(await templateOpsHead(ctx(), "no-such-template")).toEqual({
+      kind: "not_found",
+    });
+  });
+
+  it("lists open drafts past kept ones: the cap on rows doesn't hide an open draft", async () => {
+    const t = await create(TWO_LINES);
+    const old = new Date(Date.now() - 3_600_000);
+    await db.insert(templateDraft).values(
+      Array.from({ length: 100 }, (_, i) => ({
+        organizationId: ids.org,
+        templateId: t.id,
+        turnId: `kept-${i}`,
+        source: "api",
+        baseBundleHash: "x",
+        baseEntry: TWO_LINES,
+        entry: TWO_LINES,
+        bundleHash: "x",
+        status: "kept" as const,
+        updatedAt: new Date(old.getTime() + i * 1000),
+      }))
+    );
+    await setText(t.id, "First line", "Open", { turnId: "turn-open" });
+    await db
+      .update(templateDraft)
+      .set({ updatedAt: new Date(old.getTime() - 86_400_000) })
+      .where(eq(templateDraft.turnId, "turn-open"));
+    const h = await head(t.id);
+    expect(h.drafts.map((d) => d.turnId)).toEqual(["turn-open"]);
+    expect(h.draftsUpdatedAt?.getTime()).toBe(old.getTime() + 99 * 1000);
   });
 });
 

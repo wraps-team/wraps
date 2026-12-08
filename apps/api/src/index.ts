@@ -49,7 +49,10 @@ import { segmentsRoutes } from "./routes/segments";
 import { suppressionsRoutes } from "./routes/suppressions";
 import { templatesRoutes } from "./routes/templates";
 import { templatesCompileRoutes } from "./routes/templates-compile";
-import { templatesOpsRoutes } from "./routes/templates-ops";
+import {
+  templatesOpsHeadRoutes,
+  templatesOpsRoutes,
+} from "./routes/templates-ops";
 import { templatesSyncRoutes } from "./routes/templates-sync";
 import { toolsRoutes } from "./routes/tools";
 import { topicsRoutes } from "./routes/topics";
@@ -316,6 +319,7 @@ export const app = new Elysia()
   .use(templatesSyncRoutes)
   .use(templatesCompileRoutes)
   .use(templatesOpsRoutes)
+  .use(templatesOpsHeadRoutes)
   .use(templatesRoutes)
   .use(workflowsSyncRoutes)
   .use(workflowsReadRoutes)

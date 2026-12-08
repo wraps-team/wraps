@@ -40,6 +40,7 @@ describe("the real OpenAPI document", () => {
     for (const path of [
       "/v1/templates/{id}/tree",
       "/v1/templates/{id}/ops",
+      "/v1/templates/{id}/ops/head",
       "/v1/templates/{id}/drafts",
       "/v1/templates/{id}/drafts/{turnId}",
       "/v1/templates/{id}/drafts/{turnId}/keep",
