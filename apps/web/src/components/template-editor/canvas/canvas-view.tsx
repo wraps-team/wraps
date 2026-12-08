@@ -9,6 +9,7 @@ import { Code2, Loader2, Monitor, Smartphone, Undo2 } from "lucide-react";
 import {
   type ReactNode,
   type RefObject,
+  useCallback,
   useEffect,
   useMemo,
   useState,
@@ -18,6 +19,7 @@ import {
   type CanvasTree,
   isVisualEditable,
   type KeepResult,
+  pathOf,
 } from "./canvas-api";
 import { CanvasFrame } from "./canvas-frame";
 import { CanvasInspector } from "./canvas-inspector";
@@ -62,6 +64,23 @@ export function CanvasView({
   const nodeIds = useMemo(
     () => new Set(canvas.tree?.nodes.map((n) => n.id) ?? []),
     [canvas.tree]
+  );
+  // While the frame still shows an older tree (every edit changes ids until
+  // the next render lands), a click re-maps by path to the current tree.
+  const { tree } = canvas;
+  const stale = canvas.frame.stale;
+  const resolveId = useCallback(
+    (id: string) => {
+      if (nodeIds.has(id)) {
+        return id;
+      }
+      if (!(stale && tree)) {
+        return null;
+      }
+      const path = pathOf(id);
+      return tree.nodes.find((n) => pathOf(n.id) === path)?.id ?? null;
+    },
+    [nodeIds, stale, tree]
   );
 
   if (!canvas.tree) {
@@ -163,9 +182,9 @@ export function CanvasView({
             ) : (
               <CanvasFrame
                 html={canvas.frame.html}
-                nodeIds={nodeIds}
                 onSelect={canvas.select}
                 onUndo={canvas.undo}
+                resolveId={resolveId}
                 selectedId={canvas.selectedId}
                 width={WIDTHS[device]}
               />

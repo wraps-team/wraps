@@ -8,11 +8,14 @@ import { CanvasFrame } from "../canvas-frame";
 import { CANVAS_SCRIPT_SOURCE, withCanvasScript } from "../canvas-script";
 
 const IDS = new Set(["0#r", "0.0#h", "0.1#t"]);
+/** Like the view: an id in the tree, or a stale frame's id for the heading's path. */
+const resolveId = (id: string) =>
+  IDS.has(id) ? id : id === "0.0#old" ? "0.0#h" : null;
 
 function mount(selectedId: string | null = null) {
   const props = {
     html: '<html><body><h1 data-node-id="0.0#h">Hi</h1></body></html>',
-    nodeIds: IDS,
+    resolveId,
     selectedId,
     width: 600,
     onSelect: vi.fn(),
@@ -54,6 +57,12 @@ describe("CanvasFrame", () => {
   it("calls onSelect for a select from the frame naming a node in the tree", () => {
     const { iframe, props } = mount();
     post({ type: "wraps-canvas:select", id: "0.0#h" }, iframe.contentWindow);
+    expect(props.onSelect).toHaveBeenCalledWith("0.0#h");
+  });
+
+  it("selects the id resolveId gives for a stale frame's id", () => {
+    const { iframe, props } = mount();
+    post({ type: "wraps-canvas:select", id: "0.0#old" }, iframe.contentWindow);
     expect(props.onSelect).toHaveBeenCalledWith("0.0#h");
   });
 

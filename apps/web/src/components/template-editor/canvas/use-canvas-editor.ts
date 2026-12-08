@@ -85,6 +85,8 @@ export type CanvasFrame = {
   issues: CanvasIssue[];
   error: string | null;
   rendering: boolean;
+  /** The frame shows an older tree's node ids (a render is due or failed). */
+  stale: boolean;
 };
 
 export type CanvasNotice = { tone: "info" | "error"; message: string };
@@ -104,7 +106,13 @@ const INITIAL: CanvasState = {
   tree: null,
   treeError: null,
   selectedId: null,
-  frame: { html: null, issues: [], error: null, rendering: false },
+  frame: {
+    html: null,
+    issues: [],
+    error: null,
+    rendering: false,
+    stale: false,
+  },
   notice: null,
   opError: null,
   canUndo: false,
@@ -261,6 +269,9 @@ function createSession(queryClient: QueryClient, initial: Options) {
 
   function scheduleRender(delay = RENDER_DEBOUNCE_MS) {
     clearTimeout(renderTimer);
+    if (!state.frame.stale) {
+      set({ frame: { ...state.frame, stale: true } });
+    }
     renderTimer = setTimeout(() => {
       render(false);
     }, delay);
@@ -290,6 +301,7 @@ function createSession(queryClient: QueryClient, initial: Options) {
             issues: parsed.data.issues,
             error: null,
             rendering: false,
+            stale: false,
           },
         });
         return;

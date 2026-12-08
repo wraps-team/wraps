@@ -36,8 +36,11 @@ export const FRAME_SANDBOX = "allow-scripts";
 type CanvasFrameProps = {
   /** The render route's html (with `data-node-id`s). Never put in the dashboard's DOM. */
   html: string;
-  /** The current tree's node ids: a message naming any other id is dropped. */
-  nodeIds: ReadonlySet<string>;
+  /**
+   * The current tree's id for a node id the frame sent, or null to drop the
+   * message (an id that isn't in the tree, and can't be re-mapped to it).
+   */
+  resolveId: (id: string) => string | null;
   selectedId: string | null;
   width: number;
   onSelect: (id: string) => void;
@@ -53,7 +56,7 @@ type CanvasFrameProps = {
  */
 export function CanvasFrame({
   html,
-  nodeIds,
+  resolveId,
   selectedId,
   width,
   onSelect,
@@ -64,8 +67,8 @@ export function CanvasFrame({
   const [height, setHeight] = useState(480);
   const srcDoc = useMemo(() => withCanvasScript(html), [html]);
 
-  const latest = useRef({ nodeIds, onSelect, onHover, onUndo });
-  latest.current = { nodeIds, onSelect, onHover, onUndo };
+  const latest = useRef({ resolveId, onSelect, onHover, onUndo });
+  latest.current = { resolveId, onSelect, onHover, onUndo };
 
   useEffect(() => {
     const onMessage = (event: MessageEvent) => {
@@ -80,16 +83,20 @@ export function CanvasFrame({
       const m = parsed.data;
       const cb = latest.current;
       switch (m.type) {
-        case "wraps-canvas:select":
-          if (cb.nodeIds.has(m.id)) {
-            cb.onSelect(m.id);
+        case "wraps-canvas:select": {
+          const id = cb.resolveId(m.id);
+          if (id !== null) {
+            cb.onSelect(id);
           }
           return;
-        case "wraps-canvas:hover":
-          if (m.id === null || cb.nodeIds.has(m.id)) {
-            cb.onHover?.(m.id);
+        }
+        case "wraps-canvas:hover": {
+          const id = m.id === null ? null : cb.resolveId(m.id);
+          if (m.id === null || id !== null) {
+            cb.onHover?.(id);
           }
           return;
+        }
         case "wraps-canvas:height":
           setHeight(m.px);
           return;

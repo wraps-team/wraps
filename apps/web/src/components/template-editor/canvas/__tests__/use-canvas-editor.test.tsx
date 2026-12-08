@@ -738,6 +738,19 @@ describe("useCanvasEditor", () => {
     expect(h.result.current.frame.error).toBeNull();
   });
 
+  it("marks the frame stale from an edit until the next render lands", async () => {
+    const h = await mount();
+    await tick(0);
+    expect(h.result.current.frame.stale).toBe(false);
+    await selectHeading(h);
+    await styleSelected(h, "textAlign", "center");
+    await tick();
+    expect(h.result.current.frame.stale).toBe(true);
+    await tick(RENDER_DEBOUNCE_MS);
+    expect(h.result.current.frame.html).toBe("<p>v2</p>");
+    expect(h.result.current.frame.stale).toBe(false);
+  });
+
   it("a render that fails keeps the last good frame and shows the issues", async () => {
     const h = await mount();
     await tick(0);
