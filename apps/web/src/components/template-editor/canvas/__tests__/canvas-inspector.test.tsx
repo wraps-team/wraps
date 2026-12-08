@@ -285,4 +285,53 @@ describe("CanvasInspector", () => {
     fireEvent.click(screen.getByRole("button", { name: "Edit in Code" }));
     expect(onOpenCode).toHaveBeenCalledTimes(1);
   });
+
+  it("Enter then blur sends one setText, not two", () => {
+    const { edits } = mount("0.0.0#h");
+    const box = screen.getByLabelText("Text");
+    fireEvent.change(box, { target: { value: "New title" } });
+    fireEvent.keyDown(box, { key: "Enter" });
+    fireEvent.blur(box);
+    expect(edits).toHaveLength(1);
+  });
+
+  it("keeps the person's typing and focus when an edit changes the block's id", () => {
+    const edit = vi.fn();
+    const props = { edit, onOpenCode: vi.fn(), opError: null };
+    const view = render(
+      <CanvasInspector {...props} selectedId="0.0.0#h" tree={tree} />
+    );
+    const size = screen.getByLabelText("Font size (px)") as HTMLInputElement;
+    size.focus();
+    fireEvent.change(size, { target: { value: "2" } });
+    // An earlier edit's tree refetch lands: same block, new id, new padding.
+    const renamed: CanvasTree = {
+      ...tree,
+      nodes: tree.nodes.map((n) =>
+        n.id === "0.0.0#h"
+          ? {
+              ...n,
+              id: "0.0.0#h2",
+              props: [
+                {
+                  name: "style",
+                  kind: "style",
+                  entries: [{ key: "padding", kind: "literal", value: "20px" }],
+                },
+              ],
+            }
+          : n
+      ),
+    };
+    view.rerender(
+      <CanvasInspector {...props} selectedId="0.0.0#h2" tree={renamed} />
+    );
+    expect(screen.getByLabelText("Font size (px)")).toBe(size);
+    expect(size.value).toBe("2");
+    expect(document.activeElement).toBe(size);
+    // A field without focus shows the tree's new value.
+    expect(
+      (screen.getByLabelText("Padding (px)") as HTMLInputElement).value
+    ).toBe("20");
+  });
 });

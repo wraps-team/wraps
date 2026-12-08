@@ -151,6 +151,9 @@ export function CanvasInspector({
   }
 
   const tag = node.tag ?? node.kind;
+  // Fields are keyed by path: an edit changes the block's id, and a remount
+  // would drop the person's focus and typing.
+  const path = pathOf(node.id);
   const text = plainText(tree, node);
   const placement = placementOf(tree, node.id);
   const siblings = placement?.parent.childIds.length ?? 0;
@@ -216,14 +219,14 @@ export function CanvasInspector({
                 ? "This block has formatting or variables; edit it in the Code view."
                 : undefined
             }
-            key={`${node.id}:text`}
+            key={`${path}:text`}
             label={tag === "Button" ? "Label" : "Text"}
             onCommit={setText}
             value={text ?? ""}
           />
           {tag === "Button" ? (
             <CommitInput
-              key={`${node.id}:href`}
+              key={`${path}:href`}
               label="Link"
               onCommit={(v) => setProp("href", v)}
               value={literalProp(node, "href")}
@@ -235,19 +238,19 @@ export function CanvasInspector({
       {tag === "Img" ? (
         <Section title="Image">
           <CommitInput
-            key={`${node.id}:src`}
+            key={`${path}:src`}
             label="Source URL"
             onCommit={(v) => setProp("src", v)}
             value={literalProp(node, "src")}
           />
           <CommitInput
-            key={`${node.id}:alt`}
+            key={`${path}:alt`}
             label="Alt text"
             onCommit={(v) => setProp("alt", v)}
             value={literalProp(node, "alt")}
           />
           <CommitInput
-            key={`${node.id}:width`}
+            key={`${path}:width`}
             label="Width"
             onCommit={(v) => setProp("width", v)}
             value={literalProp(node, "width")}
@@ -281,14 +284,14 @@ export function CanvasInspector({
         <div className="grid grid-cols-2 gap-3">
           <CommitInput
             inputMode="numeric"
-            key={`${node.id}:padding`}
+            key={`${path}:padding`}
             label="Padding (px)"
             onCommit={(v) => v !== "" && setStyle("padding", `${v}px`)}
             value={pxNumber(literalStyle(node, "padding"))}
           />
           <CommitInput
             inputMode="numeric"
-            key={`${node.id}:fontSize`}
+            key={`${path}:fontSize`}
             label="Font size (px)"
             onCommit={(v) => v !== "" && setStyle("fontSize", `${v}px`)}
             value={pxNumber(literalStyle(node, "fontSize"))}
@@ -296,13 +299,13 @@ export function CanvasInspector({
         </div>
         <div className="grid grid-cols-2 gap-3">
           <ColorField
-            key={`${node.id}:color`}
+            key={`${path}:color`}
             label="Text colour"
             onCommit={(v) => setStyle("color", v)}
             value={literalStyle(node, "color")}
           />
           <ColorField
-            key={`${node.id}:backgroundColor`}
+            key={`${path}:backgroundColor`}
             label="Background"
             onCommit={(v) => setStyle("backgroundColor", v)}
             value={literalStyle(node, "backgroundColor")}
@@ -432,6 +435,34 @@ function AlignButton({
   );
 }
 
+/**
+ * A field's commit, shared by the text inputs. It skips a value equal to the
+ * last one committed or read from the tree (Enter then blur sends one edit,
+ * not two), and shows the tree's value again unless the field has focus.
+ */
+function useCommitField<E extends HTMLInputElement | HTMLTextAreaElement>(
+  value: string,
+  onCommit: (next: string) => void
+) {
+  const ref = useRef<E>(null);
+  const last = useRef(value);
+  useEffect(() => {
+    last.current = value;
+    const el = ref.current;
+    if (el && el !== el.ownerDocument.activeElement) {
+      el.value = value;
+    }
+  }, [value]);
+  const commit = (next: string) => {
+    if (next === last.current) {
+      return;
+    }
+    last.current = next;
+    onCommit(next);
+  };
+  return { ref, commit };
+}
+
 /** A textarea that commits on blur or Enter; Shift+Enter adds a newline. */
 function TextField({
   label,
@@ -447,11 +478,7 @@ function TextField({
   onCommit: (value: string) => void;
 }) {
   const id = useId();
-  const commit = (next: string) => {
-    if (next !== value) {
-      onCommit(next);
-    }
-  };
+  const { ref, commit } = useCommitField<HTMLTextAreaElement>(value, onCommit);
   const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
       e.preventDefault();
@@ -467,6 +494,7 @@ function TextField({
         id={id}
         onBlur={(e) => commit(e.currentTarget.value)}
         onKeyDown={onKeyDown}
+        ref={ref}
         rows={3}
       />
       {hint ? <p className="text-muted-foreground text-xs">{hint}</p> : null}
@@ -487,12 +515,8 @@ function CommitInput({
   onCommit: (value: string) => void;
 }) {
   const id = useId();
-  const commit = (next: string) => {
-    const trimmed = next.trim();
-    if (trimmed !== value) {
-      onCommit(trimmed);
-    }
-  };
+  const field = useCommitField<HTMLInputElement>(value, onCommit);
+  const commit = (next: string) => field.commit(next.trim());
   return (
     <div className="space-y-1.5">
       <Label htmlFor={id}>{label}</Label>
@@ -508,6 +532,7 @@ function CommitInput({
             commit(e.currentTarget.value);
           }
         }}
+        ref={field.ref}
       />
     </div>
   );
