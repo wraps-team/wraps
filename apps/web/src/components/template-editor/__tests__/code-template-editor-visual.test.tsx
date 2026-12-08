@@ -592,4 +592,71 @@ describe("CodeTemplateEditor: the Visual view", () => {
       expect((undo as HTMLButtonElement).disabled).toBe(false)
     );
   });
+  it("a render that fails after a Delete moved blocks is retried, and frame clicks work once it lands", async () => {
+    // Before the Delete the tree also has a Text block at 0.1; after it, not.
+    const withText = {
+      ...editableTree,
+      nodes: [
+        {
+          id: "0#r",
+          kind: "element",
+          tag: "Html",
+          childIds: ["0.0#h", "0.1#t"],
+        },
+        ...editableTree.nodes.slice(1),
+        { id: "0.1#t", kind: "element", tag: "Text", childIds: [] },
+      ],
+    };
+    const api = stubApi(editableTree);
+    const inner = globalThis.fetch;
+    const deleted = () =>
+      api.of((c) => c.url.endsWith("/editor/ops")).length > 0;
+    let renderFailed = false;
+    vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
+      if (url.includes("/editor/tree") && !deleted()) {
+        return inner(url, init).then(() => json(200, withText));
+      }
+      if (url.endsWith("/editor/render") && deleted() && !renderFailed) {
+        renderFailed = true;
+        return inner(url, init).then(() =>
+          json(500, { message: "renderer down" })
+        );
+      }
+      return inner(url, init);
+    });
+    renderEditor();
+    const frame = (await screen.findByTitle(
+      "Template canvas"
+    )) as HTMLIFrameElement;
+    const clickFrame = (id: string) =>
+      act(() => {
+        window.dispatchEvent(
+          new MessageEvent("message", {
+            data: { type: "wraps-canvas:select", id },
+            source: frame.contentWindow,
+          })
+        );
+      });
+    clickFrame("0.1#t");
+    fireEvent.click(await screen.findByRole("button", { name: "Delete" }));
+    expect(await screen.findByText("renderer down")).toBeTruthy();
+
+    // Blocks moved and the frame is the old one: a click is dropped.
+    clickFrame("0.0#h");
+    expect(
+      screen.getByText("Select a block in the canvas to edit it.")
+    ).toBeTruthy();
+
+    // The retry lands after 1 s; then the same click selects the heading.
+    await waitFor(
+      () => expect(screen.queryByText("renderer down")).toBeNull(),
+      {
+        timeout: 3000,
+      }
+    );
+    clickFrame("0.0#h");
+    expect(
+      ((await screen.findByLabelText("Text")) as HTMLTextAreaElement).value
+    ).toBe("Welcome");
+  });
 });

@@ -148,7 +148,20 @@ export function CanvasView({
               className="border-b bg-warning/10 px-3 py-2 text-sm"
               role="alert"
             >
-              {canvas.frame.error ? <p>{canvas.frame.error}</p> : null}
+              {canvas.frame.error ? (
+                <div className="flex items-center gap-2">
+                  <p>{canvas.frame.error}</p>
+                  {canvas.frame.retryable ? (
+                    <Button
+                      onClick={() => canvas.retryRender()}
+                      size="sm"
+                      variant="outline"
+                    >
+                      Retry
+                    </Button>
+                  ) : null}
+                </div>
+              ) : null}
               {canvas.frame.issues.length > 0 ? (
                 <ul className="list-inside list-disc font-mono text-muted-foreground text-xs">
                   {canvas.frame.issues.map((issue, i) => (

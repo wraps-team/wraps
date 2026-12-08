@@ -6,12 +6,13 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, renderHook } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { EDITOR_TIMEOUT_MS } from "../canvas-api";
+import { EDITOR_TIMEOUT_MS, resolveFrameId } from "../canvas-api";
 import {
   IDLE_KEEP_MS,
   KEEP_RETRY_MS,
   NOTICES,
   RENDER_DEBOUNCE_MS,
+  RENDER_RETRY_MS,
   SLOW_TIMEOUT_MS,
   useCanvasEditor,
 } from "../use-canvas-editor";
@@ -1449,5 +1450,157 @@ describe("useCanvasEditor", () => {
     expect(settled).toBeNull();
     await tick(1);
     expect(settled).toBe(false);
+  });
+  describe("a failed render or tree read never leaves the canvas stuck or pointing at another block", () => {
+    /** Undo after one edit: blocks move, so the frame is shifted until a render lands. */
+    async function shiftByUndo(h: Hook) {
+      await selectHeading(h);
+      await styleSelected(h, "textAlign", "center");
+      await tick(RENDER_DEBOUNCE_MS);
+      await act(async () => {
+        h.result.current.undo();
+      });
+      await tick();
+      expect(h.result.current.frame.shifted).toBe(true);
+    }
+    const clickable = (h: Hook, id: string) =>
+      resolveFrameId(id, h.result.current.tree, h.result.current.frame);
+
+    it("a render that fails while the frame is shifted is retried after 1 s, and clicks work once it lands", async () => {
+      const h = await mount();
+      await tick(0);
+      await shiftByUndo(h);
+      let failed = false;
+      api.s.override = (c) => {
+        if (c.path === "/render" && !failed) {
+          failed = true;
+          return { status: 500, body: { message: "renderer down" } };
+        }
+        return undefined;
+      };
+      await tick(RENDER_DEBOUNCE_MS);
+      expect(h.result.current.frame.error).toBe("renderer down");
+      expect(h.result.current.frame.shifted).toBe(true);
+      expect(clickable(h, "0.0#a3")).toBeNull();
+      await tick(RENDER_RETRY_MS[0] - 1);
+      expect(h.result.current.frame.shifted).toBe(true);
+      await tick(1);
+      expect(h.result.current.frame.html).toBe("<p>v3</p>");
+      expect(h.result.current.frame.error).toBeNull();
+      expect(h.result.current.frame.shifted).toBe(false);
+      expect(clickable(h, "0.0#a3")).toBe("0.0#a3");
+    });
+
+    it("a render that keeps failing while shifted is retried after 1 s, 2 s and 4 s, then shows the error with Retry and takes clicks again", async () => {
+      const h = await mount();
+      await tick(0);
+      await shiftByUndo(h);
+      api.s.override = (c) =>
+        c.path === "/render"
+          ? { status: 500, body: { message: "renderer down" } }
+          : undefined;
+      const before = api.renders().length;
+      await tick(RENDER_DEBOUNCE_MS);
+      for (const wait of RENDER_RETRY_MS) {
+        expect(h.result.current.frame.retryable).toBe(false);
+        await tick(wait);
+      }
+      // The first try and three retries, then no more on its own.
+      expect(api.renders().length).toBe(before + 4);
+      await tick(60_000);
+      expect(api.renders().length).toBe(before + 4);
+      const { frame } = h.result.current;
+      expect(frame.error).toBe("renderer down");
+      expect(frame.retryable).toBe(true);
+      expect(frame.shifted).toBe(false);
+      expect(frame.stale).toBe(false);
+      // The last good frame takes clicks again: an id the tree has selects,
+      // an unknown one is dropped rather than re-mapped by path.
+      expect(clickable(h, "0.1#b3")).toBe("0.1#b3");
+      expect(clickable(h, "0.1#b2")).toBeNull();
+      api.s.override = undefined;
+      await act(async () => {
+        h.result.current.retryRender();
+      });
+      await tick();
+      expect(h.result.current.frame.html).toBe("<p>v3</p>");
+      expect(h.result.current.frame.error).toBeNull();
+      expect(h.result.current.frame.retryable).toBe(false);
+    });
+
+    it("an own Delete whose tree read fails clears the selection, so a second Delete sends nothing", async () => {
+      const h = await mount();
+      await selectHeading(h);
+      let failRead = true;
+      api.s.override = (c) => {
+        if (c.path.startsWith("/tree?turnId=") && failRead) {
+          failRead = false;
+          return { status: 500, body: { message: "tree down" } };
+        }
+        return undefined;
+      };
+      // Not a "clear" hint: the selection must clear because the read failed.
+      const remove = () =>
+        act(async () => {
+          h.result.current.edit(
+            ({ targetId }) =>
+              targetId ? { ops: [{ op: "remove", id: targetId }] } : null,
+            { structural: true }
+          );
+        });
+      await remove();
+      await tick();
+      expect(opKinds()).toEqual(["remove"]);
+      expect(h.result.current.selectedId).toBeNull();
+      expect(h.result.current.frame.shifted).toBe(true);
+      expect(h.result.current.notice?.message).toBe(NOTICES.treeUnknown);
+      await remove();
+      await tick();
+      expect(opKinds()).toEqual(["remove"]);
+    });
+
+    it("an edit queued behind an op whose tree read fails is dropped", async () => {
+      const h = await mount();
+      await selectHeading(h);
+      const release = holdNextOps();
+      await styleSelected(h, "textAlign", "center");
+      const { applied: queued } = await queueEdit(h, padding);
+      const held = api.s.override;
+      api.s.override = (c) =>
+        c.path.startsWith("/tree?turnId=")
+          ? { status: 500, body: { message: "tree down" } }
+          : held?.(c);
+      await act(async () => release());
+      await tick();
+      expect(api.ops()).toHaveLength(1);
+      await expect(queued).resolves.toBe(false);
+    });
+
+    it("an insert whose tree read finds the draft gone doesn't apply its selection hint to the template's tree", async () => {
+      const h = await mount();
+      await selectHeading(h);
+      await styleSelected(h, "textAlign", "center");
+      await tick();
+      let gone = true;
+      api.s.override = (c) => {
+        if (c.path.startsWith("/tree?turnId=") && gone) {
+          gone = false;
+          return { status: 404, body: { error: "not_found" } };
+        }
+        return undefined;
+      };
+      await act(async () => {
+        h.result.current.edit(
+          () => ({
+            ops: [insertion()],
+            select: { kind: "path", path: "0.1" },
+          }),
+          { structural: true }
+        );
+      });
+      await tick();
+      expect(api.trees().at(-1)?.path).toBe("/tree");
+      expect(h.result.current.selectedId).toBeNull();
+    });
   });
 });

@@ -51,6 +51,8 @@ import {
 export const IDLE_KEEP_MS = 5000;
 export const RENDER_DEBOUNCE_MS = 300;
 export const KEEP_RETRY_MS = 10_000;
+/** Waits before each retry of a render that failed while the frame is behind the tree. */
+export const RENDER_RETRY_MS = [1000, 2000, 4000] as const;
 /** Render and keep compile, so they get longer than other calls (`callEditor`'s default). */
 export const SLOW_TIMEOUT_MS = 15_000;
 
@@ -60,6 +62,8 @@ export const NOTICES = {
     "Template changed elsewhere; your last unsaved edits were dropped",
   retrying: "Too many changes, retrying",
   blockChanged: "That block changed, edit not applied",
+  treeUnknown:
+    "Couldn't reload the template after that change; select the block again",
 } as const;
 
 /** The ops that keep every block's index path: only after these is an id re-mapped by path. */
@@ -125,6 +129,8 @@ export type CanvasFrame = {
    * show, so clicks are dropped until a render of the current tree lands.
    */
   shifted: boolean;
+  /** The last render failed and won't be retried on its own: the view offers Retry. */
+  retryable: boolean;
 };
 
 export type CanvasNotice = { tone: "info" | "error"; message: string };
@@ -153,6 +159,7 @@ const INITIAL: CanvasState = {
     rendering: false,
     stale: false,
     shifted: false,
+    retryable: false,
   },
   notice: null,
   opError: null,
@@ -230,6 +237,8 @@ function createSession(queryClient: QueryClient, initial: Options) {
   let renderRev = 0;
   // Bumped on every adopted tree: a render that started before it shows an older tree.
   let treeRev = 0;
+  // Automatic retries of a failed render since the last good one or adopted tree.
+  let renderFailures = 0;
   let disposed = false;
   const pendingTargets = new Set<Target>();
   let structural = 0;
@@ -297,10 +306,13 @@ function createSession(queryClient: QueryClient, initial: Options) {
     adoptHash,
     keepPaths = false,
     after,
+    afterOp = false,
   }: {
     adoptHash: boolean;
     keepPaths?: boolean;
     after?: SelectAfter;
+    /** Read after this session's own op or undo landed (the bundleHash already moved on). */
+    afterOp?: boolean;
   }): Promise<CanvasTree | null> {
     const readTurn = open ? turnId : null;
     let tree: CanvasTree;
@@ -314,13 +326,17 @@ function createSession(queryClient: QueryClient, initial: Options) {
     } catch (err) {
       if (err instanceof TreeError && err.status === 404 && readTurn) {
         // The draft is gone (kept or discarded elsewhere): read the template.
+        // The edit's hint named a block in the draft, so it is not passed on.
         endTurn();
-        return refreshTree({ adoptHash: true, after });
+        return refreshTree({ adoptHash: true });
       }
       set({
         treeError:
           err instanceof Error ? err.message : "Couldn't load the template",
       });
+      if (afterOp) {
+        treeUnknown();
+      }
       return null;
     }
     if (adoptHash) {
@@ -373,6 +389,7 @@ function createSession(queryClient: QueryClient, initial: Options) {
     const shifted = !(keepPaths || unchanged);
     if (!unchanged) {
       treeRev += 1;
+      renderFailures = 0;
     }
     set({
       tree,
@@ -383,6 +400,26 @@ function createSession(queryClient: QueryClient, initial: Options) {
     if (shifted && state.frame.html !== null) {
       scheduleRender(0);
     }
+  }
+
+  /**
+   * The template changed (this session's op or undo landed) but its tree
+   * couldn't be read: every id held may now name another block. Treated like
+   * an adoption that doesn't keep paths: pending edits drop, the selection
+   * clears, and frame clicks wait for a render of the current template.
+   */
+  function treeUnknown() {
+    for (const target of pendingTargets) {
+      target.id = null;
+      target.dropped = true;
+    }
+    treeRev += 1;
+    renderFailures = 0;
+    set({
+      selectedId: null,
+      frame: { ...state.frame, shifted: true },
+      notice: { tone: "error", message: NOTICES.treeUnknown },
+    });
   }
 
   function scheduleRender(delay = RENDER_DEBOUNCE_MS) {
@@ -406,7 +443,7 @@ function createSession(queryClient: QueryClient, initial: Options) {
     const rev = renderRev;
     const startTree = treeRev;
     const readTurn = open ? turnId : null;
-    set({ frame: { ...state.frame, rendering: true } });
+    set({ frame: { ...state.frame, rendering: true, retryable: false } });
     const r = await callEditor(url("/render"), {
       method: "POST",
       body: { nodeIds: true, ...(readTurn ? { turnId: readTurn } : {}) },
@@ -420,6 +457,7 @@ function createSession(queryClient: QueryClient, initial: Options) {
       if (parsed.success && parsed.data.html !== "") {
         // A tree adopted while this render was out may differ from what it shows.
         const current = startTree === treeRev;
+        renderFailures = 0;
         set({
           frame: {
             html: parsed.data.html,
@@ -428,18 +466,15 @@ function createSession(queryClient: QueryClient, initial: Options) {
             rendering: false,
             stale: current ? false : state.frame.stale,
             shifted: current ? false : state.frame.shifted,
+            retryable: false,
           },
         });
         return;
       }
-      set({
-        frame: {
-          ...state.frame,
-          issues: parsed.success ? parsed.data.issues : [],
-          error: "The template didn't render",
-          rendering: false,
-        },
-      });
+      renderFailed(
+        "The template didn't render",
+        parsed.success ? parsed.data.issues : []
+      );
       return;
     }
     if (r.status === 429) {
@@ -459,11 +494,40 @@ function createSession(queryClient: QueryClient, initial: Options) {
       // The draft was kept between scheduling and sending.
       return render(true);
     }
+    renderFailed(
+      messageOf(r.body) ?? "The preview couldn't render",
+      state.frame.issues
+    );
+  }
+
+  /**
+   * A render failed (not a 429, which waits for the budget). While the frame
+   * is behind the tree, clicks on it are dropped or re-mapped, so it is
+   * retried after 1 s, 2 s and 4 s. After the last try the frame stops
+   * claiming to be behind, so clicks work again on the last good frame (ids
+   * the tree still has; the rest are dropped), and the view offers Retry.
+   */
+  function renderFailed(error: string, issues: CanvasIssue[]) {
+    const behind = state.frame.stale || state.frame.shifted;
+    const delay = RENDER_RETRY_MS[renderFailures];
+    if (behind && delay !== undefined) {
+      renderFailures += 1;
+      set({ frame: { ...state.frame, issues, error, rendering: false } });
+      scheduleRender(delay);
+      return;
+    }
+    renderFailures = 0;
+    const { shifted } = state.frame;
     set({
       frame: {
         ...state.frame,
-        error: messageOf(r.body) ?? "The preview couldn't render",
+        issues,
+        error,
         rendering: false,
+        retryable: true,
+        shifted: false,
+        // A stale frame after blocks moved must not re-map clicks by path.
+        stale: shifted ? false : state.frame.stale,
       },
     });
   }
@@ -617,6 +681,7 @@ function createSession(queryClient: QueryClient, initial: Options) {
         adoptHash: false,
         keepPaths: keepsPaths(edit.ops),
         after: edit.select,
+        afterOp: true,
       });
       scheduleRender();
       armIdleKeep();
@@ -640,6 +705,10 @@ function createSession(queryClient: QueryClient, initial: Options) {
     ) {
       return editTask(build, target, true);
     }
+    // Status 0 (a timeout or a network failure) doesn't prove the op wasn't
+    // applied: the server may have staged it. That stays safe, because the
+    // bundleHash wasn't moved on, so the next ops call 409s and the tree is
+    // taken as changed (queued edits drop).
     set({
       opError: messageOf(r.body) ?? "Couldn't apply the change",
     });
@@ -660,7 +729,7 @@ function createSession(queryClient: QueryClient, initial: Options) {
     trimSeqs(parsed.data.lastSeq);
     bundleHash = parsed.data.bundleHash;
     set({ opError: null });
-    await refreshTree({ adoptHash: false });
+    await refreshTree({ adoptHash: false, afterOp: true });
     scheduleRender();
     armIdleKeep();
   }
@@ -774,6 +843,12 @@ function createSession(queryClient: QueryClient, initial: Options) {
     dismissNotice() {
       set({ notice: null });
     },
+    /** Renders again now (the view's Retry after a render failed). */
+    retryRender() {
+      renderFailures = 0;
+      clearTimeout(renderTimer);
+      render(false);
+    },
     dispose() {
       // Keep before marking disposed: the keep reads no state after it.
       const kept = keep(true);
@@ -854,5 +929,6 @@ export function useCanvasEditor(options: Options) {
     /** Keep the open draft now (a view switch); resolves false when it is still open. */
     flush,
     dismissNotice: session.dismissNotice,
+    retryRender: session.retryRender,
   };
 }
