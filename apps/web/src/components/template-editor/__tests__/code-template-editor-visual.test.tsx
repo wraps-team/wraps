@@ -120,7 +120,20 @@ vi.mock("../code-template-preview", () => ({
   CodeTemplatePreview: () => <div>preview panel</div>,
 }));
 vi.mock("../version-history-panel", () => ({
-  VersionHistoryPanel: () => null,
+  VersionHistoryPanel: ({
+    onRestored,
+  }: {
+    onRestored: (t: unknown) => void;
+  }) => (
+    <button
+      onClick={() =>
+        onRestored({ source: "restored source", sourceHash: "hash-restored" })
+      }
+      type="button"
+    >
+      restore version
+    </button>
+  ),
 }));
 // Shows the current view and save status, one button per tab the editor
 // asks for, and Publish, Send test and Duplicate.
@@ -133,6 +146,7 @@ vi.mock("../code-template-toolbar", () => ({
     onPublish,
     onSendTest,
     onDuplicate,
+    onToggleVersionHistory,
   }: {
     view: string;
     views?: string[];
@@ -141,6 +155,7 @@ vi.mock("../code-template-toolbar", () => ({
     onPublish: () => void;
     onSendTest: () => void;
     onDuplicate: () => void;
+    onToggleVersionHistory: () => void;
   }) => (
     <div>
       <output aria-label="current view">{view}</output>
@@ -154,6 +169,9 @@ vi.mock("../code-template-toolbar", () => ({
       <button onClick={onDuplicate} type="button">
         duplicate
       </button>
+      <button onClick={onToggleVersionHistory} type="button">
+        history
+      </button>
       {(views ?? ["design", "code"]).map((v) => (
         <button key={v} onClick={() => onViewChange(v)} type="button">
           tab {v}
@@ -163,6 +181,7 @@ vi.mock("../code-template-toolbar", () => ({
   ),
 }));
 
+import { toast } from "sonner";
 import {
   useDuplicateTemplate,
   usePublishTemplate,
@@ -593,6 +612,11 @@ describe("CodeTemplateEditor: the Visual view", () => {
     await waitFor(() => expect(saveStatus()).toBe("error"));
     expect(currentView()).toBe("visual");
     expect(screen.queryByLabelText("source")).toBeNull();
+    // The click isn't silent: the person is told why and to try again.
+    expect(toast.error).toHaveBeenCalledWith(
+      "Saved, but couldn't load the saved version",
+      { description: "Try again." }
+    );
 
     reloadFails = false;
     fireEvent.click(screen.getByText("tab code"));
@@ -602,6 +626,36 @@ describe("CodeTemplateEditor: the Visual view", () => {
     expect(currentView()).toBe("code");
     expect(source.value).toBe("kept source");
     expect(keepsOf(api)).toHaveLength(1);
+  });
+
+  it("a restore from version history moves the base, so a failed reload no longer blocks the Code click", async () => {
+    const api = stubApi(editableTree);
+    const inner = globalThis.fetch;
+    let failedReloads = 0;
+    vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
+      if (url === "/api/acme/emails/templates/t1") {
+        failedReloads += 1;
+        return Promise.resolve(json(500, { error: "boom" }));
+      }
+      return inner(url, init);
+    });
+    renderEditor();
+    await centreHeading(api);
+
+    fireEvent.click(screen.getByText("tab code"));
+    await waitFor(() => expect(saveStatus()).toBe("error"));
+    expect(currentView()).toBe("visual");
+
+    fireEvent.click(screen.getByText("history"));
+    fireEvent.click(await screen.findByText("restore version"));
+    const reloadsBefore = failedReloads;
+    fireEvent.click(screen.getByText("tab code"));
+    const source = (await screen.findByLabelText(
+      "source"
+    )) as HTMLTextAreaElement;
+    expect(source.value).toBe("restored source");
+    // The base is the restored source: nothing is behind it, so no reload.
+    expect(failedReloads).toBe(reloadsBefore);
   });
 
   it("Undo is disabled while a structural change is applying", async () => {

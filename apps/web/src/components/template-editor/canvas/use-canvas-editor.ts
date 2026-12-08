@@ -447,7 +447,8 @@ function createSession(queryClient: QueryClient, initial: Options) {
           return;
         }
         // adoptTree clears the timer and the count; a failed read tries again.
-        if ((await refreshTree({ adoptHash: false })) === null) {
+        // With no draft open the read is the template's, so its hash is adopted.
+        if ((await refreshTree({ adoptHash: !open })) === null) {
           scheduleTreeRetry();
         }
       });

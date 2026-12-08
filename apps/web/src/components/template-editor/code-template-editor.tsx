@@ -124,6 +124,13 @@ export function CodeTemplateEditor({
   // Bumped to remount the code view from the current base.
   const [codeViewKey, setCodeViewKey] = useState(0);
 
+  // Every place the base moves to a server-confirmed source goes through here:
+  // the kept source is then no longer behind it.
+  const adoptBase = useCallback((next: EditBase) => {
+    setBase(next);
+    keptNotLoadedRef.current = false;
+  }, []);
+
   // Set when a Visual keep landed but the kept source couldn't be reloaded
   // (cleared when `reloadBase` succeeds), and the retry that reloads it.
   const keptNotLoadedRef = useRef(false);
@@ -137,6 +144,9 @@ export function CodeTemplateEditor({
    */
   const keepCanvasDraft = useCallback(async () => {
     if (keptNotLoadedRef.current && !(await reloadKeptRef.current?.())) {
+      toast.error("Saved, but couldn't load the saved version", {
+        description: "Try again.",
+      });
       return false;
     }
     const flush = canvasFlushRef.current;
@@ -384,7 +394,7 @@ export function CodeTemplateEditor({
   const handleSourceSaved = useCallback(
     (saved: { source: string; sourceHash: string | null }) => {
       // Hold the saved row so the next autosave doesn't 409 against itself
-      setBase({ source: saved.source, hash: saved.sourceHash });
+      adoptBase({ source: saved.source, hash: saved.sourceHash });
       // Invalidate template query cache to refresh data
       queryClient.invalidateQueries({
         queryKey: templateKeys.detail(orgSlug, templateId),
@@ -392,7 +402,7 @@ export function CodeTemplateEditor({
       setSaveStatus("saved");
       setLastSavedAt(new Date());
     },
-    [queryClient, orgSlug, templateId]
+    [queryClient, orgSlug, templateId, adoptBase]
   );
 
   // Refetch the template and move the base to it. Source and hash come from
@@ -411,13 +421,12 @@ export function CodeTemplateEditor({
       },
       staleTime: 0,
     });
-    setBase({
+    adoptBase({
       source: latest.source ?? null,
       hash: latest.sourceHash ?? null,
     });
     setCodeViewKey((k) => k + 1);
-    keptNotLoadedRef.current = false;
-  }, [queryClient, orgSlug, templateId]);
+  }, [queryClient, orgSlug, templateId, adoptBase]);
 
   // A Visual keep changed the stored source: follow it, so Code, the AI panel
   // and the preview don't work from the source before it.
@@ -454,13 +463,16 @@ export function CodeTemplateEditor({
   }, [reloadBase]);
 
   // A restore from version history replaces the source: follow it, edits included
-  const handleRestored = useCallback((restored: Template) => {
-    setBase({
-      source: restored.source ?? null,
-      hash: restored.sourceHash ?? null,
-    });
-    setCodeViewKey((k) => k + 1);
-  }, []);
+  const handleRestored = useCallback(
+    (restored: Template) => {
+      adoptBase({
+        source: restored.source ?? null,
+        hash: restored.sourceHash ?? null,
+      });
+      setCodeViewKey((k) => k + 1);
+    },
+    [adoptBase]
+  );
 
   // Handle AI "Apply": save source and update preview. `ifMatch` is the hash
   // the proposal was generated against (or a 409's, for Overwrite). A conflict
@@ -484,7 +496,7 @@ export function CodeTemplateEditor({
           return result;
         }
 
-        setBase({ source, hash: result.template.sourceHash ?? null });
+        adoptBase({ source, hash: result.template.sourceHash ?? null });
 
         // Optimistically update the cache so preview refreshes immediately
         queryClient.setQueryData(
@@ -516,7 +528,7 @@ export function CodeTemplateEditor({
         return { kind: "error" };
       }
     },
-    [orgSlug, templateId, queryClient]
+    [orgSlug, templateId, queryClient, adoptBase]
   );
 
   return (

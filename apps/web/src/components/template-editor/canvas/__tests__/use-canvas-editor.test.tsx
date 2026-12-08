@@ -1647,6 +1647,71 @@ describe("useCanvasEditor", () => {
       expect(h.result.current.notice?.message).toBe(NOTICES.treeUnknown);
     });
 
+    it("a retry read with no draft open adopts the template's hash, so the next edit sends it", async () => {
+      const h = await mount();
+      await selectHeading(h);
+      await styleSelected(h, "textAlign", "center");
+      await tick();
+      let templateReads = 0;
+      api.s.override = (c) => {
+        if (c.path.startsWith("/tree?turnId=")) {
+          return { status: 404, body: { error: "not_found" } };
+        }
+        if (c.path === "/tree") {
+          templateReads += 1;
+          if (templateReads === 1) {
+            return { status: 500, body: { message: "tree down" } };
+          }
+          const v = api.s.version;
+          return {
+            status: 200,
+            body: {
+              bundleHash: "template-hash",
+              entry: "templates/t.tsx",
+              codeOnly: false,
+              codeOnlyReasons: [],
+              codeNodes: [],
+              issues: [],
+              rootId: `0#r${v}`,
+              nodes: [
+                {
+                  id: `0#r${v}`,
+                  kind: "element",
+                  tag: "Html",
+                  childIds: [`0.0#a${v}`],
+                },
+                {
+                  id: `0.0#a${v}`,
+                  kind: "element",
+                  tag: "Heading",
+                  childIds: [],
+                },
+              ],
+            },
+          };
+        }
+        return undefined;
+      };
+      await act(async () => {
+        h.result.current.edit(() => ({ ops: [insertion()] }), {
+          structural: true,
+        });
+      });
+      await tick();
+      expect(h.result.current.notice?.message).toBe(NOTICES.treeUnknown);
+      await tick(RENDER_RETRY_MS[0]);
+      expect(h.result.current.tree?.bundleHash).toBe("template-hash");
+      await act(async () => {
+        h.result.current.edit(() => ({
+          ops: [padding(`0.0#a${api.s.version}`)],
+        }));
+      });
+      await tick();
+      expect(
+        (api.ops().at(-1)?.body as { bundleHash: string }).bundleHash
+      ).toBe("template-hash");
+    });
+
     describe("after treeUnknown the tree is read again", () => {
       /** An own Delete whose first tree read fails; `after` answers the later ones. */
       async function deleteWithFailedRead(
