@@ -205,6 +205,13 @@ async function forbiddenValues(): Promise<string[]> {
       values.push(put.Item.callbackSecret);
     }
   }
+  for (const call of stsCalls) {
+    const externalId = (call as { input?: { ExternalId?: unknown } }).input
+      ?.ExternalId;
+    if (typeof externalId === "string") {
+      values.push(externalId);
+    }
+  }
   return values;
 }
 
@@ -281,6 +288,31 @@ describe("a dry run lists the agents it would sync and writes nothing", () => {
     ]);
     expect(puts).toEqual([]);
   });
+
+  it("with --agent and no --org, finds that agent in its own org", async () => {
+    const { code, lines } = await run(["--agent", seeded.otherOrg]);
+
+    expect(code).toBe(0);
+    expect(lines).toEqual([
+      `${ids.otherOrg}  ${seeded.otherOrg}  account ${ids.otherAwsAccount}  would sync`,
+      "Total: 1 would sync (dry run; pass --apply to sync)",
+    ]);
+  });
+
+  it("exits 1 when --agent matches no ACTIVE agent with an AWS account", async () => {
+    const sync = vi.fn(async () => undefined);
+
+    const { code, lines } = await run(
+      ["--apply", "--agent", seeded.killed],
+      sync
+    );
+
+    expect(code).toBe(1);
+    expect(lines).toEqual([
+      `No ACTIVE agent with a linked AWS account matches --agent ${seeded.killed}`,
+    ]);
+    expect(sync).not.toHaveBeenCalled();
+  });
 });
 
 // ── Apply ────────────────────────────────────────────────────────────────────
@@ -313,10 +345,11 @@ describe("--apply syncs each agent and keeps going after a failure", () => {
     expect(puts.map((put) => put.Item?.pk)).toEqual([`CONFIG#${syncedId}`]);
 
     // The synced agent's hash, the failed one's pending hash, the secret
-    // written to CONFIG, the role credentials and the DB URL all exist now
-    // (3 credentials, 1 URL, 1 hash, 1 pending hash, 1 secret); none is printed.
+    // written to CONFIG, the role credentials, the role's ExternalId and the
+    // DB URL all exist now (3 credentials, 1 URL, 1 hash, 1 pending hash,
+    // 1 secret, 1 ExternalId); none is printed.
     const forbidden = await forbiddenValues();
-    expect(forbidden).toHaveLength(7);
+    expect(forbidden).toHaveLength(8);
     for (const value of forbidden) {
       expect(printed).not.toContain(value);
     }
@@ -381,9 +414,13 @@ describe("--apply syncs each agent and keeps going after a failure", () => {
       );
     });
 
+    // A stub, so that if the spy ever stops firing this fails instead of
+    // rotating other test files' agents.
+    const sync = vi.fn(async () => undefined);
+
     let result: Awaited<ReturnType<typeof run>>;
     try {
-      result = await run(["--apply"]);
+      result = await run(["--apply"], sync);
     } finally {
       listing.mockRestore();
     }
@@ -394,8 +431,40 @@ describe("--apply syncs each agent and keeps going after a failure", () => {
       "Stopped: 0 listed, 0 synced, 0 failed",
     ]);
     expect(result.printed).not.toContain(param);
+    expect(sync).not.toHaveBeenCalled();
     expect(puts).toEqual([]);
   });
+
+  it.each([
+    { argv: ["--apply", "--org", ""], flag: "--org" },
+    { argv: ["--apply", "--org="], flag: "--org" },
+    { argv: ["--apply", "--org", "   "], flag: "--org" },
+    { argv: ["--apply", "--agent", ""], flag: "--agent" },
+  ])(
+    "refuses an empty filter ($argv) before listing or syncing anything",
+    async ({ argv, flag }) => {
+      const sync = vi.fn(async () => undefined);
+      const listOrgs = vi.spyOn(db, "selectDistinct");
+      const listAgents = vi.spyOn(db, "select");
+
+      let result: Awaited<ReturnType<typeof run>>;
+      try {
+        result = await run(argv, sync);
+      } finally {
+        listOrgs.mockRestore();
+        listAgents.mockRestore();
+      }
+
+      expect(result.code).toBe(2);
+      expect(result.lines).toEqual([
+        `${flag} needs a non-empty value`,
+        "usage: sync-agent-secrets [--apply] [--org <organizationId>] [--agent <agentId>]",
+      ]);
+      expect(sync).not.toHaveBeenCalled();
+      expect(listOrgs).not.toHaveBeenCalled();
+      expect(listAgents).not.toHaveBeenCalled();
+    }
+  );
 
   it("refuses an unknown flag before syncing anything", async () => {
     const sync = vi.fn(async () => undefined);

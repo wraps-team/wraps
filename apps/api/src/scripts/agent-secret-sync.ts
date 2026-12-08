@@ -104,6 +104,17 @@ function describeFailure(error: unknown): string {
 
 type Options = { apply: boolean; filters: Filters };
 
+/**
+ * A filter flag, when given, must name something: an empty value would
+ * otherwise read as "no filter" and widen the run to every agent.
+ */
+function filterValue(flag: string, value: string | undefined) {
+  if (value !== undefined && value.trim() === "") {
+    throw new Error(`${flag} needs a non-empty value`);
+  }
+  return value;
+}
+
 function parseOptions(argv: string[]): Options {
   const { values } = parseArgs({
     args: argv,
@@ -117,7 +128,10 @@ function parseOptions(argv: string[]): Options {
   });
   return {
     apply: values.apply === true,
-    filters: { orgId: values.org, agentId: values.agent },
+    filters: {
+      orgId: filterValue("--org", values.org),
+      agentId: filterValue("--agent", values.agent),
+    },
   };
 }
 
@@ -155,8 +169,8 @@ async function visitAgents(
  * Runs the tool with the given command-line arguments.
  *
  * @returns The process exit code: 0 when every agent synced (or on a dry
- *   run), 1 when any agent failed or the agents could not be listed, 2 on a
- *   usage error.
+ *   run), 1 when any agent failed, the agents could not be listed or
+ *   `--agent` matched nothing, 2 on a usage error.
  */
 export async function runAgentSecretSync(
   argv: string[],
@@ -187,6 +201,12 @@ export async function runAgentSecretSync(
     return 1;
   }
 
+  if (options.filters.agentId && tally.candidates === 0) {
+    err(
+      `No ACTIVE agent with a linked AWS account matches --agent ${options.filters.agentId}`
+    );
+    return 1;
+  }
   if (!options.apply) {
     out(
       `Total: ${tally.candidates} would sync (dry run; pass --apply to sync)`
