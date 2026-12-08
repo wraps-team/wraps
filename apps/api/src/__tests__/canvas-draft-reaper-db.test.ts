@@ -354,6 +354,23 @@ describe("the canvas draft reaper", () => {
     expect(await sourceOf(ids.org, templateId)).toBe(BASE);
   });
 
+  it("skips a draft edited after it was selected", async () => {
+    const { templateId, turnId } = await canvasDraft(
+      ids.org,
+      ids.user,
+      10 * 60_000
+    );
+
+    const outcome = await reapDraft(
+      { organizationId: ids.org, templateId, turnId, createdBy: ids.user },
+      new Date(Date.now() - IDLE_WINDOW_MS)
+    );
+
+    expect(outcome).toBe("skipped");
+    expect((await draftOf(ids.org, templateId))?.status).toBe("open");
+    expect(await sourceOf(ids.org, templateId)).toBe(BASE);
+  });
+
   it("never touches an API-key draft or a session draft from an MCP client", async () => {
     const keyId = await addKey(ids.org);
     const keyTemplate = await seedTemplate(ids.org);
