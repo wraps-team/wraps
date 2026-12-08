@@ -351,11 +351,17 @@ function createSession(queryClient: QueryClient, initial: Options) {
     return r;
   }
 
-  async function keepTask(keepalive: boolean): Promise<void> {
+  /**
+   * Keeps the open draft. Resolves true when nothing is left unsaved: no
+   * draft, every change undone, the keep landed, or the draft is already
+   * gone (404). False when the person's edits didn't land: a conflict that
+   * dropped them, a 429 or any other failure.
+   */
+  async function keepTask(keepalive: boolean): Promise<boolean> {
     clearTimeout(idleTimer);
     clearTimeout(keepRetryTimer);
     if (!open) {
-      return;
+      return true;
     }
     if (seqs.length === 0) {
       // Every change was undone: there is nothing to keep.
@@ -363,7 +369,7 @@ function createSession(queryClient: QueryClient, initial: Options) {
       if (!(keepalive || disposed)) {
         await refreshTree(true);
       }
-      return;
+      return true;
     }
     set({ saving: true });
     try {
@@ -371,13 +377,13 @@ function createSession(queryClient: QueryClient, initial: Options) {
         url(`/drafts/${encodeURIComponent(turnId)}/keep`),
         { method: "POST", keepalive }
       );
-      await afterKeep(r, keepalive);
+      return await afterKeep(r, keepalive);
     } finally {
       set({ saving: false });
     }
   }
 
-  async function afterKeep(r: ApiResult, keepalive: boolean) {
+  async function afterKeep(r: ApiResult, keepalive: boolean): Promise<boolean> {
     if (r.status === 200) {
       const parsed = keepResponseSchema.safeParse(r.body);
       endTurn();
@@ -394,7 +400,7 @@ function createSession(queryClient: QueryClient, initial: Options) {
         set({ notice: null });
         await opts.onKept?.(parsed.data);
       }
-      return;
+      return true;
     }
     if (r.status === 409) {
       // Someone committed since the draft opened: the draft can never be
@@ -405,7 +411,7 @@ function createSession(queryClient: QueryClient, initial: Options) {
         scheduleRender(0);
       }
       set({ notice: { tone: "error", message: NOTICES.droppedElsewhere } });
-      return;
+      return false;
     }
     if (r.status === 429) {
       if (keepRetried) {
@@ -417,24 +423,23 @@ function createSession(queryClient: QueryClient, initial: Options) {
           },
         });
         keepRetried = false;
-        return;
+        return false;
       }
       keepRetried = true;
       set({ notice: { tone: "info", message: NOTICES.retrying } });
-      if (disposed) {
-        return;
+      if (!disposed) {
+        keepRetryTimer = setTimeout(() => {
+          keep();
+        }, KEEP_RETRY_MS);
       }
-      keepRetryTimer = setTimeout(() => {
-        keep();
-      }, KEEP_RETRY_MS);
-      return;
+      return false;
     }
     if (r.status === 404) {
       endTurn();
       if (!(keepalive || disposed)) {
         await refreshTree(true);
       }
-      return;
+      return true;
     }
     set({
       notice: {
@@ -442,6 +447,7 @@ function createSession(queryClient: QueryClient, initial: Options) {
         message: messageOf(r.body) ?? "Couldn't save your changes",
       },
     });
+    return false;
   }
 
   async function editTask(
@@ -557,7 +563,9 @@ function createSession(queryClient: QueryClient, initial: Options) {
   }
 
   function keep(keepalive = false): Promise<void> {
-    return enqueue(() => keepTask(keepalive), keepalive);
+    return enqueue(async () => {
+      await keepTask(keepalive);
+    }, keepalive);
   }
 
   return {
@@ -598,12 +606,9 @@ function createSession(queryClient: QueryClient, initial: Options) {
       return enqueue(undoTask);
     },
     keep,
-    /** Keeps the open draft; resolves true when no draft is left open. */
+    /** Keeps the open draft; resolves whether the edits landed (see `keepTask`). */
     flush(): Promise<boolean> {
-      return enqueue(async () => {
-        await keepTask(false);
-        return !open;
-      });
+      return enqueue(() => keepTask(false));
     },
     /** Re-read the tree when the page comes back; re-render if it moved. */
     refreshVisible() {

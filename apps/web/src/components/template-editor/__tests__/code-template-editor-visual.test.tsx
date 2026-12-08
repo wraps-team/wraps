@@ -479,6 +479,25 @@ describe("CodeTemplateEditor: the Visual view", () => {
     }
   });
 
+  it("a switch whose keep gets a 409 stays on Visual with the dropped-edits notice; the next click switches", async () => {
+    const api = stubApi(editableTree, async () =>
+      json(409, { error: "conflict", reason: "bundleHash" })
+    );
+    renderEditor();
+    await centreHeading(api);
+
+    fireEvent.click(screen.getByText("tab code"));
+    await waitFor(() => expect(saveStatus()).toBe("error"));
+    expect(currentView()).toBe("visual");
+    expect(screen.queryByLabelText("source")).toBeNull();
+    expect(await screen.findByText(NOTICES.droppedElsewhere)).toBeTruthy();
+
+    // The draft is gone, so nothing is left to lose: the next click switches.
+    fireEvent.click(screen.getByText("tab code"));
+    await waitFor(() => expect(currentView()).toBe("code"));
+    expect(keepsOf(api)).toHaveLength(1);
+  });
+
   it("Publish and Send test keep the canvas draft first, and stop when it didn't land", async () => {
     const publish = usePublishTemplate("acme", "t1").mutateAsync as ReturnType<
       typeof vi.fn

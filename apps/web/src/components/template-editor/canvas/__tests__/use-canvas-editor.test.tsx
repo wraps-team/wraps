@@ -698,6 +698,26 @@ describe("useCanvasEditor", () => {
     expect(api.keeps()).toHaveLength(2);
   });
 
+  it("flush resolves false when a keep 409 drops the edits", async () => {
+    const h = await mount();
+    await selectHeading(h);
+    await styleSelected(h, "textAlign", "center");
+    await tick();
+    api.s.override = (c) =>
+      c.path.endsWith("/keep") ? { status: 409, body: {} } : undefined;
+    let closed: boolean | undefined;
+    await act(async () => {
+      closed = await h.result.current.flush();
+    });
+    expect(closed).toBe(false);
+    expect(h.result.current.notice?.message).toBe(NOTICES.droppedElsewhere);
+    // Nothing is left open now, so the next flush has nothing to lose.
+    await act(async () => {
+      closed = await h.result.current.flush();
+    });
+    expect(closed).toBe(true);
+  });
+
   it("an unmount keep that gets a 429 arms no retry on the unmounted canvas", async () => {
     const h = await mount();
     await selectHeading(h);
