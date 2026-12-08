@@ -28,7 +28,7 @@ export type TemplateCompiler = (
 /** Default budget for one compile. */
 export const DEFAULT_COMPILE_TIMEOUT_MS = 5000;
 
-/** Where a write came from. MCP tools reach the store through the REST API, so they are `api`. */
+/** Where a write came from. API keys and MCP clients (even over a session) are `api`; a dashboard session is `dashboard`. */
 export type TemplateOrigin = "dashboard" | "api" | "cli";
 
 /**

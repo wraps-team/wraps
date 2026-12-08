@@ -10,8 +10,17 @@
 import { createHash, randomBytes } from "node:crypto";
 import { DynamoDBClient } from "@aws-sdk/client-dynamodb";
 import { resetRolloutCacheForTests } from "@wraps/auth/rollout";
-import { and, apiKey, auditLog, db, eq, template, templateOp } from "@wraps/db";
-import { inArray } from "drizzle-orm";
+import {
+  and,
+  apiKey,
+  auditLog,
+  db,
+  eq,
+  template,
+  templateOp,
+  templateVersion,
+} from "@wraps/db";
+import { desc, inArray } from "drizzle-orm";
 import {
   afterAll,
   beforeAll,
@@ -684,7 +693,7 @@ describe("where an ops edit came from", () => {
     return row?.lastEditedFrom;
   }
 
-  async function commitAs(actor: OpsActor, text: string) {
+  async function commitAs(actor: OpsActor, text: string, client?: string) {
     const id = await seedTemplate();
     const t = await tree(id);
     const r = await applyOpsWithAudit(actor, {
@@ -692,14 +701,28 @@ describe("where an ops edit came from", () => {
       bundleHash: t.bundleHash,
       ops: [{ op: "setText", id: textId(t, "First line"), text }],
       commit: true,
-      source: opsSource(actor.auth),
+      source: opsSource(actor.auth, client),
+      client,
     });
     expect(r).toMatchObject({ kind: "ok", committed: true });
     return id;
   }
 
   it("a session commit records dashboard", async () => {
-    expect(await origin(await commitAs(actorFor(null), "S"))).toBe("dashboard");
+    const id = await commitAs(actorFor(null), "S");
+    expect(await origin(id)).toBe("dashboard");
+    const [version] = await db
+      .select()
+      .from(templateVersion)
+      .where(eq(templateVersion.templateId, id))
+      .orderBy(desc(templateVersion.version))
+      .limit(1);
+    expect(version?.lastEditedFrom).toBe("dashboard");
+  });
+
+  it("a session commit from an MCP client records api", async () => {
+    const id = await commitAs(actorFor(null), "M", "mcp:claude");
+    expect(await origin(id)).toBe("api");
   });
 
   it("an API-key commit records api", async () => {

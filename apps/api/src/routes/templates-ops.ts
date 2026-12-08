@@ -347,7 +347,7 @@ export const templatesOpsRoutes = createAuthenticatedRoutes("/v1/templates")
         bundleHash: body.data.bundleHash,
         turnId: body.data.turnId,
         commit,
-        source: opsSource(actor.auth),
+        source: opsSource(actor.auth, body.data.client),
         client: body.data.client ?? null,
       });
       switch (r.kind) {
