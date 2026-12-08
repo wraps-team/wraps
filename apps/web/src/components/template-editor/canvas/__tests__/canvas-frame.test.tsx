@@ -5,7 +5,7 @@
 import { act, cleanup, render } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { CanvasFrame } from "../canvas-frame";
-import { CANVAS_SCRIPT_SOURCE, withCanvasScript } from "../canvas-script";
+import { canvasScriptSource, withCanvasScript } from "../canvas-script";
 
 const IDS = new Set(["0#r", "0.0#h", "0.1#t"]);
 /** Like the view: an id in the tree, or a stale frame's id for the heading's path. */
@@ -49,7 +49,7 @@ describe("CanvasFrame", () => {
     const { iframe, container } = mount();
     const srcdoc = iframe.getAttribute("srcdoc") ?? "";
     expect(srcdoc).toContain('<h1 data-node-id="0.0#h">Hi</h1>');
-    expect(srcdoc).toContain(CANVAS_SCRIPT_SOURCE);
+    expect(srcdoc).toContain(canvasScriptSource(window.location.origin));
     expect(srcdoc.indexOf("<script>")).toBeLessThan(srcdoc.indexOf("</body>"));
     expect(container.querySelector("[data-node-id]")).toBeNull();
   });
@@ -128,7 +128,7 @@ describe("the canvas script", () => {
     const sent: unknown[] = [];
     const onMessage = (e: MessageEvent) => sent.push(e.data);
     window.addEventListener("message", onMessage);
-    new Function(CANVAS_SCRIPT_SOURCE)();
+    new Function(canvasScriptSource(window.location.origin))();
     return {
       sent,
       done: () => window.removeEventListener("message", onMessage),
@@ -190,6 +190,28 @@ describe("the canvas script", () => {
 
 describe("withCanvasScript", () => {
   it("appends the script when the html has no </body>", () => {
-    expect(withCanvasScript("<p>x</p>")).toMatch(/^<p>x<\/p><style>/);
+    expect(withCanvasScript("<p>x</p>", "https://app.test")).toMatch(
+      /^<p>x<\/p><style>/
+    );
+  });
+
+  it("posts to the parent origin, never the wildcard", () => {
+    const spy = vi.spyOn(window.parent, "postMessage");
+    try {
+      new Function(canvasScriptSource("https://app.test"))();
+      expect(spy).toHaveBeenCalled();
+      for (const call of spy.mock.calls) {
+        expect(call[1]).toBe("https://app.test");
+      }
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it("an origin containing </script> can't close the script tag", () => {
+    const html = withCanvasScript("<p>x</p>", 'https://a.test"</script><b>');
+    // One script element: the only </script> is the closing one.
+    expect(html.match(/<\/script>/gi)).toHaveLength(1);
+    expect(html).not.toContain("<b>");
   });
 });

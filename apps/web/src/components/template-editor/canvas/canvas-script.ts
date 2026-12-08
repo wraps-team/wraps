@@ -17,7 +17,7 @@
  * `window`. The outline attributes are `data-wraps-*`, which templates may
  * not use.
  */
-const SCRIPT = `(function () {
+const script = (parentOrigin: string) => `(function () {
   var qsa = Document.prototype.querySelectorAll;
   var docEl = Object.getOwnPropertyDescriptor(Document.prototype, "documentElement").get;
   var getAttr = Element.prototype.getAttribute;
@@ -28,7 +28,8 @@ const SCRIPT = `(function () {
   var HOVER = "data-wraps-canvas-hover";
   var SELECTED = "data-wraps-canvas-selected";
   var hovered = null;
-  function post(message) { window.parent.postMessage(message, "*"); }
+  var PARENT = ${literal(parentOrigin)};
+  function post(message) { window.parent.postMessage(message, PARENT); }
   function nodeOf(target) {
     var el = target instanceof Element ? target : target && target.parentElement;
     return el ? closest.call(el, "[" + NODE + "]") : null;
@@ -89,11 +90,23 @@ const STYLE = `[data-node-id] { cursor: default; }
 [data-wraps-canvas-hover] { outline: 1px dashed #fb923c !important; outline-offset: 2px; }
 [data-wraps-canvas-selected] { outline: 2px solid #f97316 !important; outline-offset: 2px; }`;
 
-export const CANVAS_SCRIPT_SOURCE = SCRIPT;
+/**
+ * A JS string literal safe inside an inline `<script>`: `<` is escaped so no
+ * value can close the tag or open a comment.
+ */
+const literal = (value: string) =>
+  JSON.stringify(value).replace(/</g, "\\u003c");
+
+/**
+ * The script, posting to `parentOrigin`: the dashboard's own origin names the
+ * recipient (the frame's own origin is opaque), so a message is never
+ * delivered to another page the frame is moved under.
+ */
+export const canvasScriptSource = script;
 
 /** The render route's html with the canvas style and script added before `</body>`. */
-export function withCanvasScript(html: string): string {
-  const injected = `<style>${STYLE}</style><script>${SCRIPT}</script>`;
+export function withCanvasScript(html: string, parentOrigin: string): string {
+  const injected = `<style>${STYLE}</style><script>${script(parentOrigin)}</script>`;
   const at = html.toLowerCase().lastIndexOf("</body>");
   return at === -1
     ? `${html}${injected}`

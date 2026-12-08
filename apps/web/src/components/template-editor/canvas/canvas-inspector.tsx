@@ -86,7 +86,7 @@ function literalStyle(node: CanvasNode, key: string): string {
 }
 
 // `setStyle` writes a Tailwind token into a literal `className` when it can
-// (`p-[16px]`, `text-[#ff0000]`), so a style is read back from there too.
+// (`p-[16px]`, an arbitrary color like `text-[<hex>]`), so a style is read back from there too.
 // Each pattern matches only its own property's tokens, as the engine's do.
 const PALETTE =
   "slate|gray|zinc|neutral|stone|mauve|olive|mist|taupe|red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose";

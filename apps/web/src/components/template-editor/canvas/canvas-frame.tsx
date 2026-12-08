@@ -65,7 +65,10 @@ export function CanvasFrame({
 }: CanvasFrameProps) {
   const frameRef = useRef<HTMLIFrameElement>(null);
   const [height, setHeight] = useState(480);
-  const srcDoc = useMemo(() => withCanvasScript(html), [html]);
+  const srcDoc = useMemo(
+    () => withCanvasScript(html, window.location.origin),
+    [html]
+  );
 
   const latest = useRef({ resolveId, onSelect, onHover, onUndo });
   latest.current = { resolveId, onSelect, onHover, onUndo };
