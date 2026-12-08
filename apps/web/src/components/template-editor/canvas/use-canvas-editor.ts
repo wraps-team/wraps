@@ -66,11 +66,18 @@ export type SelectAfter =
 
 export type CanvasEdit = { ops: unknown[]; select?: SelectAfter };
 
-/** Builds an edit from the selection and tree when the queue reaches it; null skips it. */
+/**
+ * Builds an edit when the queue reaches it; null skips it. `targetId` is the
+ * block selected when the edit was made, re-mapped by path through every
+ * tree refetch since; a later selection never moves it.
+ */
 export type EditBuilder = (ctx: {
-  selectedId: string | null;
+  targetId: string | null;
   tree: CanvasTree;
 }) => CanvasEdit | null;
+
+/** A queued edit's target, re-mapped in place as ids change. */
+type Target = { id: string | null };
 
 export type CanvasFrame = {
   /** The last good render; kept when a later render fails. */
@@ -169,6 +176,7 @@ function createSession(queryClient: QueryClient, initial: Options) {
   let keepRetried = false;
   let renderRev = 0;
   let disposed = false;
+  const pendingTargets = new Set<Target>();
 
   const url = (path: string) => editorUrl(opts.orgSlug, opts.templateId, path);
 
@@ -236,6 +244,9 @@ function createSession(queryClient: QueryClient, initial: Options) {
     }
     if (adoptHash) {
       bundleHash = tree.bundleHash;
+    }
+    for (const target of pendingTargets) {
+      target.id = remap(tree, target.id);
     }
     set({
       tree,
@@ -415,12 +426,16 @@ function createSession(queryClient: QueryClient, initial: Options) {
     });
   }
 
-  async function editTask(build: EditBuilder, retried: boolean) {
+  async function editTask(
+    build: EditBuilder,
+    target: Target,
+    retried: boolean
+  ) {
     const tree = state.tree;
     if (!tree || tree.rootId === null || bundleHash === null) {
       return;
     }
-    const edit = build({ selectedId: state.selectedId, tree });
+    const edit = build({ targetId: target.id, tree });
     if (!edit) {
       return;
     }
@@ -462,7 +477,7 @@ function createSession(queryClient: QueryClient, initial: Options) {
       open &&
       (await keepThenClosed())
     ) {
-      return editTask(build, true);
+      return editTask(build, target, true);
     }
     set({
       opError: messageOf(r.body) ?? "Couldn't apply the change",
@@ -549,8 +564,17 @@ function createSession(queryClient: QueryClient, initial: Options) {
     select(id: string | null) {
       set({ selectedId: id });
     },
+    /** Queues an edit of the block selected now (see `EditBuilder`). */
     edit(build: EditBuilder) {
-      return enqueue(() => editTask(build, false));
+      const target: Target = { id: state.selectedId };
+      pendingTargets.add(target);
+      return enqueue(async () => {
+        try {
+          await editTask(build, target, false);
+        } finally {
+          pendingTargets.delete(target);
+        }
+      });
     },
     undo() {
       return enqueue(undoTask);

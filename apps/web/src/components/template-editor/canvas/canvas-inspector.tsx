@@ -99,9 +99,9 @@ type CanvasInspectorProps = {
 };
 
 /**
- * The selected block's controls. Each control queues
- * an edit whose ops are built from the selection when the queue reaches it,
- * so a control used right after another targets the block's new id.
+ * The selected block's controls. Each control queues an edit of the block
+ * selected when it commits; the ops are built when the queue reaches it, from
+ * that block's id at the time (it changes after every edit).
  */
 export function CanvasInspector({
   tree,
@@ -112,11 +112,11 @@ export function CanvasInspector({
 }: CanvasInspectorProps) {
   const node = nodeById(tree, selectedId);
 
-  /** Queue an edit of whatever is selected when it runs. */
+  /** Queue an edit of the selected block, built against its id when it runs. */
   const onSelected = (
     make: (n: CanvasNode, t: CanvasTree) => CanvasEdit | null
   ) =>
-    edit(({ selectedId: id, tree: t }) => {
+    edit(({ targetId: id, tree: t }) => {
       const n = nodeById(t, id);
       return n ? make(n, t) : null;
     });

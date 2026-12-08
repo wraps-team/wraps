@@ -83,7 +83,7 @@ const tree: CanvasTree = {
 function mount(selectedId: string | null) {
   const edits: CanvasEdit[] = [];
   const edit = vi.fn((build: EditBuilder) => {
-    const e = build({ selectedId, tree });
+    const e = build({ targetId: selectedId, tree });
     if (e) {
       edits.push(e);
     }
@@ -284,31 +284,5 @@ describe("CanvasInspector", () => {
     expect(screen.getByText(/a \.map\(\) call/)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Edit in Code" }));
     expect(onOpenCode).toHaveBeenCalledTimes(1);
-  });
-
-  it("builds the op from the selection when the queue runs it, not when clicked", () => {
-    let runLater: EditBuilder | undefined;
-    render(
-      <CanvasInspector
-        edit={(b) => {
-          runLater = b;
-        }}
-        onOpenCode={vi.fn()}
-        opError={null}
-        selectedId="0.0.0#h"
-        tree={tree}
-      />
-    );
-    fireEvent.click(screen.getByRole("button", { name: "Align center" }));
-    // By the time the queue runs it, the heading's id has moved on.
-    const renamed: CanvasTree = {
-      ...tree,
-      nodes: tree.nodes.map((n) =>
-        n.id === "0.0.0#h" ? { ...n, id: "0.0.0#h2" } : n
-      ),
-    };
-    expect(runLater?.({ selectedId: "0.0.0#h2", tree: renamed })?.ops).toEqual([
-      { op: "setStyle", id: "0.0.0#h2", key: "textAlign", value: "center" },
-    ]);
   });
 });

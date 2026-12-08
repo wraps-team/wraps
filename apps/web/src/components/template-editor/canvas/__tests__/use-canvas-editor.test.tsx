@@ -162,15 +162,43 @@ async function mount(onKept = vi.fn()) {
 
 type Hook = Awaited<ReturnType<typeof mount>>;
 
-/** A setStyle on whatever is selected when the queue reaches it. */
+/** A setStyle on the block selected now, built against its id when the queue reaches it. */
 const styleSelected = (h: Hook, key: string, value: string) =>
   act(async () => {
-    h.result.current.edit(({ selectedId }) =>
-      selectedId
-        ? { ops: [{ op: "setStyle", id: selectedId, key, value }] }
-        : null
+    h.result.current.edit(({ targetId }) =>
+      targetId ? { ops: [{ op: "setStyle", id: targetId, key, value }] } : null
     );
   });
+
+/** Holds the next ops reply until the returned release is called. */
+function holdNextOps() {
+  let release: (() => void) | undefined;
+  let held = false;
+  api.s.override = (c) => {
+    if (c.path !== "/ops" || held) {
+      return undefined;
+    }
+    held = true;
+    return new Promise<Reply>((resolve) => {
+      release = () => {
+        api.s.version++;
+        api.s.seq++;
+        resolve({
+          status: 200,
+          body: {
+            seq: api.s.seq,
+            turnId: (c.body as { turnId: string }).turnId,
+            bundleHash: `hash-${api.s.version}`,
+          },
+        });
+      };
+    });
+  };
+  return () => release?.();
+}
+
+const opIds = () =>
+  api.ops().map((c) => (c.body as { ops: [{ id: string }] }).ops[0].id);
 
 async function selectHeading(h: Hook) {
   await act(async () => {
@@ -215,6 +243,43 @@ describe("useCanvasEditor", () => {
     });
     expect(body.turnId).toMatch(/^[A-Za-z0-9_-]{1,64}$/);
     expect(body).not.toHaveProperty("commit");
+  });
+
+  it("an edit queued behind a slow op still lands on the block it was made on, after another is selected", async () => {
+    const h = await mount();
+    await selectHeading(h);
+    const release = holdNextOps();
+    await styleSelected(h, "textAlign", "center");
+    // Committed on the heading (blur), then the person clicks the Text block.
+    await styleSelected(h, "padding", "16px");
+    await act(async () => {
+      h.result.current.select(`0.1#b${api.s.version}`);
+    });
+    await act(async () => release());
+    await tick();
+    expect(opIds()).toEqual(["0.0#a1", "0.0#a2"]);
+  });
+
+  it("a delete queued behind a slow op removes the block it was made on, not the one selected since", async () => {
+    const h = await mount();
+    await selectHeading(h);
+    const release = holdNextOps();
+    await styleSelected(h, "textAlign", "center");
+    await act(async () => {
+      h.result.current.edit(({ targetId }) =>
+        targetId
+          ? { ops: [{ op: "remove", id: targetId }], select: { kind: "clear" } }
+          : null
+      );
+    });
+    await act(async () => {
+      h.result.current.select(`0.1#b${api.s.version}`);
+    });
+    await act(async () => release());
+    await tick();
+    expect(api.ops()[1]?.body).toMatchObject({
+      ops: [{ op: "remove", id: "0.0#a2" }],
+    });
   });
 
   it("reads the tree and renders with the turnId once the draft is open", async () => {
@@ -650,8 +715,8 @@ describe("useCanvasEditor", () => {
     const h = await mount();
     await selectHeading(h);
     await act(async () => {
-      h.result.current.edit(({ selectedId }) => ({
-        ops: [{ op: "remove", id: selectedId }],
+      h.result.current.edit(({ targetId }) => ({
+        ops: [{ op: "remove", id: targetId }],
         select: { kind: "clear" },
       }));
     });
