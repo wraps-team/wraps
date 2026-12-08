@@ -268,10 +268,15 @@ describe("LegacyCodeTemplateEditor save requests match the code tab before ifMat
     }
   );
 
-  it("a 409 is a plain failed save: no conflict flow, last write wins as before", async () => {
-    const fetchMock = vi
-      .fn()
-      .mockResolvedValue(json(409, { error: "Save failed" }));
+  it("a 409 is a plain failed save: no conflict flow, as before", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      json(409, {
+        error: "conflict",
+        sourceHash: "hash-elsewhere",
+        updatedAt: "2026-12-07T00:00:00.000Z",
+        lastEditedFrom: "mcp",
+      })
+    );
     vi.stubGlobal("fetch", fetchMock);
     mount(template);
 
@@ -279,7 +284,7 @@ describe("LegacyCodeTemplateEditor save requests match the code tab before ifMat
 
     await waitFor(() =>
       expect(toastMock.error).toHaveBeenCalledWith("Failed to apply template", {
-        description: "Save failed",
+        description: "conflict",
       })
     );
   });

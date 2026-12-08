@@ -1,4 +1,3 @@
-/* oxlint-disable shadcn/no-inline-styles, shadcn/no-arbitrary-values -- frozen copy of the pre-change code tab; findings are main's own */
 // Legacy copy of the code tab for orgs outside the `template-editor` rollout:
 // it behaves exactly as the code tab did before the If-Match save change.
 // Delete this file when `template-editor` goes GA.
@@ -693,6 +692,7 @@ export function LegacyCodeTemplateAIPanel({
                       className="h-3.5 w-3.5 rounded-full border"
                       style={{
                         backgroundColor:
+                          // oxlint-disable-next-line shadcn/no-inline-styles -- frozen copy of the pre-change code tab; main's own finding
                           selectedBrandKit.primaryColor ?? undefined,
                       }}
                     />
@@ -717,6 +717,7 @@ export function LegacyCodeTemplateAIPanel({
                     <div
                       className="mr-2 h-3.5 w-3.5 rounded-full border"
                       style={{
+                        // oxlint-disable-next-line shadcn/no-inline-styles -- frozen copy of the pre-change code tab; main's own finding
                         backgroundColor: kit.primaryColor ?? "#5046e5",
                       }}
                     />

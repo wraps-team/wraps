@@ -5,13 +5,16 @@
  * real TemplateEditor wrapper and read which editor shows up.
  */
 
-import { cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, render, screen } from "@testing-library/react";
 import type { Template } from "@wraps/db";
 import { useEffect, useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const template = vi.hoisted(() => ({
-  current: { id: "t1", channel: "email" } as Record<string, unknown>,
+  current: { id: "t1", organizationId: "org1", channel: "email" } as Record<
+    string,
+    unknown
+  >,
 }));
 vi.mock("@/hooks/use-template-queries", () => ({
   useTemplate: () => ({
@@ -52,7 +55,7 @@ const statusWith = (hasTemplateEditor: boolean) =>
   ({ hasTemplateEditor }) as unknown as ProductsStatus;
 
 beforeEach(() => {
-  template.current = { id: "t1", channel: "email" };
+  template.current = { id: "t1", organizationId: "org1", channel: "email" };
   useProductsStore.getState().clear();
 });
 afterEach(cleanup);
@@ -80,17 +83,38 @@ describe("TemplateEditor picks the code editor from the template-editor rollout"
 
   it("before the layout has set the flag, neither editor mounts, then the right one does", async () => {
     mount();
-    await Promise.resolve();
+    await act(async () => {
+      await vi.dynamicImportSettled();
+    });
     expect(screen.queryByText("legacy code editor")).toBeNull();
     expect(screen.queryByText("new code editor")).toBeNull();
 
-    useProductsStore.getState().setStatus("org1", statusWith(false));
+    act(() => {
+      useProductsStore.getState().setStatus("org1", statusWith(false));
+    });
 
     expect(await screen.findByText("legacy code editor")).toBeTruthy();
   });
 
+  it("another org's flag in the store does not pick the editor for this template", async () => {
+    useProductsStore.getState().setStatus("org2", statusWith(true));
+    mount();
+    await act(async () => {
+      await vi.dynamicImportSettled();
+    });
+    expect(screen.queryByText("legacy code editor")).toBeNull();
+    expect(screen.queryByText("new code editor")).toBeNull();
+
+    act(() => {
+      useProductsStore.getState().setStatus("org1", statusWith(false));
+    });
+
+    expect(await screen.findByText("legacy code editor")).toBeTruthy();
+    expect(screen.queryByText("new code editor")).toBeNull();
+  });
+
   it("an SMS template is unaffected by the flag", async () => {
-    template.current = { id: "t1", channel: "sms" };
+    template.current = { id: "t1", organizationId: "org1", channel: "sms" };
     useProductsStore.getState().setStatus("org1", statusWith(false));
     mount();
 

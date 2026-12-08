@@ -53,9 +53,12 @@ export function TemplateEditor({
     isError,
     error,
   } = useTemplate(orgSlug, templateId);
-  // `null` until the layout's hydrator has run.
-  const hasTemplateEditor = useProductsStore(
-    (s) => s.status?.hasTemplateEditor ?? null
+  // `null` until the layout's hydrator has set the status for this template's
+  // org: the store outlives an org switch, so another org's flag doesn't count.
+  const hasTemplateEditor = useProductsStore((s) =>
+    template && s.orgId === template.organizationId
+      ? (s.status?.hasTemplateEditor ?? null)
+      : null
   );
 
   // Loading state

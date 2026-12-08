@@ -1,4 +1,3 @@
-/* oxlint-disable shadcn/no-inline-styles, shadcn/no-arbitrary-values -- frozen copy of the pre-change code tab; findings are main's own */
 // Legacy copy of the code tab for orgs outside the `template-editor` rollout:
 // it behaves exactly as the code tab did before the If-Match save change.
 // Delete this file when `template-editor` goes GA.
@@ -380,6 +379,7 @@ export function LegacyCodeTemplateCodeView({
       <div className="border-t bg-muted/30 px-3 py-2">
         <p className="text-muted-foreground text-xs">
           Press{" "}
+          {/* oxlint-disable-next-line shadcn/no-arbitrary-values -- frozen copy of the pre-change code tab; main's own finding */}
           <kbd className="rounded border bg-muted px-1 font-mono text-[10px]">
             Cmd+S
           </kbd>{" "}
