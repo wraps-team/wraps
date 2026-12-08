@@ -697,7 +697,7 @@ export const templatesRoutes = createAuthenticatedRoutes("/v1/templates")
         ifMatch: t.Optional(
           t.Union([t.String(), t.Null()], {
             description:
-              'The sourceHash you last read. When present and the stored source\'s hash differs, the update is rejected with 409 (message "Template source changed since ifMatch") instead of overwriting. Null or absent: last write wins.',
+              'The sourceHash you last read. When present and the stored source\'s hash differs, the update is rejected with 409 (message "Template source changed since ifMatch") instead of overwriting. "empty" succeeds only while the template has no source (use it for the first write to a template created without one). Null or absent: last write wins.',
           })
         ),
       }),

@@ -22,6 +22,7 @@ export {
   runEngine,
   skipsEngine,
 } from "./engine";
+export { IF_MATCH_EMPTY } from "./if-match";
 export {
   type ApplyTemplateOpsInput,
   type ApplyTemplateOpsResult,

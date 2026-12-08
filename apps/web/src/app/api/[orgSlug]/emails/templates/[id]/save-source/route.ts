@@ -23,8 +23,10 @@ const saveSourceSchema = z
     testData: z.record(z.string(), z.unknown()).optional().default({}),
     /**
      * The sourceHash the editor last loaded. When present and the stored
-     * source has moved on, the save is refused with 409. Null or absent
-     * keeps last-write-wins.
+     * source has moved on, the save is refused with 409. `"empty"`
+     * (`IF_MATCH_EMPTY` from `@wraps/template-store/if-match`) means the
+     * editor loaded no source: the save is refused with 409 once a source
+     * exists. Null or absent keeps last-write-wins.
      */
     ifMatch: z.string().nullable().optional(),
   })

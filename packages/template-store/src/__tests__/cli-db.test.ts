@@ -9,6 +9,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import {
   type CliPushBody,
   DEFAULT_COMPILE_CONCURRENCY,
+  IF_MATCH_EMPTY,
   prepareCliPushes,
   type StoreContext,
   upsertTemplateFromCli,
@@ -121,6 +122,28 @@ describe("upsertTemplateFromCli: conflict rule (old clients, no ifMatch)", () =>
       ifMatch: sha(SIMPLE),
     });
     expect(ok.conflict).toBeUndefined();
+  });
+
+  it("ifMatch IF_MATCH_EMPTY: passes while the template has no source, conflicts once it has one", async () => {
+    await upsertTemplateFromCli(cli(), { body: body() });
+    await db
+      .update(template)
+      .set({ source: null, sourceHash: null, lastEditedFrom: "dashboard" })
+      .where(
+        and(eq(template.organizationId, ids.org), eq(template.slug, "welcome"))
+      );
+    const first = await upsertTemplateFromCli(cli(), {
+      body: body({ source: SIMPLE_V2 }),
+      ifMatch: IF_MATCH_EMPTY,
+    });
+    expect(first.conflict).toBeUndefined();
+    expect((await rowBySlug("welcome"))?.source).toBe(SIMPLE_V2);
+    const again = await upsertTemplateFromCli(cli(), {
+      body: body({ source: SIMPLE }),
+      ifMatch: IF_MATCH_EMPTY,
+    });
+    expect(again.conflict).toBe(true);
+    expect((await rowBySlug("welcome"))?.source).toBe(SIMPLE_V2);
   });
 
   it("another org's template with the same slug is not touched: the push creates its own", async () => {

@@ -24,16 +24,25 @@ import {
 } from "@/hooks/use-template-queries";
 import type { CompileResult } from "@/lib/compile-template";
 import { renderForPreview } from "@/lib/handlebars";
-import { buildSaveSourcePayload } from "@/lib/save-source-payload";
+import {
+  buildSaveSourcePayload,
+  ifMatchFor,
+  postSaveSource,
+} from "@/lib/save-source-payload";
 import { cn } from "@/lib/utils";
 import { useTemplateStore } from "@/stores/template-store";
-import { CodeTemplateAIPanel } from "./code-template-ai-panel";
+import {
+  type AIApplyOutcome,
+  CodeTemplateAIPanel,
+} from "./code-template-ai-panel";
+import type { EditBase } from "./code-template-code-view";
 import { CodeTemplatePreview } from "./code-template-preview";
 import {
   CodeTemplateToolbar,
   type CodeTemplateView,
 } from "./code-template-toolbar";
 import { EditorErrorBoundary } from "./editor-error-boundary";
+import { dismissSaveConflictToast } from "./save-conflict-toast";
 import type { SaveStatus } from "./save-status-indicator";
 import { VersionHistoryPanel } from "./version-history-panel";
 
@@ -78,6 +87,28 @@ export function CodeTemplateEditor({
   const [emailType, setEmailType] = useState<EmailType>(
     template.emailType ?? "marketing"
   );
+
+  // The source and sourceHash this editor last loaded or saved, held together.
+  // It moves only on this session's own events (a save, an AI apply, Load
+  // latest, a restore), never on a refetched `template`: a commit made
+  // elsewhere surfaces as a 409 on the next save, with Load latest to take it.
+  const [base, setBase] = useState<EditBase>({
+    source: template.source ?? null,
+    hash: template.sourceHash ?? null,
+  });
+  // Bumped to remount the code view from the current base.
+  const [codeViewKey, setCodeViewKey] = useState(0);
+
+  // A conflict toast acts on the tab that raised it: dismiss it when the tab
+  // changes or the editor goes away.
+  const handleViewChange = useCallback(
+    (next: CodeTemplateView) => {
+      dismissSaveConflictToast(templateId);
+      setView(next);
+    },
+    [templateId]
+  );
+  useEffect(() => () => dismissSaveConflictToast(templateId), [templateId]);
 
   // Initialize brand kit selection from persisted template data
   const { setSelectedBrandKitId } = useTemplateStore((state) => state.actions);
@@ -282,34 +313,84 @@ export function CodeTemplateEditor({
     [updateMutation]
   );
 
-  // Handle source save from code editor or AI
-  const handleSourceSaved = useCallback(() => {
-    // Invalidate template query cache to refresh data
-    queryClient.invalidateQueries({
-      queryKey: templateKeys.detail(orgSlug, templateId),
-    });
-    setSaveStatus("saved");
-    setLastSavedAt(new Date());
+  // Handle source save from the code editor
+  const handleSourceSaved = useCallback(
+    (saved: { source: string; sourceHash: string | null }) => {
+      // Hold the saved row so the next autosave doesn't 409 against itself
+      setBase({ source: saved.source, hash: saved.sourceHash });
+      // Invalidate template query cache to refresh data
+      queryClient.invalidateQueries({
+        queryKey: templateKeys.detail(orgSlug, templateId),
+      });
+      setSaveStatus("saved");
+      setLastSavedAt(new Date());
+    },
+    [queryClient, orgSlug, templateId]
+  );
+
+  // Conflict action: refetch the template and drop local edits. Source and
+  // hash come from the same response, and the code view remounts from them.
+  const handleLoadLatest = useCallback(async () => {
+    try {
+      const latest = await queryClient.fetchQuery({
+        queryKey: templateKeys.detail(orgSlug, templateId),
+        queryFn: async () => {
+          const response = await fetch(
+            `/api/${orgSlug}/emails/templates/${templateId}`
+          );
+          if (!response.ok) {
+            throw new Error("Failed to load template");
+          }
+          return response.json() as Promise<Template>;
+        },
+        staleTime: 0,
+      });
+      setBase({
+        source: latest.source ?? null,
+        hash: latest.sourceHash ?? null,
+      });
+      setCodeViewKey((k) => k + 1);
+      setSaveStatus("saved");
+      toast.success("Loaded the latest version");
+    } catch (error) {
+      toast.error("Failed to load the latest version", {
+        description: error instanceof Error ? error.message : "Unknown error",
+      });
+    }
   }, [queryClient, orgSlug, templateId]);
 
-  // Handle AI "Apply" — save source and update preview
+  // A restore from version history replaces the source: follow it, edits included
+  const handleRestored = useCallback((restored: Template) => {
+    setBase({
+      source: restored.source ?? null,
+      hash: restored.sourceHash ?? null,
+    });
+    setCodeViewKey((k) => k + 1);
+  }, []);
+
+  // Handle AI "Apply": save source and update preview. `ifMatch` is the hash
+  // the proposal was generated against (or a 409's, for Overwrite). A conflict
+  // is handed back to the panel, which owns the proposal and its toast.
   const handleAIApply = useCallback(
-    async (source: string, compiled: CompileResult) => {
+    async (
+      source: string,
+      compiled: CompileResult,
+      ifMatch: string | null
+    ): Promise<AIApplyOutcome> => {
       setSaveStatus("saving");
       try {
-        const resp = await fetch(
-          `/api/${orgSlug}/emails/templates/${templateId}/save-source`,
-          {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify(buildSaveSourcePayload(source, compiled)),
-          }
+        const result = await postSaveSource<Template>(
+          orgSlug,
+          templateId,
+          buildSaveSourcePayload(source, compiled, ifMatch)
         );
 
-        if (!resp.ok) {
-          const data = await resp.json();
-          throw new Error(data.error || "Save failed");
+        if (result.kind === "conflict") {
+          setSaveStatus("error");
+          return result;
         }
+
+        setBase({ source, hash: result.template.sourceHash ?? null });
 
         // Optimistically update the cache so preview refreshes immediately
         queryClient.setQueryData(
@@ -319,6 +400,7 @@ export function CodeTemplateEditor({
               ? {
                   ...old,
                   source,
+                  sourceHash: result.template.sourceHash ?? old.sourceHash,
                   compiledHtml: compiled.compiledHtml,
                   variables: compiled.variables,
                   testData: compiled.testData,
@@ -331,11 +413,13 @@ export function CodeTemplateEditor({
         setSaveStatus("saved");
         setLastSavedAt(new Date());
         toast.success("Template applied");
+        return { kind: "ok" };
       } catch (error) {
         setSaveStatus("error");
         toast.error("Failed to apply template", {
           description: error instanceof Error ? error.message : "Unknown error",
         });
+        return { kind: "error" };
       }
     },
     [orgSlug, templateId, queryClient]
@@ -365,7 +449,7 @@ export function CodeTemplateEditor({
             onSubjectChange={handleSubjectChange}
             onToggleVersionHistory={() => setShowVersionHistory((v) => !v)}
             onUnpublish={handleUnpublish}
-            onViewChange={setView}
+            onViewChange={handleViewChange}
             orgSlug={orgSlug}
             previewText={previewText}
             saveStatus={saveStatus}
@@ -383,13 +467,18 @@ export function CodeTemplateEditor({
                 {view === "design" ? (
                   <CodeTemplateAIPanel
                     aiConversationId={template.aiConversationId ?? null}
-                    currentSource={template.source ?? ""}
+                    currentHash={ifMatchFor(base)}
+                    currentSource={base.source ?? ""}
                     onApply={handleAIApply}
+                    onLoadLatest={handleLoadLatest}
                     orgSlug={orgSlug}
                     templateId={templateId}
                   />
                 ) : (
                   <CodeTemplateCodeView
+                    base={base}
+                    key={codeViewKey}
+                    onLoadLatest={handleLoadLatest}
                     onPreviewUpdate={setPreviewHtml}
                     onSourceSaved={handleSourceSaved}
                     orgSlug={orgSlug}
@@ -411,6 +500,7 @@ export function CodeTemplateEditor({
             {showVersionHistory && (
               <div className="h-full w-72 shrink-0 overflow-y-auto">
                 <VersionHistoryPanel
+                  onRestored={handleRestored}
                   orgSlug={orgSlug}
                   templateId={templateId}
                 />

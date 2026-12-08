@@ -13,6 +13,7 @@ import {
 import { sourceHash } from "@wraps/template-engine";
 import type { StoreContext, TemplateOrigin } from "./context";
 import type { EngineOutcome } from "./engine";
+import { IF_MATCH_EMPTY } from "./if-match";
 
 /** The row's state when an `ifMatch` write lost, for the 409 body. */
 export type ConflictState = {
@@ -75,11 +76,16 @@ export async function findOrgTemplate(
 /**
  * `ifMatch` lives in the UPDATE's WHERE, so two concurrent saves with the
  * same ifMatch cannot both win: the second re-checks the predicate after the
- * first commits and updates nothing.
+ * first commits and updates nothing. `IF_MATCH_EMPTY` matches only a row whose
+ * source is NULL (an empty string has a hash, so it takes the hash branch);
+ * null or undefined adds no predicate (last-write-wins).
  */
 export function ifMatchPredicate(ifMatch: string | null | undefined) {
   if (ifMatch === null || ifMatch === undefined) {
     return;
+  }
+  if (ifMatch === IF_MATCH_EMPTY) {
+    return sqlExpr`${template.source} IS NULL`;
   }
   return sqlExpr`encode(sha256(convert_to(${template.source}, 'UTF8')), 'hex') = ${ifMatch}`;
 }

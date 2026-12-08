@@ -20,8 +20,16 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { compileTemplate } from "@/lib/compile-template";
-import { buildSaveSourcePayload } from "@/lib/save-source-payload";
+import {
+  buildSaveSourcePayload,
+  ifMatchFor,
+  postSaveSource,
+} from "@/lib/save-source-payload";
 import { configureMonacoForReactEmail } from "./monaco-react-email";
+import {
+  dismissSaveConflictToast,
+  showSaveConflictToast,
+} from "./save-conflict-toast";
 
 const STARTER_SOURCE = `import { Body, Container, Head, Html, Tailwind, Text } from "@react-email/components";
 
@@ -43,33 +51,60 @@ export default function Email() {
 }
 `;
 
+/** A source and the sourceHash that describes it. */
+export type EditBase = { source: string | null; hash: string | null };
+
 type CodeTemplateCodeViewProps = {
   template: Template;
   orgSlug: string;
   templateId: string;
-  onSourceSaved?: (updatedTemplate: Template) => void;
+  /**
+   * The source and sourceHash the editor last loaded or saved. It seeds the
+   * view on mount only; the editor remounts the view (its `key`) to re-base it.
+   * From then on the view keeps its own base, moved only by its own saves, and
+   * every save sends that base's `ifMatch`.
+   */
+  base: EditBase;
+  onSourceSaved?: (saved: {
+    source: string;
+    sourceHash: string | null;
+  }) => void;
+  /** Refetch the template and remount this view, discarding local edits. */
+  onLoadLatest: () => void;
   onPreviewUpdate: (html: string) => void;
 };
+
+const sourceOf = (base: EditBase) => base.source ?? STARTER_SOURCE;
 
 export function CodeTemplateCodeView({
   template,
   orgSlug,
   templateId,
+  base,
   onSourceSaved,
+  onLoadLatest,
   onPreviewUpdate,
 }: CodeTemplateCodeViewProps) {
   const [copied, setCopied] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
-  const [editedSource, setEditedSource] = useState(
-    template.source ?? STARTER_SOURCE
-  );
+  // The edited text and the base it was edited from, in one state, so every
+  // update sees both and a save always sends a hash that describes the text's
+  // starting point.
+  const [doc, setDoc] = useState(() => ({ text: sourceOf(base), base }));
+  const editedSource = doc.text;
   const [compileError, setCompileError] = useState<string | null>(null);
   const [previewError, setPreviewError] = useState<string | null>(null);
+  // Set on a 409: autosave stays off until a save succeeds or the person
+  // chooses Load latest / Overwrite.
+  const [conflicted, setConflicted] = useState(false);
 
-  const originalSource = template.source ?? STARTER_SOURCE;
+  const originalSource = sourceOf(doc.base);
   const filePath = template.cliProjectPath ?? "template.tsx";
 
   const hasChanges = editedSource !== originalSource;
+
+  // The conflict toast acts on this view's edits; it can't outlive the view.
+  useEffect(() => () => dismissSaveConflictToast(templateId), [templateId]);
 
   // Copy source to clipboard
   const handleCopy = async () => {
@@ -102,72 +137,100 @@ export function CodeTemplateCodeView({
 
   // Discard changes
   const handleDiscard = () => {
-    setEditedSource(originalSource);
+    setConflicted(false);
+    setDoc((current) => ({ ...current, text: sourceOf(current.base) }));
     setCompileError(null);
     setPreviewError(null);
     onPreviewUpdate(template.compiledHtml ?? "");
   };
 
-  // Save: compile then save
-  const handleSave = useCallback(async () => {
-    if (!hasChanges || isSaving) {
-      return;
-    }
+  // Save: compile then save. `ifMatchOverride` is only passed by the
+  // conflict toast's Overwrite action.
+  const handleSave = useCallback(
+    async (ifMatchOverride?: string | null) => {
+      const { text, base: editBase } = doc;
+      if (!hasChanges || isSaving) {
+        return;
+      }
 
-    setIsSaving(true);
-    setCompileError(null);
+      setIsSaving(true);
+      setCompileError(null);
 
-    try {
-      // Step 1: Compile in-browser (no server-side code execution)
-      const compiled = await compileTemplate(editedSource);
+      try {
+        // Step 1: Compile in-browser (no server-side code execution)
+        const compiled = await compileTemplate(text);
 
-      // Step 2: Save
-      const saveResp = await fetch(
-        `/api/${orgSlug}/emails/templates/${templateId}/save-source`,
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(buildSaveSourcePayload(editedSource, compiled)),
+        // Step 2: Save
+        const result = await postSaveSource<Template>(
+          orgSlug,
+          templateId,
+          buildSaveSourcePayload(
+            text,
+            compiled,
+            ifMatchOverride === undefined
+              ? ifMatchFor(editBase)
+              : ifMatchOverride
+          )
+        );
+
+        if (result.kind === "conflict") {
+          setConflicted(true);
+          showSaveConflictToast(result, {
+            templateId,
+            subject: "edits",
+            onOverwrite: () => handleSaveRef.current(result.sourceHash),
+            onLoadLatest,
+          });
+          return;
         }
-      );
 
-      if (!saveResp.ok) {
-        const data = await saveResp.json();
-        throw new Error(data.error || "Save failed");
+        setConflicted(false);
+        const savedHash = result.template.sourceHash ?? null;
+        // The saved text is the new base; anything typed since stays an edit
+        setDoc((current) => ({
+          ...current,
+          base: { source: text, hash: savedHash },
+        }));
+
+        // Update preview via parent
+        onPreviewUpdate(compiled.compiledHtml);
+
+        toast.success("Template saved");
+
+        // Notify parent
+        onSourceSaved?.({ source: text, sourceHash: savedHash });
+      } catch (error) {
+        const message =
+          error instanceof Error ? error.message : "Failed to save";
+        if (message.includes("Cannot require")) {
+          const hint =
+            "This template uses shared components. Push changes via CLI: wraps email templates push";
+          setCompileError(hint);
+          toast.error("Cannot save in browser", { description: hint });
+        } else {
+          setCompileError(message);
+          toast.error("Failed to save", { description: message });
+        }
+      } finally {
+        setIsSaving(false);
       }
+    },
+    [
+      hasChanges,
+      isSaving,
+      doc,
+      orgSlug,
+      templateId,
+      onSourceSaved,
+      onLoadLatest,
+      onPreviewUpdate,
+    ]
+  );
 
-      const { template: updatedTemplate } = await saveResp.json();
-
-      // Update preview via parent
-      onPreviewUpdate(compiled.compiledHtml);
-
-      toast.success("Template saved");
-
-      // Notify parent
-      onSourceSaved?.(updatedTemplate);
-    } catch (error) {
-      const message = error instanceof Error ? error.message : "Failed to save";
-      if (message.includes("Cannot require")) {
-        const hint =
-          "This template uses shared components. Push changes via CLI: wraps email templates push";
-        setCompileError(hint);
-        toast.error("Cannot save in browser", { description: hint });
-      } else {
-        setCompileError(message);
-        toast.error("Failed to save", { description: message });
-      }
-    } finally {
-      setIsSaving(false);
-    }
-  }, [
-    hasChanges,
-    isSaving,
-    editedSource,
-    orgSlug,
-    templateId,
-    onSourceSaved,
-    onPreviewUpdate,
-  ]);
+  // The conflict toast outlives the render that created it; it must call the
+  // latest handleSave, not a stale closure.
+  const handleSaveRef = useRef(handleSave);
+  handleSaveRef.current = handleSave;
 
   // Cmd+S keyboard shortcut
   useEffect(() => {
@@ -228,7 +291,7 @@ export function CodeTemplateCodeView({
   // Auto-save: 1 minute after last source change
   const autoSaveTimerRef = useRef<ReturnType<typeof setTimeout>>(undefined);
   useEffect(() => {
-    if (!hasChanges || isSaving) {
+    if (!hasChanges || isSaving || conflicted) {
       return;
     }
 
@@ -238,7 +301,7 @@ export function CodeTemplateCodeView({
     }, 60_000);
 
     return () => clearTimeout(autoSaveTimerRef.current);
-  }, [hasChanges, isSaving, handleSave]);
+  }, [hasChanges, isSaving, conflicted, handleSave]);
 
   return (
     <div className="flex h-full flex-col">
@@ -258,7 +321,7 @@ export function CodeTemplateCodeView({
               <Button
                 className="h-8"
                 disabled={!hasChanges || isSaving}
-                onClick={handleSave}
+                onClick={() => handleSave()}
                 size="sm"
                 variant="default"
               >
@@ -346,7 +409,7 @@ export function CodeTemplateCodeView({
           language="typescript"
           onChange={(value) => {
             if (value !== undefined) {
-              setEditedSource(value);
+              setDoc((current) => ({ ...current, text: value }));
             }
           }}
           options={{
