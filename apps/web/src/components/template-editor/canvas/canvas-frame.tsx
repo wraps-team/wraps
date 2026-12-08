@@ -1,0 +1,126 @@
+"use client";
+
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { z } from "zod";
+import { withCanvasScript } from "./canvas-script";
+
+/** Every message the canvas script may send; anything else is dropped. */
+const frameMessageSchema = z.discriminatedUnion("type", [
+  z
+    .object({ type: z.literal("wraps-canvas:select"), id: z.string().max(256) })
+    .strict(),
+  z
+    .object({
+      type: z.literal("wraps-canvas:hover"),
+      id: z.string().max(256).nullable(),
+    })
+    .strict(),
+  z
+    .object({
+      type: z.literal("wraps-canvas:height"),
+      px: z.number().int().min(0).max(50_000),
+    })
+    .strict(),
+  z.object({ type: z.literal("wraps-canvas:undo") }).strict(),
+]);
+
+export const FRAME_SANDBOX = "allow-scripts";
+
+type CanvasFrameProps = {
+  /** The render route's html (with `data-node-id`s). Never put in the dashboard's DOM. */
+  html: string;
+  /** The current tree's node ids: a message naming any other id is dropped. */
+  nodeIds: ReadonlySet<string>;
+  selectedId: string | null;
+  width: number;
+  onSelect: (id: string) => void;
+  onHover: (id: string | null) => void;
+  onUndo: () => void;
+};
+
+/**
+ * The rendered template in a sandboxed iframe (design 5.13): scripts only,
+ * never same-origin, so the frame has an opaque origin and reaches the
+ * dashboard only by `postMessage`. A message counts only when it comes from
+ * this frame's window, parses, and names a node in the current tree.
+ */
+export function CanvasFrame({
+  html,
+  nodeIds,
+  selectedId,
+  width,
+  onSelect,
+  onHover,
+  onUndo,
+}: CanvasFrameProps) {
+  const frameRef = useRef<HTMLIFrameElement>(null);
+  const [height, setHeight] = useState(480);
+  const srcDoc = useMemo(() => withCanvasScript(html), [html]);
+
+  const latest = useRef({ nodeIds, onSelect, onHover, onUndo });
+  latest.current = { nodeIds, onSelect, onHover, onUndo };
+
+  useEffect(() => {
+    const onMessage = (event: MessageEvent) => {
+      const frame = frameRef.current;
+      if (!frame || event.source !== frame.contentWindow) {
+        return;
+      }
+      const parsed = frameMessageSchema.safeParse(event.data);
+      if (!parsed.success) {
+        return;
+      }
+      const m = parsed.data;
+      const cb = latest.current;
+      switch (m.type) {
+        case "wraps-canvas:select":
+          if (cb.nodeIds.has(m.id)) {
+            cb.onSelect(m.id);
+          }
+          return;
+        case "wraps-canvas:hover":
+          if (m.id === null || cb.nodeIds.has(m.id)) {
+            cb.onHover(m.id);
+          }
+          return;
+        case "wraps-canvas:height":
+          setHeight(m.px);
+          return;
+        case "wraps-canvas:undo":
+          cb.onUndo();
+          return;
+        default:
+          return m satisfies never;
+      }
+    };
+    window.addEventListener("message", onMessage);
+    return () => window.removeEventListener("message", onMessage);
+  }, []);
+
+  // The frame's origin is opaque, so the target can only be "*"; the message
+  // carries nothing but a node id.
+  const highlight = useCallback(() => {
+    frameRef.current?.contentWindow?.postMessage(
+      { type: "wraps-canvas:highlight", id: selectedId },
+      "*"
+    );
+  }, [selectedId]);
+  // Send it now, and again each time the frame loads a new render.
+  useEffect(() => {
+    highlight();
+    const frame = frameRef.current;
+    frame?.addEventListener("load", highlight);
+    return () => frame?.removeEventListener("load", highlight);
+  }, [highlight]);
+
+  return (
+    <iframe
+      className="mx-auto block border-0 shadow-sm"
+      ref={frameRef}
+      sandbox={FRAME_SANDBOX}
+      srcDoc={srcDoc}
+      style={{ width, height, background: "#ffffff" }}
+      title="Template canvas"
+    />
+  );
+}
