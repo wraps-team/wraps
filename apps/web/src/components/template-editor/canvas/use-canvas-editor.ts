@@ -341,7 +341,8 @@ function createSession(queryClient: QueryClient, initial: Options) {
    *   a hash of the tag and literal props only, so a block that moves into
    *   the place with the same tag and props (a section with other children)
    *   takes it;
-   * - the selection keeps its id if the id still exists, or clears;
+   * - the selection clears unless the tree is unchanged, for the same
+   *   reason: a look-alike at its path would carry its id;
    * - the frame is marked shifted.
    * An explicit `after` (this session's own insert or move) places the selection.
    */
@@ -367,9 +368,7 @@ function createSession(queryClient: QueryClient, initial: Options) {
     } else if (keepPaths) {
       selectedId = remap(tree, state.selectedId);
     } else {
-      const id = state.selectedId;
-      selectedId =
-        id !== null && tree.nodes.some((n) => n.id === id) ? id : null;
+      selectedId = unchanged ? state.selectedId : null;
     }
     const shifted = !(keepPaths || unchanged);
     if (!unchanged) {

@@ -1265,6 +1265,37 @@ describe("useCanvasEditor", () => {
       expect(h.result.current.selectedId).toBeNull();
     });
 
+    it("clears the selection when a change elsewhere puts a look-alike block, with the same id, at its path", async () => {
+      const h = await mount();
+      await selectHeading(h);
+      expect(h.result.current.selectedId).toBe("0.0#a1");
+      // Elsewhere, the heading was deleted and another Heading with the same
+      // tag and literal props moved into 0.0: it carries the id "0.0#a1".
+      const elsewhere = {
+        bundleHash: "hash-elsewhere",
+        entry: "templates/t.tsx",
+        codeOnly: false,
+        codeOnlyReasons: [],
+        codeNodes: [],
+        issues: [],
+        rootId: "0#r1",
+        nodes: [
+          { id: "0#r1", kind: "element", tag: "Html", childIds: ["0.0#a1"] },
+          { id: "0.0#a1", kind: "element", tag: "Heading", childIds: [] },
+        ],
+      };
+      api.s.override = (c) =>
+        c.path.startsWith("/tree")
+          ? { status: 200, body: elsewhere }
+          : undefined;
+      await act(async () => {
+        setVisibility("visible");
+      });
+      await tick();
+      expect(h.result.current.tree?.bundleHash).toBe("hash-elsewhere");
+      expect(h.result.current.selectedId).toBeNull();
+    });
+
     it("coming back to an unchanged template keeps the selection, a queued edit's block and the frame", async () => {
       const h = await mount();
       await tick(0);
