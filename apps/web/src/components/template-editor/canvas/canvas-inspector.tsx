@@ -1,0 +1,556 @@
+"use client";
+
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@wraps/ui/components/ui/dropdown-menu";
+import { Input } from "@wraps/ui/components/ui/input";
+import { Label } from "@wraps/ui/components/ui/label";
+import { Textarea } from "@wraps/ui/components/ui/textarea";
+import {
+  AlignCenter,
+  AlignLeft,
+  AlignRight,
+  ArrowDown,
+  ArrowUp,
+  Code2,
+  Plus,
+  Trash2,
+} from "lucide-react";
+import {
+  type KeyboardEvent,
+  type ReactNode,
+  useEffect,
+  useId,
+  useRef,
+} from "react";
+import { Button } from "@/components/ui/button";
+import { type CanvasNode, type CanvasTree, pathOf } from "./canvas-api";
+import type { CanvasEdit, EditBuilder } from "./use-canvas-editor";
+
+type InsertItem = { label: string; node: Record<string, unknown> };
+
+const INSERT_ITEMS: InsertItem[] = [
+  { label: "Text", node: { palette: "Text" } },
+  { label: "Heading", node: { palette: "Heading" } },
+  { label: "Button", node: { palette: "Button" } },
+  { label: "Image", node: { palette: "Image" } },
+  { label: "Divider", node: { palette: "Divider" } },
+  { label: "Section", node: { palette: "Section" } },
+];
+const COLUMN_COUNTS = [2, 3, 4] as const;
+
+type Placement = { parent: CanvasNode; index: number; parentPath: string };
+
+function nodeById(tree: CanvasTree, id: string | null) {
+  return id === null ? undefined : tree.nodes.find((n) => n.id === id);
+}
+
+function placementOf(tree: CanvasTree, id: string): Placement | null {
+  const parent = tree.nodes.find((n) => n.childIds.includes(id));
+  if (!parent) {
+    return null;
+  }
+  return {
+    parent,
+    index: parent.childIds.indexOf(id),
+    parentPath: pathOf(parent.id),
+  };
+}
+
+/** The node's only child, when it is one plain text node (what `setText` accepts). */
+function plainText(tree: CanvasTree, node: CanvasNode): string | null {
+  if (node.childIds.length !== 1) {
+    return null;
+  }
+  const child = nodeById(tree, node.childIds[0] ?? null);
+  return child?.kind === "text" ? (child.value ?? "") : null;
+}
+
+function literalProp(node: CanvasNode, name: string): string {
+  const p = node.props?.find((x) => x.name === name);
+  return p?.kind === "literal" && p.value !== undefined && p.value !== null
+    ? String(p.value)
+    : "";
+}
+
+function literalStyle(node: CanvasNode, key: string): string {
+  const style = node.props?.find((x) => x.name === "style");
+  const e = style?.entries?.find((x) => x.key === key);
+  return e?.kind === "literal" && e.value !== undefined && e.value !== null
+    ? String(e.value)
+    : "";
+}
+
+/** A pixel length to its number, for the inputs (`"16px"` -> `"16"`). */
+const PX = /^(\d+(?:\.\d+)?)px$/;
+const HEX6 = /^#[0-9a-fA-F]{6}$/;
+const pxNumber = (v: string) => PX.exec(v)?.[1] ?? "";
+
+type CanvasInspectorProps = {
+  tree: CanvasTree;
+  selectedId: string | null;
+  edit: (build: EditBuilder) => unknown;
+  opError: string | null;
+  onOpenCode: () => void;
+};
+
+/**
+ * The selected block's controls (design 4.2, v1 subset). Each control queues
+ * an edit whose ops are built from the selection when the queue reaches it,
+ * so a control used right after another targets the block's new id.
+ */
+export function CanvasInspector({
+  tree,
+  selectedId,
+  edit,
+  opError,
+  onOpenCode,
+}: CanvasInspectorProps) {
+  const node = nodeById(tree, selectedId);
+
+  /** Queue an edit of whatever is selected when it runs. */
+  const onSelected = (
+    make: (n: CanvasNode, t: CanvasTree) => CanvasEdit | null
+  ) =>
+    edit(({ selectedId: id, tree: t }) => {
+      const n = nodeById(t, id);
+      return n ? make(n, t) : null;
+    });
+
+  if (!node) {
+    return (
+      <InspectorShell opError={opError}>
+        <p className="text-muted-foreground text-sm">
+          Select a block in the canvas to edit it.
+        </p>
+      </InspectorShell>
+    );
+  }
+
+  const isCode =
+    node.kind === "code" || tree.codeNodes.some((c) => c.id === node.id);
+  if (isCode) {
+    const reason =
+      tree.codeNodes.find((c) => c.id === node.id)?.reason ?? node.reason;
+    return (
+      <InspectorShell opError={opError} title="Code block">
+        <p className="text-muted-foreground text-sm">
+          This block is code{reason ? ` (${reason})` : ""}, so it can only be
+          edited in the Code view.
+        </p>
+        <Button onClick={onOpenCode} size="sm" variant="outline">
+          <Code2 className="h-4 w-4" />
+          Edit in Code
+        </Button>
+      </InspectorShell>
+    );
+  }
+
+  const tag = node.tag ?? node.kind;
+  const text = plainText(tree, node);
+  const placement = placementOf(tree, node.id);
+  const siblings = placement?.parent.childIds.length ?? 0;
+
+  const setStyle = (key: string, value: string) =>
+    onSelected((n) => ({
+      ops: [{ op: "setStyle", id: n.id, key, value }],
+    }));
+  const setProp = (name: string, value: string) =>
+    onSelected((n) => ({ ops: [{ op: "setProp", id: n.id, name, value }] }));
+  const setText = (value: string) =>
+    onSelected((n) => ({ ops: [{ op: "setText", id: n.id, text: value }] }));
+
+  const move = (delta: -1 | 1) =>
+    onSelected((n, t) => {
+      const p = placementOf(t, n.id);
+      if (!p) {
+        return null;
+      }
+      const index = p.index + delta;
+      if (index < 0 || index >= p.parent.childIds.length) {
+        return null;
+      }
+      return {
+        ops: [{ op: "move", id: n.id, parentId: p.parent.id, index }],
+        select: { kind: "path", path: `${p.parentPath}.${index}` },
+      };
+    });
+  const remove = () =>
+    onSelected((n) => ({
+      ops: [{ op: "remove", id: n.id }],
+      select: { kind: "clear" },
+    }));
+  const insertBelow = (insertNode: Record<string, unknown>) =>
+    onSelected((n, t) => {
+      const p = placementOf(t, n.id);
+      if (!p) {
+        return null;
+      }
+      return {
+        ops: [
+          {
+            op: "insert",
+            parentId: p.parent.id,
+            index: p.index + 1,
+            node: insertNode,
+          },
+        ],
+        select: { kind: "path", path: `${p.parentPath}.${p.index + 1}` },
+      };
+    });
+
+  const isTextBlock = tag === "Text" || tag === "Heading";
+
+  return (
+    <InspectorShell opError={opError} title={tag === "Img" ? "Image" : tag}>
+      {isTextBlock || tag === "Button" ? (
+        <Section title="Content">
+          <TextField
+            disabled={text === null}
+            hint={
+              text === null
+                ? "This block has formatting or variables; edit it in the Code view."
+                : undefined
+            }
+            key={`${node.id}:text`}
+            label={tag === "Button" ? "Label" : "Text"}
+            onCommit={setText}
+            value={text ?? ""}
+          />
+          {tag === "Button" ? (
+            <CommitInput
+              key={`${node.id}:href`}
+              label="Link"
+              onCommit={(v) => setProp("href", v)}
+              value={literalProp(node, "href")}
+            />
+          ) : null}
+        </Section>
+      ) : null}
+
+      {tag === "Img" ? (
+        <Section title="Image">
+          <CommitInput
+            key={`${node.id}:src`}
+            label="Source URL"
+            onCommit={(v) => setProp("src", v)}
+            value={literalProp(node, "src")}
+          />
+          <CommitInput
+            key={`${node.id}:alt`}
+            label="Alt text"
+            onCommit={(v) => setProp("alt", v)}
+            value={literalProp(node, "alt")}
+          />
+          <CommitInput
+            key={`${node.id}:width`}
+            label="Width"
+            onCommit={(v) => setProp("width", v)}
+            value={literalProp(node, "width")}
+          />
+        </Section>
+      ) : null}
+
+      <Section title="Style">
+        <div className="space-y-1.5">
+          <span className="font-medium text-muted-foreground text-xs">
+            Align
+          </span>
+          <div className="flex gap-1">
+            <AlignButton
+              icon={<AlignLeft className="h-4 w-4" />}
+              label="Align left"
+              onClick={() => setStyle("textAlign", "left")}
+            />
+            <AlignButton
+              icon={<AlignCenter className="h-4 w-4" />}
+              label="Align center"
+              onClick={() => setStyle("textAlign", "center")}
+            />
+            <AlignButton
+              icon={<AlignRight className="h-4 w-4" />}
+              label="Align right"
+              onClick={() => setStyle("textAlign", "right")}
+            />
+          </div>
+        </div>
+        <div className="grid grid-cols-2 gap-3">
+          <CommitInput
+            inputMode="numeric"
+            key={`${node.id}:padding`}
+            label="Padding (px)"
+            onCommit={(v) => v !== "" && setStyle("padding", `${v}px`)}
+            value={pxNumber(literalStyle(node, "padding"))}
+          />
+          <CommitInput
+            inputMode="numeric"
+            key={`${node.id}:fontSize`}
+            label="Font size (px)"
+            onCommit={(v) => v !== "" && setStyle("fontSize", `${v}px`)}
+            value={pxNumber(literalStyle(node, "fontSize"))}
+          />
+        </div>
+        <div className="grid grid-cols-2 gap-3">
+          <ColorField
+            key={`${node.id}:color`}
+            label="Text colour"
+            onCommit={(v) => setStyle("color", v)}
+            value={literalStyle(node, "color")}
+          />
+          <ColorField
+            key={`${node.id}:backgroundColor`}
+            label="Background"
+            onCommit={(v) => setStyle("backgroundColor", v)}
+            value={literalStyle(node, "backgroundColor")}
+          />
+        </div>
+      </Section>
+
+      <Section title="Block">
+        <div className="flex flex-wrap gap-1">
+          <Button
+            disabled={!placement || placement.index === 0}
+            onClick={() => move(-1)}
+            size="sm"
+            variant="outline"
+          >
+            <ArrowUp className="h-4 w-4" />
+            Move up
+          </Button>
+          <Button
+            disabled={!placement || placement.index >= siblings - 1}
+            onClick={() => move(1)}
+            size="sm"
+            variant="outline"
+          >
+            <ArrowDown className="h-4 w-4" />
+            Move down
+          </Button>
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild disabled={!placement}>
+              <Button size="sm" variant="outline">
+                <Plus className="h-4 w-4" />
+                Insert below
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="start">
+              {INSERT_ITEMS.map((item) => (
+                <DropdownMenuItem
+                  key={item.label}
+                  onSelect={() => insertBelow(item.node)}
+                >
+                  {item.label}
+                </DropdownMenuItem>
+              ))}
+              <DropdownMenuSeparator />
+              {COLUMN_COUNTS.map((count) => (
+                <DropdownMenuItem
+                  key={count}
+                  onSelect={() => insertBelow({ palette: "Columns", count })}
+                >
+                  {count} columns
+                </DropdownMenuItem>
+              ))}
+            </DropdownMenuContent>
+          </DropdownMenu>
+          <Button
+            disabled={!placement}
+            onClick={remove}
+            size="sm"
+            variant="outline"
+          >
+            <Trash2 className="h-4 w-4" />
+            Delete
+          </Button>
+        </div>
+      </Section>
+    </InspectorShell>
+  );
+}
+
+function InspectorShell({
+  title,
+  opError,
+  children,
+}: {
+  title?: string;
+  opError: string | null;
+  children: ReactNode;
+}) {
+  return (
+    <div className="flex h-full flex-col gap-4 overflow-y-auto p-4">
+      {title ? (
+        <h2 className="font-medium font-mono text-muted-foreground text-xs uppercase tracking-wide">
+          {title}
+        </h2>
+      ) : null}
+      {opError ? (
+        <p
+          className="rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-destructive text-sm"
+          role="alert"
+        >
+          {opError}
+        </p>
+      ) : null}
+      {children}
+    </div>
+  );
+}
+
+function Section({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <section aria-label={title} className="space-y-3 border-t pt-4">
+      <h3 className="font-medium text-sm">{title}</h3>
+      {children}
+    </section>
+  );
+}
+
+function AlignButton({
+  label,
+  icon,
+  onClick,
+}: {
+  label: string;
+  icon: ReactNode;
+  onClick: () => void;
+}) {
+  return (
+    <Button
+      aria-label={label}
+      onClick={onClick}
+      size="icon-sm"
+      title={label}
+      variant="outline"
+    >
+      {icon}
+    </Button>
+  );
+}
+
+/** A textarea that commits on blur or Enter; Shift+Enter adds a newline. */
+function TextField({
+  label,
+  value,
+  disabled,
+  hint,
+  onCommit,
+}: {
+  label: string;
+  value: string;
+  disabled: boolean;
+  hint?: string;
+  onCommit: (value: string) => void;
+}) {
+  const id = useId();
+  const commit = (next: string) => {
+    if (next !== value) {
+      onCommit(next);
+    }
+  };
+  const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+      e.preventDefault();
+      commit(e.currentTarget.value);
+    }
+  };
+  return (
+    <div className="space-y-1.5">
+      <Label htmlFor={id}>{label}</Label>
+      <Textarea
+        defaultValue={value}
+        disabled={disabled}
+        id={id}
+        onBlur={(e) => commit(e.currentTarget.value)}
+        onKeyDown={onKeyDown}
+        rows={3}
+      />
+      {hint ? <p className="text-muted-foreground text-xs">{hint}</p> : null}
+    </div>
+  );
+}
+
+/** An input that commits on blur or Enter, when its value changed. */
+function CommitInput({
+  label,
+  value,
+  inputMode,
+  onCommit,
+}: {
+  label: string;
+  value: string;
+  inputMode?: "numeric";
+  onCommit: (value: string) => void;
+}) {
+  const id = useId();
+  const commit = (next: string) => {
+    const trimmed = next.trim();
+    if (trimmed !== value) {
+      onCommit(trimmed);
+    }
+  };
+  return (
+    <div className="space-y-1.5">
+      <Label htmlFor={id}>{label}</Label>
+      <Input
+        className="h-8"
+        defaultValue={value}
+        id={id}
+        inputMode={inputMode}
+        onBlur={(e) => commit(e.currentTarget.value)}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") {
+            e.preventDefault();
+            commit(e.currentTarget.value);
+          }
+        }}
+      />
+    </div>
+  );
+}
+
+/**
+ * A colour input that commits on the native `change` event (the picker
+ * closing), not on every `input` while the person drags.
+ */
+function ColorField({
+  label,
+  value,
+  onCommit,
+}: {
+  label: string;
+  value: string;
+  onCommit: (value: string) => void;
+}) {
+  const id = useId();
+  const ref = useRef<HTMLInputElement>(null);
+  const latest = useRef(onCommit);
+  latest.current = onCommit;
+  useEffect(() => {
+    const el = ref.current;
+    const onChange = () => {
+      if (el) {
+        latest.current(el.value);
+      }
+    };
+    el?.addEventListener("change", onChange);
+    return () => el?.removeEventListener("change", onChange);
+  }, []);
+  const hex = HEX6.test(value) ? value : "#000000";
+  return (
+    <div className="space-y-1.5">
+      <Label htmlFor={id}>{label}</Label>
+      <input
+        className="block h-8 w-full cursor-pointer rounded-md border border-input bg-transparent p-1"
+        defaultValue={hex}
+        id={id}
+        ref={ref}
+        type="color"
+      />
+    </div>
+  );
+}

@@ -1,6 +1,13 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  type CSSProperties,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { z } from "zod";
 import { withCanvasScript } from "./canvas-script";
 
@@ -114,13 +121,22 @@ export function CanvasFrame({
   }, [highlight]);
 
   return (
-    <iframe
-      className="mx-auto block border-0 shadow-sm"
-      ref={frameRef}
-      sandbox={FRAME_SANDBOX}
-      srcDoc={srcDoc}
-      style={{ width, height, background: "#ffffff" }}
-      title="Template canvas"
-    />
+    <div
+      className="mx-auto w-(--canvas-w) max-w-full rounded-lg bg-card shadow-sm ring-1 ring-border"
+      style={
+        {
+          "--canvas-w": `${width}px`,
+          "--canvas-h": `${height}px`,
+        } as CSSProperties
+      }
+    >
+      <iframe
+        className="block h-(--canvas-h) w-full border-0"
+        ref={frameRef}
+        sandbox={FRAME_SANDBOX}
+        srcDoc={srcDoc}
+        title="Template canvas"
+      />
+    </div>
   );
 }

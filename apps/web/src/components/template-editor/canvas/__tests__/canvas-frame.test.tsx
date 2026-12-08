@@ -24,6 +24,9 @@ function mount(selectedId: string | null = null) {
   return { ...view, props, iframe };
 }
 
+const heightOf = (iframe: HTMLIFrameElement) =>
+  iframe.parentElement?.style.getPropertyValue("--canvas-h");
+
 function post(data: unknown, source: MessageEventSource | null) {
   act(() => {
     window.dispatchEvent(new MessageEvent("message", { data, source }));
@@ -80,7 +83,7 @@ describe("CanvasFrame", () => {
     post("wraps-canvas:select", w);
     post({ type: "wraps-canvas:height", px: 10_000_000 }, w);
     expect(props.onSelect).not.toHaveBeenCalled();
-    expect(iframe.style.height).toBe("480px");
+    expect(heightOf(iframe)).toBe("480px");
   });
 
   it("passes hover (and its clear), height and undo from the frame", () => {
@@ -91,7 +94,7 @@ describe("CanvasFrame", () => {
     post({ type: "wraps-canvas:height", px: 1234 }, w);
     post({ type: "wraps-canvas:undo" }, w);
     expect(props.onHover.mock.calls).toEqual([["0.1#t"], [null]]);
-    expect(iframe.style.height).toBe("1234px");
+    expect(heightOf(iframe)).toBe("1234px");
     expect(props.onUndo).toHaveBeenCalledTimes(1);
   });
 
