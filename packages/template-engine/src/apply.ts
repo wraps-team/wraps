@@ -1730,7 +1730,7 @@ function setInlineOp(
         s.charge(source);
         return parseEntryTree(s.files, s.entry, source, false);
       },
-      ensureImport,
+      ensureImport: (doc, name) => ensureImports(doc, [name]),
     });
   } catch (err) {
     if (err instanceof InlineRefused) {
