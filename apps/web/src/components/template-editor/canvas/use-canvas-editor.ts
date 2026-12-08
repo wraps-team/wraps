@@ -232,6 +232,8 @@ function createSession(queryClient: QueryClient, initial: Options) {
   let pending = 0;
   let idleTimer: ReturnType<typeof setTimeout> | undefined;
   let renderTimer: ReturnType<typeof setTimeout> | undefined;
+  let treeRetryTimer: ReturnType<typeof setTimeout> | undefined;
+  let treeRetries = 0;
   let keepRetryTimer: ReturnType<typeof setTimeout> | undefined;
   let keepRetried = false;
   let renderRev = 0;
@@ -328,7 +330,7 @@ function createSession(queryClient: QueryClient, initial: Options) {
         // The draft is gone (kept or discarded elsewhere): read the template.
         // The edit's hint named a block in the draft, so it is not passed on.
         endTurn();
-        return refreshTree({ adoptHash: true });
+        return refreshTree({ adoptHash: true, afterOp });
       }
       set({
         treeError:
@@ -367,6 +369,8 @@ function createSession(queryClient: QueryClient, initial: Options) {
     keepPaths: boolean,
     after?: SelectAfter
   ) {
+    clearTimeout(treeRetryTimer);
+    treeRetries = 0;
     const unchanged = sameNodes(state.tree, tree);
     for (const target of pendingTargets) {
       if (keepPaths) {
@@ -394,6 +398,7 @@ function createSession(queryClient: QueryClient, initial: Options) {
     set({
       tree,
       treeError: null,
+      ...(state.notice?.message === NOTICES.treeUnknown ? { notice: null } : {}),
       selectedId,
       ...(shifted ? { frame: { ...state.frame, shifted: true } } : {}),
     });
@@ -406,7 +411,10 @@ function createSession(queryClient: QueryClient, initial: Options) {
    * The template changed (this session's op or undo landed) but its tree
    * couldn't be read: every id held may now name another block. Treated like
    * an adoption that doesn't keep paths: pending edits drop, the selection
-   * clears, and frame clicks wait for a render of the current template.
+   * clears, and frame clicks wait for a render of the current template. The
+   * tree is read again after 1 s, 2 s and 4 s (`RENDER_RETRY_MS`); a read
+   * that lands is adopted and clears the notice. After the last try the
+   * notice stays, and a tab return or Undo recovers.
    */
   function treeUnknown() {
     for (const target of pendingTargets) {
@@ -420,6 +428,28 @@ function createSession(queryClient: QueryClient, initial: Options) {
       frame: { ...state.frame, shifted: true },
       notice: { tone: "error", message: NOTICES.treeUnknown },
     });
+    treeRetries = 0;
+    scheduleTreeRetry();
+  }
+
+  function scheduleTreeRetry() {
+    clearTimeout(treeRetryTimer);
+    const delay = RENDER_RETRY_MS[treeRetries];
+    if (disposed || delay === undefined) {
+      return;
+    }
+    treeRetries += 1;
+    treeRetryTimer = setTimeout(() => {
+      enqueue(async () => {
+        if (disposed) {
+          return;
+        }
+        // adoptTree clears the timer and the count; a failed read tries again.
+        if ((await refreshTree({ adoptHash: false })) === null) {
+          scheduleTreeRetry();
+        }
+      });
+    }, delay);
   }
 
   function scheduleRender(delay = RENDER_DEBOUNCE_MS) {
@@ -503,9 +533,10 @@ function createSession(queryClient: QueryClient, initial: Options) {
   /**
    * A render failed (not a 429, which waits for the budget). While the frame
    * is behind the tree, clicks on it are dropped or re-mapped, so it is
-   * retried after 1 s, 2 s and 4 s. After the last try the frame stops
-   * claiming to be behind, so clicks work again on the last good frame (ids
-   * the tree still has; the rest are dropped), and the view offers Retry.
+   * retried after 1 s, 2 s and 4 s. After the last try `shifted` stays set
+   * (a frame from before blocks moved must not name look-alike blocks by
+   * id) and the view offers Retry; only a render that lands clears it. A
+   * stale frame that is not shifted takes clicks again.
    */
   function renderFailed(error: string, issues: CanvasIssue[]) {
     const behind = state.frame.stale || state.frame.shifted;
@@ -517,7 +548,6 @@ function createSession(queryClient: QueryClient, initial: Options) {
       return;
     }
     renderFailures = 0;
-    const { shifted } = state.frame;
     set({
       frame: {
         ...state.frame,
@@ -525,9 +555,6 @@ function createSession(queryClient: QueryClient, initial: Options) {
         error,
         rendering: false,
         retryable: true,
-        shifted: false,
-        // A stale frame after blocks moved must not re-map clicks by path.
-        stale: shifted ? false : state.frame.stale,
       },
     });
   }
@@ -854,6 +881,7 @@ function createSession(queryClient: QueryClient, initial: Options) {
       const kept = keep(true);
       disposed = true;
       clearTimeout(renderTimer);
+      clearTimeout(treeRetryTimer);
       clearTimeout(idleTimer);
       clearTimeout(keepRetryTimer);
       return kept;

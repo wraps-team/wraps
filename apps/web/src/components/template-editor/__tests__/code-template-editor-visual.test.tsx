@@ -565,6 +565,45 @@ describe("CodeTemplateEditor: the Visual view", () => {
     expect(screen.queryByLabelText("source")).toBeNull();
   });
 
+  it("while the kept source isn't loaded, every Code click stays on Visual; once the reload works the next click switches with it", async () => {
+    const api = stubApi(editableTree);
+    const inner = globalThis.fetch;
+    let reloadFails = true;
+    let failedReloads = 0;
+    vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
+      if (url === "/api/acme/emails/templates/t1" && reloadFails) {
+        failedReloads += 1;
+        return Promise.resolve(json(500, { error: "boom" }));
+      }
+      return inner(url, init);
+    });
+    renderEditor();
+    await centreHeading(api);
+
+    fireEvent.click(screen.getByText("tab code"));
+    await waitFor(() => expect(saveStatus()).toBe("error"));
+    expect(keepsOf(api)).toHaveLength(1);
+    expect(currentView()).toBe("visual");
+
+    // The keep already landed, so there is no draft left: the second click
+    // must still not open Code on the source from before it.
+    const reloadsBefore = failedReloads;
+    fireEvent.click(screen.getByText("tab code"));
+    await waitFor(() => expect(failedReloads).toBeGreaterThan(reloadsBefore));
+    await waitFor(() => expect(saveStatus()).toBe("error"));
+    expect(currentView()).toBe("visual");
+    expect(screen.queryByLabelText("source")).toBeNull();
+
+    reloadFails = false;
+    fireEvent.click(screen.getByText("tab code"));
+    const source = (await screen.findByLabelText(
+      "source"
+    )) as HTMLTextAreaElement;
+    expect(currentView()).toBe("code");
+    expect(source.value).toBe("kept source");
+    expect(keepsOf(api)).toHaveLength(1);
+  });
+
   it("Undo is disabled while a structural change is applying", async () => {
     const api = stubApi(editableTree);
     renderEditor();

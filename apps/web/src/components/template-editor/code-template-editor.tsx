@@ -124,12 +124,21 @@ export function CodeTemplateEditor({
   // Bumped to remount the code view from the current base.
   const [codeViewKey, setCodeViewKey] = useState(0);
 
+  // Set when a Visual keep landed but the kept source couldn't be reloaded
+  // (cleared when `reloadBase` succeeds), and the retry that reloads it.
+  const keptNotLoadedRef = useRef(false);
+  const reloadKeptRef = useRef<(() => Promise<boolean>) | null>(null);
+
   /**
    * Keeps the Visual view's open draft, when it is mounted. False when the
-   * draft is still open (a 429, a failure, or a conflict that dropped it):
-   * the status shows the error and the canvas keeps its notice up.
+   * draft is still open (a 429, a failure, or a conflict that dropped it), or
+   * when a kept source still isn't loaded: the status shows the error and the
+   * canvas keeps its notice up.
    */
   const keepCanvasDraft = useCallback(async () => {
+    if (keptNotLoadedRef.current && !(await reloadKeptRef.current?.())) {
+      return false;
+    }
     const flush = canvasFlushRef.current;
     if (!flush) {
       return true;
@@ -407,6 +416,7 @@ export function CodeTemplateEditor({
       hash: latest.sourceHash ?? null,
     });
     setCodeViewKey((k) => k + 1);
+    keptNotLoadedRef.current = false;
   }, [queryClient, orgSlug, templateId]);
 
   // A Visual keep changed the stored source: follow it, so Code, the AI panel
@@ -423,10 +433,12 @@ export function CodeTemplateEditor({
       setLastSavedAt(new Date());
       return true;
     } catch {
+      keptNotLoadedRef.current = true;
       setSaveStatus("error");
       return false;
     }
   }, [reloadBase, queryClient, orgSlug, templateId]);
+  reloadKeptRef.current = handleCanvasKept;
 
   // Conflict action: refetch the template and drop local edits.
   const handleLoadLatest = useCallback(async () => {

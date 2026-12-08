@@ -1512,12 +1512,10 @@ describe("useCanvasEditor", () => {
       const { frame } = h.result.current;
       expect(frame.error).toBe("renderer down");
       expect(frame.retryable).toBe(true);
-      expect(frame.shifted).toBe(false);
-      expect(frame.stale).toBe(false);
-      // The last good frame takes clicks again: an id the tree has selects,
-      // an unknown one is dropped rather than re-mapped by path.
-      expect(clickable(h, "0.1#b3")).toBe("0.1#b3");
-      expect(clickable(h, "0.1#b2")).toBeNull();
+      // Still the pre-undo frame: an id the tree has could name a look-alike,
+      // so clicks stay dropped until a render lands.
+      expect(frame.shifted).toBe(true);
+      expect(clickable(h, "0.1#b3")).toBeNull();
       api.s.override = undefined;
       await act(async () => {
         h.result.current.retryRender();
@@ -1526,6 +1524,24 @@ describe("useCanvasEditor", () => {
       expect(h.result.current.frame.html).toBe("<p>v3</p>");
       expect(h.result.current.frame.error).toBeNull();
       expect(h.result.current.frame.retryable).toBe(false);
+      expect(h.result.current.frame.shifted).toBe(false);
+      expect(clickable(h, "0.1#b3")).toBe("0.1#b3");
+    });
+
+    it("a render that fails while shifted makes no further request once the hook unmounts", async () => {
+      const h = await mount();
+      await tick(0);
+      await shiftByUndo(h);
+      api.s.override = (c) =>
+        c.path === "/render"
+          ? { status: 500, body: { message: "renderer down" } }
+          : undefined;
+      await tick(RENDER_DEBOUNCE_MS);
+      expect(h.result.current.frame.error).toBe("renderer down");
+      const before = api.renders().length;
+      h.unmount();
+      await tick(60_000);
+      expect(api.renders().length).toBe(before);
     });
 
     it("an own Delete whose tree read fails clears the selection, so a second Delete sends nothing", async () => {
@@ -1601,6 +1617,102 @@ describe("useCanvasEditor", () => {
       await tick();
       expect(api.trees().at(-1)?.path).toBe("/tree");
       expect(h.result.current.selectedId).toBeNull();
+    });
+
+    it("a draft 404 on the tree read after an insert, then a failed template read, leaves nothing selected and says so", async () => {
+      const h = await mount();
+      await selectHeading(h);
+      await styleSelected(h, "textAlign", "center");
+      await tick();
+      api.s.override = (c) => {
+        if (c.path.startsWith("/tree?turnId=")) {
+          return { status: 404, body: { error: "not_found" } };
+        }
+        if (c.path === "/tree") {
+          return { status: 500, body: { message: "tree down" } };
+        }
+        return undefined;
+      };
+      await act(async () => {
+        h.result.current.edit(
+          () => ({
+            ops: [insertion()],
+            select: { kind: "path", path: "0.1" },
+          }),
+          { structural: true }
+        );
+      });
+      await tick();
+      expect(h.result.current.selectedId).toBeNull();
+      expect(h.result.current.notice?.message).toBe(NOTICES.treeUnknown);
+    });
+
+    describe("after treeUnknown the tree is read again", () => {
+      /** An own Delete whose first tree read fails; `after` answers the later ones. */
+      async function deleteWithFailedRead(
+        h: Hook,
+        after: (c: Call) => Reply | undefined
+      ) {
+        await selectHeading(h);
+        let failed = false;
+        api.s.override = (c) => {
+          if (c.path.startsWith("/tree")) {
+            if (!failed) {
+              failed = true;
+              return { status: 500, body: { message: "tree down" } };
+            }
+            return after(c);
+          }
+          return undefined;
+        };
+        await act(async () => {
+          h.result.current.edit(
+            ({ targetId }) =>
+              targetId ? { ops: [{ op: "remove", id: targetId }] } : null,
+            { structural: true }
+          );
+        });
+        await tick();
+        expect(h.result.current.notice?.message).toBe(NOTICES.treeUnknown);
+      }
+
+      it("a retry that reads the tree adopts it and clears the notice", async () => {
+        const h = await mount();
+        await deleteWithFailedRead(h, () => undefined);
+        const reads = api.trees().length;
+        await tick(RENDER_RETRY_MS[0] - 1);
+        expect(api.trees().length).toBe(reads);
+        await tick(1);
+        expect(api.trees().length).toBe(reads + 1);
+        expect(h.result.current.tree?.rootId).toBe(`0#r${api.s.version}`);
+        expect(h.result.current.notice).toBeNull();
+        expect(h.result.current.treeError).toBeNull();
+        expect(h.result.current.selectedId).toBeNull();
+      });
+
+      it("when every retry fails it stops, and the error stays", async () => {
+        const h = await mount();
+        await deleteWithFailedRead(h, () => ({
+          status: 500,
+          body: { message: "tree down" },
+        }));
+        const reads = api.trees().length;
+        await tick(60_000);
+        expect(api.trees().length).toBe(reads + RENDER_RETRY_MS.length);
+        await tick(60_000);
+        expect(api.trees().length).toBe(reads + RENDER_RETRY_MS.length);
+        expect(h.result.current.treeError).toBe("tree down");
+        expect(h.result.current.selectedId).toBeNull();
+      });
+
+      it("unmounting during a pending retry makes no further tree request", async () => {
+        const h = await mount();
+        await deleteWithFailedRead(h, () => undefined);
+        const reads = api.trees().length;
+        h.unmount();
+        await tick(60_000);
+        expect(api.trees().length).toBe(reads);
+      });
     });
   });
 });
