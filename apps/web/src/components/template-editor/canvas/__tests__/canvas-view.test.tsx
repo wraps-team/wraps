@@ -59,10 +59,13 @@ async function clickFrame(id: string) {
   const frame = (await screen.findByTitle(
     "Template canvas"
   )) as HTMLIFrameElement;
+  const nonce = /var NONCE = "([^"]+)"/.exec(
+    frame.getAttribute("srcdoc") ?? ""
+  )?.[1];
   act(() => {
     window.dispatchEvent(
       new MessageEvent("message", {
-        data: { type: "wraps-canvas:select", id },
+        data: { type: "wraps-canvas:select", id, nonce },
         source: frame.contentWindow,
       })
     );

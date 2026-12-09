@@ -7,7 +7,10 @@ import { act, cleanup, renderHook } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EDITOR_TIMEOUT_MS, resolveFrameId } from "../canvas-api";
+import type { FrameCommand } from "../canvas-frame";
+import { ISLAND_PATH } from "../island/island-url";
 import {
+  FINISH_TIMEOUT_MS,
   IDLE_KEEP_MS,
   KEEP_RETRY_MS,
   NOTICES,
@@ -75,6 +78,22 @@ function fakeApi() {
         if (p.startsWith("/tree")) {
           return { status: 200, body: tree() };
         }
+        if (p.startsWith("/inline")) {
+          return {
+            status: 200,
+            body: {
+              bundleHash: hash(),
+              ok: true,
+              blockId: `0.1#b${s.version}`,
+              runs: [{ type: "text", text: "Hello", marks: [] }],
+              stringOnly: false,
+              plainOnly: false,
+              stringOnlyKeys: [],
+              keyNodeIds: {},
+              variables: ["firstName"],
+            },
+          };
+        }
         if (p === "/ops") {
           s.version++;
           s.seq++;
@@ -128,6 +147,7 @@ function fakeApi() {
     discards: () => of((c) => c.method === "DELETE"),
     trees: () => of((c) => c.path.startsWith("/tree")),
     renders: () => of((c) => c.path === "/render"),
+    inlines: () => of((c) => c.path.startsWith("/inline")),
     writes: () => of((c) => c.method !== "GET" && c.path !== "/render"),
   };
 }
@@ -1779,5 +1799,267 @@ describe("useCanvasEditor", () => {
         expect(api.trees().length).toBe(reads);
       });
     });
+  });
+});
+
+describe("useCanvasEditor text edits", () => {
+  const RUNS = [
+    { type: "text" as const, text: "Hello ", marks: [] },
+    { type: "text" as const, text: "you", marks: [{ type: "bold" as const }] },
+  ];
+  const block = () => `0.1#b${api.s.version}`;
+
+  /**
+   * A stand-in for the frame. `onFinish` is how it answers the editor's
+   * finish: commit the runs (the default), cancel, or say nothing.
+   */
+  function bindFrame(
+    h: Hook,
+    onFinish: "commit" | "cancel" | "silent" = "commit"
+  ) {
+    const posted: FrameCommand[] = [];
+    let editing: string | null = null;
+    const channel = {
+      post: vi.fn((c: FrameCommand) => {
+        posted.push(c);
+        if (c.type === "wraps-canvas:edit") {
+          editing = c.id;
+        } else if (c.type === "wraps-canvas:finish" && editing !== null) {
+          const id = editing;
+          editing = null;
+          if (onFinish === "commit") {
+            h.result.current.frameEdits.onCommit(id, RUNS);
+          } else if (onFinish === "cancel") {
+            h.result.current.frameEdits.onCancelled(id);
+          }
+        }
+      }),
+      focus: vi.fn(),
+    };
+    act(() => h.result.current.frameEdits.bindChannel(channel));
+    return {
+      channel,
+      posted,
+      edits: () => posted.filter((c) => c.type === "wraps-canvas:edit"),
+    };
+  }
+
+  async function openEdit(h: Hook, id = block()) {
+    await act(async () => {
+      h.result.current.requestEdit(id);
+    });
+    await tick();
+  }
+
+  const setInlines = () =>
+    api
+      .ops()
+      .map((c) => (c.body as { ops: [{ op: string; id: string }] }).ops[0])
+      .filter((o) => o.op === "setInline");
+
+  it("opens on the read's block with its runs and the island URL, then commits once as one setInline", async () => {
+    const h = await mount();
+    const frame = bindFrame(h);
+    const id = block();
+    await openEdit(h, id);
+    expect(api.inlines()[0]?.path).toBe(
+      `/inline?nodeId=${encodeURIComponent(id)}`
+    );
+    expect(frame.edits()).toEqual([
+      expect.objectContaining({
+        type: "wraps-canvas:edit",
+        id,
+        runs: [{ type: "text", text: "Hello", marks: [] }],
+        variables: ["firstName"],
+        islandUrl: `${window.location.origin}${ISLAND_PATH}`,
+      }),
+    ]);
+    expect(frame.channel.focus).toHaveBeenCalled();
+    expect(h.result.current.textEdit).toEqual({ phase: "open", id });
+    await act(async () => {
+      h.result.current.frameEdits.onCommit(id, RUNS);
+      h.result.current.frameEdits.onCommit(id, RUNS);
+    });
+    await tick(RENDER_DEBOUNCE_MS);
+    expect(api.ops().map((c) => (c.body as { ops: unknown[] }).ops)).toEqual([
+      [{ op: "setInline", id, runs: RUNS }],
+    ]);
+    expect(h.result.current.textEdit).toBeNull();
+    // The selection follows the block by path, and the frame re-renders.
+    expect(h.result.current.selectedId).toBe(block());
+    expect(api.renders()).toHaveLength(2);
+  });
+
+  it("drops a commit with no session, for another block, or after the session ended", async () => {
+    const h = await mount();
+    bindFrame(h);
+    act(() => h.result.current.frameEdits.onCommit(block(), RUNS));
+    await openEdit(h);
+    act(() => h.result.current.frameEdits.onCommit("0.0#a1", RUNS));
+    act(() => h.result.current.frameEdits.onCancelled("0.0#a1"));
+    expect(h.result.current.textEdit?.phase).toBe("open");
+    act(() => h.result.current.frameEdits.onCancelled(block()));
+    expect(h.result.current.textEdit).toBeNull();
+    act(() => h.result.current.frameEdits.onCommit(block(), RUNS));
+    await tick();
+    expect(api.ops()).toHaveLength(0);
+  });
+
+  it("reads with the open draft's turnId, and refuses while the preview is behind the tree", async () => {
+    const h = await mount();
+    bindFrame(h);
+    await selectHeading(h);
+    await styleSelected(h, "textAlign", "center");
+    await tick();
+    // The edit landed, its render hasn't: the frame's ids are a version behind.
+    await act(async () => {
+      h.result.current.requestEdit(block());
+    });
+    expect(h.result.current.notice?.message).toBe(NOTICES.waitForPreview);
+    expect(api.inlines()).toHaveLength(0);
+    await tick(RENDER_DEBOUNCE_MS);
+    await openEdit(h);
+    const turnId = (api.ops()[0]?.body as { turnId: string }).turnId;
+    expect(api.inlines()[0]?.path).toContain(`turnId=${turnId}`);
+  });
+
+  it("while open, renders, the idle keep and the tab-return refresh wait; they run when it ends", async () => {
+    const h = await mount();
+    bindFrame(h);
+    await selectHeading(h);
+    await styleSelected(h, "textAlign", "center");
+    await tick(RENDER_DEBOUNCE_MS);
+    await openEdit(h);
+    const renders = api.renders().length;
+    const trees = api.trees().length;
+    await tick(IDLE_KEEP_MS * 2);
+    act(() => setVisibility("visible"));
+    act(() => h.result.current.retryRender());
+    await tick(RENDER_DEBOUNCE_MS);
+    expect(api.keeps()).toHaveLength(0);
+    expect(api.renders()).toHaveLength(renders);
+    expect(api.trees()).toHaveLength(trees);
+    act(() => h.result.current.frameEdits.onCancelled(block()));
+    await tick();
+    expect(api.renders()).toHaveLength(renders + 1);
+    expect(api.trees()).toHaveLength(trees + 1);
+    await tick(IDLE_KEEP_MS);
+    expect(api.keeps()).toHaveLength(1);
+  });
+
+  it("flush ends the edit first: its setInline goes before the keep (Publish, Duplicate, a view switch)", async () => {
+    const h = await mount();
+    bindFrame(h, "commit");
+    await openEdit(h);
+    let kept: Promise<boolean> = Promise.resolve(false);
+    await act(async () => {
+      kept = h.result.current.flush();
+    });
+    await tick();
+    await expect(kept).resolves.toBe(true);
+    expect(setInlines()).toHaveLength(1);
+    const order = api.s.calls
+      .filter((c) => c.path === "/ops" || c.path.endsWith("/keep"))
+      .map((c) => (c.path === "/ops" ? "ops" : "keep"));
+    expect(order).toEqual(["ops", "keep"]);
+  });
+
+  it("a finish the frame never answers times out: the edit is lost, said so, and the keep still runs", async () => {
+    const h = await mount();
+    const frame = bindFrame(h, "silent");
+    await selectHeading(h);
+    await styleSelected(h, "textAlign", "center");
+    await tick(RENDER_DEBOUNCE_MS);
+    await openEdit(h);
+    let kept: Promise<boolean> = Promise.resolve(false);
+    await act(async () => {
+      kept = h.result.current.flush();
+    });
+    await tick(FINISH_TIMEOUT_MS - 1);
+    expect(api.keeps()).toHaveLength(0);
+    await tick(1);
+    await expect(kept).resolves.toBe(true);
+    expect(api.keeps()).toHaveLength(1);
+    expect(setInlines()).toHaveLength(0);
+    expect(frame.posted.at(-1)).toEqual({ type: "wraps-canvas:cancel" });
+    expect(h.result.current.notice?.message).toBe(NOTICES.editLost);
+    expect(h.result.current.textEdit).toBeNull();
+  });
+
+  it("a refused setInline shows the error and re-renders the frame over the island's text", async () => {
+    const h = await mount();
+    bindFrame(h);
+    await openEdit(h);
+    api.s.override = (c) =>
+      c.path === "/ops"
+        ? { status: 422, body: { error: "validation", message: "Bad runs" } }
+        : undefined;
+    const renders = api.renders().length;
+    await act(async () => {
+      h.result.current.frameEdits.onCommit(block(), RUNS);
+    });
+    await tick();
+    expect(h.result.current.opError).toBe("Bad runs");
+    expect(api.renders()).toHaveLength(renders + 1);
+  });
+
+  it("an edit made during a text edit waits for its commit, and keeps its own target", async () => {
+    const h = await mount();
+    bindFrame(h, "commit");
+    await selectHeading(h);
+    await tick(RENDER_DEBOUNCE_MS);
+    await openEdit(h);
+    await queueEdit(h, padding);
+    await tick();
+    expect(opKinds()).toEqual(["setInline", "setStyle"]);
+    expect(opIds()).toEqual(["0.1#b1", "0.0#a2"]);
+  });
+
+  it("a block the read refuses is named with its reason, and a moved template is caught up instead of opened", async () => {
+    const h = await mount();
+    const frame = bindFrame(h);
+    api.s.override = (c) =>
+      c.path.startsWith("/inline")
+        ? {
+            status: 200,
+            body: {
+              bundleHash: "hash-1",
+              ok: false,
+              reason: "contains <Img>",
+              blockId: "0.1#b1",
+            },
+          }
+        : undefined;
+    await openEdit(h, "0.1.0#x1");
+    expect(h.result.current.inlineRefusal).toEqual({
+      ids: ["0.1.0#x1", "0.1#b1"],
+      reason: "contains <Img>",
+    });
+    expect(h.result.current.textEdit).toBeNull();
+    api.s.override = (c) => {
+      if (c.path.startsWith("/inline")) {
+        api.s.version = 5;
+      }
+      return undefined;
+    };
+    await openEdit(h);
+    expect(frame.edits()).toHaveLength(0);
+    expect(h.result.current.tree?.bundleHash).toBe("hash-5");
+    expect(h.result.current.notice?.message).toBe(NOTICES.refreshed);
+  });
+
+  it("a request while a session is pending or open is ignored; a new frame document ends the session", async () => {
+    const h = await mount();
+    bindFrame(h);
+    await act(async () => {
+      h.result.current.requestEdit(block());
+      h.result.current.requestEdit(block());
+    });
+    await tick();
+    act(() => h.result.current.requestEdit(block()));
+    await tick();
+    expect(api.inlines()).toHaveLength(1);
+    act(() => h.result.current.frameEdits.onFrameLoad());
+    expect(h.result.current.textEdit).toBeNull();
   });
 });

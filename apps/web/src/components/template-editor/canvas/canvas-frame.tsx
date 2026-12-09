@@ -1,6 +1,10 @@
 "use client";
 
 import {
+  type InlineRun,
+  inlineRunsSchema,
+} from "@wraps/template-engine/inline-schema";
+import {
   type CSSProperties,
   useCallback,
   useEffect,
@@ -9,27 +13,91 @@ import {
   useState,
 } from "react";
 import { z } from "zod";
-import { withCanvasScript } from "./canvas-script";
+import { newFrameNonce, withCanvasScript } from "./canvas-script";
+
+const nodeId = z.string().max(256);
+const nonce = z.string().max(64);
 
 /** Every message the canvas script may send; anything else is dropped. */
 const frameMessageSchema = z.discriminatedUnion("type", [
   z
-    .object({ type: z.literal("wraps-canvas:select"), id: z.string().max(256) })
+    .object({ type: z.literal("wraps-canvas:select"), id: nodeId, nonce })
     .strict(),
   z
     .object({
       type: z.literal("wraps-canvas:hover"),
-      id: z.string().max(256).nullable(),
+      id: nodeId.nullable(),
+      nonce,
     })
     .strict(),
   z
     .object({
       type: z.literal("wraps-canvas:height"),
       px: z.number().int().min(0).max(50_000),
+      nonce,
     })
     .strict(),
-  z.object({ type: z.literal("wraps-canvas:undo") }).strict(),
+  z.object({ type: z.literal("wraps-canvas:undo"), nonce }).strict(),
+  z
+    .object({ type: z.literal("wraps-canvas:edit-request"), id: nodeId, nonce })
+    .strict(),
+  z
+    .object({ type: z.literal("wraps-canvas:editing"), id: nodeId, nonce })
+    .strict(),
+  z
+    .object({
+      type: z.literal("wraps-canvas:commit"),
+      id: nodeId,
+      runs: inlineRunsSchema,
+      nonce,
+    })
+    .strict(),
+  z
+    .object({ type: z.literal("wraps-canvas:cancelled"), id: nodeId, nonce })
+    .strict(),
+  z
+    .object({
+      type: z.literal("wraps-canvas:island-error"),
+      message: z.string().max(200),
+      nonce,
+    })
+    .strict(),
 ]);
+
+/** What the dashboard sends the frame to open, finish or cancel a text edit. */
+export type FrameCommand =
+  | {
+      type: "wraps-canvas:edit";
+      id: string;
+      runs: InlineRun[];
+      variables: string[];
+      stringOnly: boolean;
+      plainOnly: boolean;
+      stringOnlyKeys: string[];
+      keyNodeIds: Record<string, string>;
+      islandUrl: string;
+    }
+  | { type: "wraps-canvas:finish" }
+  | { type: "wraps-canvas:cancel" };
+
+/** The parent's handle on the frame, for the editor's text sessions. */
+export type FrameChannel = {
+  post: (command: FrameCommand) => void;
+  /** Moves focus into the frame, so the island can take it (an edit started from the inspector). */
+  focus: () => void;
+};
+
+/** The text-edit session's messages from the frame, ids already resolved against the tree. */
+export type FrameEditHandlers = {
+  onEditRequest: (id: string) => void;
+  onEditing: (id: string) => void;
+  onCommit: (id: string, runs: InlineRun[]) => void;
+  onCancelled: (id: string) => void;
+  onIslandError: (message: string) => void;
+  /** The frame loaded a document (a new render): any edit in it is gone. */
+  onFrameLoad: () => void;
+  bindChannel: (channel: FrameChannel | null) => void;
+};
 
 export const FRAME_SANDBOX = "allow-scripts";
 
@@ -46,13 +114,16 @@ type CanvasFrameProps = {
   onSelect: (id: string) => void;
   onHover?: (id: string | null) => void;
   onUndo: () => void;
+  edits?: FrameEditHandlers;
 };
 
 /**
  * The rendered template in a sandboxed iframe: scripts only,
  * never same-origin, so the frame has an opaque origin and reaches the
  * dashboard only by `postMessage`. A message counts only when it comes from
- * this frame's window, parses, and names a node in the current tree.
+ * this frame's window, carries this render's nonce, parses, and names a node
+ * in the current tree. Whether a text-edit message belongs to the open
+ * session is the editor's check (`useCanvasEditor`).
  */
 export function CanvasFrame({
   html,
@@ -62,21 +133,25 @@ export function CanvasFrame({
   onSelect,
   onHover,
   onUndo,
+  edits,
 }: CanvasFrameProps) {
   const frameRef = useRef<HTMLIFrameElement>(null);
   const [height, setHeight] = useState(480);
-  const srcDoc = useMemo(
-    () => withCanvasScript(html, window.location.origin),
-    [html]
-  );
+  const frame = useMemo(() => {
+    const n = newFrameNonce();
+    return {
+      nonce: n,
+      srcDoc: withCanvasScript(html, window.location.origin, n),
+    };
+  }, [html]);
 
-  const latest = useRef({ resolveId, onSelect, onHover, onUndo });
-  latest.current = { resolveId, onSelect, onHover, onUndo };
+  const latest = useRef({ resolveId, onSelect, onHover, onUndo, edits, frame });
+  latest.current = { resolveId, onSelect, onHover, onUndo, edits, frame };
 
   useEffect(() => {
     const onMessage = (event: MessageEvent) => {
-      const frame = frameRef.current;
-      if (!frame || event.source !== frame.contentWindow) {
+      const el = frameRef.current;
+      if (!el || event.source !== el.contentWindow) {
         return;
       }
       const parsed = frameMessageSchema.safeParse(event.data);
@@ -85,6 +160,9 @@ export function CanvasFrame({
       }
       const m = parsed.data;
       const cb = latest.current;
+      if (m.nonce !== cb.frame.nonce) {
+        return;
+      }
       switch (m.type) {
         case "wraps-canvas:select": {
           const id = cb.resolveId(m.id);
@@ -106,6 +184,28 @@ export function CanvasFrame({
         case "wraps-canvas:undo":
           cb.onUndo();
           return;
+        case "wraps-canvas:island-error":
+          cb.edits?.onIslandError(m.message);
+          return;
+        case "wraps-canvas:edit-request":
+        case "wraps-canvas:editing":
+        case "wraps-canvas:commit":
+        case "wraps-canvas:cancelled": {
+          const id = cb.resolveId(m.id);
+          if (id === null || !cb.edits) {
+            return;
+          }
+          if (m.type === "wraps-canvas:edit-request") {
+            cb.edits.onEditRequest(id);
+          } else if (m.type === "wraps-canvas:editing") {
+            cb.edits.onEditing(id);
+          } else if (m.type === "wraps-canvas:commit") {
+            cb.edits.onCommit(id, m.runs);
+          } else {
+            cb.edits.onCancelled(id);
+          }
+          return;
+        }
         default:
           return m satisfies never;
       }
@@ -113,6 +213,21 @@ export function CanvasFrame({
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
   }, []);
+
+  // The editor's handle on this frame while it is mounted.
+  const bindChannel = edits?.bindChannel;
+  useEffect(() => {
+    if (!bindChannel) {
+      return;
+    }
+    bindChannel({
+      // The frame's origin is opaque, so the target can only be "*".
+      post: (command) =>
+        frameRef.current?.contentWindow?.postMessage(command, "*"),
+      focus: () => frameRef.current?.focus(),
+    });
+    return () => bindChannel(null);
+  }, [bindChannel]);
 
   // The frame's origin is opaque, so the target can only be "*"; the message
   // carries nothing but a node id.
@@ -125,10 +240,17 @@ export function CanvasFrame({
   // Send it now, and again each time the frame loads a new render.
   useEffect(() => {
     highlight();
-    const frame = frameRef.current;
-    frame?.addEventListener("load", highlight);
-    return () => frame?.removeEventListener("load", highlight);
+    const el = frameRef.current;
+    el?.addEventListener("load", highlight);
+    return () => el?.removeEventListener("load", highlight);
   }, [highlight]);
+
+  useEffect(() => {
+    const el = frameRef.current;
+    const onLoad = () => latest.current.edits?.onFrameLoad();
+    el?.addEventListener("load", onLoad);
+    return () => el?.removeEventListener("load", onLoad);
+  }, []);
 
   return (
     <div
@@ -144,7 +266,7 @@ export function CanvasFrame({
         className="block h-(--canvas-h) w-full border-0"
         ref={frameRef}
         sandbox={FRAME_SANDBOX}
-        srcDoc={srcDoc}
+        srcDoc={frame.srcDoc}
         title="Template canvas"
       />
     </div>

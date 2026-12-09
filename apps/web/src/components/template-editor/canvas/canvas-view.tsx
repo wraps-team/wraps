@@ -68,6 +68,13 @@ export function CanvasView({
     [tree, stale, shifted]
   );
 
+  const { requestEdit, selectedId } = canvas;
+  const editText = useCallback(() => {
+    if (selectedId !== null) {
+      requestEdit(selectedId);
+    }
+  }, [requestEdit, selectedId]);
+
   if (!canvas.tree) {
     return canvas.treeError ? (
       <Unavailable
@@ -97,10 +104,13 @@ export function CanvasView({
       <ResizablePanel defaultSize={32} minSize={22}>
         <CanvasInspector
           edit={canvas.edit}
+          inlineRefusal={canvas.inlineRefusal}
           locked={canvas.structuralPending}
+          onEditText={editText}
           onOpenCode={onOpenCode}
           opError={canvas.opError}
           selectedId={canvas.selectedId}
+          textEditing={canvas.textEdit !== null}
           tree={canvas.tree}
         />
       </ResizablePanel>
@@ -180,6 +190,7 @@ export function CanvasView({
               </Centered>
             ) : (
               <CanvasFrame
+                edits={canvas.frameEdits}
                 html={canvas.frame.html}
                 onSelect={canvas.select}
                 onUndo={canvas.undo}

@@ -2,12 +2,18 @@
 
 import { type QueryClient, useQueryClient } from "@tanstack/react-query";
 import {
+  type InlineRun,
+  inlineRunsSchema,
+} from "@wraps/template-engine/inline-schema";
+import {
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
   useSyncExternalStore,
 } from "react";
+import { z } from "zod";
 import {
   type ApiResult,
   type CanvasIssue,
@@ -26,6 +32,8 @@ import {
   TreeError,
   undoResponseSchema,
 } from "./canvas-api";
+import type { FrameChannel, FrameEditHandlers } from "./canvas-frame";
+import { ISLAND_PATH } from "./island/island-url";
 
 /**
  * The visual canvas's draft session.
@@ -46,6 +54,18 @@ import {
  * - Undo pops the open draft's staged seqs; there is no undo after a keep.
  * - Auto-keep: 5 s idle, a view switch (`flush`), the page going hidden, and
  *   unmount or `pagehide` (a `keepalive` fetch with no body).
+ * - Text edits: a block's rich text is edited in place by the island in the
+ *   canvas frame, one session at a time. A session is pending from the edit
+ *   request until the inline read lands (read inside the queue, with the
+ *   turnId while the draft is open, and opened only if its bundleHash is the
+ *   session's), then open until the frame's `commit` or `cancelled`. While it
+ *   is pending or open the frame is never replaced: renders, the idle keep
+ *   and the tab-return refresh wait for it to end. Its commit is one
+ *   `setInline` aimed at the block the session opened on, not the selection.
+ *   `flush`, `edit` and `undo` end a session first: they ask the frame to
+ *   finish and wait up to 2 s for its answer (a pending session is just
+ *   dropped). Unmount and `pagehide` can't wait, so an edit still open then
+ *   is lost.
  */
 
 export const IDLE_KEEP_MS = 5000;
@@ -55,6 +75,8 @@ export const KEEP_RETRY_MS = 10_000;
 export const RENDER_RETRY_MS = [1000, 2000, 4000] as const;
 /** Render and keep compile, so they get longer than other calls (`callEditor`'s default). */
 export const SLOW_TIMEOUT_MS = 15_000;
+/** How long ending a text edit waits for the frame's commit or cancel. */
+export const FINISH_TIMEOUT_MS = 2000;
 
 export const NOTICES = {
   refreshed: "Template changed, refreshed",
@@ -64,10 +86,23 @@ export const NOTICES = {
   blockChanged: "That block changed, edit not applied",
   treeUnknown:
     "Couldn't reload the template after that change; select the block again",
+  waitForPreview: "Wait for the preview to update",
+  editLost: "Your last text edit wasn't saved",
 } as const;
 
-/** The ops that keep every block's index path: only after these is an id re-mapped by path. */
-const PATH_KEEPING_OPS = new Set(["setText", "setProp", "setStyle"]);
+/**
+ * The ops that keep every block's index path: only after these is an id
+ * re-mapped by path. A setInline rewrites one block's children: every id
+ * outside the block, and the block's own, stay (the engine's corpus test
+ * "setInline and node ids"); ids inside it may name other marks, so its
+ * commit re-selects the block by path.
+ */
+const PATH_KEEPING_OPS = new Set([
+  "setText",
+  "setProp",
+  "setStyle",
+  "setInline",
+]);
 
 const keepsPaths = (ops: unknown[]) =>
   ops.every((op) =>
@@ -113,6 +148,8 @@ export type EditOptions = {
    * dropped once it lands anyway (see `adoptTree`).
    */
   structural?: boolean;
+  /** Aim the edit at this block instead of the selection (a text edit's commit). */
+  targetId?: string;
 };
 
 export type CanvasFrame = {
@@ -146,6 +183,10 @@ export type CanvasState = {
   saving: boolean;
   /** A structural edit or an undo is queued or in flight: new edits are refused. */
   structuralPending: boolean;
+  /** The text-edit session: pending while its read is out, then open on `id` (the block). */
+  textEdit: { phase: "pending" | "open"; id: string | null } | null;
+  /** The last text edit the read refused: the ids it was asked for and the block's reason. */
+  inlineRefusal: { ids: string[]; reason: string } | null;
 };
 
 const INITIAL: CanvasState = {
@@ -166,6 +207,8 @@ const INITIAL: CanvasState = {
   canUndo: false,
   saving: false,
   structuralPending: false,
+  textEdit: null,
+  inlineRefusal: null,
 };
 
 type Options = {
@@ -179,6 +222,34 @@ type Options = {
 };
 
 const newTurnId = () => crypto.randomUUID();
+
+/** The API's inline read (`GET /v1/templates/:id/inline`). */
+const inlineReadSchema = z.union([
+  z.looseObject({
+    ok: z.literal(true),
+    bundleHash: z.string(),
+    blockId: z.string(),
+    runs: inlineRunsSchema,
+    variables: z.array(z.string()),
+    stringOnly: z.boolean(),
+    plainOnly: z.boolean(),
+    stringOnlyKeys: z.array(z.string()),
+    keyNodeIds: z.record(z.string(), z.string()),
+  }),
+  z.looseObject({
+    ok: z.literal(false),
+    reason: z.string(),
+    blockId: z.string().optional(),
+  }),
+]);
+
+/** One text-edit session. */
+type TextSession = {
+  phase: "pending" | "open";
+  /** The block, once open. */
+  id: string | null;
+  committed: boolean;
+};
 
 function isTextField(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) {
@@ -244,6 +315,12 @@ function createSession(queryClient: QueryClient, initial: Options) {
   let disposed = false;
   const pendingTargets = new Set<Target>();
   let structural = 0;
+  let text: TextSession | null = null;
+  // Held while a text session is pending or open, run when it ends.
+  let renderDue = false;
+  let visibleDue = false;
+  let channel: FrameChannel | null = null;
+  const sessionEnded: Array<() => void> = [];
 
   /** Queues a task that may shift paths; edits are refused until it settles. */
   function enqueueStructural(task: () => Promise<void>): Promise<void> {
@@ -289,7 +366,7 @@ function createSession(queryClient: QueryClient, initial: Options) {
 
   function armIdleKeep() {
     clearTimeout(idleTimer);
-    if (disposed) {
+    if (disposed || text) {
       return;
     }
     idleTimer = setTimeout(() => {
@@ -458,6 +535,11 @@ function createSession(queryClient: QueryClient, initial: Options) {
   function scheduleRender(delay = RENDER_DEBOUNCE_MS) {
     clearTimeout(renderTimer);
     if (disposed) {
+      return;
+    }
+    if (text) {
+      // A render replaces the frame, and the island in it.
+      renderDue = true;
       return;
     }
     if (!state.frame.stale) {
@@ -793,6 +875,239 @@ function createSession(queryClient: QueryClient, initial: Options) {
     set({ opError: messageOf(r.body) ?? "Couldn't undo" });
   }
 
+  // ---- text edits ----------------------------------------------------------
+
+  /** The frame is behind the tree, or about to be replaced: its ids can't be trusted for a session. */
+  const frameBusy = () =>
+    state.frame.stale ||
+    state.frame.shifted ||
+    state.frame.rendering ||
+    state.frame.html === null;
+
+  function startText(): TextSession {
+    const session: TextSession = {
+      phase: "pending",
+      id: null,
+      committed: false,
+    };
+    text = session;
+    clearTimeout(idleTimer);
+    clearTimeout(keepRetryTimer);
+    set({ textEdit: { phase: "pending", id: null }, inlineRefusal: null });
+    return session;
+  }
+
+  /**
+   * Closes the session. The returned function then wakes whoever waits for it
+   * and runs what it held; a commit calls it after queueing its setInline, so
+   * a keep that waited is queued behind the edit. A committed session's held
+   * render is left to the edit, which renders once it lands (or fails).
+   */
+  function closeText(): () => void {
+    const session = text;
+    text = null;
+    set({ textEdit: null });
+    return () => {
+      for (const wake of sessionEnded.splice(0)) {
+        wake();
+      }
+      if (renderDue) {
+        renderDue = false;
+        if (!session?.committed) {
+          scheduleRender(0);
+        }
+      }
+      if (visibleDue) {
+        visibleDue = false;
+        refreshVisible();
+      }
+      if (open) {
+        armIdleKeep();
+      }
+    };
+  }
+
+  const endText = () => closeText()();
+
+  async function openText(session: TextSession, requested: string) {
+    if (text !== session || disposed) {
+      return;
+    }
+    const readTurn = open ? turnId : null;
+    const q = new URLSearchParams({
+      nodeId: requested,
+      ...(readTurn ? { turnId: readTurn } : {}),
+    });
+    const r = await callEditor(url(`/inline?${q}`), { method: "GET" });
+    if (text !== session) {
+      return;
+    }
+    if (r.status !== 200) {
+      endText();
+      set({
+        notice: {
+          tone: "error",
+          message: messageOf(r.body) ?? "Couldn't read that block's text",
+        },
+      });
+      return;
+    }
+    const parsed = inlineReadSchema.safeParse(r.body);
+    if (!parsed.success) {
+      endText();
+      set({
+        notice: { tone: "error", message: "That block's text didn't parse" },
+      });
+      return;
+    }
+    const read = parsed.data;
+    if (!read.ok) {
+      endText();
+      set({
+        inlineRefusal: {
+          ids: read.blockId ? [requested, read.blockId] : [requested],
+          reason: read.reason,
+        },
+      });
+      return;
+    }
+    if (read.bundleHash !== bundleHash) {
+      // The template moved under the read: catch up, and let the person try again.
+      endText();
+      const before = state.tree?.bundleHash;
+      const tree = await refreshTree({ adoptHash: true });
+      if (tree && tree.bundleHash !== before) {
+        scheduleRender(0);
+      }
+      set({ notice: { tone: "info", message: NOTICES.refreshed } });
+      return;
+    }
+    if (frameBusy() || !channel) {
+      endText();
+      set({ notice: { tone: "info", message: NOTICES.waitForPreview } });
+      return;
+    }
+    session.phase = "open";
+    session.id = read.blockId;
+    set({ textEdit: { phase: "open", id: read.blockId } });
+    channel.focus();
+    channel.post({
+      type: "wraps-canvas:edit",
+      id: read.blockId,
+      runs: read.runs,
+      variables: read.variables,
+      stringOnly: read.stringOnly,
+      plainOnly: read.plainOnly,
+      stringOnlyKeys: read.stringOnlyKeys,
+      keyNodeIds: read.keyNodeIds,
+      islandUrl: `${window.location.origin}${ISLAND_PATH}`,
+    });
+  }
+
+  /** Whether a frame message names the open session's block. */
+  const isOpen = (id: string) =>
+    text !== null && text.phase === "open" && text.id === id;
+
+  /**
+   * Ends the session before something that must come after it: an open one
+   * is asked to finish (commit if changed, else cancel), and waited for up to
+   * `FINISH_TIMEOUT_MS`; a pending one is dropped, so no session opens after.
+   * Resolves true when the frame never answered (the edit is lost).
+   */
+  function finishText(): Promise<boolean> {
+    const session = text;
+    if (!session) {
+      return Promise.resolve(false);
+    }
+    if (session.phase === "pending") {
+      endText();
+      return Promise.resolve(false);
+    }
+    return new Promise((resolve) => {
+      let settled = false;
+      const timer = setTimeout(() => {
+        if (settled) {
+          return;
+        }
+        settled = true;
+        const lost = text === session;
+        if (lost) {
+          channel?.post({ type: "wraps-canvas:cancel" });
+          endText();
+        }
+        resolve(lost);
+      }, FINISH_TIMEOUT_MS);
+      sessionEnded.push(() => {
+        if (!settled) {
+          settled = true;
+          clearTimeout(timer);
+          resolve(false);
+        }
+      });
+      channel?.post({ type: "wraps-canvas:finish" });
+    });
+  }
+
+  /**
+   * Runs `run` now when no text session is open, else after it ended. A lost
+   * edit is said after `run`, whose success would clear an earlier notice.
+   */
+  function afterText<T>(run: () => Promise<T>): Promise<T> {
+    if (!text) {
+      return run();
+    }
+    return finishText().then(async (lost) => {
+      const result = await run();
+      if (lost) {
+        set({ notice: { tone: "error", message: NOTICES.editLost } });
+      }
+      return result;
+    });
+  }
+
+  function queueEdit(
+    build: EditBuilder,
+    options: EditOptions
+  ): Promise<boolean> {
+    if (structural > 0) {
+      return Promise.resolve(false);
+    }
+    const explicit = options.targetId !== undefined;
+    const id = explicit ? (options.targetId ?? null) : state.selectedId;
+    const target: Target = {
+      id,
+      // An explicit target that isn't in the tree any more can't be followed.
+      dropped: explicit && !state.tree?.nodes.some((n) => n.id === id),
+    };
+    pendingTargets.add(target);
+    let applied = false;
+    const task = async () => {
+      try {
+        applied = await editTask(build, target, false);
+      } finally {
+        pendingTargets.delete(target);
+      }
+    };
+    const run = () =>
+      options.structural ? enqueueStructural(task) : enqueue(task);
+    // An edit made while a text session is open comes after the session's commit.
+    return afterText(run).then(() => applied);
+  }
+
+  function refreshVisible(): Promise<void> {
+    if (text) {
+      visibleDue = true;
+      return Promise.resolve();
+    }
+    return enqueue(async () => {
+      const before = state.tree?.bundleHash;
+      const tree = await refreshTree({ adoptHash: true });
+      if (tree && tree.bundleHash !== before) {
+        scheduleRender(0);
+      }
+    });
+  }
+
   function keep(keepalive = false): Promise<void> {
     return enqueue(async () => {
       await keepTask(keepalive);
@@ -828,46 +1143,97 @@ function createSession(queryClient: QueryClient, initial: Options) {
      * dropped or failed.
      */
     edit(build: EditBuilder, options: EditOptions = {}): Promise<boolean> {
-      if (structural > 0) {
-        return Promise.resolve(false);
-      }
-      const target: Target = { id: state.selectedId, dropped: false };
-      pendingTargets.add(target);
-      let applied = false;
-      const task = async () => {
-        try {
-          applied = await editTask(build, target, false);
-        } finally {
-          pendingTargets.delete(target);
-        }
-      };
-      return (
-        options.structural ? enqueueStructural(task) : enqueue(task)
-      ).then(() => applied);
+      return queueEdit(build, options);
     },
     /**
      * An undo can take back an insert, remove or move, so it counts as
      * structural; refused while another structural change is pending.
      */
     undo(): Promise<void> {
-      if (structural > 0) {
-        return Promise.resolve();
-      }
-      return enqueueStructural(undoTask);
+      const run = () =>
+        structural > 0 ? Promise.resolve() : enqueueStructural(undoTask);
+      return afterText(run);
     },
     keep,
-    /** Keeps the open draft; resolves whether the edits landed (see `keepTask`). */
+    /**
+     * Ends a text edit (see `finishText`), then keeps the open draft; resolves
+     * whether the edits landed (see `keepTask`).
+     */
     flush(): Promise<boolean> {
-      return enqueue(() => keepTask(false));
+      // Queued now when no session is open, so an edit made after it queues behind it.
+      return afterText(() => enqueue(() => keepTask(false)));
     },
     /** Re-read the tree when the page comes back; re-render if it moved. */
-    refreshVisible() {
-      return enqueue(async () => {
-        const before = state.tree?.bundleHash;
-        const tree = await refreshTree({ adoptHash: true });
-        if (tree && tree.bundleHash !== before) {
+    refreshVisible,
+    /** The frame's handle, while a frame is mounted. */
+    bindFrame(next: FrameChannel | null) {
+      channel = next;
+    },
+    /**
+     * Opens a text edit on the block around `id` (a double-click or Enter in
+     * the frame, or the inspector's "Edit text"). Ignored while a session is
+     * pending or open; refused while the frame is behind the tree.
+     */
+    requestEdit(id: string) {
+      if (text || disposed) {
+        return;
+      }
+      if (frameBusy() || structural > 0) {
+        set({ notice: { tone: "info", message: NOTICES.waitForPreview } });
+        return;
+      }
+      const session = startText();
+      enqueue(() => openText(session, id));
+    },
+    /** The island mounted on the open session's block. */
+    frameEditing(_id: string) {
+      // Nothing to do: the session is already open. Kept for the protocol's sake.
+    },
+    /** The frame's commit: accepted once, for the open session's block only. */
+    frameCommit(id: string, runs: InlineRun[]) {
+      if (!(text && isOpen(id)) || text.committed) {
+        return;
+      }
+      text.committed = true;
+      const settle = closeText();
+      const applied = queueEdit(
+        ({ targetId }) =>
+          targetId === null
+            ? null
+            : {
+                ops: [{ op: "setInline", id: targetId, runs }],
+                select: { kind: "path", path: pathOf(targetId) },
+              },
+        { targetId: id }
+      );
+      settle();
+      applied.then((ok) => {
+        // The frame still shows the island's text: put back what the template says.
+        if (!ok) {
           scheduleRender(0);
         }
+      });
+    },
+    frameCancelled(id: string) {
+      if (isOpen(id)) {
+        endText();
+      }
+    },
+    /** A new document loaded in the frame: an edit in the old one is gone. */
+    frameLoaded() {
+      if (text) {
+        endText();
+      }
+    },
+    islandError(message: string) {
+      if (text) {
+        endText();
+      }
+      set({
+        notice: {
+          tone: "error",
+          message: `The text editor couldn't start: ${message}`,
+        },
       });
     },
     dismissNotice() {
@@ -877,9 +1243,17 @@ function createSession(queryClient: QueryClient, initial: Options) {
     retryRender() {
       renderFailures = 0;
       clearTimeout(renderTimer);
+      if (text) {
+        renderDue = true;
+        return;
+      }
       render(false);
     },
     dispose() {
+      // Can't wait for the frame: an edit still open is lost.
+      text = null;
+      renderDue = false;
+      visibleDue = false;
       // Keep before marking disposed: the keep reads no state after it.
       const kept = keep(true);
       disposed = true;
@@ -951,12 +1325,27 @@ export function useCanvasEditor(options: Options) {
   }, [session]);
 
   const flush = useCallback(() => session.flush(), [session]);
+  const frameEdits = useMemo<FrameEditHandlers>(
+    () => ({
+      onEditRequest: session.requestEdit,
+      onEditing: session.frameEditing,
+      onCommit: session.frameCommit,
+      onCancelled: session.frameCancelled,
+      onIslandError: session.islandError,
+      onFrameLoad: session.frameLoaded,
+      bindChannel: session.bindFrame,
+    }),
+    [session]
+  );
 
   return {
     ...state,
     select: session.select,
     edit: session.edit,
     undo: session.undo,
+    requestEdit: session.requestEdit,
+    /** The frame's text-edit messages and its handle (`CanvasFrame`'s `edits`). */
+    frameEdits,
     /** Keep the open draft now (a view switch); resolves false when it is still open. */
     flush,
     dismissNotice: session.dismissNotice,
