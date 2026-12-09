@@ -20,6 +20,9 @@
 # production
 /build
 
+# the canvas island bundle (scripts/build-canvas-island.mjs)
+/public/canvas/
+
 # misc
 .DS_Store
 *.pem

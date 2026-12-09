@@ -66,6 +66,17 @@ const nextConfig: NextConfig = {
           },
         ],
       },
+      {
+        // The canvas's rich-text island: its name carries its content hash
+        // (scripts/build-canvas-island.mjs), so it never changes in place.
+        source: "/canvas/:file*",
+        headers: [
+          {
+            key: "Cache-Control",
+            value: "public, max-age=31536000, immutable",
+          },
+        ],
+      },
     ];
   },
 
