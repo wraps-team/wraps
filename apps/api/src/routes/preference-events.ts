@@ -4,8 +4,6 @@
  * Called by the public preference center (apps/web), authenticated only by
  * the unsubscribe JWT token.
  *
- * POST /v1/preference-events                 - Emit topic events after the
- *                                               web wrote topic changes
  * POST /v1/preference-events/unsubscribe-all - "Unsubscribe from all": the
  *                                               API does the write and emits
  * POST /v1/preference-events/update          - Topic save: the API does the
@@ -18,10 +16,6 @@ import { log } from "../lib/logger";
 import { verifyUnsubscribeToken } from "../lib/unsubscribe-token";
 import { updateTopicSubscriptions } from "../services/preference-subscriptions";
 import { unsubscribeContactGlobally } from "../services/unsubscribe";
-import {
-  emitTopicSubscribed,
-  emitTopicUnsubscribed,
-} from "../services/workflow-events";
 
 /** The preference center sends every public topic of an org on each save. */
 const MAX_TOPICS_PER_UPDATE = 500;
@@ -29,100 +23,6 @@ const MAX_TOPICS_PER_UPDATE = 500;
 export const preferenceEventsRoutes = new Elysia({
   prefix: "/v1/preference-events",
 })
-  .post(
-    "/",
-    async ({ body, set }) => {
-      const { token, contactId, organizationId, changes } = body;
-
-      // Verify JWT token matches the claimed contact/org
-      const payload = await verifyUnsubscribeToken(token);
-      if (
-        !payload ||
-        payload.cid !== contactId ||
-        payload.oid !== organizationId
-      ) {
-        set.status = 401;
-        return { error: "Invalid or expired token" };
-      }
-
-      // Emit workflow events for each change
-      let subscribed = 0;
-      let unsubscribed = 0;
-
-      for (const change of changes) {
-        if (change.action === "subscribed") {
-          await emitTopicSubscribed({
-            contactId,
-            organizationId,
-            topicId: change.topicId,
-            topicName: change.topicName,
-          }).catch((err) => {
-            log.error(
-              "Failed to emit topic_subscribed from preference center",
-              err,
-              {
-                contactId,
-                topicId: change.topicId,
-              }
-            );
-          });
-          subscribed++;
-        } else if (change.action === "unsubscribed") {
-          await emitTopicUnsubscribed({
-            contactId,
-            organizationId,
-            topicId: change.topicId,
-            topicName: change.topicName,
-          }).catch((err) => {
-            log.error(
-              "Failed to emit topic_unsubscribed from preference center",
-              err,
-              {
-                contactId,
-                topicId: change.topicId,
-              }
-            );
-          });
-          unsubscribed++;
-        }
-      }
-
-      return { success: true, subscribed, unsubscribed };
-    },
-    {
-      body: t.Object({
-        token: t.String(),
-        contactId: t.String(),
-        organizationId: t.String(),
-        changes: t.Array(
-          t.Object({
-            topicId: t.String(),
-            topicName: t.Optional(t.String()),
-            action: t.Union([
-              t.Literal("subscribed"),
-              t.Literal("unsubscribed"),
-            ]),
-          })
-        ),
-      }),
-      response: {
-        200: t.Object({
-          success: t.Boolean(),
-          subscribed: t.Number(),
-          unsubscribed: t.Number(),
-        }),
-        401: t.Object({
-          error: t.String(),
-        }),
-      },
-      detail: {
-        tags: ["unsubscribe"],
-        summary: "Emit workflow events for preference center changes",
-        description:
-          "Called by the preference center after DB writes to emit topic_subscribed/topic_unsubscribed workflow events. Authenticated via unsubscribe JWT token.",
-      },
-    }
-  )
   /**
    * POST /v1/preference-events/unsubscribe-all
    *
