@@ -1304,6 +1304,17 @@ export default function McpReferencePageContent() {
             email per recipient.
           </p>
         </div>
+        <p className="mt-4 text-muted-foreground">
+          When a send needs approval, the enforcer authenticates its callback to
+          Wraps with a secret only that agent holds; Wraps writes a new one into
+          the agent's policy config on every policy sync. Enforcers deployed by
+          CLI 3.24.0 or earlier authenticate with the account's webhook secret
+          instead. After upgrading to CLI 3.25.0 or later, run{" "}
+          <code className="rounded bg-muted px-1.5 py-0.5">
+            wraps email config
+          </code>{" "}
+          in each region where your agents run to redeploy the enforcer.
+        </p>
       </section>
 
       {/* Next Steps */}
