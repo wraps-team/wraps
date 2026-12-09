@@ -68,9 +68,22 @@
  *   See apps/api/src/workers/notification-deliveries.ts.
  * - Sends through getWrapsClient with the same WRAPS_EMAIL_ROLE_ARN wiring as
  *   EventFeedStaleness (see the definition below).
+ *
+ * CanvasDraftReaper:
+ * - Runs every 15 minutes in production
+ * - Keeps dashboard canvas drafts idle for over an hour as their creator, or
+ *   discards one that can't be kept (the template was saved since, or the
+ *   creator may no longer write templates). MCP and API-key drafts are never
+ *   touched. See apps/api/src/workers/canvas-draft-reaper.ts.
+ * - A keep compiles in the template renderer, so it gets the API's renderer
+ *   env and invoke grant (infra/api.ts) and nothing else of the API's.
+ * - Self-host has no mirror: the template editor's rollout is off there.
+ *   SelfhostCanvasDraftReaper, with the renderer env and grant from
+ *   selfhost.config.ts, comes when self-host gets the editor.
  */
 
 import { batchQueue } from "./queues";
+import { templateRenderer } from "./renderer";
 import { axiomToken, sentryEnv } from "./secrets";
 
 export const broadcastReaperCron = new sst.aws.CronV2("BroadcastReaper", {
@@ -337,3 +350,36 @@ export const notificationDeliveriesCron = new sst.aws.CronV2(
     },
   }
 );
+
+export const canvasDraftReaperCron = new sst.aws.CronV2("CanvasDraftReaper", {
+  // 15-minute sweep against a 1-hour idle window.
+  schedule: "rate(15 minutes)",
+  enabled: $app.stage === "production",
+  job: {
+    handler: "apps/api/src/workers/canvas-draft-reaper.handler",
+    runtime: "nodejs24.x",
+    timeout: "5 minutes",
+    memory: "512 MB",
+    environment: {
+      DATABASE_URL:
+        process.env.DATABASE_URL ||
+        (() => {
+          throw new Error("DATABASE_URL is required");
+        })(),
+      AXIOM_TOKEN: axiomToken.value,
+      AXIOM_DATASET: "wraps",
+      ...sentryEnv,
+      // The keep's compile, as in infra/api.ts. The handler throws when the
+      // function name is unset rather than keep drafts uncompiled.
+      TEMPLATE_RENDERER_FUNCTION: templateRenderer.name,
+      TEMPLATE_RENDERER_ISOLATION: "none",
+    },
+    permissions: [
+      {
+        actions: ["lambda:InvokeFunction"],
+        resources: [templateRenderer.arn],
+      },
+    ],
+    nodejs: { install: ["pg", "@sentry/profiling-node"] },
+  },
+});

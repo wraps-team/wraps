@@ -43,6 +43,10 @@ export const CRON_MONITORS = {
     schedule: { type: "interval", value: 1, unit: "minute" },
     maxRuntime: 6, // timeout: 5 minutes
   },
+  "canvas-draft-reaper": {
+    schedule: { type: "interval", value: 15, unit: "minute" },
+    maxRuntime: 6, // timeout: 5 minutes
+  },
 } satisfies Record<string, MonitorConfig>;
 
 export type CronMonitorSlug = keyof typeof CRON_MONITORS;

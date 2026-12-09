@@ -69,6 +69,8 @@ export type OpsInvalid = {
 
 type NotFound = { kind: "not_found" };
 type Unsupported = { kind: "unsupported" };
+/** The draft changed at or after the caller's `idleBefore`: left as it is. */
+type NotIdle = { kind: "not_idle" };
 
 /** A `replaceSource` op as listed: its size, never its text. */
 export type ReplaceSourceSummary = {
@@ -631,6 +633,10 @@ async function lockDraft(
   return { kind: "ok", row, draft, library };
 }
 
+function isNotIdle(draft: TemplateDraft, idleBefore: Date | undefined) {
+  return idleBefore !== undefined && draft.updatedAt >= idleBefore;
+}
+
 function stagedOf(organizationId: string, draftId: string) {
   return and(
     eq(templateOp.organizationId, organizationId),
@@ -651,18 +657,20 @@ export type KeepDraftResult =
   | NotFound
   | Unsupported
   | OpsConflict
-  | OpsInvalid;
+  | OpsInvalid
+  | NotIdle;
 
 /**
  * Save the draft's entry to the template and mark its staged changes kept.
  * Refused as a `bundleHash` conflict when the draft's base is no longer the
  * template's current bundleHash, and as `invalid` when it has no staged
  * change left (all undone). v1 keeps the whole draft: `through` is
- * reserved and refused.
+ * reserved and refused. With `idleBefore`, a draft updated at or after it
+ * is `not_idle`, checked under the template lock.
  */
 export function keepDraft(
   ctx: StoreContext,
-  input: { id: string; turnId: string; through?: number }
+  input: { id: string; turnId: string; through?: number; idleBefore?: Date }
 ): Promise<KeepDraftResult> {
   if (input.through !== undefined) {
     return Promise.resolve({
@@ -678,6 +686,9 @@ export function keepDraft(
       return locked;
     }
     const { row, draft, library } = locked;
+    if (isNotIdle(draft, input.idleBefore)) {
+      return { kind: "not_idle" };
+    }
     // Every change undone: keeping would compile, rewrite identical source
     // and audit a change that never happened.
     if ((await lastStagedSeq(tx, org, draft.id)) === null) {
@@ -863,12 +874,16 @@ async function lastStagedSeq(
 export type DiscardDraftResult =
   | { kind: "ok"; turnId: string }
   | NotFound
-  | Unsupported;
+  | Unsupported
+  | NotIdle;
 
-/** Drop an open draft; its staged changes become `discarded`. Always allowed. */
+/**
+ * Drop an open draft; its staged changes become `discarded`. Always allowed,
+ * except that with `idleBefore` a draft updated at or after it is `not_idle`.
+ */
 export function discardDraft(
   ctx: StoreContext,
-  input: { id: string; turnId: string }
+  input: { id: string; turnId: string; idleBefore?: Date }
 ): Promise<DiscardDraftResult> {
   return inTransaction(ctx.db, async (tx) => {
     const org = ctx.organizationId;
@@ -882,6 +897,9 @@ export function discardDraft(
     const draft = await findOpenDraft(tx, org, row.id, input.turnId);
     if (!draft) {
       return { kind: "not_found" };
+    }
+    if (isNotIdle(draft, input.idleBefore)) {
+      return { kind: "not_idle" };
     }
     await tx
       .update(templateOp)
