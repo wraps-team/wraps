@@ -1,6 +1,6 @@
 "use client";
 
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { EmailType, Template } from "@wraps/db";
 import {
   ResizableHandle,
@@ -9,7 +9,7 @@ import {
 } from "@wraps/ui/components/ui/resizable";
 import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import type { SenderDefaults } from "@/actions/organizations";
 import { getSenderDefaultsAction } from "@/actions/organizations";
@@ -31,6 +31,7 @@ import {
 } from "@/lib/save-source-payload";
 import { cn } from "@/lib/utils";
 import { useTemplateStore } from "@/stores/template-store";
+import { canvasKeys, fetchTree, isVisualEditable } from "./canvas/canvas-api";
 import {
   type AIApplyOutcome,
   CodeTemplateAIPanel,
@@ -50,6 +51,14 @@ const CodeTemplateCodeView = dynamic(
   () => import("./code-template-code-view").then((m) => m.CodeTemplateCodeView),
   { ssr: false }
 );
+
+const CanvasView = dynamic(
+  () => import("./canvas/canvas-view").then((m) => m.CanvasView),
+  { ssr: false }
+);
+
+/** The rollout editor's tabs: the legacy editor shows the toolbar's default two. */
+const VIEWS: CodeTemplateView[] = ["visual", "design", "code"];
 
 const SendTestModal = dynamic(
   () => import("./send-test-modal").then((m) => m.SendTestModal),
@@ -76,7 +85,23 @@ export function CodeTemplateEditor({
 }: CodeTemplateEditorProps) {
   const router = useRouter();
   const queryClient = useQueryClient();
-  const [view, setView] = useState<CodeTemplateView>("design");
+  // The template's tree decides the first view once: Visual when it can be
+  // edited visually, else Design. A tab the person picked always wins.
+  const [chosenView, setChosenView] = useState<CodeTemplateView | null>(null);
+  const tree = useQuery({
+    queryKey: canvasKeys.tree(orgSlug, templateId, null),
+    queryFn: () => fetchTree(orgSlug, templateId, null),
+    retry: false,
+    refetchOnWindowFocus: false,
+  });
+  useEffect(() => {
+    if (chosenView === null && tree.isFetched) {
+      setChosenView(isVisualEditable(tree.data) ? "visual" : "design");
+    }
+  }, [chosenView, tree.isFetched, tree.data]);
+  const view = chosenView ?? "design";
+  // The Visual view's keep-now, set while it is mounted.
+  const canvasFlushRef = useRef<(() => Promise<boolean>) | null>(null);
   const [showSendTestModal, setShowSendTestModal] = useState(false);
   const [showVersionHistory, setShowVersionHistory] = useState(false);
   const [showCelebration, setShowCelebration] = useState(false);
@@ -99,14 +124,57 @@ export function CodeTemplateEditor({
   // Bumped to remount the code view from the current base.
   const [codeViewKey, setCodeViewKey] = useState(0);
 
+  // Every place the base moves to a server-confirmed source goes through here:
+  // the kept source is then no longer behind it.
+  const adoptBase = useCallback((next: EditBase) => {
+    setBase(next);
+    keptNotLoadedRef.current = false;
+  }, []);
+
+  // Set when a Visual keep landed but the kept source couldn't be reloaded
+  // (cleared when `reloadBase` succeeds), and the retry that reloads it.
+  const keptNotLoadedRef = useRef(false);
+  const reloadKeptRef = useRef<(() => Promise<boolean>) | null>(null);
+
+  /**
+   * Keeps the Visual view's open draft, when it is mounted. False when the
+   * draft is still open (a 429, a failure, or a conflict that dropped it), or
+   * when a kept source still isn't loaded: the status shows the error and the
+   * canvas keeps its notice up.
+   */
+  const keepCanvasDraft = useCallback(async () => {
+    if (keptNotLoadedRef.current && !(await reloadKeptRef.current?.())) {
+      toast.error("Saved, but couldn't load the saved version", {
+        description: "Try again.",
+      });
+      return false;
+    }
+    const flush = canvasFlushRef.current;
+    if (!flush) {
+      return true;
+    }
+    setSaveStatus("saving");
+    const closed = await flush();
+    if (closed) {
+      setSaveStatus((s) => (s === "saving" ? "saved" : s));
+    } else {
+      setSaveStatus("error");
+    }
+    return closed;
+  }, []);
+
   // A conflict toast acts on the tab that raised it: dismiss it when the tab
-  // changes or the editor goes away.
+  // changes or the editor goes away. Leaving Visual keeps its draft first, so
+  // the next view starts from the kept source; if it didn't land, stay.
   const handleViewChange = useCallback(
-    (next: CodeTemplateView) => {
+    async (next: CodeTemplateView) => {
       dismissSaveConflictToast(templateId);
-      setView(next);
+      if (next !== "visual" && !(await keepCanvasDraft())) {
+        return;
+      }
+      setChosenView(next);
     },
-    [templateId]
+    [templateId, keepCanvasDraft]
   );
   useEffect(() => () => dismissSaveConflictToast(templateId), [templateId]);
 
@@ -223,6 +291,10 @@ export function CodeTemplateEditor({
   // Handle publish
   const handlePublish = useCallback(async () => {
     const isFirstPublish = template.status === "DRAFT";
+    // Publish what the canvas shows: its open draft is kept first.
+    if (!(await keepCanvasDraft())) {
+      return;
+    }
     try {
       // Save subject first if changed
       if (subject !== template.subject) {
@@ -252,6 +324,7 @@ export function CodeTemplateEditor({
     publishMutation,
     template.status,
     template.subject,
+    keepCanvasDraft,
   ]);
 
   // Handle unpublish
@@ -270,6 +343,10 @@ export function CodeTemplateEditor({
 
   // Handle duplicate
   const handleDuplicate = useCallback(async () => {
+    // Duplicate copies the stored source: keep the open Visual draft first.
+    if (!(await keepCanvasDraft())) {
+      return;
+    }
     try {
       const duplicated = await duplicateMutation.mutateAsync(templateId);
       toast.success("Template duplicated", {
@@ -281,7 +358,7 @@ export function CodeTemplateEditor({
         description: error instanceof Error ? error.message : "Unknown error",
       });
     }
-  }, [duplicateMutation, templateId, router, orgSlug]);
+  }, [keepCanvasDraft, duplicateMutation, templateId, router, orgSlug]);
 
   // Handle delete
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
@@ -317,7 +394,7 @@ export function CodeTemplateEditor({
   const handleSourceSaved = useCallback(
     (saved: { source: string; sourceHash: string | null }) => {
       // Hold the saved row so the next autosave doesn't 409 against itself
-      setBase({ source: saved.source, hash: saved.sourceHash });
+      adoptBase({ source: saved.source, hash: saved.sourceHash });
       // Invalidate template query cache to refresh data
       queryClient.invalidateQueries({
         queryKey: templateKeys.detail(orgSlug, templateId),
@@ -325,31 +402,57 @@ export function CodeTemplateEditor({
       setSaveStatus("saved");
       setLastSavedAt(new Date());
     },
-    [queryClient, orgSlug, templateId]
+    [queryClient, orgSlug, templateId, adoptBase]
   );
 
-  // Conflict action: refetch the template and drop local edits. Source and
-  // hash come from the same response, and the code view remounts from them.
+  // Refetch the template and move the base to it. Source and hash come from
+  // the same response, and the code view remounts from them.
+  const reloadBase = useCallback(async () => {
+    const latest = await queryClient.fetchQuery({
+      queryKey: templateKeys.detail(orgSlug, templateId),
+      queryFn: async () => {
+        const response = await fetch(
+          `/api/${orgSlug}/emails/templates/${templateId}`
+        );
+        if (!response.ok) {
+          throw new Error("Failed to load template");
+        }
+        return response.json() as Promise<Template>;
+      },
+      staleTime: 0,
+    });
+    adoptBase({
+      source: latest.source ?? null,
+      hash: latest.sourceHash ?? null,
+    });
+    setCodeViewKey((k) => k + 1);
+  }, [queryClient, orgSlug, templateId, adoptBase]);
+
+  // A Visual keep changed the stored source: follow it, so Code, the AI panel
+  // and the preview don't work from the source before it.
+  // Resolves false when the kept source couldn't be reloaded: the flush then
+  // fails, so a view switch doesn't open Code on the old source.
+  const handleCanvasKept = useCallback(async () => {
+    try {
+      await reloadBase();
+      queryClient.invalidateQueries({
+        queryKey: templateKeys.detail(orgSlug, templateId),
+      });
+      setSaveStatus("saved");
+      setLastSavedAt(new Date());
+      return true;
+    } catch {
+      keptNotLoadedRef.current = true;
+      setSaveStatus("error");
+      return false;
+    }
+  }, [reloadBase, queryClient, orgSlug, templateId]);
+  reloadKeptRef.current = handleCanvasKept;
+
+  // Conflict action: refetch the template and drop local edits.
   const handleLoadLatest = useCallback(async () => {
     try {
-      const latest = await queryClient.fetchQuery({
-        queryKey: templateKeys.detail(orgSlug, templateId),
-        queryFn: async () => {
-          const response = await fetch(
-            `/api/${orgSlug}/emails/templates/${templateId}`
-          );
-          if (!response.ok) {
-            throw new Error("Failed to load template");
-          }
-          return response.json() as Promise<Template>;
-        },
-        staleTime: 0,
-      });
-      setBase({
-        source: latest.source ?? null,
-        hash: latest.sourceHash ?? null,
-      });
-      setCodeViewKey((k) => k + 1);
+      await reloadBase();
       setSaveStatus("saved");
       toast.success("Loaded the latest version");
     } catch (error) {
@@ -357,16 +460,19 @@ export function CodeTemplateEditor({
         description: error instanceof Error ? error.message : "Unknown error",
       });
     }
-  }, [queryClient, orgSlug, templateId]);
+  }, [reloadBase]);
 
   // A restore from version history replaces the source: follow it, edits included
-  const handleRestored = useCallback((restored: Template) => {
-    setBase({
-      source: restored.source ?? null,
-      hash: restored.sourceHash ?? null,
-    });
-    setCodeViewKey((k) => k + 1);
-  }, []);
+  const handleRestored = useCallback(
+    (restored: Template) => {
+      adoptBase({
+        source: restored.source ?? null,
+        hash: restored.sourceHash ?? null,
+      });
+      setCodeViewKey((k) => k + 1);
+    },
+    [adoptBase]
+  );
 
   // Handle AI "Apply": save source and update preview. `ifMatch` is the hash
   // the proposal was generated against (or a 409's, for Overwrite). A conflict
@@ -390,7 +496,7 @@ export function CodeTemplateEditor({
           return result;
         }
 
-        setBase({ source, hash: result.template.sourceHash ?? null });
+        adoptBase({ source, hash: result.template.sourceHash ?? null });
 
         // Optimistically update the cache so preview refreshes immediately
         queryClient.setQueryData(
@@ -422,7 +528,7 @@ export function CodeTemplateEditor({
         return { kind: "error" };
       }
     },
-    [orgSlug, templateId, queryClient]
+    [orgSlug, templateId, queryClient, adoptBase]
   );
 
   return (
@@ -445,7 +551,11 @@ export function CodeTemplateEditor({
             onDuplicate={handleDuplicate}
             onPublish={handlePublish}
             onRename={handleRename}
-            onSendTest={() => setShowSendTestModal(true)}
+            onSendTest={async () => {
+              if (await keepCanvasDraft()) {
+                setShowSendTestModal(true);
+              }
+            }}
             onSubjectChange={handleSubjectChange}
             onToggleVersionHistory={() => setShowVersionHistory((v) => !v)}
             onUnpublish={handleUnpublish}
@@ -457,44 +567,56 @@ export function CodeTemplateEditor({
             subject={subject}
             template={template}
             view={view}
+            views={VIEWS}
           />
 
-          {/* Content Area: left panel swaps, right panel (preview) stays mounted */}
+          {/* Content Area: Visual replaces both panels (inspector + canvas);
+              otherwise the left panel swaps and the preview stays mounted */}
           <div className="flex min-h-0 flex-1 overflow-hidden">
-            <ResizablePanelGroup className="flex-1" direction="horizontal">
-              {/* Left Panel: AI chat or Monaco editor */}
-              <ResizablePanel defaultSize={50} minSize={30}>
-                {view === "design" ? (
-                  <CodeTemplateAIPanel
-                    aiConversationId={template.aiConversationId ?? null}
-                    currentHash={ifMatchFor(base)}
-                    currentSource={base.source ?? ""}
-                    onApply={handleAIApply}
-                    onLoadLatest={handleLoadLatest}
-                    orgSlug={orgSlug}
-                    templateId={templateId}
-                  />
-                ) : (
-                  <CodeTemplateCodeView
-                    base={base}
-                    key={codeViewKey}
-                    onLoadLatest={handleLoadLatest}
-                    onPreviewUpdate={setPreviewHtml}
-                    onSourceSaved={handleSourceSaved}
-                    orgSlug={orgSlug}
-                    template={template}
-                    templateId={templateId}
-                  />
-                )}
-              </ResizablePanel>
+            {view === "visual" ? (
+              <CanvasView
+                flushRef={canvasFlushRef}
+                onKept={handleCanvasKept}
+                onOpenCode={() => handleViewChange("code")}
+                orgSlug={orgSlug}
+                templateId={templateId}
+              />
+            ) : (
+              <ResizablePanelGroup className="flex-1" direction="horizontal">
+                {/* Left Panel: AI chat or Monaco editor */}
+                <ResizablePanel defaultSize={50} minSize={30}>
+                  {view === "design" ? (
+                    <CodeTemplateAIPanel
+                      aiConversationId={template.aiConversationId ?? null}
+                      currentHash={ifMatchFor(base)}
+                      currentSource={base.source ?? ""}
+                      onApply={handleAIApply}
+                      onLoadLatest={handleLoadLatest}
+                      orgSlug={orgSlug}
+                      templateId={templateId}
+                    />
+                  ) : (
+                    <CodeTemplateCodeView
+                      base={base}
+                      key={codeViewKey}
+                      onLoadLatest={handleLoadLatest}
+                      onPreviewUpdate={setPreviewHtml}
+                      onSourceSaved={handleSourceSaved}
+                      orgSlug={orgSlug}
+                      template={template}
+                      templateId={templateId}
+                    />
+                  )}
+                </ResizablePanel>
 
-              <ResizableHandle withHandle />
+                <ResizableHandle withHandle />
 
-              {/* Right Panel: always-mounted preview */}
-              <ResizablePanel defaultSize={50} minSize={25}>
-                <CodeTemplatePreview html={renderedPreviewHtml} />
-              </ResizablePanel>
-            </ResizablePanelGroup>
+                {/* Right Panel: always-mounted preview */}
+                <ResizablePanel defaultSize={50} minSize={25}>
+                  <CodeTemplatePreview html={renderedPreviewHtml} />
+                </ResizablePanel>
+              </ResizablePanelGroup>
+            )}
 
             {/* Version History Sidebar — outside ResizablePanelGroup to avoid dynamic panel issues */}
             {showVersionHistory && (

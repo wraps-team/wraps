@@ -28,6 +28,7 @@ import {
   History,
   Loader2,
   MoreHorizontal,
+  MousePointerClick,
   Pencil,
   Send,
   Sparkles,
@@ -42,13 +43,26 @@ import { type SaveStatus, SaveStatusIndicator } from "./save-status-indicator";
 import { SubjectEditDialog } from "./subject-edit-dialog";
 import { TemplateNameDialog } from "./wrappers/template-name-dialog";
 
-export type CodeTemplateView = "design" | "code";
+export type CodeTemplateView = "visual" | "design" | "code";
+
+const VIEW_TABS: Record<
+  CodeTemplateView,
+  { label: string; icon: typeof Sparkles }
+> = {
+  visual: { label: "Visual", icon: MousePointerClick },
+  design: { label: "Design", icon: Sparkles },
+  code: { label: "Code", icon: Code2 },
+};
+
+const DEFAULT_VIEWS: CodeTemplateView[] = ["design", "code"];
 
 type CodeTemplateToolbarProps = {
   template: Template;
   orgSlug: string;
   view: CodeTemplateView;
   onViewChange: (view: CodeTemplateView) => void;
+  /** The tabs to show. Only the rollout editor passes `"visual"`. */
+  views?: CodeTemplateView[];
   subject: string;
   previewText: string;
   emailType: EmailType;
@@ -119,6 +133,7 @@ export function CodeTemplateToolbar({
   orgSlug,
   view,
   onViewChange,
+  views = DEFAULT_VIEWS,
   subject,
   previewText,
   emailType,
@@ -239,14 +254,20 @@ export function CodeTemplateToolbar({
             value={view}
           >
             <TabsList className="h-8">
-              <TabsTrigger className="h-7 gap-1.5" value="design">
-                <Sparkles className="h-3.5 w-3.5" />
-                <span className="hidden sm:inline">Design</span>
-              </TabsTrigger>
-              <TabsTrigger className="h-7 gap-1.5" value="code">
-                <Code2 className="h-3.5 w-3.5" />
-                <span className="hidden sm:inline">Code</span>
-              </TabsTrigger>
+              {views.map((v) => {
+                const { label, icon: Icon } = VIEW_TABS[v];
+                return (
+                  <TabsTrigger
+                    aria-label={label}
+                    className="h-7 gap-1.5"
+                    key={v}
+                    value={v}
+                  >
+                    <Icon className="h-3.5 w-3.5" />
+                    <span className="hidden sm:inline">{label}</span>
+                  </TabsTrigger>
+                );
+              })}
             </TabsList>
           </Tabs>
 

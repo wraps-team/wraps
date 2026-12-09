@@ -1,0 +1,1783 @@
+/**
+ * @vitest-environment jsdom
+ */
+
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { act, cleanup, renderHook } from "@testing-library/react";
+import type { ReactNode } from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { EDITOR_TIMEOUT_MS, resolveFrameId } from "../canvas-api";
+import {
+  IDLE_KEEP_MS,
+  KEEP_RETRY_MS,
+  NOTICES,
+  RENDER_DEBOUNCE_MS,
+  RENDER_RETRY_MS,
+  SLOW_TIMEOUT_MS,
+  useCanvasEditor,
+} from "../use-canvas-editor";
+
+const BASE = "/api/acme/emails/templates/tpl_1/editor";
+
+type Call = { method: string; path: string; body: unknown; keepalive: boolean };
+type Reply = { status: number; body: unknown; headers?: HeadersInit };
+type Override = (call: Call) => Reply | Promise<Reply> | undefined;
+
+/**
+ * A stateful stand-in for the API. Like the real engine, every edit changes
+ * each node's hash part (`0.1#h<version>`), so an id read before an edit is
+ * stale after it. `override` answers a call first when it returns a reply.
+ */
+function fakeApi() {
+  const s = {
+    version: 1,
+    seq: 0,
+    calls: [] as Call[],
+    override: undefined as Override | undefined,
+  };
+  const hash = () => `hash-${s.version}`;
+  const tree = () => ({
+    bundleHash: hash(),
+    entry: "templates/t.tsx",
+    codeOnly: false,
+    codeOnlyReasons: [],
+    codeNodes: [],
+    issues: [],
+    rootId: `0#r${s.version}`,
+    nodes: [
+      {
+        id: `0#r${s.version}`,
+        kind: "element",
+        tag: "Html",
+        childIds: [`0.0#a${s.version}`, `0.1#b${s.version}`],
+      },
+      {
+        id: `0.0#a${s.version}`,
+        kind: "element",
+        tag: "Heading",
+        childIds: [],
+      },
+      { id: `0.1#b${s.version}`, kind: "element", tag: "Text", childIds: [] },
+    ],
+  });
+  const fetchMock = vi.fn(async (url: string, init: RequestInit = {}) => {
+    const call: Call = {
+      method: init.method ?? "GET",
+      path: url.slice(BASE.length),
+      body: init.body ? JSON.parse(init.body as string) : undefined,
+      keepalive: init.keepalive === true,
+    };
+    s.calls.push(call);
+    const reply =
+      (await s.override?.(call)) ??
+      ((): Reply => {
+        const p = call.path;
+        if (p.startsWith("/tree")) {
+          return { status: 200, body: tree() };
+        }
+        if (p === "/ops") {
+          s.version++;
+          s.seq++;
+          const b = call.body as { turnId: string };
+          return {
+            status: 200,
+            body: { seq: s.seq, turnId: b.turnId, bundleHash: hash() },
+          };
+        }
+        if (p === "/render") {
+          return {
+            status: 200,
+            body: { html: `<p>v${s.version}</p>`, issues: [] },
+          };
+        }
+        if (p.endsWith("/undo")) {
+          s.version++;
+          const seq = (call.body as { seq: number }).seq;
+          return {
+            status: 200,
+            body: {
+              seq,
+              bundleHash: hash(),
+              lastSeq: seq > 1 ? seq - 1 : null,
+            },
+          };
+        }
+        if (p.endsWith("/keep")) {
+          return {
+            status: 200,
+            body: { turnId: p.split("/")[2], bundleHash: `kept-${s.version}` },
+          };
+        }
+        if (call.method === "DELETE") {
+          return { status: 200, body: { discarded: true } };
+        }
+        return { status: 500, body: {} };
+      })();
+    return new Response(JSON.stringify(reply.body), {
+      status: reply.status,
+      headers: reply.headers,
+    });
+  });
+  const of = (pred: (c: Call) => boolean) => s.calls.filter(pred);
+  return {
+    s,
+    fetchMock,
+    ops: () => of((c) => c.path === "/ops"),
+    keeps: () => of((c) => c.path.endsWith("/keep")),
+    undos: () => of((c) => c.path.endsWith("/undo")),
+    discards: () => of((c) => c.method === "DELETE"),
+    trees: () => of((c) => c.path.startsWith("/tree")),
+    renders: () => of((c) => c.path === "/render"),
+    writes: () => of((c) => c.method !== "GET" && c.path !== "/render"),
+  };
+}
+
+let api: ReturnType<typeof fakeApi>;
+
+async function tick(ms = 0) {
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(ms);
+  });
+}
+
+function setVisibility(state: "visible" | "hidden") {
+  Object.defineProperty(document, "visibilityState", {
+    configurable: true,
+    get: () => state,
+  });
+  document.dispatchEvent(new Event("visibilitychange"));
+}
+
+async function mount(onKept = vi.fn()) {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  const wrapper = ({ children }: { children: ReactNode }) => (
+    <QueryClientProvider client={client}>{children}</QueryClientProvider>
+  );
+  const hook = renderHook(
+    () => useCanvasEditor({ orgSlug: "acme", templateId: "tpl_1", onKept }),
+    { wrapper }
+  );
+  await tick();
+  return { ...hook, onKept };
+}
+
+type Hook = Awaited<ReturnType<typeof mount>>;
+
+/** A setStyle on the block selected now, built against its id when the queue reaches it. */
+const styleSelected = (h: Hook, key: string, value: string) =>
+  act(async () => {
+    h.result.current.edit(({ targetId }) =>
+      targetId ? { ops: [{ op: "setStyle", id: targetId, key, value }] } : null
+    );
+  });
+
+/** Holds the next ops reply until the returned release is called. */
+function holdNextOps() {
+  let release: (() => void) | undefined;
+  let held = false;
+  api.s.override = (c) => {
+    if (c.path !== "/ops" || held) {
+      return undefined;
+    }
+    held = true;
+    return new Promise<Reply>((resolve) => {
+      release = () => {
+        api.s.version++;
+        api.s.seq++;
+        resolve({
+          status: 200,
+          body: {
+            seq: api.s.seq,
+            turnId: (c.body as { turnId: string }).turnId,
+            bundleHash: `hash-${api.s.version}`,
+          },
+        });
+      };
+    });
+  };
+  return () => release?.();
+}
+
+const opIds = () =>
+  api.ops().map((c) => (c.body as { ops: [{ id: string }] }).ops[0].id);
+const opKinds = () =>
+  api.ops().map((c) => (c.body as { ops: [{ op: string }] }).ops[0].op);
+
+/** Queues an edit of the selected block; `applied` resolves whether it was applied. */
+async function queueEdit(
+  h: Hook,
+  op: (id: string) => Record<string, unknown>,
+  structural = false
+) {
+  let applied: Promise<boolean> = Promise.resolve(false);
+  await act(async () => {
+    applied = h.result.current.edit(
+      ({ targetId }) => (targetId ? { ops: [op(targetId)] } : null),
+      { structural }
+    );
+  });
+  return { applied };
+}
+const padding = (id: string) => ({
+  op: "setStyle",
+  id,
+  key: "padding",
+  value: "8px",
+});
+const removal = (id: string) => ({ op: "remove", id });
+const insertion = () => ({
+  op: "insert",
+  parentId: `0#r${api.s.version}`,
+  index: 1,
+  node: { palette: "Text" },
+});
+
+const CONFLICT: Reply = {
+  status: 409,
+  body: { error: "conflict", reason: "bundleHash" },
+};
+
+async function selectHeading(h: Hook) {
+  await act(async () => {
+    h.result.current.select(`0.0#a${api.s.version}`);
+  });
+}
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  api = fakeApi();
+  vi.stubGlobal("fetch", api.fetchMock);
+  setVisibility("visible");
+});
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
+
+describe("useCanvasEditor", () => {
+  it("loads the tree without a turnId and renders it with node ids", async () => {
+    const h = await mount();
+    expect(api.trees()[0]?.path).toBe("/tree");
+    expect(h.result.current.tree?.rootId).toBe("0#r1");
+    await tick(0);
+    expect(api.renders()[0]?.body).toEqual({ nodeIds: true });
+    expect(h.result.current.frame.html).toBe("<p>v1</p>");
+    expect(h.result.current.frame.shifted).toBe(false);
+  });
+
+  it("an edit sends ops with the turnId and the tree's bundleHash, and no commit", async () => {
+    const h = await mount();
+    await selectHeading(h);
+    await styleSelected(h, "textAlign", "center");
+    await tick();
+    const [op] = api.ops();
+    const body = op?.body as Record<string, unknown>;
+    expect(body).toMatchObject({
+      bundleHash: "hash-1",
+      ops: [
+        { op: "setStyle", id: "0.0#a1", key: "textAlign", value: "center" },
+      ],
+    });
+    expect(body.turnId).toMatch(/^[A-Za-z0-9_-]{1,64}$/);
+    expect(body.client).toBe("canvas");
+    expect(body).not.toHaveProperty("commit");
+  });
+
+  it("an edit queued behind a slow op still lands on the block it was made on, after another is selected", async () => {
+    const h = await mount();
+    await selectHeading(h);
+    const release = holdNextOps();
+    await styleSelected(h, "textAlign", "center");
+    // Committed on the heading (blur), then the person clicks the Text block.
+    await styleSelected(h, "padding", "16px");
+    await act(async () => {
+      h.result.current.select(`0.1#b${api.s.version}`);
+    });
+    await act(async () => release());
+    await tick();
+    expect(opIds()).toEqual(["0.0#a1", "0.0#a2"]);
+  });
+
+  it("a delete queued behind a slow op removes the block it was made on, not the one selected since", async () => {
+    const h = await mount();
+    await selectHeading(h);
+    const release = holdNextOps();
+    await styleSelected(h, "textAlign", "center");
+    await act(async () => {
+      h.result.current.edit(({ targetId }) =>
+        targetId
+          ? { ops: [{ op: "remove", id: targetId }], select: { kind: "clear" } }
+          : null
+      );
+    });
+    await act(async () => {
+      h.result.current.select(`0.1#b${api.s.version}`);
+    });
+    await act(async () => release());
+    await tick();
+    expect(api.ops()[1]?.body).toMatchObject({
+      ops: [{ op: "remove", id: "0.0#a2" }],
+    });
+  });
+
+  it("reads the tree and renders with the turnId once the draft is open", async () => {
+    const h = await mount();
+    await selectHeading(h);
+    await styleSelected(h, "textAlign", "center");
+    await tick(RENDER_DEBOUNCE_MS);
+    const turnId = (api.ops()[0]?.body as { turnId: string }).turnId;
+    expect(api.trees().at(-1)?.path).toBe(`/tree?turnId=${turnId}`);
+    expect(api.renders().at(-1)?.body).toEqual({ nodeIds: true, turnId });
+  });
+
+  it("a second setStyle on the same block sends the re-mapped id", async () => {
+    const h = await mount();
+    await selectHeading(h);
+    await styleSelected(h, "textAlign", "center");
+    await styleSelected(h, "padding", "16px");
+    await tick();
+    const ids = api
+      .ops()
+      .map((c) => (c.body as { ops: [{ id: string }] }).ops[0].id);
+    expect(ids).toEqual(["0.0#a1", "0.0#a2"]);
+    expect(h.result.current.selectedId).toBe("0.0#a3");
+  });
+
+  it("a second edit made before the tree refetch sends the first op's response bundleHash", async () => {
+    const h = await mount();
+    await selectHeading(h);
+    let releaseTree: (() => void) | undefined;
+    api.s.override = (c) => {
+      if (c.path.startsWith("/tree?turnId=") && !releaseTree) {
+        // The refetch after the first op is slow and answers with an old hash.
+        return new Promise<Reply>((resolve) => {
+          releaseTree = () => {
+            resolve({
+              status: 200,
+              body: {
+                bundleHash: "stale-tree-hash",
+                entry: "t",
+                codeOnly: false,
+                codeOnlyReasons: [],
+                codeNodes: [],
+                issues: [],
+                rootId: "0#r2",
+                nodes: [
+                  { id: "0#r2", kind: "element", childIds: ["0.0#a2"] },
+                  { id: "0.0#a2", kind: "element", childIds: [] },
+                ],
+              },
+            });
+          };
+        });
+      }
+      return undefined;
+    };
+    await styleSelected(h, "textAlign", "center");
+    await styleSelected(h, "padding", "16px");
+    await tick();
+    expect(api.ops()).toHaveLength(1);
+    await act(async () => releaseTree?.());
+    await tick();
+    expect(api.ops()).toHaveLength(2);
+    expect((api.ops()[1]?.body as { bundleHash: string }).bundleHash).toBe(
+      "hash-2"
+    );
+  });
+
+  it("5 s idle sends keep once, with no body", async () => {
+    const h = await mount();
+    await selectHeading(h);
+    await styleSelected(h, "textAlign", "center");
+    await tick(IDLE_KEEP_MS - 1);
+    expect(api.keeps()).toHaveLength(0);
+    await tick(1);
+    await tick(IDLE_KEEP_MS * 3);
+    expect(api.keeps()).toHaveLength(1);
+    expect(api.keeps()[0]?.body).toBeUndefined();
+    expect(h.onKept).toHaveBeenCalledWith(
+      expect.objectContaining({ bundleHash: "kept-2" })
+    );
+  });
+
+  it("an idle keep with no open draft makes no request", async () => {
+    await mount();
+    await tick(IDLE_KEEP_MS * 2);
+    expect(api.writes()).toHaveLength(0);
+  });
+
+  it("unmount sends the keep with keepalive", async () => {
+    const h = await mount();
+    await selectHeading(h);
+    await styleSelected(h, "textAlign", "center");
+    await tick();
+    h.unmount();
+    await tick();
+    expect(api.keeps()).toHaveLength(1);
+    expect(api.keeps()[0]?.keepalive).toBe(true);
+    expect(api.keeps()[0]?.body).toBeUndefined();
+  });
+
+  it("unmount with no open draft sends nothing", async () => {
+    const h = await mount();
+    h.unmount();
+    await tick();
+    expect(api.writes()).toHaveLength(0);
+  });
+
+  it("pagehide starts the keepalive keep inside the event when the queue is idle", async () => {
+    const h = await mount();
+    await selectHeading(h);
+    await styleSelected(h, "textAlign", "center");
+    await tick();
+    const before = api.keeps().length;
+    window.dispatchEvent(new Event("pagehide"));
+    // No awaiting: the fetch has already been called.
+    expect(api.keeps().length).toBe(before + 1);
+    expect(api.keeps().at(-1)?.keepalive).toBe(true);
+    h.unmount();
+  });
+
+  it("a 409 on ops refetches the tree, adopts its hash and says so", async () => {
+    const h = await mount();
+    await selectHeading(h);
+    api.s.override = (c) => {
+      if (c.path === "/ops" && api.ops().length === 1) {
+        api.s.version = 5; // someone else committed
+        return {
+          status: 409,
+          body: { error: "conflict", reason: "bundleHash" },
+        };
+      }
+      return undefined;
+    };
+    const treesBefore = api.trees().length;
+    await styleSelected(h, "textAlign", "center");
+    await tick();
+    expect(api.trees().length).toBe(treesBefore + 1);
+    expect(h.result.current.notice?.message).toBe(NOTICES.refreshed);
+    // The template changed elsewhere: the old id is gone, so the selection
+    // clears rather than following the path to whatever is there now.
+    expect(h.result.current.selectedId).toBeNull();
+    api.s.override = undefined;
+    await selectHeading(h);
+    await styleSelected(h, "textAlign", "center");
+    await tick();
+    expect(api.ops()[1]?.body).toMatchObject({
+      bundleHash: "hash-5",
+      ops: [{ id: "0.0#a5" }],
+    });
+  });
+
+  it("a 422 shows the op error inline", async () => {
+    const h = await mount();
+    await selectHeading(h);
+    api.s.override = (c) =>
+      c.path === "/ops"
+        ? {
+            status: 422,
+            body: { error: "invalid_op", message: "op 0: nope", opIndex: 0 },
+          }
+        : undefined;
+    await styleSelected(h, "textAlign", "center");
+    await tick();
+    expect(h.result.current.opError).toBe("op 0: nope");
+    expect(h.result.current.notice).toBeNull();
+  });
+
+  it("undo sends the top seq, then the next one down", async () => {
+    const h = await mount();
+    await selectHeading(h);
+    await styleSelected(h, "textAlign", "center");
+    await styleSelected(h, "padding", "16px");
+    await tick();
+    await act(async () => {
+      h.result.current.undo();
+    });
+    await tick();
+    await act(async () => {
+      h.result.current.undo();
+    });
+    await tick();
+    expect(api.undos().map((c) => c.body)).toEqual([{ seq: 2 }, { seq: 1 }]);
+    expect(h.result.current.canUndo).toBe(false);
+  });
+
+  it("Cmd+Z outside a text field undoes; inside one, or with no open draft, it makes no request", async () => {
+    const h = await mount();
+    const press = (target: EventTarget) =>
+      act(async () => {
+        target.dispatchEvent(
+          new KeyboardEvent("keydown", {
+            key: "z",
+            metaKey: true,
+            bubbles: true,
+          })
+        );
+      });
+    await press(window);
+    await tick();
+    expect(api.writes()).toHaveLength(0);
+
+    await selectHeading(h);
+    await styleSelected(h, "textAlign", "center");
+    await tick();
+    const input = document.createElement("input");
+    document.body.append(input);
+    await press(input);
+    await tick();
+    expect(api.undos()).toHaveLength(0);
+    input.remove();
+
+    await press(window);
+    await tick();
+    expect(api.undos()).toHaveLength(1);
+  });
+
+  it("an idle keep after undo-all sends DELETE, not keep", async () => {
+    const h = await mount();
+    await selectHeading(h);
+    await styleSelected(h, "textAlign", "center");
+    await tick();
+    await act(async () => {
+      h.result.current.undo();
+    });
+    await tick(IDLE_KEEP_MS);
+    await tick();
+    expect(api.keeps()).toHaveLength(0);
+    const turnId = (api.ops()[0]?.body as { turnId: string }).turnId;
+    expect(api.discards().map((c) => c.path)).toEqual([`/drafts/${turnId}`]);
+  });
+
+  it("a keep 409 sends DELETE, rotates the turnId and says the edits were dropped", async () => {
+    const h = await mount();
+    await selectHeading(h);
+    await styleSelected(h, "textAlign", "center");
+    await tick();
+    api.s.override = (c) =>
+      c.path.endsWith("/keep")
+        ? { status: 409, body: { error: "conflict", reason: "bundleHash" } }
+        : undefined;
+    await tick(IDLE_KEEP_MS);
+    await tick();
+    const first = (api.ops()[0]?.body as { turnId: string }).turnId;
+    expect(api.discards().map((c) => c.path)).toEqual([`/drafts/${first}`]);
+    expect(h.result.current.notice?.message).toBe(NOTICES.droppedElsewhere);
+    expect(api.trees().at(-1)?.path).toBe("/tree");
+    api.s.override = undefined;
+    await selectHeading(h);
+    await styleSelected(h, "textAlign", "left");
+    await tick();
+    const second = (api.ops()[1]?.body as { turnId: string }).turnId;
+    expect(second).not.toBe(first);
+  });
+
+  it("an op queued behind a keep uses the new turnId", async () => {
+    const h = await mount();
+    await selectHeading(h);
+    await styleSelected(h, "textAlign", "center");
+    await tick();
+    let releaseKeep: (() => void) | undefined;
+    api.s.override = (c) =>
+      c.path.endsWith("/keep")
+        ? new Promise<Reply>((resolve) => {
+            releaseKeep = () =>
+              resolve({
+                status: 200,
+                body: { turnId: "x", bundleHash: "kept" },
+              });
+          })
+        : undefined;
+    await act(async () => {
+      h.result.current.flush();
+    });
+    await styleSelected(h, "padding", "8px");
+    await tick();
+    expect(api.ops()).toHaveLength(1);
+    await act(async () => releaseKeep?.());
+    await tick();
+    const [a, b] = api
+      .ops()
+      .map((c) => c.body as { turnId: string; bundleHash: string });
+    expect(b?.turnId).not.toBe(a?.turnId);
+    expect(b?.bundleHash).toBe("kept");
+    // A keep changes no node: the queued edit keeps its block.
+    expect(opIds()[1]).toBe("0.0#a2");
+  });
+
+  it("a draft_limit 422 keeps the draft, then retries the op under the new turnId", async () => {
+    const h = await mount();
+    await selectHeading(h);
+    await styleSelected(h, "textAlign", "center");
+    await tick();
+    let limited = false;
+    api.s.override = (c) => {
+      if (c.path === "/ops" && !limited) {
+        limited = true;
+        return { status: 422, body: { error: "draft_limit", message: "full" } };
+      }
+      return undefined;
+    };
+    await styleSelected(h, "padding", "8px");
+    await tick();
+    expect(api.keeps()).toHaveLength(1);
+    const turns = api.ops().map((c) => (c.body as { turnId: string }).turnId);
+    expect(turns).toHaveLength(3);
+    expect(turns[1]).toBe(turns[0]);
+    expect(turns[2]).not.toBe(turns[0]);
+    expect(h.result.current.opError).toBeNull();
+  });
+
+  it("a draft_limit with no open draft retries nothing and shows the error", async () => {
+    const h = await mount();
+    await selectHeading(h);
+    api.s.override = (c) =>
+      c.path === "/ops"
+        ? { status: 422, body: { error: "draft_limit", message: "20 drafts" } }
+        : undefined;
+    await styleSelected(h, "padding", "8px");
+    await tick();
+    expect(api.ops()).toHaveLength(1);
+    expect(api.keeps()).toHaveLength(0);
+    expect(h.result.current.opError).toBe("20 drafts");
+  });
+
+  it("a blur of the window sends no keep", async () => {
+    const h = await mount();
+    await selectHeading(h);
+    await styleSelected(h, "textAlign", "center");
+    await tick();
+    window.dispatchEvent(new Event("blur"));
+    window.dispatchEvent(new Event("focus"));
+    await tick();
+    expect(api.keeps()).toHaveLength(0);
+  });
+
+  it("the page going hidden keeps the draft; coming back refetches the tree", async () => {
+    const h = await mount();
+    await selectHeading(h);
+    await styleSelected(h, "textAlign", "center");
+    await tick();
+    setVisibility("hidden");
+    await tick();
+    expect(api.keeps()).toHaveLength(1);
+    const trees = api.trees().length;
+    setVisibility("visible");
+    await tick();
+    expect(api.trees().length).toBe(trees + 1);
+    expect(api.trees().at(-1)?.path).toBe("/tree");
+  });
+
+  it("a keep 429 says it is retrying and retries once after 10 s", async () => {
+    const h = await mount();
+    await selectHeading(h);
+    await styleSelected(h, "textAlign", "center");
+    await tick();
+    let limited = false;
+    api.s.override = (c) => {
+      if (c.path.endsWith("/keep") && !limited) {
+        limited = true;
+        return { status: 429, body: { error: "rate" } };
+      }
+      return undefined;
+    };
+    await tick(IDLE_KEEP_MS);
+    expect(h.result.current.notice?.message).toBe(NOTICES.retrying);
+    expect(api.keeps()).toHaveLength(1);
+    await tick(KEEP_RETRY_MS);
+    expect(api.keeps()).toHaveLength(2);
+    expect(h.onKept).toHaveBeenCalledTimes(1);
+  });
+
+  it("flush resolves false while the keep didn't land, and true once it did", async () => {
+    const h = await mount();
+    await selectHeading(h);
+    await styleSelected(h, "textAlign", "center");
+    await tick();
+    api.s.override = (c) =>
+      c.path.endsWith("/keep") ? { status: 429, body: {} } : undefined;
+    let closed: boolean | undefined;
+    await act(async () => {
+      closed = await h.result.current.flush();
+    });
+    expect(closed).toBe(false);
+    api.s.override = undefined;
+    await act(async () => {
+      closed = await h.result.current.flush();
+    });
+    expect(closed).toBe(true);
+    expect(api.keeps()).toHaveLength(2);
+  });
+
+  it("unmount while the queue is busy cancels a pending keep retry", async () => {
+    const h = await mount();
+    await selectHeading(h);
+    await styleSelected(h, "textAlign", "center");
+    await tick();
+    let releaseOps: (() => void) | undefined;
+    api.s.override = (c) => {
+      if (c.path.endsWith("/keep")) {
+        return { status: 429, body: {} };
+      }
+      if (c.path === "/ops") {
+        return new Promise<Reply>((resolve) => {
+          releaseOps = () =>
+            resolve({ status: 422, body: { error: "invalid_op" } });
+        });
+      }
+      return undefined;
+    };
+    await tick(IDLE_KEEP_MS);
+    expect(api.keeps()).toHaveLength(1);
+    // A retry is armed; an edit holds the queue while the canvas unmounts.
+    await styleSelected(h, "padding", "16px");
+    await tick();
+    h.unmount();
+    await tick(KEEP_RETRY_MS);
+    await act(async () => releaseOps?.());
+    await tick(KEEP_RETRY_MS * 3);
+    // The idle keep and the unmount keep; the retry never fires.
+    expect(api.keeps()).toHaveLength(2);
+  });
+
+  it("flush resolves false when a keep 409 drops the edits", async () => {
+    const h = await mount();
+    await selectHeading(h);
+    await styleSelected(h, "textAlign", "center");
+    await tick();
+    api.s.override = (c) =>
+      c.path.endsWith("/keep") ? { status: 409, body: {} } : undefined;
+    let closed: boolean | undefined;
+    await act(async () => {
+      closed = await h.result.current.flush();
+    });
+    expect(closed).toBe(false);
+    expect(h.result.current.notice?.message).toBe(NOTICES.droppedElsewhere);
+    // Nothing is left open now, so the next flush has nothing to lose.
+    await act(async () => {
+      closed = await h.result.current.flush();
+    });
+    expect(closed).toBe(true);
+  });
+
+  it("an unmount keep that gets a 429 arms no retry on the unmounted canvas", async () => {
+    const h = await mount();
+    await selectHeading(h);
+    await styleSelected(h, "textAlign", "center");
+    await tick();
+    api.s.override = (c) =>
+      c.path.endsWith("/keep") ? { status: 429, body: {} } : undefined;
+    h.unmount();
+    await tick();
+    expect(api.keeps()).toHaveLength(1);
+    await tick(KEEP_RETRY_MS * 3);
+    expect(api.keeps()).toHaveLength(1);
+  });
+
+  it("a render 429 keeps the last good frame and renders again once the budget allows", async () => {
+    const h = await mount();
+    await tick(0);
+    expect(h.result.current.frame.html).toBe("<p>v1</p>");
+    let limited = false;
+    api.s.override = (c) => {
+      if (c.path === "/render" && !limited) {
+        limited = true;
+        return {
+          status: 429,
+          body: { error: "rate" },
+          headers: { "retry-after": "3" },
+        };
+      }
+      return undefined;
+    };
+    await selectHeading(h);
+    await styleSelected(h, "textAlign", "center");
+    await tick(RENDER_DEBOUNCE_MS);
+    expect(h.result.current.frame.html).toBe("<p>v1</p>");
+    expect(h.result.current.frame.error).toMatch(/Too many renders/);
+    await tick(3000);
+    expect(h.result.current.frame.html).toBe("<p>v2</p>");
+    expect(h.result.current.frame.error).toBeNull();
+  });
+
+  it("a move queued behind a slow op moves the block it was made on, not the one selected since", async () => {
+    const h = await mount();
+    await selectHeading(h);
+    const release = holdNextOps();
+    await styleSelected(h, "textAlign", "center");
+    await act(async () => {
+      h.result.current.edit(({ targetId }) =>
+        targetId
+          ? {
+              ops: [
+                {
+                  op: "move",
+                  id: targetId,
+                  parentId: `0#r${api.s.version}`,
+                  index: 1,
+                },
+              ],
+              select: { kind: "path", path: "0.1" },
+            }
+          : null
+      );
+    });
+    await act(async () => {
+      h.result.current.select(`0.1#b${api.s.version}`);
+    });
+    await act(async () => release());
+    await tick();
+    expect(api.ops()[1]?.body).toMatchObject({
+      ops: [{ op: "move", id: "0.0#a2" }],
+    });
+  });
+
+  it("refuses a new edit while an insert is pending, and accepts one once it has landed", async () => {
+    const h = await mount();
+    await selectHeading(h);
+    const release = holdNextOps();
+    await act(async () => {
+      h.result.current.edit(
+        ({ targetId }) =>
+          targetId
+            ? {
+                ops: [
+                  {
+                    op: "insert",
+                    parentId: `0#r${api.s.version}`,
+                    index: 1,
+                    node: { palette: "Text" },
+                  },
+                ],
+                select: { kind: "path", path: "0.1" },
+              }
+            : null,
+        { structural: true }
+      );
+    });
+    expect(h.result.current.structuralPending).toBe(true);
+    const setText = () =>
+      act(async () => {
+        h.result.current.edit(({ targetId }) =>
+          targetId
+            ? { ops: [{ op: "setText", id: targetId, text: "x" }] }
+            : null
+        );
+      });
+    await setText();
+    await act(async () => release());
+    await tick();
+    expect(
+      api.ops().map((c) => (c.body as { ops: [{ op: string }] }).ops[0].op)
+    ).toEqual(["insert"]);
+    expect(h.result.current.structuralPending).toBe(false);
+    await setText();
+    await tick();
+    expect(api.ops()).toHaveLength(2);
+  });
+
+  it("refuses a new edit while an undo is pending", async () => {
+    const h = await mount();
+    await selectHeading(h);
+    await styleSelected(h, "textAlign", "center");
+    await tick();
+    let releaseUndo: (() => void) | undefined;
+    api.s.override = (c) =>
+      c.path.endsWith("/undo")
+        ? new Promise<Reply>((resolve) => {
+            releaseUndo = () =>
+              resolve({
+                status: 200,
+                body: { seq: 1, bundleHash: "hash-u", lastSeq: null },
+              });
+          })
+        : undefined;
+    await act(async () => {
+      h.result.current.undo();
+    });
+    await tick();
+    expect(h.result.current.structuralPending).toBe(true);
+    await styleSelected(h, "padding", "16px");
+    await act(async () => releaseUndo?.());
+    await tick();
+    expect(api.ops()).toHaveLength(1);
+    expect(h.result.current.structuralPending).toBe(false);
+  });
+
+  it("marks the frame stale from an edit until the next render lands", async () => {
+    const h = await mount();
+    await tick(0);
+    expect(h.result.current.frame.stale).toBe(false);
+    await selectHeading(h);
+    await styleSelected(h, "textAlign", "center");
+    await tick();
+    expect(h.result.current.frame.stale).toBe(true);
+    await tick(RENDER_DEBOUNCE_MS);
+    expect(h.result.current.frame.html).toBe("<p>v2</p>");
+    expect(h.result.current.frame.stale).toBe(false);
+  });
+
+  it("a render that fails keeps the last good frame and shows the issues", async () => {
+    const h = await mount();
+    await tick(0);
+    api.s.override = (c) =>
+      c.path === "/render"
+        ? {
+            status: 200,
+            body: { html: "", issues: [{ at: "module", message: "boom" }] },
+          }
+        : undefined;
+    await selectHeading(h);
+    await styleSelected(h, "textAlign", "center");
+    await tick(RENDER_DEBOUNCE_MS);
+    expect(h.result.current.frame.html).toBe("<p>v1</p>");
+    expect(h.result.current.frame.issues).toEqual([
+      { at: "module", message: "boom" },
+    ]);
+  });
+
+  it("insert below selects the new block at parentPath.(index+1)", async () => {
+    const h = await mount();
+    await selectHeading(h);
+    await act(async () => {
+      h.result.current.edit(() => ({
+        ops: [
+          {
+            op: "insert",
+            parentId: "0#r1",
+            index: 1,
+            node: { palette: "Button" },
+          },
+        ],
+        select: { kind: "path", path: "0.1" },
+      }));
+    });
+    await tick();
+    expect(h.result.current.selectedId).toBe("0.1#b2");
+  });
+
+  it("remove clears the selection", async () => {
+    const h = await mount();
+    await selectHeading(h);
+    await act(async () => {
+      h.result.current.edit(({ targetId }) => ({
+        ops: [{ op: "remove", id: targetId }],
+        select: { kind: "clear" },
+      }));
+    });
+    await tick();
+    expect(h.result.current.selectedId).toBeNull();
+  });
+  describe("a new tree is taken as is, except after this session's own setText, setProp or setStyle", () => {
+    it("an ops 409 drops a delete queued behind it instead of re-targeting it by path", async () => {
+      const h = await mount();
+      await selectHeading(h);
+      // Elsewhere, a Text block went in above the heading: path 0.0 names it now.
+      const elsewhere = {
+        bundleHash: "hash-9",
+        entry: "templates/t.tsx",
+        codeOnly: false,
+        codeOnlyReasons: [],
+        codeNodes: [],
+        issues: [],
+        rootId: "0#r9",
+        nodes: [
+          {
+            id: "0#r9",
+            kind: "element",
+            tag: "Html",
+            childIds: ["0.0#t9", "0.1#a9", "0.2#b9"],
+          },
+          { id: "0.0#t9", kind: "element", tag: "Text", childIds: [] },
+          { id: "0.1#a9", kind: "element", tag: "Heading", childIds: [] },
+          { id: "0.2#b9", kind: "element", tag: "Text", childIds: [] },
+        ],
+      };
+      let releaseOps: (() => void) | undefined;
+      let changed = false;
+      api.s.override = (c) => {
+        if (c.path === "/ops" && !releaseOps) {
+          return new Promise<Reply>((resolve) => {
+            releaseOps = () => {
+              changed = true;
+              resolve(CONFLICT);
+            };
+          });
+        }
+        if (c.path.startsWith("/tree") && changed) {
+          return { status: 200, body: elsewhere };
+        }
+        return undefined;
+      };
+      await styleSelected(h, "textAlign", "center");
+      const { applied: removed } = await queueEdit(h, removal, true);
+      await act(async () => releaseOps?.());
+      await tick();
+      expect(opKinds()).toEqual(["setStyle"]);
+      await expect(removed).resolves.toBe(false);
+      expect(h.result.current.notice?.message).toBe(NOTICES.blockChanged);
+      expect(h.result.current.selectedId).toBeNull();
+    });
+
+    it("an ops 409 re-renders the frame at once", async () => {
+      const h = await mount();
+      await tick(0);
+      await selectHeading(h);
+      const before = api.renders().length;
+      api.s.override = (c) => {
+        if (c.path === "/ops") {
+          api.s.version = 5;
+          return CONFLICT;
+        }
+        return undefined;
+      };
+      await styleSelected(h, "textAlign", "center");
+      await tick();
+      expect(api.renders().length).toBe(before + 1);
+      expect(h.result.current.frame.html).toBe("<p>v5</p>");
+      expect(h.result.current.frame.shifted).toBe(false);
+    });
+
+    it("a keep 409 drops an edit queued behind it", async () => {
+      const h = await mount();
+      await selectHeading(h);
+      await styleSelected(h, "textAlign", "center");
+      await tick();
+      api.s.override = (c) => {
+        if (c.path.endsWith("/keep")) {
+          api.s.version = 7;
+          return CONFLICT;
+        }
+        return undefined;
+      };
+      // The edit is made while the keep is out, so it queues behind it.
+      let flushed: Promise<boolean> = Promise.resolve(true);
+      let queued: Promise<boolean> = Promise.resolve(true);
+      await act(async () => {
+        flushed = h.result.current.flush();
+        queued = h.result.current.edit(({ targetId }) =>
+          targetId ? { ops: [padding(targetId)] } : null
+        );
+      });
+      await tick();
+      await expect(flushed).resolves.toBe(false);
+      await expect(queued).resolves.toBe(false);
+      expect(api.ops()).toHaveLength(1);
+      expect(h.result.current.notice?.message).toBe(NOTICES.blockChanged);
+    });
+
+    it("a keep 404 with the template changed since drops an edit queued behind it", async () => {
+      const h = await mount();
+      await selectHeading(h);
+      await styleSelected(h, "textAlign", "center");
+      await tick();
+      api.s.override = (c) => {
+        if (c.path.endsWith("/keep")) {
+          api.s.version = 7;
+          return { status: 404, body: { error: "not_found" } };
+        }
+        return undefined;
+      };
+      // The edit is made while the keep is out, so it queues behind it.
+      let flushed: Promise<boolean> = Promise.resolve(false);
+      let queued: Promise<boolean> = Promise.resolve(true);
+      await act(async () => {
+        flushed = h.result.current.flush();
+        queued = h.result.current.edit(({ targetId }) =>
+          targetId ? { ops: [padding(targetId)] } : null
+        );
+      });
+      await tick();
+      await expect(flushed).resolves.toBe(true);
+      await expect(queued).resolves.toBe(false);
+      expect(api.ops()).toHaveLength(1);
+    });
+
+    it("a draft 404 on the tree read after an edit drops the edit queued behind it", async () => {
+      const h = await mount();
+      await selectHeading(h);
+      await styleSelected(h, "textAlign", "center");
+      await tick();
+      const release = holdNextOps();
+      await styleSelected(h, "padding", "8px");
+      const { applied: queued } = await queueEdit(h, removal, true);
+      // The draft was kept elsewhere, with more changes on top, while the op was out.
+      const held = api.s.override;
+      api.s.override = (c) => {
+        if (c.path.startsWith("/tree?turnId=")) {
+          api.s.version = 8;
+          return { status: 404, body: { error: "not_found" } };
+        }
+        return held?.(c);
+      };
+      await act(async () => release());
+      await tick();
+      expect(api.trees().at(-1)?.path).toBe("/tree");
+      expect(opKinds()).toEqual(["setStyle", "setStyle"]);
+      await expect(queued).resolves.toBe(false);
+      expect(h.result.current.notice?.message).toBe(NOTICES.blockChanged);
+    });
+
+    it("an ops reply that doesn't parse drops the edit queued behind it", async () => {
+      const h = await mount();
+      await selectHeading(h);
+      let releaseOps: (() => void) | undefined;
+      api.s.override = (c) =>
+        c.path === "/ops" && !releaseOps
+          ? new Promise<Reply>((resolve) => {
+              releaseOps = () => {
+                api.s.version = 4;
+                resolve({ status: 200, body: { unexpected: true } });
+              };
+            })
+          : undefined;
+      await styleSelected(h, "textAlign", "center");
+      const { applied: queued } = await queueEdit(h, padding);
+      await act(async () => releaseOps?.());
+      await tick();
+      expect(api.ops()).toHaveLength(1);
+      await expect(queued).resolves.toBe(false);
+      expect(h.result.current.notice?.message).toBe(NOTICES.blockChanged);
+    });
+
+    it("an insert sent without the structural flag still drops the edit queued behind it", async () => {
+      const h = await mount();
+      await selectHeading(h);
+      const release = holdNextOps();
+      await act(async () => {
+        h.result.current.edit(() => ({ ops: [insertion()] }));
+      });
+      const { applied: queued } = await queueEdit(h, padding);
+      await act(async () => release());
+      await tick();
+      expect(opKinds()).toEqual(["insert"]);
+      await expect(queued).resolves.toBe(false);
+    });
+
+    it("an undo-all discard with the tree unchanged keeps the queued edit's block", async () => {
+      const h = await mount();
+      await selectHeading(h);
+      await styleSelected(h, "textAlign", "center");
+      await tick();
+      await act(async () => {
+        h.result.current.undo();
+      });
+      await tick();
+      await selectHeading(h);
+      await act(async () => {
+        h.result.current.flush();
+      });
+      const { applied: queued } = await queueEdit(h, padding);
+      await tick();
+      expect(api.discards()).toHaveLength(1);
+      await expect(queued).resolves.toBe(true);
+      expect(opIds().at(-1)).toBe("0.0#a3");
+    });
+
+    it("a draft_limit whose keep gets a 409 doesn't retry the edit", async () => {
+      const h = await mount();
+      await selectHeading(h);
+      await styleSelected(h, "textAlign", "center");
+      await tick();
+      api.s.override = (c) => {
+        if (c.path === "/ops") {
+          return {
+            status: 422,
+            body: { error: "draft_limit", message: "full" },
+          };
+        }
+        return c.path.endsWith("/keep") ? CONFLICT : undefined;
+      };
+      await styleSelected(h, "padding", "8px");
+      await tick();
+      expect(api.keeps()).toHaveLength(1);
+      expect(api.ops()).toHaveLength(2);
+      expect(h.result.current.opError).toBe("full");
+    });
+
+    it("undo takes the tree as is: a selection whose id is gone clears, and the frame is shifted until the next render", async () => {
+      const h = await mount();
+      await tick(0);
+      await selectHeading(h);
+      await styleSelected(h, "textAlign", "center");
+      await tick(RENDER_DEBOUNCE_MS);
+      expect(h.result.current.selectedId).toBe("0.0#a2");
+      expect(h.result.current.frame.shifted).toBe(false);
+      await act(async () => {
+        h.result.current.undo();
+      });
+      await tick();
+      expect(h.result.current.selectedId).toBeNull();
+      expect(h.result.current.frame.shifted).toBe(true);
+      await tick(RENDER_DEBOUNCE_MS);
+      expect(h.result.current.frame.html).toBe("<p>v3</p>");
+      expect(h.result.current.frame.shifted).toBe(false);
+    });
+
+    it("an undo 404 reads the template's tree and takes it as is", async () => {
+      const h = await mount();
+      await selectHeading(h);
+      await styleSelected(h, "textAlign", "center");
+      await tick();
+      api.s.override = (c) => {
+        if (c.path.endsWith("/undo")) {
+          api.s.version = 6;
+          return { status: 404, body: { error: "not_found" } };
+        }
+        return undefined;
+      };
+      await act(async () => {
+        h.result.current.undo();
+      });
+      await tick();
+      expect(api.trees().at(-1)?.path).toBe("/tree");
+      expect(h.result.current.tree?.rootId).toBe("0#r6");
+      expect(h.result.current.selectedId).toBeNull();
+    });
+
+    it("coming back to the page after a change elsewhere drops a queued edit and clears the selection", async () => {
+      const h = await mount();
+      await selectHeading(h);
+      const release = holdNextOps();
+      await styleSelected(h, "textAlign", "center");
+      await act(async () => {
+        setVisibility("visible");
+      });
+      const { applied: queued } = await queueEdit(h, removal, true);
+      // The edit's own tree read comes first, then the one on coming back.
+      let reads = 0;
+      const held = api.s.override;
+      api.s.override = (c) => {
+        if (c.path.startsWith("/tree")) {
+          reads += 1;
+          if (reads === 2) {
+            api.s.version = 12;
+          }
+        }
+        return held?.(c);
+      };
+      await act(async () => release());
+      await tick();
+      expect(opKinds()).toEqual(["setStyle"]);
+      await expect(queued).resolves.toBe(false);
+      expect(h.result.current.selectedId).toBeNull();
+    });
+
+    it("clears the selection when a change elsewhere puts a look-alike block, with the same id, at its path", async () => {
+      const h = await mount();
+      await selectHeading(h);
+      expect(h.result.current.selectedId).toBe("0.0#a1");
+      // Elsewhere, the heading was deleted and another Heading with the same
+      // tag and literal props moved into 0.0: it carries the id "0.0#a1".
+      const elsewhere = {
+        bundleHash: "hash-elsewhere",
+        entry: "templates/t.tsx",
+        codeOnly: false,
+        codeOnlyReasons: [],
+        codeNodes: [],
+        issues: [],
+        rootId: "0#r1",
+        nodes: [
+          { id: "0#r1", kind: "element", tag: "Html", childIds: ["0.0#a1"] },
+          { id: "0.0#a1", kind: "element", tag: "Heading", childIds: [] },
+        ],
+      };
+      api.s.override = (c) =>
+        c.path.startsWith("/tree")
+          ? { status: 200, body: elsewhere }
+          : undefined;
+      await act(async () => {
+        setVisibility("visible");
+      });
+      await tick();
+      expect(h.result.current.tree?.bundleHash).toBe("hash-elsewhere");
+      expect(h.result.current.selectedId).toBeNull();
+    });
+
+    it("coming back to an unchanged template keeps the selection, a queued edit's block and the frame", async () => {
+      const h = await mount();
+      await tick(0);
+      await selectHeading(h);
+      await styleSelected(h, "textAlign", "center");
+      await tick(RENDER_DEBOUNCE_MS);
+      await act(async () => {
+        setVisibility("visible");
+      });
+      const { applied: queued } = await queueEdit(h, padding);
+      await tick();
+      await expect(queued).resolves.toBe(true);
+      expect(opIds()[1]).toBe("0.0#a2");
+      expect(h.result.current.frame.shifted).toBe(false);
+    });
+
+    it("a render that started before blocks moved leaves the frame shifted until a render of the new tree lands", async () => {
+      const h = await mount();
+      await tick(0);
+      await selectHeading(h);
+      await styleSelected(h, "textAlign", "center");
+      await tick();
+      let releaseRender: (() => void) | undefined;
+      api.s.override = (c) => {
+        if (c.path === "/render" && !releaseRender) {
+          return new Promise<Reply>((resolve) => {
+            releaseRender = () =>
+              resolve({
+                status: 200,
+                body: { html: "<p>old</p>", issues: [] },
+              });
+          });
+        }
+        if (c.path.endsWith("/keep")) {
+          api.s.version = 20;
+          return CONFLICT;
+        }
+        return undefined;
+      };
+      await tick(RENDER_DEBOUNCE_MS);
+      expect(releaseRender).toBeDefined();
+      // The draft is dropped (changed elsewhere) while that render is out.
+      await act(async () => {
+        await h.result.current.flush();
+      });
+      expect(h.result.current.frame.shifted).toBe(true);
+      await act(async () => releaseRender?.());
+      expect(h.result.current.frame.html).toBe("<p>old</p>");
+      expect(h.result.current.frame.shifted).toBe(true);
+      await tick();
+      expect(h.result.current.frame.html).toBe("<p>v20</p>");
+      expect(h.result.current.frame.shifted).toBe(false);
+    });
+
+    it("a tree read that finds nothing changed while a render is out doesn't leave the frame shifted", async () => {
+      const h = await mount();
+      await tick(0);
+      await selectHeading(h);
+      let releaseRender: (() => void) | undefined;
+      api.s.override = (c) => {
+        if (c.path === "/render" && !releaseRender) {
+          return new Promise<Reply>((resolve) => {
+            releaseRender = () =>
+              resolve({
+                status: 200,
+                body: { html: "<p>new</p>", issues: [] },
+              });
+          });
+        }
+        return c.path.endsWith("/keep")
+          ? { status: 404, body: { error: "not_found" } }
+          : undefined;
+      };
+      await queueEdit(h, removal, true);
+      await tick();
+      expect(h.result.current.frame.shifted).toBe(true);
+      await tick(RENDER_DEBOUNCE_MS);
+      expect(releaseRender).toBeDefined();
+      // A keep 404 reads the template's tree: the same blocks as the session's.
+      await act(async () => {
+        await h.result.current.flush();
+      });
+      await act(async () => releaseRender?.());
+      expect(h.result.current.frame.html).toBe("<p>new</p>");
+      expect(h.result.current.frame.shifted).toBe(false);
+    });
+  });
+
+  it("edit resolves false at once when refused, and undo is refused while a structural change is pending", async () => {
+    const h = await mount();
+    await selectHeading(h);
+    const release = holdNextOps();
+    await queueEdit(h, () => insertion(), true);
+    expect(h.result.current.structuralPending).toBe(true);
+    const { applied: refused } = await queueEdit(h, padding);
+    await expect(refused).resolves.toBe(false);
+    await act(async () => {
+      h.result.current.undo();
+    });
+    await act(async () => release());
+    await tick();
+    expect(opKinds()).toEqual(["insert"]);
+    expect(api.undos()).toHaveLength(0);
+  });
+
+  it("an edit that lands after unmount arms no render timer", async () => {
+    const h = await mount();
+    await selectHeading(h);
+    const release = holdNextOps();
+    await styleSelected(h, "textAlign", "center");
+    h.unmount();
+    const timers = vi.spyOn(globalThis, "setTimeout");
+    await act(async () => release());
+    await tick();
+    expect(api.ops()).toHaveLength(1);
+    expect(
+      timers.mock.calls.filter(([, ms]) => ms === RENDER_DEBOUNCE_MS)
+    ).toHaveLength(0);
+  });
+
+  it("a structural edit whose request never answers times out and releases the lock", async () => {
+    const h = await mount();
+    await selectHeading(h);
+    api.s.override = (c) =>
+      c.path === "/ops" ? new Promise<Reply>(() => undefined) : undefined;
+    const { applied: applied } = await queueEdit(h, () => insertion(), true);
+    await tick(EDITOR_TIMEOUT_MS - 1);
+    expect(h.result.current.structuralPending).toBe(true);
+    await tick(1);
+    expect(h.result.current.structuralPending).toBe(false);
+    expect(h.result.current.opError).toBe("Couldn't apply the change");
+    await expect(applied).resolves.toBe(false);
+  });
+
+  it("a keep that never answers times out: flush resolves false", async () => {
+    const h = await mount();
+    await selectHeading(h);
+    await styleSelected(h, "textAlign", "center");
+    await tick();
+    api.s.override = (c) =>
+      c.path.endsWith("/keep")
+        ? new Promise<Reply>(() => undefined)
+        : undefined;
+    let settled: boolean | null = null;
+    await act(async () => {
+      h.result.current.flush().then((ok) => {
+        settled = ok;
+      });
+    });
+    await tick(SLOW_TIMEOUT_MS - 1);
+    expect(settled).toBeNull();
+    await tick(1);
+    expect(settled).toBe(false);
+  });
+  describe("a failed render or tree read never leaves the canvas stuck or pointing at another block", () => {
+    /** Undo after one edit: blocks move, so the frame is shifted until a render lands. */
+    async function shiftByUndo(h: Hook) {
+      await selectHeading(h);
+      await styleSelected(h, "textAlign", "center");
+      await tick(RENDER_DEBOUNCE_MS);
+      await act(async () => {
+        h.result.current.undo();
+      });
+      await tick();
+      expect(h.result.current.frame.shifted).toBe(true);
+    }
+    const clickable = (h: Hook, id: string) =>
+      resolveFrameId(id, h.result.current.tree, h.result.current.frame);
+
+    it("a render that fails while the frame is shifted is retried after 1 s, and clicks work once it lands", async () => {
+      const h = await mount();
+      await tick(0);
+      await shiftByUndo(h);
+      let failed = false;
+      api.s.override = (c) => {
+        if (c.path === "/render" && !failed) {
+          failed = true;
+          return { status: 500, body: { message: "renderer down" } };
+        }
+        return undefined;
+      };
+      await tick(RENDER_DEBOUNCE_MS);
+      expect(h.result.current.frame.error).toBe("renderer down");
+      expect(h.result.current.frame.shifted).toBe(true);
+      expect(clickable(h, "0.0#a3")).toBeNull();
+      await tick(RENDER_RETRY_MS[0] - 1);
+      expect(h.result.current.frame.shifted).toBe(true);
+      await tick(1);
+      expect(h.result.current.frame.html).toBe("<p>v3</p>");
+      expect(h.result.current.frame.error).toBeNull();
+      expect(h.result.current.frame.shifted).toBe(false);
+      expect(clickable(h, "0.0#a3")).toBe("0.0#a3");
+    });
+
+    it("a render that keeps failing while shifted is retried after 1 s, 2 s and 4 s, then shows the error with Retry and takes clicks again", async () => {
+      const h = await mount();
+      await tick(0);
+      await shiftByUndo(h);
+      api.s.override = (c) =>
+        c.path === "/render"
+          ? { status: 500, body: { message: "renderer down" } }
+          : undefined;
+      const before = api.renders().length;
+      await tick(RENDER_DEBOUNCE_MS);
+      for (const wait of RENDER_RETRY_MS) {
+        expect(h.result.current.frame.retryable).toBe(false);
+        await tick(wait);
+      }
+      // The first try and three retries, then no more on its own.
+      expect(api.renders().length).toBe(before + 4);
+      await tick(60_000);
+      expect(api.renders().length).toBe(before + 4);
+      const { frame } = h.result.current;
+      expect(frame.error).toBe("renderer down");
+      expect(frame.retryable).toBe(true);
+      // Still the pre-undo frame: an id the tree has could name a look-alike,
+      // so clicks stay dropped until a render lands.
+      expect(frame.shifted).toBe(true);
+      expect(clickable(h, "0.1#b3")).toBeNull();
+      api.s.override = undefined;
+      await act(async () => {
+        h.result.current.retryRender();
+      });
+      await tick();
+      expect(h.result.current.frame.html).toBe("<p>v3</p>");
+      expect(h.result.current.frame.error).toBeNull();
+      expect(h.result.current.frame.retryable).toBe(false);
+      expect(h.result.current.frame.shifted).toBe(false);
+      expect(clickable(h, "0.1#b3")).toBe("0.1#b3");
+    });
+
+    it("a render that fails while shifted makes no further request once the hook unmounts", async () => {
+      const h = await mount();
+      await tick(0);
+      await shiftByUndo(h);
+      api.s.override = (c) =>
+        c.path === "/render"
+          ? { status: 500, body: { message: "renderer down" } }
+          : undefined;
+      await tick(RENDER_DEBOUNCE_MS);
+      expect(h.result.current.frame.error).toBe("renderer down");
+      const before = api.renders().length;
+      h.unmount();
+      await tick(60_000);
+      expect(api.renders().length).toBe(before);
+    });
+
+    it("an own Delete whose tree read fails clears the selection, so a second Delete sends nothing", async () => {
+      const h = await mount();
+      await selectHeading(h);
+      let failRead = true;
+      api.s.override = (c) => {
+        if (c.path.startsWith("/tree?turnId=") && failRead) {
+          failRead = false;
+          return { status: 500, body: { message: "tree down" } };
+        }
+        return undefined;
+      };
+      // Not a "clear" hint: the selection must clear because the read failed.
+      const remove = () =>
+        act(async () => {
+          h.result.current.edit(
+            ({ targetId }) =>
+              targetId ? { ops: [{ op: "remove", id: targetId }] } : null,
+            { structural: true }
+          );
+        });
+      await remove();
+      await tick();
+      expect(opKinds()).toEqual(["remove"]);
+      expect(h.result.current.selectedId).toBeNull();
+      expect(h.result.current.frame.shifted).toBe(true);
+      expect(h.result.current.notice?.message).toBe(NOTICES.treeUnknown);
+      await remove();
+      await tick();
+      expect(opKinds()).toEqual(["remove"]);
+    });
+
+    it("an edit queued behind an op whose tree read fails is dropped", async () => {
+      const h = await mount();
+      await selectHeading(h);
+      const release = holdNextOps();
+      await styleSelected(h, "textAlign", "center");
+      const { applied: queued } = await queueEdit(h, padding);
+      const held = api.s.override;
+      api.s.override = (c) =>
+        c.path.startsWith("/tree?turnId=")
+          ? { status: 500, body: { message: "tree down" } }
+          : held?.(c);
+      await act(async () => release());
+      await tick();
+      expect(api.ops()).toHaveLength(1);
+      await expect(queued).resolves.toBe(false);
+    });
+
+    it("an insert whose tree read finds the draft gone doesn't apply its selection hint to the template's tree", async () => {
+      const h = await mount();
+      await selectHeading(h);
+      await styleSelected(h, "textAlign", "center");
+      await tick();
+      let gone = true;
+      api.s.override = (c) => {
+        if (c.path.startsWith("/tree?turnId=") && gone) {
+          gone = false;
+          return { status: 404, body: { error: "not_found" } };
+        }
+        return undefined;
+      };
+      await act(async () => {
+        h.result.current.edit(
+          () => ({
+            ops: [insertion()],
+            select: { kind: "path", path: "0.1" },
+          }),
+          { structural: true }
+        );
+      });
+      await tick();
+      expect(api.trees().at(-1)?.path).toBe("/tree");
+      expect(h.result.current.selectedId).toBeNull();
+    });
+
+    it("a draft 404 on the tree read after an insert, then a failed template read, leaves nothing selected and says so", async () => {
+      const h = await mount();
+      await selectHeading(h);
+      await styleSelected(h, "textAlign", "center");
+      await tick();
+      api.s.override = (c) => {
+        if (c.path.startsWith("/tree?turnId=")) {
+          return { status: 404, body: { error: "not_found" } };
+        }
+        if (c.path === "/tree") {
+          return { status: 500, body: { message: "tree down" } };
+        }
+        return undefined;
+      };
+      await act(async () => {
+        h.result.current.edit(
+          () => ({
+            ops: [insertion()],
+            select: { kind: "path", path: "0.1" },
+          }),
+          { structural: true }
+        );
+      });
+      await tick();
+      expect(h.result.current.selectedId).toBeNull();
+      expect(h.result.current.notice?.message).toBe(NOTICES.treeUnknown);
+    });
+
+    it("a retry read with no draft open adopts the template's hash, so the next edit sends it", async () => {
+      const h = await mount();
+      await selectHeading(h);
+      await styleSelected(h, "textAlign", "center");
+      await tick();
+      let templateReads = 0;
+      api.s.override = (c) => {
+        if (c.path.startsWith("/tree?turnId=")) {
+          return { status: 404, body: { error: "not_found" } };
+        }
+        if (c.path === "/tree") {
+          templateReads += 1;
+          if (templateReads === 1) {
+            return { status: 500, body: { message: "tree down" } };
+          }
+          const v = api.s.version;
+          return {
+            status: 200,
+            body: {
+              bundleHash: "template-hash",
+              entry: "templates/t.tsx",
+              codeOnly: false,
+              codeOnlyReasons: [],
+              codeNodes: [],
+              issues: [],
+              rootId: `0#r${v}`,
+              nodes: [
+                {
+                  id: `0#r${v}`,
+                  kind: "element",
+                  tag: "Html",
+                  childIds: [`0.0#a${v}`],
+                },
+                {
+                  id: `0.0#a${v}`,
+                  kind: "element",
+                  tag: "Heading",
+                  childIds: [],
+                },
+              ],
+            },
+          };
+        }
+        return undefined;
+      };
+      await act(async () => {
+        h.result.current.edit(() => ({ ops: [insertion()] }), {
+          structural: true,
+        });
+      });
+      await tick();
+      expect(h.result.current.notice?.message).toBe(NOTICES.treeUnknown);
+      await tick(RENDER_RETRY_MS[0]);
+      expect(h.result.current.tree?.bundleHash).toBe("template-hash");
+      await act(async () => {
+        h.result.current.edit(() => ({
+          ops: [padding(`0.0#a${api.s.version}`)],
+        }));
+      });
+      await tick();
+      expect(
+        (api.ops().at(-1)?.body as { bundleHash: string }).bundleHash
+      ).toBe("template-hash");
+    });
+
+    describe("after treeUnknown the tree is read again", () => {
+      /** An own Delete whose first tree read fails; `after` answers the later ones. */
+      async function deleteWithFailedRead(
+        h: Hook,
+        after: (c: Call) => Reply | undefined
+      ) {
+        await selectHeading(h);
+        let failed = false;
+        api.s.override = (c) => {
+          if (c.path.startsWith("/tree")) {
+            if (!failed) {
+              failed = true;
+              return { status: 500, body: { message: "tree down" } };
+            }
+            return after(c);
+          }
+          return undefined;
+        };
+        await act(async () => {
+          h.result.current.edit(
+            ({ targetId }) =>
+              targetId ? { ops: [{ op: "remove", id: targetId }] } : null,
+            { structural: true }
+          );
+        });
+        await tick();
+        expect(h.result.current.notice?.message).toBe(NOTICES.treeUnknown);
+      }
+
+      it("a retry that reads the tree adopts it and clears the notice", async () => {
+        const h = await mount();
+        await deleteWithFailedRead(h, () => undefined);
+        const reads = api.trees().length;
+        await tick(RENDER_RETRY_MS[0] - 1);
+        expect(api.trees().length).toBe(reads);
+        await tick(1);
+        expect(api.trees().length).toBe(reads + 1);
+        expect(h.result.current.tree?.rootId).toBe(`0#r${api.s.version}`);
+        expect(h.result.current.notice).toBeNull();
+        expect(h.result.current.treeError).toBeNull();
+        expect(h.result.current.selectedId).toBeNull();
+      });
+
+      it("when every retry fails it stops, and the error stays", async () => {
+        const h = await mount();
+        await deleteWithFailedRead(h, () => ({
+          status: 500,
+          body: { message: "tree down" },
+        }));
+        const reads = api.trees().length;
+        await tick(60_000);
+        expect(api.trees().length).toBe(reads + RENDER_RETRY_MS.length);
+        await tick(60_000);
+        expect(api.trees().length).toBe(reads + RENDER_RETRY_MS.length);
+        expect(h.result.current.treeError).toBe("tree down");
+        expect(h.result.current.selectedId).toBeNull();
+      });
+
+      it("unmounting during a pending retry makes no further tree request", async () => {
+        const h = await mount();
+        await deleteWithFailedRead(h, () => undefined);
+        const reads = api.trees().length;
+        h.unmount();
+        await tick(60_000);
+        expect(api.trees().length).toBe(reads);
+      });
+    });
+  });
+});
