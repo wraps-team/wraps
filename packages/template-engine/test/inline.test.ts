@@ -4,6 +4,7 @@ import {
   apply,
   bundleHash,
   type InlineRun,
+  inlineBlockFor,
   internalOpSchema,
   LIMITS,
   OpError,
@@ -12,6 +13,9 @@ import {
   parseInline,
   render,
 } from "../src/index";
+import { textBlocks } from "../src/inline/analyze";
+import { parseEntry } from "../src/parse";
+import { CORPUS, corpusTemplates, loadFiles } from "./helpers";
 import {
   applyOps,
   blockIds,
@@ -890,5 +894,215 @@ export default function T() {
         { op: "setInline", id: (tree.children[0] as { id: string }).id, runs },
       ])
     ).toThrow(/block can't be edited as rich text: contains <Hr>/);
+  });
+});
+
+describe("inlineBlockFor: the editor's read, for the text block around any node", () => {
+  /** Every node id in the tree, with its tag (elements) or kind. */
+  function nodesOf(ms: ReturnType<typeof moduleSetOf>) {
+    const out: { id: string; tag: string }[] = [];
+    const walk = (n: {
+      id: string;
+      kind: string;
+      tag?: string;
+      children?: unknown[];
+    }) => {
+      out.push({ id: n.id, tag: n.tag ?? n.kind });
+      for (const c of (n.children ?? []) as (typeof n)[]) {
+        walk(c);
+      }
+    };
+    const root = parse(ms).root;
+    if (root) {
+      walk(root as Parameters<typeof walk>[0]);
+    }
+    return out;
+  }
+
+  it("an id inside a mark (the <strong>, the <Link>, its text) answers for the enclosing block", () => {
+    const ms = moduleSetOf(FIXTURE);
+    const block = blockIds(ms)[1] as string;
+    const strong = nodesOf(ms).find((n) => n.tag === "strong")?.id as string;
+    const link = nodesOf(ms).find((n) => n.tag === "Link")?.id as string;
+    const linkText = nodesOf(ms).find(
+      (n) => n.tag === "text" && n.id.startsWith(`${link.split("#")[0]}.`)
+    )?.id as string;
+    const direct = parseInline(ms, block);
+    for (const id of [block, strong, link, linkText]) {
+      const r = inlineBlockFor(ms, id);
+      expect(r.ok, id).toBe(true);
+      if (!r.ok) {
+        continue;
+      }
+      expect(r.blockId).toBe(block);
+      expect(direct.ok && r.runs).toEqual(direct.ok && direct.runs);
+    }
+  });
+
+  it("maps each mark key to its element's tree id, so the island can find the mark's rendered tag", () => {
+    const ms = moduleSetOf(FIXTURE);
+    const r = inlineBlockFor(ms, blockIds(ms)[1] as string);
+    if (!r.ok) {
+      throw new Error(r.reason);
+    }
+    const nodes = nodesOf(ms);
+    const keys = new Set(r.runs.flatMap((run) => run.marks.map((m) => m.key)));
+    expect(keys.size).toBe(2);
+    const tags = Object.entries(r.keyNodeIds).map(
+      ([key, id]) =>
+        [keys.has(key), nodes.find((n) => n.id === id)?.tag] as const
+    );
+    expect(tags.sort()).toEqual([
+      [true, "Link"],
+      [true, "strong"],
+    ]);
+    expect(r.stringOnlyKeys).toEqual([]);
+  });
+
+  it("an <A> or <Code> inside a block lists its key as string-only; the block itself is not", () => {
+    const ms = moduleSetOf(SITE_KIT);
+    const r = inlineBlockFor(ms, blockIds(ms)[0] as string);
+    if (!r.ok) {
+      throw new Error(r.reason);
+    }
+    expect(r.stringOnly).toBe(false);
+    const markKey = (text: string) =>
+      r.runs.find((run) => run.type === "text" && run.text === text)?.marks[0]
+        ?.key;
+    expect(r.stringOnlyKeys.sort()).toEqual(
+      [markKey("guide"), markKey("wraps init")].sort()
+    );
+  });
+
+  it("passes parseInline's plain and stringOnly through for the block", () => {
+    const ms = moduleSetOf(FIXTURE);
+    const preview = nodesOf(ms).find((n) => n.tag === "Preview")?.id as string;
+    const r = inlineBlockFor(ms, preview);
+    expect(r.ok && r.plain).toBe(true);
+    const buttons = moduleSetOf(`import { Html } from "@react-email/components";
+import { PrimaryButton } from "./_components/site-kit";
+export default function T() {
+  return (
+    <Html>
+      <PrimaryButton href="https://wraps.dev">Get started</PrimaryButton>
+    </Html>
+  );
+}
+`);
+    const b = inlineBlockFor(buttons, blockIds(buttons)[0] as string);
+    expect(b.ok && b.stringOnly).toBe(true);
+  });
+
+  it("a node with no text block at or above it is refused with no blockId; a block that can't be rich text names itself", () => {
+    const ms = moduleSetOf(FIXTURE);
+    const root = parse(ms).root?.id as string;
+    const none = inlineBlockFor(ms, root);
+    expect(none).toEqual({ ok: false, reason: "not inside a text block" });
+    expect(inlineBlockFor(ms, "0.9#abcdef")).toMatchObject({ ok: false });
+    const pre =
+      moduleSetOf(`import { Html, Text } from "@react-email/components";
+export default function T() {
+  return (
+    <Html>
+      <Text>{"line one\\nline two"}</Text>
+    </Html>
+  );
+}
+`);
+    const id = blockIds(pre)[0] as string;
+    const r = inlineBlockFor(pre, id);
+    expect(r).toEqual({
+      ok: false,
+      reason: "preformatted text (a string with \\n)",
+      blockId: id,
+    });
+  });
+
+  it("corpus: for every text block, the read gives parseInline's runs, and setInline of them leaves the source byte-identical", () => {
+    const files = loadFiles(CORPUS);
+    let blocks = 0;
+    for (const entry of corpusTemplates()) {
+      const ms = { entry, files };
+      for (const block of textBlocks(parseEntry(ms))) {
+        const direct = parseInline(ms, block.id);
+        const r = inlineBlockFor(ms, block.id);
+        expect(r.ok, `${entry} ${block.id}`).toBe(direct.ok);
+        if (!(r.ok && direct.ok)) {
+          continue;
+        }
+        blocks++;
+        expect(r.blockId).toBe(block.id);
+        expect(r.runs).toEqual(direct.runs);
+        const res = apply(
+          ms,
+          [{ op: "setInline", id: r.blockId, runs: r.runs }],
+          {
+            bundleHash: bundleHash(ms),
+          }
+        );
+        expect(res.moduleSet.files[entry], `${entry} ${block.id}`).toBe(
+          files[entry]
+        );
+      }
+    }
+    expect(blocks).toBeGreaterThan(500);
+  });
+});
+
+describe("setInline and node ids (whether the canvas may re-map ids by path after one)", () => {
+  // The canvas re-maps a held id by its index path only after ops that keep every block's path. A setInline
+  // rewrites one block's children, so ids inside the block may change; this pins what happens to the others.
+  it("corpus: bolding a word keeps every id outside the edited block, and the block's own id", () => {
+    const files = loadFiles(CORPUS);
+    let checked = 0;
+    for (const entry of corpusTemplates()) {
+      const ms = { entry, files };
+      const tree = parseEntry(ms);
+      for (const block of textBlocks(tree)) {
+        const r = parseInline(ms, block.id);
+        const at = r.ok
+          ? r.runs.findIndex(
+              (x) =>
+                x.type === "text" &&
+                x.marks.length === 0 &&
+                /\w{3}/.test(x.text)
+            )
+          : -1;
+        if (!r.ok || at === -1) {
+          continue;
+        }
+        const runs = structuredClone(r.runs);
+        const run = runs[at] as Extract<InlineRun, { type: "text" }>;
+        const word = /\w{3,}/.exec(run.text) as RegExpExecArray;
+        runs.splice(
+          at,
+          1,
+          { type: "text", text: run.text.slice(0, word.index), marks: [] },
+          { type: "text", text: word[0], marks: [{ type: "bold" }] },
+          {
+            type: "text",
+            text: run.text.slice(word.index + word[0].length),
+            marks: [],
+          }
+        );
+        const before = [...tree.nodes.keys()];
+        const res = apply(ms, [{ op: "setInline", id: block.id, runs }], {
+          bundleHash: bundleHash(ms),
+        });
+        const after = new Set(parseEntry(res.moduleSet).nodes.keys());
+        const prefix = `${block.id.split("#")[0]}.`;
+        const outside = before.filter(
+          (id) => !id.split("#")[0]?.startsWith(prefix)
+        );
+        expect(
+          outside.filter((id) => !after.has(id)),
+          `${entry} ${block.id}`
+        ).toEqual([]);
+        expect(after.has(block.id)).toBe(true);
+        checked++;
+        break; // one block per template keeps the run short
+      }
+    }
+    expect(checked).toBeGreaterThan(30);
   });
 });
