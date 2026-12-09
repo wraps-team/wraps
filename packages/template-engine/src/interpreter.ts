@@ -348,10 +348,20 @@ export class Runtime implements Meter {
   private readonly modules = new Map<string, ModuleRecord>();
   private readonly files: ModuleSet["files"];
   private readonly parsed: Map<string, FileInfo>;
+  /**
+   * Put each entry node's id on the element it renders, for the editor's
+   * canvas. Per call, never module state: a warm renderer serves calls in turn.
+   */
+  readonly nodeIds: boolean;
 
-  constructor(files: ModuleSet["files"], parsed: Map<string, FileInfo>) {
+  constructor(
+    files: ModuleSet["files"],
+    parsed: Map<string, FileInfo>,
+    nodeIds = false
+  ) {
     this.files = files;
     this.parsed = parsed;
+    this.nodeIds = nodeIds;
   }
 
   tick(): void {
@@ -1172,11 +1182,58 @@ function checkForReact(
   }
 }
 
+/** The attribute the canvas maps clicks by. Templates can't write it (`isReservedAttribute`). */
+const NODE_ID = "data-node-id";
+
+/** Types that render no element of their own to carry an id: Fragment and the no-props components. */
+const NO_NODE_ID = new Set<unknown>([Fragment, CheckedTailwind, Preview, Head]);
+
+/**
+ * A library component's output with the entry node's id on its outermost
+ * element. The element is rebuilt here, never cloned, so it is one the
+ * interpreter made and costed. A string, an array, a fragment, or an element
+ * that already carries an entry node's id (a library returning its
+ * `children`) gets none: a wrapper span would change the HTML around it
+ * (React's `<!-- -->` text separators), and the ids may only add attributes.
+ */
+function withNodeId(rt: Runtime, out: unknown, id: string): unknown {
+  if (typeof out !== "object" || out === null || !ELEMENTS.has(out)) {
+    return out;
+  }
+  const el = out as { type: unknown; key: string | null; props: object };
+  if (NO_NODE_ID.has(el.type) || Object.hasOwn(el.props, NODE_ID)) {
+    return out;
+  }
+  // The copy stands in for `out`, so it takes over `out`'s placement:
+  // charged as `checkForReact` would charge placing `out` itself.
+  if (USED.has(out)) {
+    rt.emit(elementCost(out));
+  } else {
+    USED.add(out);
+  }
+  const bytes = NODE_ID.length + id.length;
+  rt.emit(bytes);
+  const props: Record<string, unknown> = {
+    ...el.props,
+    // React stringifies any key that isn't undefined: null would become "null".
+    ...(el.key === null ? {} : { key: el.key }),
+    [NODE_ID]: id,
+  };
+  const copy = createElement(
+    el.type as Parameters<typeof createElement>[0],
+    props
+  );
+  ELEMENTS.add(copy);
+  COSTS.set(copy, elementCost(out) + bytes);
+  return copy;
+}
+
 function build(
   rt: Runtime,
   tag: Tag,
   props: Record<string, unknown>,
-  kids: unknown[]
+  kids: unknown[],
+  nodeId?: string
 ): unknown {
   if ("fn" in tag) {
     const p = nullObject();
@@ -1199,6 +1256,11 @@ function build(
     }
   }
   checkComponentProps(tag.name, props);
+  if (nodeId !== undefined && !NO_NODE_ID.has(tag.type)) {
+    // After the allowlist, which refuses this name from templates. Costed
+    // with the other props below.
+    props[NODE_ID] = nodeId;
+  }
   const before = rt.outputUsed();
   rt.emit(64);
   for (const k of Object.keys(props)) {
@@ -1376,5 +1438,11 @@ function renderElement(rt: Runtime, node: IElement, scope: Scope): unknown {
     }
   }
   const kids = node.children.map((c) => renderNode(rt, c, scope));
-  return build(rt, tag, props, kids);
+  if (!rt.nodeIds) {
+    return build(rt, tag, props, kids);
+  }
+  if ("fn" in tag) {
+    return withNodeId(rt, build(rt, tag, props, kids), node.id);
+  }
+  return build(rt, tag, props, kids, node.id);
 }

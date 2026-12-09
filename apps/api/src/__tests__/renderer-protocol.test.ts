@@ -51,6 +51,25 @@ describe("renderer input", () => {
     expect(rendererRenderInputSchema.parse(renderInput)).toEqual(renderInput);
   });
 
+  it("parses a render input with nodeIds, and refuses one that isn't a boolean (plan 091a)", () => {
+    const withIds = { ...renderInput, nodeIds: true };
+    expect(rendererRenderInputSchema.parse(withIds)).toEqual(withIds);
+    expect(
+      detail(
+        rendererRenderInputSchema.safeParse({ ...renderInput, nodeIds: 1 })
+      )
+    ).toEqual(["nodeIds invalid_type"]);
+  });
+
+  it("a renderer from before node ids refuses nodeIds at the root, and still takes a plain render", () => {
+    // The 089b render schema: today's without nodeIds, still strict.
+    const before = rendererRenderInputSchema.omit({ nodeIds: true });
+    expect(detail(before.safeParse({ ...renderInput, nodeIds: true }))).toEqual(
+      ["(root) unrecognized_keys"]
+    );
+    expect(before.safeParse(renderInput).success).toBe(true);
+  });
+
   it("refuses a render input without props, or with props over the test-data cap", () => {
     const { props: _props, ...noProps } = renderInput;
     expect(rendererRenderInputSchema.safeParse(noProps).success).toBe(false);

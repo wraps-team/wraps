@@ -5,7 +5,7 @@
  */
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
-import { compile, verifyHtml } from "@wraps/template-engine";
+import { compile, parse, verifyHtml } from "@wraps/template-engine";
 import { beforeAll, describe, expect, it } from "vitest";
 import {
   buildRendererBundle,
@@ -303,6 +303,64 @@ describe("TemplateRenderer handler", () => {
       expect(run.results).toHaveLength(0);
       expect(run.code).toBe(1);
       expect(run.stderr).toContain("Array.prototype changed during a render");
+    }, 60_000);
+  });
+
+  describe("render mode with node ids (plan 091a)", () => {
+    const ID_ATTR = /data-node-id="([^"]*)"/g;
+
+    it("puts the entry's parse ids on its elements only when nodeIds is true", async () => {
+      const run = await runRenderer(bundle, [
+        {
+          event: { ...renderEvent(WITH_FOOTER, {}), nodeIds: true },
+          tenantId: ORG,
+        },
+        // The same environment, next call: nothing carries over.
+        { event: renderEvent(WITH_FOOTER, {}), tenantId: ORG },
+        {
+          event: { ...renderEvent(WITH_FOOTER, {}), nodeIds: false },
+          tenantId: ORG,
+        },
+      ]);
+      expect(run.code).toBe(0);
+      const [withIds, plain, off] = run.results.map(
+        (r) => r.result as { html: string; text: string; issues: unknown[] }
+      );
+      expect(withIds?.issues).toEqual([]);
+      const known = new Set(parse(WITH_FOOTER).nodes.keys());
+      const ids = [...(withIds?.html ?? "").matchAll(ID_ATTR)].map((m) => m[1]);
+      expect(ids.length).toBeGreaterThan(5);
+      expect(ids.filter((id) => !known.has(id as string))).toEqual([]);
+      expect(
+        verifyHtml(withIds?.html ?? "", { stage: "source", nodeIds: known })
+      ).toEqual([]);
+      // Ids are the only difference.
+      expect(withIds?.html.replace(/ data-node-id="[^"]*"/g, "")).toBe(
+        plain?.html
+      );
+      expect(plain?.html).not.toContain("data-node-id");
+      expect(off).toEqual(plain);
+    }, 60_000);
+
+    it("refuses a nodeIds that isn't a boolean", async () => {
+      const run = await runRenderer(bundle, [
+        {
+          event: { ...renderEvent(GREETING, {}), nodeIds: "yes" },
+          tenantId: ORG,
+        },
+      ]);
+      expect(run.results.map((r) => r.result)).toEqual([
+        { error: "invalid input: nodeIds invalid_type" },
+      ]);
+    }, 60_000);
+
+    it("refuses nodeIds on a compile input (the compile schema stays strict)", async () => {
+      const run = await runRenderer(bundle, [
+        { event: { ...event(WITH_FOOTER), nodeIds: true }, tenantId: ORG },
+      ]);
+      expect(run.results.map((r) => r.result)).toEqual([
+        { error: "invalid input: (root) unrecognized_keys" },
+      ]);
     }, 60_000);
   });
 });

@@ -10,6 +10,7 @@
  */
 import { createHash, randomBytes } from "node:crypto";
 import { DynamoDBClient } from "@aws-sdk/client-dynamodb";
+import { LambdaClient } from "@aws-sdk/client-lambda";
 import { resetRolloutCacheForTests } from "@wraps/auth/rollout";
 import {
   apiKey,
@@ -46,6 +47,8 @@ const renderer = vi.hoisted(() => ({
   /** The rejection's message (the adapter's log line); a default otherwise. */
   failMessage: null as string | null,
   calls: [] as Array<{ organizationId: string; props: unknown }>,
+  /** The options each call got (`nodeIds`, plan 091a). */
+  opts: [] as unknown[],
 }));
 
 vi.mock("../lib/template-compiler", async (importOriginal) => {
@@ -64,6 +67,7 @@ vi.mock("../lib/template-compiler", async (importOriginal) => {
           : never
       ) => {
         renderer.calls.push({ organizationId, props: rest[1] });
+        renderer.opts.push(rest[2]);
         if (renderer.failWith !== null) {
           return Promise.reject(
             new actual.RendererError(
@@ -245,6 +249,7 @@ beforeEach(() => {
   renderer.failWith = null;
   renderer.failMessage = null;
   renderer.calls.length = 0;
+  renderer.opts.length = 0;
 });
 
 afterEach(() => {
@@ -462,6 +467,145 @@ describe("POST /v1/templates/:id/render", () => {
       body: { testData: { name: "Body" } },
     });
     expect(ok.status).toBe(200);
+  });
+});
+
+describe("POST /v1/templates/:id/render with nodeIds (plan 091a)", () => {
+  const ID_ATTR = /data-node-id="([^"]*)"/g;
+  const idsOf = (html: string) =>
+    [...html.matchAll(ID_ATTR)].map((m) => m[1] as string);
+
+  /**
+   * Route the adapter through its Lambda path, with `answer` standing in for
+   * the renderer. Returns the payloads the API sent.
+   */
+  let lambdaSpy: { mockRestore(): void } | null = null;
+  function viaRenderer(answer: (payload: Record<string, unknown>) => unknown) {
+    lambdaSpy?.mockRestore();
+    vi.stubEnv("TEMPLATE_RENDERER_FUNCTION", "wraps-renderer-test");
+    const payloads: Record<string, unknown>[] = [];
+    lambdaSpy = vi
+      .spyOn(LambdaClient.prototype, "send")
+      .mockImplementation(((cmd: { input: { Payload: Uint8Array } }) => {
+        const payload = JSON.parse(
+          new TextDecoder().decode(cmd.input.Payload)
+        ) as Record<string, unknown>;
+        payloads.push(payload);
+        return Promise.resolve({
+          Payload: new TextEncoder().encode(JSON.stringify(answer(payload))),
+        });
+      }) as never);
+    return { payloads };
+  }
+
+  afterEach(() => {
+    lambdaSpy?.mockRestore();
+    lambdaSpy = null;
+    vi.stubEnv("TEMPLATE_RENDERER_FUNCTION", "");
+  });
+
+  it("returns html whose data-node-ids are the tree's node ids, in the same response shape", async () => {
+    const id = await seedTemplate();
+    const tree = await json("GET", `/v1/templates/${id}/tree`);
+    const res = await json("POST", renderPath(id), { body: { nodeIds: true } });
+    expect(res.status).toBe(200);
+    expect(Object.keys(res.body).sort()).toEqual([
+      "bundleHash",
+      "html",
+      "issues",
+      "text",
+    ]);
+    expect(res.body.issues).toEqual([]);
+    const treeIds = new Set(
+      (tree.body.nodes as Array<{ id: string; kind: string }>).map((n) => n.id)
+    );
+    const elementIds = (tree.body.nodes as Array<{ id: string; kind: string }>)
+      .filter((n) => n.kind === "element")
+      .map((n) => n.id);
+    const ids = idsOf(res.body.html);
+    expect(ids.filter((x) => !treeIds.has(x))).toEqual([]);
+    expect([...ids].sort()).toEqual([...elementIds].sort());
+    expect(res.body.bundleHash).toBe(tree.body.bundleHash);
+    expect(renderer.opts).toEqual([expect.objectContaining({ nodeIds: true })]);
+
+    const plain = await json("POST", renderPath(id));
+    expect(plain.body.html).not.toContain("data-node-id");
+    expect(res.body.html.replace(/ data-node-id="[^"]*"/g, "")).toBe(
+      plain.body.html
+    );
+  });
+
+  it("sends the renderer no nodeIds key for a plain render, and nodeIds: true when asked", async () => {
+    const id = await seedTemplate();
+    const ok = { html: "", text: "", issues: [{ at: "root", message: "x" }] };
+    const { payloads } = viaRenderer(() => ok);
+    expect((await json("POST", renderPath(id))).status).toBe(200);
+    expect(
+      (await json("POST", renderPath(id), { body: { nodeIds: false } })).status
+    ).toBe(200);
+    expect(
+      (await json("POST", renderPath(id), { body: { nodeIds: true } })).status
+    ).toBe(200);
+    expect(payloads.map((p) => Object.hasOwn(p, "nodeIds"))).toEqual([
+      false,
+      false,
+      true,
+    ]);
+    expect(payloads[2]?.nodeIds).toBe(true);
+  });
+
+  it("rejects a renderer's id that isn't one of the template's as 502 verification", async () => {
+    const id = await seedTemplate();
+    const real = await json("POST", renderPath(id), {
+      body: { nodeIds: true },
+    });
+    const html = real.body.html as string;
+    const first = idsOf(html)[0] as string;
+    const forged = html.replace(
+      `data-node-id="${first}"`,
+      `data-node-id="0.9#ffffff"`
+    );
+    expect(forged).not.toBe(html);
+
+    viaRenderer(() => ({ html: forged, text: "", issues: [] }));
+    const res = await json("POST", renderPath(id), { body: { nodeIds: true } });
+    expect({ status: res.status, body: res.body }).toMatchObject({
+      status: 502,
+      body: { error: "render_failed", kind: "verification" },
+    });
+
+    // The real ids pass the same check through the same path.
+    viaRenderer(() => ({ html, text: "", issues: [] }));
+    const passed = await json("POST", renderPath(id), {
+      body: { nodeIds: true },
+    });
+    expect(passed.status).toBe(200);
+    expect(passed.body.html).toBe(html);
+  });
+
+  it("answers 503 render_unavailable when a renderer from before node ids refuses the key", async () => {
+    const id = await seedTemplate();
+    const { payloads } = viaRenderer((p) =>
+      Object.hasOwn(p, "nodeIds")
+        ? { error: "invalid input: (root) unrecognized_keys" }
+        : { html: "", text: "", issues: [{ at: "root", message: "x" }] }
+    );
+    const res = await json("POST", renderPath(id), { body: { nodeIds: true } });
+    expect(res.status).toBe(503);
+    expect(res.body.error).toBe("render_unavailable");
+    // A plain render still works against that renderer.
+    expect((await json("POST", renderPath(id))).status).toBe(200);
+    expect(payloads).toHaveLength(2);
+  });
+
+  it("is 422 invalid_request for a nodeIds that isn't a boolean", async () => {
+    const id = await seedTemplate();
+    const res = await json("POST", renderPath(id), {
+      body: { nodeIds: "yes" },
+    });
+    expect(res.status).toBe(422);
+    expect(res.body.error).toBe("invalid_request");
+    expect(renderer.calls).toEqual([]);
   });
 });
 

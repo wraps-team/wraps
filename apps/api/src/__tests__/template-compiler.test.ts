@@ -9,6 +9,7 @@ import {
   type CompileResult,
   compile,
   LIMITS,
+  parse,
   render,
   verifyHtml,
 } from "@wraps/template-engine";
@@ -341,6 +342,7 @@ describe("compileWithRenderer", () => {
         files: { "templates/t.tsx": "export default function T( {" },
       },
       parsed: false,
+      nodeIds: new Set(),
     });
   });
 
@@ -727,6 +729,100 @@ describe("renderWithRenderer (plan 089b)", () => {
       renderWithRenderer(ORG, broken, {}, { timeoutMs: 5000 })
     );
     expect(err.kind).toBe("parse_disagrees");
+  });
+
+  describe("with node ids (plan 091a)", () => {
+    let withIds: { html: string; text: string; issues: unknown[] };
+    const someId = () => {
+      const m = /data-node-id="([^"]*)"/.exec(withIds.html);
+      return m?.[1] as string;
+    };
+
+    beforeAll(async () => {
+      const r = await render(SET, { props: PROPS, nodeIds: true });
+      expect(r.issues).toEqual([]);
+      withIds = { html: r.html, text: r.text, issues: r.issues };
+    });
+
+    it("sends no nodeIds key for a plain render, so a renderer from before node ids still takes it", async () => {
+      await renderWithRenderer(ORG, SET, PROPS, { timeoutMs: 5000 });
+      await renderWithRenderer(ORG, SET, PROPS, {
+        timeoutMs: 5000,
+        nodeIds: false,
+      });
+      expect(sends).toHaveLength(2);
+      for (const send of sends) {
+        expect(Object.keys(payloadOf(send as SendInput))).not.toContain(
+          "nodeIds"
+        );
+      }
+    });
+
+    it("asks the renderer for ids and returns html whose ids are the entry's own", async () => {
+      respond = async () => ({ Payload: encode(withIds) });
+      const result = await renderWithRenderer(ORG, SET, PROPS, {
+        timeoutMs: 5000,
+        nodeIds: true,
+      });
+      expect(payloadOf(sends[0] as SendInput)).toMatchObject({
+        mode: "render",
+        nodeIds: true,
+      });
+      expect(result).toEqual(withIds);
+      expect(parse(SET).nodes.has(someId())).toBe(true);
+    });
+
+    it("rejects an id that isn't one of the entry's as verification, in any spelling", async () => {
+      const id = someId();
+      for (const forged of [
+        `data-node-id="0.9.9#ffffff"`,
+        `data-node-id='0.9.9#ffffff'`,
+        "data-node-id=0.9.9#ffffff",
+        `DATA-NODE-ID="0.9.9#ffffff"`,
+        `data-node-id="0&#46;9.9#ffffff"`,
+      ]) {
+        const html = withIds.html.replace(`data-node-id="${id}"`, forged);
+        expect(html).not.toBe(withIds.html);
+        respond = async () => ({ Payload: encode({ ...withIds, html }) });
+        const err = await failure(
+          renderWithRenderer(ORG, SET, PROPS, {
+            timeoutMs: 5000,
+            nodeIds: true,
+          })
+        );
+        expect(err.kind).toBe("verification");
+      }
+    });
+
+    it("rejects ids in a render that didn't ask for them", async () => {
+      respond = async () => ({ Payload: encode(withIds) });
+      const err = await failure(
+        renderWithRenderer(ORG, SET, PROPS, { timeoutMs: 5000 })
+      );
+      expect(err.kind).toBe("verification");
+    });
+
+    it("rejects any id for an entry the trusted parse rejects", async () => {
+      const broken = {
+        entry: "templates/t.tsx",
+        files: { "templates/t.tsx": "export default function (" },
+      };
+      respond = async () => ({ Payload: encode(withIds) });
+      const err = await failure(
+        renderWithRenderer(ORG, broken, {}, { timeoutMs: 5000, nodeIds: true })
+      );
+      expect(err.kind).toBe("verification");
+    });
+
+    it("renders ids in process for local development, with the same check", async () => {
+      vi.stubEnv("TEMPLATE_RENDERER_FUNCTION", "");
+      vi.stubEnv("NODE_ENV", "test");
+      vi.stubEnv("AWS_LAMBDA_FUNCTION_NAME", "");
+      await expect(
+        renderWithRenderer(ORG, SET, PROPS, { timeoutMs: 5000, nodeIds: true })
+      ).resolves.toEqual(withIds);
+      expect(sends).toHaveLength(0);
+    });
   });
 
   it("renders in process for local development, with no variables key", async () => {

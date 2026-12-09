@@ -176,14 +176,16 @@ export async function handler(
   // today's compile refusal detail with `(root) invalid_union`.
   let input: RendererInput;
   let props: Record<string, unknown> | null = null;
+  let nodeIds = false;
   if (isRenderEvent(event)) {
     const parsed = rendererRenderInputSchema.safeParse(event);
     if (!parsed.success) {
       return refusal(parsed.error);
     }
-    const { mode: _mode, props: data, ...rest } = parsed.data;
+    const { mode: _mode, props: data, nodeIds: ids, ...rest } = parsed.data;
     input = rest;
     props = data;
+    nodeIds = ids === true;
   } else {
     const parsed = rendererInputSchema.safeParse(event);
     if (!parsed.success) {
@@ -203,7 +205,7 @@ export async function handler(
   let result: CompileResult | RendererRenderResult;
   try {
     if (props !== null) {
-      const r = await render(moduleSet, { props });
+      const r = await render(moduleSet, { props, nodeIds });
       // Projected: the protocol carries no `variables`.
       result = { html: r.html, text: r.text, issues: r.issues };
     } else {

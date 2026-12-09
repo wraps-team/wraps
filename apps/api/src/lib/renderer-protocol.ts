@@ -154,6 +154,8 @@ export const rendererOutputSchema = z.union([
 /**
  * Render mode (plan 089b): the engine's `render(moduleSet, { props })` with
  * test data. An old renderer refuses it (`(root) unrecognized_keys`).
+ * `nodeIds` asks for the canvas's `data-node-id`s; the API sends it only when
+ * true, so a plain render still works against a renderer that predates it.
  */
 export const rendererRenderInputSchema = z
   .object({
@@ -162,6 +164,7 @@ export const rendererRenderInputSchema = z
     moduleSet: moduleSetSchema,
     timeoutMs: z.number().int().positive().max(RENDERER_MAX_TIMEOUT_MS),
     props: testDataSchema,
+    nodeIds: z.boolean().optional(),
   })
   .strict();
 
