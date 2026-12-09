@@ -39,6 +39,7 @@ describe("the real OpenAPI document", () => {
     const spec = (await res.json()) as { paths: Record<string, unknown> };
     for (const path of [
       "/v1/templates/{id}/tree",
+      "/v1/templates/{id}/inline",
       "/v1/templates/{id}/ops",
       "/v1/templates/{id}/ops/head",
       "/v1/templates/{id}/drafts",
@@ -51,7 +52,7 @@ describe("the real OpenAPI document", () => {
     }
     // Any spelling of the params (`{id}`, `:id`); /v1/batch/drafts is unrelated.
     expect(JSON.stringify(spec)).not.toMatch(
-      /\/v1\/templates\/[^"]*\/(tree|ops|drafts|render)/
+      /\/v1\/templates\/[^"]*\/(tree|inline|ops|drafts|render)/
     );
   });
 });

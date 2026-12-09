@@ -1,20 +1,23 @@
 /**
  * The template editor's ops API (plan 089a, design §2.1-2.2, §3.1, §5.7):
- * the tree, applying ops against a bundleHash (staged in a per-turn draft
- * unless `commit: true`), keep / undo / discard of a draft, the op-log
- * poll, and a render with test data (plan 089b).
+ * the tree, one text block's runs for the canvas's rich-text editor,
+ * applying ops against a bundleHash (staged in a per-turn draft unless
+ * `commit: true`), keep / undo / discard of a draft, the op-log poll, and a
+ * render with test data (plan 089b).
  *
  * Unreleased: every handler calls `requireRollout` first, then
  * `requirePermission`, then validates with zod. No Elysia body, query or
  * params schema, because Elysia would answer invalid input with a 422 before
  * the rollout gate runs and reveal the route. Hidden from OpenAPI until GA.
  *
- * Runs only `parse` (and, through the store, `apply` and `bundleHash`)
+ * Runs only `parse` and `inlineBlockFor` (and, through the store, `apply`
+ * and `bundleHash`)
  * in-process; commit and keep compile through the injected renderer, and
  * render goes through `renderWithRenderer`.
  */
 import {
   type DocNode,
+  inlineBlockFor,
   LIMITS,
   opSchema,
   parse,
@@ -84,6 +87,17 @@ const opsQuery = z.object({
 });
 
 const treeQuery = z.object({ turnId: turnIdSchema.optional() });
+
+/** A node id as `parse` builds it: the index path, `#`, and six hex digits of the node's hash. */
+const nodeIdSchema = z
+  .string()
+  .max(1024)
+  .regex(/^\d+(?:\.\d+)*#[0-9a-f]{6}$/);
+
+const inlineQuery = z.object({
+  nodeId: nodeIdSchema,
+  turnId: turnIdSchema.optional(),
+});
 
 const renderBody = z
   .object({
@@ -310,6 +324,59 @@ export const templatesOpsRoutes = createAuthenticatedRoutes("/v1/templates")
         }
         throw err;
       }
+    },
+    HIDDEN
+  )
+  .get(
+    "/:id/inline",
+    async (ctx) => {
+      const g = await gate(ctx, "read");
+      if (!g.ok) {
+        return g.body;
+      }
+      const query = inlineQuery.safeParse(ctx.query);
+      if (!query.success) {
+        return invalidRequest(ctx, query.error);
+      }
+      const loaded = await loadTemplateModuleSet(
+        templateStoreContext(getAuth(ctx), opsOrigin(getAuth(ctx))),
+        g.id,
+        { turnId: query.data.turnId }
+      );
+      if (loaded.kind === "not_found") {
+        return notFound(ctx, query.data.turnId ? "Draft" : "Template");
+      }
+      if (loaded.kind === "unsupported") {
+        return unsupported(ctx);
+      }
+      if (loaded.kind === "unparseable") {
+        return { bundleHash: null, ok: false, reason: loaded.message };
+      }
+      let block: ReturnType<typeof inlineBlockFor>;
+      try {
+        block = inlineBlockFor(loaded.moduleSet, query.data.nodeId);
+      } catch (err) {
+        if (err instanceof TemplateParseError) {
+          return { bundleHash: null, ok: false, reason: err.message };
+        }
+        throw err;
+      }
+      if (!block.ok) {
+        return { bundleHash: loaded.bundleHash, ...block };
+      }
+      return {
+        bundleHash: loaded.bundleHash,
+        ok: true,
+        blockId: block.blockId,
+        runs: block.runs,
+        stringOnly: block.stringOnly,
+        plainOnly: block.plain,
+        stringOnlyKeys: block.stringOnlyKeys,
+        keyNodeIds: block.keyNodeIds,
+        // The saved row's (org-scoped by the load), not a draft's: free
+        // typing of `{{name}}` covers a variable the draft added.
+        variables: loaded.row.variableSchema?.map((v) => v.name) ?? [],
+      };
     },
     HIDDEN
   )
