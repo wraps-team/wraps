@@ -51,6 +51,7 @@ import {
   applyOpsWithAudit,
   keepDraftWithAudit,
   type OpsActor,
+  opsOrigin,
   opsSource,
 } from "../services/template-ops";
 import { RENDERER_FAILURE_STATUS } from "./templates-compile";
@@ -278,7 +279,7 @@ export const templatesOpsRoutes = createAuthenticatedRoutes("/v1/templates")
         return invalidRequest(ctx, query.error);
       }
       const loaded = await loadTemplateModuleSet(
-        templateStoreContext(getAuth(ctx), "api"),
+        templateStoreContext(getAuth(ctx), opsOrigin(getAuth(ctx))),
         g.id,
         { turnId: query.data.turnId }
       );
@@ -346,7 +347,7 @@ export const templatesOpsRoutes = createAuthenticatedRoutes("/v1/templates")
         bundleHash: body.data.bundleHash,
         turnId: body.data.turnId,
         commit,
-        source: opsSource(actor.auth),
+        source: opsSource(actor.auth, body.data.client),
         client: body.data.client ?? null,
       });
       switch (r.kind) {
@@ -397,7 +398,7 @@ export const templatesOpsRoutes = createAuthenticatedRoutes("/v1/templates")
         return invalidRequest(ctx, query.error);
       }
       const r = await listTemplateOps(
-        templateStoreContext(getAuth(ctx), "api"),
+        templateStoreContext(getAuth(ctx), opsOrigin(getAuth(ctx))),
         { id: g.id, ...query.data }
       );
       if (r.kind === "not_found") {
@@ -423,7 +424,7 @@ export const templatesOpsRoutes = createAuthenticatedRoutes("/v1/templates")
         return g.body;
       }
       const r = await listOpenDrafts(
-        templateStoreContext(getAuth(ctx), "api"),
+        templateStoreContext(getAuth(ctx), opsOrigin(getAuth(ctx))),
         { id: g.id }
       );
       if (r.kind === "not_found") {
@@ -489,7 +490,7 @@ export const templatesOpsRoutes = createAuthenticatedRoutes("/v1/templates")
         return invalidRequest(ctx, body.error);
       }
       const r = await undoDraftChange(
-        templateStoreContext(getAuth(ctx), "api"),
+        templateStoreContext(getAuth(ctx), opsOrigin(getAuth(ctx))),
         { id: g.id, turnId: g.turnId as string, seq: body.data.seq }
       );
       switch (r.kind) {
@@ -534,7 +535,7 @@ export const templatesOpsRoutes = createAuthenticatedRoutes("/v1/templates")
       }
       const turnId = body.data?.turnId;
       const loaded = await loadTemplateModuleSet(
-        templateStoreContext(auth, "api"),
+        templateStoreContext(auth, opsOrigin(auth)),
         g.id,
         { turnId }
       );
@@ -591,10 +592,13 @@ export const templatesOpsRoutes = createAuthenticatedRoutes("/v1/templates")
       if (!g.ok) {
         return g.body;
       }
-      const r = await discardDraft(templateStoreContext(getAuth(ctx), "api"), {
-        id: g.id,
-        turnId: g.turnId as string,
-      });
+      const r = await discardDraft(
+        templateStoreContext(getAuth(ctx), opsOrigin(getAuth(ctx))),
+        {
+          id: g.id,
+          turnId: g.turnId as string,
+        }
+      );
       if (r.kind === "not_found") {
         return notFound(ctx, "Draft");
       }
@@ -628,7 +632,10 @@ export const templatesOpsHeadRoutes = createAuthenticatedRoutes(
         message: "Too many change polls; slow down and retry shortly",
       });
     }
-    const r = await templateOpsHead(templateStoreContext(auth, "api"), g.id);
+    const r = await templateOpsHead(
+      templateStoreContext(auth, opsOrigin(auth)),
+      g.id
+    );
     if (r.kind === "not_found") {
       return notFound(ctx, "Template");
     }

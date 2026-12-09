@@ -11,6 +11,7 @@ import {
   applyTemplateOps,
   type KeepDraftResult,
   keepDraft,
+  type TemplateOrigin,
 } from "@wraps/template-store";
 import { templateStoreContext } from "../lib/template-compiler";
 import type { AuthContext } from "../middleware/auth";
@@ -21,9 +22,26 @@ export type OpsActor = {
   userAgent: string | null;
 };
 
-/** `template_op.source`: "api" for an API key, "dashboard" for a session. */
-export function opsSource(auth: Pick<AuthContext, "apiKeyId">): string {
-  return auth.apiKeyId === null ? "dashboard" : "api";
+/**
+ * Where an ops write came from: "api" for an API key or an MCP client (even
+ * over a CLI session), "dashboard" for any other session.
+ */
+export function opsOrigin(
+  auth: Pick<AuthContext, "apiKeyId">,
+  client?: string | null
+): TemplateOrigin {
+  if (auth.apiKeyId !== null || client?.startsWith("mcp")) {
+    return "api";
+  }
+  return "dashboard";
+}
+
+/** `template_op.source`: the same value as the origin. */
+export function opsSource(
+  auth: Pick<AuthContext, "apiKeyId">,
+  client?: string | null
+): string {
+  return opsOrigin(auth, client);
 }
 
 async function actorEmail(userId: string | null): Promise<string | null> {
@@ -66,7 +84,7 @@ export async function applyOpsWithAudit(
   const email = input.commit ? await actorEmail(actor.auth.userId) : null;
   return db.transaction(async (tx) => {
     const result = await applyTemplateOps(
-      templateStoreContext(actor.auth, "api", tx),
+      templateStoreContext(actor.auth, opsOrigin(actor.auth, input.client), tx),
       input
     );
     if (result.kind === "ok" && result.committed) {
@@ -95,7 +113,7 @@ export async function keepDraftWithAudit(
   const email = await actorEmail(actor.auth.userId);
   return db.transaction(async (tx) => {
     const result = await keepDraft(
-      templateStoreContext(actor.auth, "api", tx),
+      templateStoreContext(actor.auth, opsOrigin(actor.auth), tx),
       input
     );
     if (result.kind === "ok") {
