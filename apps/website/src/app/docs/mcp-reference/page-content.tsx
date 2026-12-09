@@ -1308,8 +1308,8 @@ export default function McpReferencePageContent() {
           When a send needs approval, the enforcer authenticates its callback to
           Wraps with a secret only that agent holds; Wraps writes a new one into
           the agent's policy config on every policy sync. Enforcers deployed by
-          an earlier CLI authenticate with the account's webhook secret instead.
-          After upgrading the CLI, run{" "}
+          CLI 3.24.0 or earlier authenticate with the account's webhook secret
+          instead. After upgrading to CLI 3.25.0 or later, run{" "}
           <code className="rounded bg-muted px-1.5 py-0.5">
             wraps email config
           </code>{" "}

@@ -1453,7 +1453,7 @@ Warning: `WRAPS_WRITE_ENABLED=true` with no allowlist gives the agent unrestrict
 
 Enforced mode: agents provisioned via `wraps email agent create` get a credential that can only invoke an enforcer Lambda in your account (never SES directly). Kill-switch, allowlist, and hourly/daily caps are decided server-side; `send_email` returns `sent`, `pending_approval` (poll `check_send_status`), or `blocked`. Activated by setting `WRAPS_AGENT_ID` and `WRAPS_AGENT_ENFORCER_ARN`.
 
-When a send needs approval, the enforcer authenticates its callback to Wraps with a secret only that agent holds; Wraps writes a new one into the agent's policy config on every policy sync. Enforcers deployed by an earlier CLI authenticate with the account's webhook secret instead. After upgrading the CLI, run `wraps email config` in each region where your agents run to redeploy the enforcer.
+When a send needs approval, the enforcer authenticates its callback to Wraps with a secret only that agent holds; Wraps writes a new one into the agent's policy config on every policy sync. Enforcers deployed by CLI 3.24.0 or earlier authenticate with the account's webhook secret instead. After upgrading to CLI 3.25.0 or later, run `wraps email config` in each region where your agents run to redeploy the enforcer.
 
 Full reference: https://wraps.dev/docs/mcp-reference
 
