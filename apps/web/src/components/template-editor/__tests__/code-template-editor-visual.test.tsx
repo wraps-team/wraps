@@ -301,6 +301,10 @@ function keepLimited(limited: number) {
   };
 }
 
+/** The nonce the canvas script in the frame's current document puts in its messages. */
+const frameNonce = (frame: HTMLIFrameElement) =>
+  /var NONCE = "([^"]+)"/.exec(frame.getAttribute("srcdoc") ?? "")?.[1];
+
 /** Select the heading in the canvas and centre it; resolves once the op is sent. */
 async function centreHeading(api: ReturnType<typeof stubApi>) {
   const frame = (await screen.findByTitle(
@@ -309,7 +313,11 @@ async function centreHeading(api: ReturnType<typeof stubApi>) {
   act(() => {
     window.dispatchEvent(
       new MessageEvent("message", {
-        data: { type: "wraps-canvas:select", id: "0.0#h" },
+        data: {
+          type: "wraps-canvas:select",
+          id: "0.0#h",
+          nonce: frameNonce(frame),
+        },
         source: frame.contentWindow,
       })
     );
@@ -725,7 +733,7 @@ describe("CodeTemplateEditor: the Visual view", () => {
       act(() => {
         window.dispatchEvent(
           new MessageEvent("message", {
-            data: { type: "wraps-canvas:select", id },
+            data: { type: "wraps-canvas:select", id, nonce: frameNonce(frame) },
             source: frame.contentWindow,
           })
         );
