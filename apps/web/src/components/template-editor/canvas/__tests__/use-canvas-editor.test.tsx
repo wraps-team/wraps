@@ -89,6 +89,7 @@ function fakeApi() {
               stringOnly: false,
               plainOnly: false,
               stringOnlyKeys: [],
+              newStringOnlyMarks: ["link"],
               keyNodeIds: {},
               variables: ["firstName"],
             },
@@ -1883,6 +1884,7 @@ describe("useCanvasEditor text edits", () => {
         id,
         runs: [{ type: "text", text: "Hello", marks: [] }],
         variables: ["firstName"],
+        newStringOnlyMarks: ["link"],
         islandUrl: `${window.location.origin}${ISLAND_PATH}`,
       }),
     ]);
@@ -1900,6 +1902,32 @@ describe("useCanvasEditor text edits", () => {
     // The selection follows the block by path, and the frame re-renders.
     expect(h.result.current.selectedId).toBe(block());
     expect(api.renders()).toHaveLength(2);
+  });
+
+  it("a read from an API without newStringOnlyMarks opens with none", async () => {
+    const h = await mount();
+    const frame = bindFrame(h);
+    api.s.override = (c) =>
+      c.path.startsWith("/inline")
+        ? {
+            status: 200,
+            body: {
+              bundleHash: `hash-${api.s.version}`,
+              ok: true,
+              blockId: block(),
+              runs: [{ type: "text", text: "Hello", marks: [] }],
+              stringOnly: false,
+              plainOnly: false,
+              stringOnlyKeys: [],
+              keyNodeIds: {},
+              variables: [],
+            },
+          }
+        : undefined;
+    await openEdit(h);
+    expect(frame.edits()).toEqual([
+      expect.objectContaining({ newStringOnlyMarks: [] }),
+    ]);
   });
 
   it("drops a commit with no session, for another block, or after the session ended", async () => {

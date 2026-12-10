@@ -234,6 +234,8 @@ const inlineReadSchema = z.union([
     stringOnly: z.boolean(),
     plainOnly: z.boolean(),
     stringOnlyKeys: z.array(z.string()),
+    // An API from before this field: no new mark is known to be string-only.
+    newStringOnlyMarks: z.array(z.string()).default([]),
     keyNodeIds: z.record(z.string(), z.string()),
   }),
   z.looseObject({
@@ -1006,6 +1008,7 @@ function createSession(queryClient: QueryClient, initial: Options) {
       stringOnly: read.stringOnly,
       plainOnly: read.plainOnly,
       stringOnlyKeys: read.stringOnlyKeys,
+      newStringOnlyMarks: read.newStringOnlyMarks,
       keyNodeIds: read.keyNodeIds,
       islandUrl: `${window.location.origin}${ISLAND_PATH}`,
     });

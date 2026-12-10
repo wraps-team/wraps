@@ -422,6 +422,7 @@ describe("the canvas script", () => {
     stringOnly: false,
     plainOnly: false,
     stringOnlyKeys: [],
+    newStringOnlyMarks: ["link"],
     keyNodeIds: {},
     islandUrl,
   });
@@ -443,7 +444,11 @@ describe("the canvas script", () => {
       Record<string, unknown>,
     ];
     expect(el).toBe(document.querySelector("p"));
-    expect(payload).toMatchObject({ id: "0.1#t", plainOnly: false });
+    expect(payload).toMatchObject({
+      id: "0.1#t",
+      plainOnly: false,
+      newStringOnlyMarks: ["link"],
+    });
     // A second edit while one is open is ignored; after it ends, the loaded island is reused.
     fromParent(editMessage("0.1#t"));
     fromParent({ type: "wraps-canvas:finish" });

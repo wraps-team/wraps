@@ -773,6 +773,7 @@ type InlineBody = {
   stringOnly?: boolean;
   plainOnly?: boolean;
   stringOnlyKeys?: string[];
+  newStringOnlyMarks?: string[];
   keyNodeIds?: Record<string, string>;
   variables?: string[];
 };
@@ -824,6 +825,7 @@ describe("the inline read", () => {
       stringOnly: false,
       plainOnly: false,
       stringOnlyKeys: [],
+      newStringOnlyMarks: [],
       variables: ["firstName"],
     });
     const runs = res.body.runs ?? [];

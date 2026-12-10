@@ -17,11 +17,7 @@ import {
 import { MARK_TYPES } from "@wraps/template-engine/inline-schema";
 import { toggleMark } from "prosemirror-commands";
 import type { Mark, Node as PMNode } from "prosemirror-model";
-import {
-  EditorState,
-  TextSelection,
-  type Transaction,
-} from "prosemirror-state";
+import { EditorState, TextSelection } from "prosemirror-state";
 import { describe, expect, it } from "vitest";
 import {
   depthHints,
@@ -30,6 +26,12 @@ import {
   makeSchema,
   runsToDoc,
 } from "../island/schema";
+import {
+  isStringOnly,
+  newMarkFits,
+  type StringOnlyRule,
+  touchesStringOnly,
+} from "../island/string-only";
 
 const CORPUS = resolve(
   import.meta.dirname,
@@ -53,7 +55,7 @@ type Block = {
   id: string;
   runs: InlineRun[];
   marksAllowed: boolean;
-  stringOnlyKeys: string[];
+  rule: StringOnlyRule;
 };
 
 /** Every text block of a module set, with the runs the engine reads for it and what the island lets it take. */
@@ -66,7 +68,7 @@ function blocks(ms: ModuleSet): Block[] {
         id: b.blockId,
         runs: b.runs,
         marksAllowed: !(b.plain || b.stringOnly),
-        stringOnlyKeys: b.stringOnlyKeys,
+        rule: { keys: b.stringOnlyKeys, newTypes: b.newStringOnlyMarks },
       });
     }
   }
@@ -87,18 +89,19 @@ function island(runs: InlineRun[], change?: (r: InlineRun[]) => InlineRun[]) {
   return docToRuns(doc, depthHints(runs));
 }
 
-/** The island's runs after a ProseMirror transaction on the block's doc (null: the edit doesn't apply here). */
-function islandEdit(
-  runs: InlineRun[],
-  edit: (state: EditorState) => Transaction | null
-): InlineRun[] | null {
+type IslandEdit = (state: EditorState) => EditorState | null;
+
+/** The island's runs after an edit of the block's doc (null: the edit doesn't apply here). */
+function islandEdit(runs: InlineRun[], edit: IslandEdit): InlineRun[] | null {
   const state = EditorState.create({ doc: runsToDoc(makeSchema(), runs) });
-  const tr = edit(state);
-  return tr ? docToRuns(tr.doc, depthHints(runs)) : null;
+  const next = edit(state);
+  return next ? docToRuns(next.doc, depthHints(runs)) : null;
 }
 
-const keyed = (keys: string[]) => (m: Mark) =>
-  Boolean(m.attrs.key) && keys.includes(m.attrs.key);
+const keyed = (rule: StringOnlyRule) => (m: Mark) => isStringOnly(m, rule);
+
+/** Steps of a multi-mark edit the island's rules turned down (`string-only.ts`), by edit. */
+const turnedDown = new Map<string, number>();
 
 /** The block's text nodes with their positions. */
 function texts(doc: PMNode): { node: PMNode; pos: number }[] {
@@ -112,45 +115,121 @@ function texts(doc: PMNode): { node: PMNode; pos: number }[] {
 }
 
 /**
- * Up to four characters of the first text the island takes marks on (outside every string-only mark), as the
- * toolbar's mark buttons would act on them.
+ * `type` added over `from`-`to` the way the toolbar does (the link field's addMark, else the mark button's toggle),
+ * or null where the island's rules turn it down: the selection touches a string-only mark, or a new link would be a
+ * string-only element with something nested in it.
  */
-function addMark(type: string, keys: string[]) {
-  return (state: EditorState): Transaction | null => {
-    const markType = state.schema.marks[type];
+function markRange(
+  state: EditorState,
+  type: string,
+  from: number,
+  to: number,
+  rule: StringOnlyRule
+): EditorState | null {
+  const markType = state.schema.marks[type];
+  const selected = state.apply(
+    state.tr.setSelection(TextSelection.create(state.doc, from, to))
+  );
+  if (!markType || touchesStringOnly(selected, rule)) {
+    return null;
+  }
+  if (type === "link") {
+    if (
+      rule.newTypes.includes("link") &&
+      !newMarkFits(selected, markType, from, to)
+    ) {
+      return null;
+    }
+    return selected.apply(
+      selected.tr.addMark(
+        from,
+        to,
+        markType.create({ href: "https://wraps.dev/new", key: null })
+      )
+    );
+  }
+  let out: EditorState | null = null;
+  toggleMark(markType)(selected, (tr) => {
+    out = selected.apply(tr);
+  });
+  return out;
+}
+
+/**
+ * Up to four characters of the first text the island takes marks on (outside every string-only mark), given each
+ * of `types` in turn; a step the island turns down leaves the text as it was. Two types on one range have the same
+ * reach and no source depth: the engine's rank decides.
+ */
+function addMarks(types: string[], rule: StringOnlyRule): IslandEdit {
+  return (state) => {
     const t = texts(state.doc).find(
       ({ node }) =>
         (node.text?.length ?? 0) >= 2 &&
-        !node.marks.some(keyed(keys)) &&
+        !node.marks.some(keyed(rule)) &&
         // The link field on a link edits that link's whole extent; this adds a new one.
-        !(type === "link" && node.marks.some((m) => m.type.name === "link"))
+        !(
+          types.includes("link") &&
+          node.marks.some((m) => m.type.name === "link")
+        )
     );
-    if (!(t && markType)) {
+    if (!t) {
       return null;
     }
     const from = t.pos;
     const to = t.pos + Math.min(4, t.node.text?.length ?? 0);
-    if (type === "link") {
-      return state.tr.addMark(
-        from,
-        to,
-        markType.create({ href: "https://wraps.dev/new", key: null })
+    let next = state;
+    for (const type of types) {
+      const after = markRange(next, type, from, to, rule);
+      if (after) {
+        next = after;
+      } else {
+        const name = types.join("+");
+        turnedDown.set(name, (turnedDown.get(name) ?? 0) + 1);
+      }
+    }
+    return next;
+  };
+}
+
+/**
+ * A new mark over exactly the extent of the first kept mark (not string-only, not a link): the same reach as the
+ * kept one, so the kept mark's source depth decides the nesting.
+ */
+function overKept(rule: StringOnlyRule): IslandEdit {
+  return (state) => {
+    const children: { node: PMNode; pos: number }[] = [];
+    state.doc.forEach((node, pos) => {
+      children.push({ node, pos });
+    });
+    for (const [i, c] of children.entries()) {
+      const kept = c.node.marks.find(
+        (m) => m.attrs.key && !keyed(rule)(m) && m.type.name !== "link"
+      );
+      if (!kept) {
+        continue;
+      }
+      let end = c.pos + c.node.nodeSize;
+      for (const n of children.slice(i + 1)) {
+        if (!kept.isInSet(n.node.marks)) {
+          break;
+        }
+        end = n.pos + n.node.nodeSize;
+      }
+      return markRange(
+        state,
+        kept.type.name === "italic" ? "bold" : "italic",
+        c.pos,
+        end,
+        rule
       );
     }
-    let out: Transaction | null = null;
-    const selected = state.apply(
-      state.tr.setSelection(TextSelection.create(state.doc, from, to))
-    );
-    toggleMark(markType)(selected, (tr) => {
-      out = tr;
-    });
-    return out;
+    return null;
   };
 }
 
 /** A kept mark (one the source wrote) stretched one character over the text after it. */
-function extendKept(keys: string[]) {
-  return (state: EditorState): Transaction | null => {
+function extendKept(rule: StringOnlyRule): IslandEdit {
+  return (state) => {
     const all = texts(state.doc);
     for (let i = 0; i + 1 < all.length; i++) {
       const a = all[i];
@@ -161,12 +240,12 @@ function extendKept(keys: string[]) {
       const kept = a.node.marks.find(
         (m) =>
           m.attrs.key &&
-          !keyed(keys)(m) &&
+          !keyed(rule)(m) &&
           !m.isInSet(b.node.marks) &&
-          !b.node.marks.some(keyed(keys))
+          !b.node.marks.some(keyed(rule))
       );
       if (kept) {
-        return state.tr.addMark(b.pos, b.pos + 1, kept);
+        return state.apply(state.tr.addMark(b.pos, b.pos + 1, kept));
       }
     }
     return null;
@@ -174,6 +253,14 @@ function extendKept(keys: string[]) {
 }
 
 const ISLAND_MARKS = ["bold", "italic", "underline", "strike", "link"];
+const EDITS = [
+  ...ISLAND_MARKS,
+  "kept",
+  "bold+italic",
+  "link+bold",
+  "bold+link",
+  "over-kept",
+];
 
 const setInline = (ms: ModuleSet, id: string, runs: InlineRun[]) =>
   apply(ms, [{ op: "setInline", id, runs }], { bundleHash: bundleHash(ms) });
@@ -205,7 +292,7 @@ describe("the island's runs and the engine", () => {
     expect(count).toBeGreaterThan(500);
   }, 120_000);
 
-  it("on every corpus block, each mark the toolbar adds and a stretched kept mark are runs setInline accepts", () => {
+  it("on every corpus block, each toolbar mark, two marks on one range, a mark over a kept mark's extent and a stretched kept mark are runs setInline accepts", () => {
     const tried = new Map<string, number>();
     const refused: string[] = [];
     for (const { entry, ms } of corpus()) {
@@ -214,15 +301,16 @@ describe("the island's runs and the engine", () => {
         if (!b.marksAllowed) {
           continue;
         }
-        const edits: [string, (s: EditorState) => Transaction | null][] = [
+        const { rule } = b;
+        const edits: [string, IslandEdit][] = [
           ...ISLAND_MARKS.map(
-            (m) =>
-              [m, addMark(m, b.stringOnlyKeys)] as [
-                string,
-                (s: EditorState) => Transaction | null,
-              ]
+            (m) => [m, addMarks([m], rule)] as [string, IslandEdit]
           ),
-          ["kept", extendKept(b.stringOnlyKeys)],
+          ["kept", extendKept(rule)],
+          ["bold+italic", addMarks(["bold", "italic"], rule)],
+          ["link+bold", addMarks(["link", "bold"], rule)],
+          ["bold+link", addMarks(["bold", "link"], rule)],
+          ["over-kept", overKept(rule)],
         ];
         for (const [name, edit] of edits) {
           const runs = islandEdit(b.runs, edit);
@@ -243,7 +331,10 @@ describe("the island's runs and the engine", () => {
       }
     }
     expect(refused).toEqual([]);
-    for (const name of [...ISLAND_MARKS, "kept"]) {
+    // Where a new link is an <A>, the island turns down bold on it, and a link on bold of the same reach.
+    expect(turnedDown.get("link+bold") ?? 0).toBeGreaterThan(50);
+    expect(turnedDown.get("bold+link") ?? 0).toBeGreaterThan(50);
+    for (const name of EDITS) {
       expect(tried.get(name) ?? 0, name).toBeGreaterThan(50);
     }
   }, 300_000);

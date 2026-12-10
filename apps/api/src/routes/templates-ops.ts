@@ -372,6 +372,7 @@ export const templatesOpsRoutes = createAuthenticatedRoutes("/v1/templates")
         stringOnly: block.stringOnly,
         plainOnly: block.plain,
         stringOnlyKeys: block.stringOnlyKeys,
+        newStringOnlyMarks: block.newStringOnlyMarks,
         keyNodeIds: block.keyNodeIds,
         // The saved row's (org-scoped by the load), not a draft's: free
         // typing of `{{name}}` covers a variable the draft added.

@@ -113,6 +113,7 @@ const script = (parentOrigin: string, nonce: string) => `(function () {
         stringOnly: m.stringOnly,
         plainOnly: m.plainOnly,
         stringOnlyKeys: m.stringOnlyKeys,
+        newStringOnlyMarks: m.newStringOnlyMarks,
         keyNodeIds: m.keyNodeIds
       }, post, where);
     } catch (err) {

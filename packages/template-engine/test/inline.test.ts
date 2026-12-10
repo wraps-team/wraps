@@ -974,6 +974,15 @@ describe("inlineBlockFor: the editor's read, for the text block around any node"
     );
   });
 
+  it("says which new marks would be string-only: a new link is an <A> where the template links with <A>", () => {
+    const kit = moduleSetOf(SITE_KIT);
+    const k = inlineBlockFor(kit, blockIds(kit)[0] as string);
+    expect(k.ok && k.newStringOnlyMarks).toEqual(["code", "link"]);
+    const plain = moduleSetOf(FIXTURE);
+    const p = inlineBlockFor(plain, blockIds(plain)[1] as string);
+    expect(p.ok && p.newStringOnlyMarks).toEqual([]);
+  });
+
   it("passes parseInline's plain and stringOnly through for the block", () => {
     const ms = moduleSetOf(FIXTURE);
     const preview = nodesOf(ms).find((n) => n.tag === "Preview")?.id as string;

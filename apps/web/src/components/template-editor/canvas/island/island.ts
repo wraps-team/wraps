@@ -35,6 +35,11 @@ import {
   NEW_VARIABLE,
   runsToDoc,
 } from "./schema";
+import {
+  newMarkFits,
+  type StringOnlyRule,
+  touchesStringOnly,
+} from "./string-only";
 
 /** What the dashboard sends with `wraps-canvas:edit` (its inline read of the block). */
 export type EditPayload = {
@@ -44,6 +49,8 @@ export type EditPayload = {
   stringOnly: boolean;
   plainOnly: boolean;
   stringOnlyKeys: string[];
+  /** Mark types whose new element would be string-only (see `string-only.ts`); absent from an older read. */
+  newStringOnlyMarks?: string[];
   keyNodeIds: Record<string, string>;
 };
 
@@ -211,28 +218,10 @@ export function createIsland(): IslandApi {
 
   // ---- what the selection may take ------------------------------------------------------------------------------
 
-  /** Whether the selection touches a run inside a string-only mark (site-kit `A`, `Code`). */
-  function touchesStringOnly(state: EditorState, keys: string[]): boolean {
-    if (keys.length === 0) {
-      return false;
-    }
-    const hit = (marks: readonly Mark[]) =>
-      marks.some((m) => m.attrs.key && keys.includes(m.attrs.key));
-    const { from, to, $from } = state.selection;
-    if (from === to) {
-      return (
-        hit($from.marks()) ||
-        hit($from.nodeBefore?.marks ?? []) ||
-        hit($from.nodeAfter?.marks ?? [])
-      );
-    }
-    let found = false;
-    state.doc.nodesBetween(from, to, (n) => {
-      found ||= n.isInline && hit(n.marks);
-      return !found;
-    });
-    return found;
-  }
+  const ruleOf = (p: EditPayload): StringOnlyRule => ({
+    keys: p.stringOnlyKeys,
+    newTypes: p.newStringOnlyMarks ?? [],
+  });
 
   function marksAllowed(state: EditorState): boolean {
     if (!cur) {
@@ -242,7 +231,7 @@ export function createIsland(): IslandApi {
     return !(
       p.plainOnly ||
       p.stringOnly ||
-      touchesStringOnly(state, p.stringOnlyKeys)
+      touchesStringOnly(state, ruleOf(p))
     );
   }
 
@@ -493,7 +482,7 @@ export function createIsland(): IslandApi {
     );
     button(bar, "Link", "Link", {
       pressed: linkOn,
-      disabled: !allowed || (sel.empty && !markExtent(st, link)),
+      disabled: !(allowed && linkRange(st)),
       onClick: () => openLink(view),
     });
     button(bar, "{ }", "Insert a variable", {
@@ -563,15 +552,18 @@ export function createIsland(): IslandApi {
     return input;
   }
 
-  function openLink(view: EditorView) {
-    if (!(cur && marksAllowed(view.state))) {
-      return;
+  /**
+   * What the link field acts on: the whole link around the selection, else the selection; null when there is
+   * nothing to link, or when a new link there would be a string-only element with something nested in it.
+   */
+  function linkRange(st: EditorState) {
+    if (!cur) {
+      return null;
     }
-    const st = view.state;
     const type = st.schema.marks.link as MarkType;
     const ext = markExtent(st, type);
     if (st.selection.empty && !ext) {
-      return;
+      return null;
     }
     const inside =
       ext &&
@@ -580,6 +572,26 @@ export function createIsland(): IslandApi {
     const range = inside
       ? ext
       : { from: st.selection.from, to: st.selection.to, mark: null };
+    const fresh = !range.mark?.attrs.key;
+    if (
+      fresh &&
+      ruleOf(cur.payload).newTypes.includes("link") &&
+      !newMarkFits(st, type, range.from, range.to)
+    ) {
+      return null;
+    }
+    return range;
+  }
+
+  function openLink(view: EditorView) {
+    if (!(cur && marksAllowed(view.state))) {
+      return;
+    }
+    const type = view.state.schema.marks.link as MarkType;
+    const range = linkRange(view.state);
+    if (!range) {
+      return;
+    }
     cur.field = "link";
     cur.bar.replaceChildren();
     const input = fieldInput(
@@ -730,7 +742,7 @@ export function createIsland(): IslandApi {
     // touches a string-only mark, which takes nothing nested; there the text keeps the marks around the caret.
     const flat = payload.plainOnly || payload.stringOnly;
     const flatAt = (st: EditorState) =>
-      flat || touchesStringOnly(st, payload.stringOnlyKeys);
+      flat || touchesStringOnly(st, ruleOf(payload));
     const flatten = (slice: Slice, marks: readonly Mark[]) =>
       new Slice(
         Fragment.from(

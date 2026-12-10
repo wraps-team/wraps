@@ -323,6 +323,54 @@ describe("an edit session", () => {
     expect(bar().button("Bold").getAttribute("aria-pressed")).toBe("true");
   });
 
+  it("where a new link is a string-only <A>: no mark goes inside one, and one goes only around text whose other marks reach past it", () => {
+    const over = { newStringOnlyMarks: ["link"] };
+    const linkTo = (href: string) => {
+      bar().button("Link").click();
+      const input = bar().root.querySelector("input") as HTMLInputElement;
+      input.value = href;
+      input.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Enter", bubbles: true })
+      );
+    };
+    // A new link on "Read", then bold on the same text: refused, and a paste into it comes in flat.
+    const a = mount(over);
+    select(a.view, 0, 4);
+    linkTo("https://wraps.dev/new");
+    select(a.view, 0, 4);
+    expect(bar().button("Bold").disabled).toBe(true);
+    key(a.view, "b", { ctrlKey: true });
+    select(a.view, 2, 2);
+    a.view.pasteHTML("<b>X</b>", new Event("paste") as ClipboardEvent);
+    a.island.finish();
+    const ca = a.sent.at(-1) as Extract<
+      IslandMessage,
+      { type: "wraps-canvas:commit" }
+    >;
+    expect(show(ca.runs)).toBe(
+      "ReXad{link=https://wraps.dev/new} the guide{link=https://wraps.dev} now."
+    );
+
+    // Bold on "Read", then a link over the same text or over more than it: the Link button is off.
+    const b = mount(over);
+    select(b.view, 0, 4);
+    key(b.view, "b", { ctrlKey: true });
+    select(b.view, 0, 4);
+    expect(bar().button("Link").disabled).toBe(true);
+    select(b.view, 0, 8);
+    expect(bar().button("Link").disabled).toBe(true);
+    // Inside a longer bold the new link nests in it: allowed.
+    select(b.view, 1, 3);
+    expect(bar().button("Link").disabled).toBe(false);
+
+    // Without the rule (a template whose new links are <Link>), bold inside a new link is fine.
+    const c = mount();
+    select(c.view, 0, 4);
+    linkTo("https://wraps.dev/new");
+    select(c.view, 0, 4);
+    expect(bar().button("Bold").disabled).toBe(false);
+  });
+
   it("the link field refuses a javascript: URL and links the selection to an https one", () => {
     const { view, island, sent } = mount();
     select(view, 0, 4);

@@ -74,6 +74,7 @@ export type FrameCommand =
       stringOnly: boolean;
       plainOnly: boolean;
       stringOnlyKeys: string[];
+      newStringOnlyMarks: string[];
       keyNodeIds: Record<string, string>;
       islandUrl: string;
     }

@@ -11,6 +11,7 @@ import {
   textBlocks,
   unitsToRuns,
 } from "./analyze";
+import { blockSigOf, resolveVocab, vocabOf } from "./vocab";
 
 export type { InlineMark, InlineRun, ParsedInline } from "./analyze";
 export { inlineMarkSchema, inlineRunSchema, inlineRunsSchema } from "./schema";
@@ -45,6 +46,11 @@ export type InlineBlock =
       blockId: string;
       /** Keys of the marks whose element is string-only (site-kit `A`, `Code`): nothing may nest inside them. */
       stringOnlyKeys: string[];
+      /**
+       * Mark types a new mark of which `setInline` would write as a string-only element in this block (a template
+       * that links with site-kit's `A`): nothing may nest inside such a new mark either.
+       */
+      newStringOnlyMarks: string[];
       /** Each mark's `key` -> its element's tree id (its `data-node-id` in a `nodeIds` render). */
       keyNodeIds: Record<string, string>;
     });
@@ -104,6 +110,18 @@ export function inlineBlockFor(moduleSet: ModuleSet, id: string): InlineBlock {
     stringOnly: a.stringOnly,
     blockMark: a.blockMark,
     stringOnlyKeys,
+    newStringOnlyMarks: newStringOnlyMarks(tree, a.root.el),
     keyNodeIds,
   };
+}
+
+/** The mark types whose new element in a block like `el` would be string-only (the vocabulary `setInline` uses). */
+function newStringOnlyMarks(
+  tree: EntryTree,
+  el: Parameters<typeof blockSigOf>[1]
+): string[] {
+  const vocab = resolveVocab(vocabOf(tree), blockSigOf(tree, el));
+  return Object.keys(vocab)
+    .filter((type) => vocab[type]?.stringOnly)
+    .sort();
 }
