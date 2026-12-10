@@ -1219,6 +1219,16 @@ function createSession(queryClient: QueryClient, initial: Options) {
         endText();
       }
     },
+    /**
+     * A press anywhere in the dashboard, which is outside the frame: end an
+     * open edit, as the frame's blur would. Not every browser moves focus out
+     * of the frame for a press on a control that doesn't take focus.
+     */
+    outsidePress() {
+      if (text?.phase === "open") {
+        finishText();
+      }
+    },
     /** A new document loaded in the frame: an edit in the old one is gone. */
     frameLoaded() {
       if (text) {
@@ -1311,6 +1321,9 @@ export function useCanvasEditor(options: Options) {
     const onPageHide = () => {
       session.keep(true);
     };
+    // Presses inside the frame go to its own document, so this sees only the dashboard's.
+    const onPointerDown = () => session.outsidePress();
+    window.addEventListener("pointerdown", onPointerDown, true);
     window.addEventListener("keydown", onKeyDown);
     document.addEventListener("visibilitychange", onVisibility);
     window.addEventListener("pagehide", onPageHide);
@@ -1318,6 +1331,7 @@ export function useCanvasEditor(options: Options) {
       window.removeEventListener("keydown", onKeyDown);
       document.removeEventListener("visibilitychange", onVisibility);
       window.removeEventListener("pagehide", onPageHide);
+      window.removeEventListener("pointerdown", onPointerDown, true);
       // With no open draft this sends nothing and keeps the turnId, so a
       // StrictMode remount behaves like the first mount.
       session.dispose();

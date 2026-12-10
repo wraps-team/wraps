@@ -1964,6 +1964,19 @@ describe("useCanvasEditor text edits", () => {
     expect(order).toEqual(["ops", "keep"]);
   });
 
+  it("a press in the dashboard ends an open edit: the frame is asked to finish, and its commit lands", async () => {
+    const h = await mount();
+    const frame = bindFrame(h, "commit");
+    await openEdit(h);
+    await act(async () => {
+      window.dispatchEvent(new Event("pointerdown"));
+    });
+    await tick();
+    expect(frame.posted.at(-1)).toEqual({ type: "wraps-canvas:finish" });
+    expect(setInlines()).toHaveLength(1);
+    expect(h.result.current.textEdit).toBeNull();
+  });
+
   it("a finish the frame never answers times out: the edit is lost, said so, and the keep still runs", async () => {
     const h = await mount();
     const frame = bindFrame(h, "silent");

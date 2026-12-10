@@ -27,6 +27,7 @@ import {
 import { EditorView } from "prosemirror-view";
 import { cleanPastedHTML } from "./paste";
 import {
+  depthHints,
   docToRuns,
   isAllowedHref,
   type Look,
@@ -127,6 +128,8 @@ type Session = {
   el: HTMLElement;
   payload: EditPayload;
   saved: { html: string; attrs: [string, string][] };
+  /** Each kept mark's nesting in the read (see `depthHints`). */
+  hints: Map<string, number>;
   initial: string;
   send: Send;
   host: HTMLElement;
@@ -712,6 +715,7 @@ export function createIsland(): IslandApi {
       m.attrs.key ? (looks.get(m.attrs.key) ?? null) : null
     );
     const pmDoc = runsToDoc(schema, payload.runs);
+    const hints = depthHints(payload.runs);
     const attrs = attributesOf.call(el);
     const saved = {
       html: String(innerHTML.get?.call(el) ?? ""),
@@ -818,7 +822,8 @@ export function createIsland(): IslandApi {
       el,
       payload,
       saved,
-      initial: JSON.stringify(docToRuns(pmDoc)),
+      hints,
+      initial: JSON.stringify(docToRuns(pmDoc, hints)),
       send,
       host,
       bar,
@@ -855,8 +860,8 @@ export function createIsland(): IslandApi {
     if (!cur) {
       return;
     }
-    const { send, view, initial, payload } = cur;
-    const runs = docToRuns(view.state.doc);
+    const { send, view, initial, payload, hints } = cur;
+    const runs = docToRuns(view.state.doc, hints);
     if (JSON.stringify(runs) === initial) {
       cancel();
       return;

@@ -250,7 +250,107 @@ const ATOMS: Record<string, InlineRun["type"]> = {
   code_atom: "code",
 };
 
-export function docToRuns(doc: PMNode): InlineRun[] {
+/** The engine's mark order (`MARK_TYPES`), its last tie-break when it nests marks; a test pins the two together. */
+export const MARK_RANK: readonly InlineMark["type"][] = [
+  "link",
+  "span",
+  "bold",
+  "italic",
+  "underline",
+  "strike",
+  "code",
+];
+
+const markId = (m: InlineMark) =>
+  `${m.type}|${m.key ?? ""}|${m.href ?? ""}|${m.hrefExpr ?? ""}`;
+
+/**
+ * Each kept mark's nesting in the read (the number of marks outside it), from the runs the engine gave: ProseMirror
+ * sorts a node's marks by schema order, so the read's outer-to-inner order is lost once the runs become a doc.
+ */
+export function depthHints(runs: InlineRun[]): Map<string, number> {
+  const hints = new Map<string, number>();
+  for (const r of runs) {
+    r.marks.forEach((m, i) => {
+      if (m.key) {
+        hints.set(m.key, Math.max(hints.get(m.key) ?? 0, i));
+      }
+    });
+  }
+  return hints;
+}
+
+/**
+ * Puts each run's marks in the order `setInline` writes them back as JSX, outermost first, because it compares the
+ * runs it re-reads with the ones it was given, order included. It nests the way the engine does: from each run, the
+ * mark that reaches furthest is outermost; ties go to the kept mark nearer the top (`depthHints`), then to new marks,
+ * then to `MARK_RANK`.
+ */
+export function canonicalMarks(
+  runs: InlineRun[],
+  hints: ReadonlyMap<string, number>
+): InlineRun[] {
+  const out: InlineMark[][] = runs.map(() => []);
+  const rank = (m: InlineMark) => MARK_RANK.indexOf(m.type);
+  const depth = (m: InlineMark) =>
+    m.key
+      ? (hints.get(m.key) ?? Number.MAX_SAFE_INTEGER - 1)
+      : Number.MAX_SAFE_INTEGER;
+  const build = (
+    lo: number,
+    hi: number,
+    active: Set<string>,
+    stack: InlineMark[]
+  ) => {
+    let i = lo;
+    while (i < hi) {
+      const rest = (runs[i] as InlineRun).marks.filter(
+        (m) => !active.has(markId(m))
+      );
+      if (rest.length === 0) {
+        out[i] = stack;
+        i++;
+        continue;
+      }
+      const reach = (m: InlineMark) => {
+        let j = i;
+        while (
+          j < hi &&
+          (runs[j] as InlineRun).marks.some((x) => markId(x) === markId(m))
+        ) {
+          j++;
+        }
+        return j;
+      };
+      const [best] = rest
+        .map((m) => ({ m, end: reach(m) }))
+        .sort(
+          (a, b) =>
+            b.end - a.end || depth(a.m) - depth(b.m) || rank(a.m) - rank(b.m)
+        );
+      if (!best) {
+        return;
+      }
+      build(i, best.end, new Set([...active, markId(best.m)]), [
+        ...stack,
+        best.m,
+      ]);
+      i = best.end;
+    }
+  };
+  build(0, runs.length, new Set(), []);
+  return runs.map((r, i) => ({ ...r, marks: out[i] as InlineMark[] }));
+}
+
+/** The doc's runs, marks in `setInline`'s order (see `canonicalMarks`; `hints` from the read's runs). */
+export function docToRuns(
+  doc: PMNode,
+  hints: ReadonlyMap<string, number> = new Map()
+): InlineRun[] {
+  return canonicalMarks(docRuns(doc), hints);
+}
+
+function docRuns(doc: PMNode): InlineRun[] {
   const runs: InlineRun[] = [];
   doc.forEach((n) => {
     const marks: InlineMark[] = n.marks.map((m) => {
