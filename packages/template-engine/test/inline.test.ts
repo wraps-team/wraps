@@ -1085,20 +1085,20 @@ describe("setInline and node ids (whether the canvas may re-map ids by path afte
             marks: [],
           }
         );
-        const before = [...tree.nodes.keys()];
+        const idsBefore = [...tree.nodes.keys()];
         const res = apply(ms, [{ op: "setInline", id: block.id, runs }], {
           bundleHash: bundleHash(ms),
         });
-        const after = new Set(parseEntry(res.moduleSet).nodes.keys());
+        const idsAfter = new Set(parseEntry(res.moduleSet).nodes.keys());
         const prefix = `${block.id.split("#")[0]}.`;
-        const outside = before.filter(
+        const outside = idsBefore.filter(
           (id) => !id.split("#")[0]?.startsWith(prefix)
         );
         expect(
-          outside.filter((id) => !after.has(id)),
+          outside.filter((id) => !idsAfter.has(id)),
           `${entry} ${block.id}`
         ).toEqual([]);
-        expect(after.has(block.id)).toBe(true);
+        expect(idsAfter.has(block.id)).toBe(true);
         checked++;
         break; // one block per template keeps the run short
       }
