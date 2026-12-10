@@ -101,6 +101,21 @@ export type FrameEditHandlers = {
 
 export const FRAME_SANDBOX = "allow-scripts";
 
+/**
+ * Every message the dashboard sends the frame goes through here. The frame is
+ * sandboxed without `allow-same-origin`, so its origin is opaque and `"*"` is
+ * the only target that reaches it (the one exemption from the baseline's
+ * `no-postmessage-wildcard`). What it carries is node ids, runs the frame
+ * already shows, and the island's URL; the frame's own messages go to the
+ * dashboard origin only and carry this render's nonce.
+ */
+function postToFrame(
+  frame: HTMLIFrameElement | null,
+  message: FrameCommand | { type: "wraps-canvas:highlight"; id: string | null }
+) {
+  frame?.contentWindow?.postMessage(message, "*");
+}
+
 type CanvasFrameProps = {
   /** The render route's html (with `data-node-id`s). Never put in the dashboard's DOM. */
   html: string;
@@ -221,21 +236,17 @@ export function CanvasFrame({
       return;
     }
     bindChannel({
-      // The frame's origin is opaque, so the target can only be "*".
-      post: (command) =>
-        frameRef.current?.contentWindow?.postMessage(command, "*"),
+      post: (command) => postToFrame(frameRef.current, command),
       focus: () => frameRef.current?.focus(),
     });
     return () => bindChannel(null);
   }, [bindChannel]);
 
-  // The frame's origin is opaque, so the target can only be "*"; the message
-  // carries nothing but a node id.
   const highlight = useCallback(() => {
-    frameRef.current?.contentWindow?.postMessage(
-      { type: "wraps-canvas:highlight", id: selectedId },
-      "*"
-    );
+    postToFrame(frameRef.current, {
+      type: "wraps-canvas:highlight",
+      id: selectedId,
+    });
   }, [selectedId]);
   // Send it now, and again each time the frame loads a new render.
   useEffect(() => {

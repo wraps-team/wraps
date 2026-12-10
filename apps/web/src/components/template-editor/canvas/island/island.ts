@@ -127,7 +127,7 @@ type Session = {
   view: EditorView;
   el: HTMLElement;
   payload: EditPayload;
-  saved: { html: string; attrs: [string, string][] };
+  saved: { nodes: Node[]; attrs: [string, string][] };
   /** Each kept mark's nesting in the read (see `depthHints`). */
   hints: Map<string, number>;
   initial: string;
@@ -154,10 +154,15 @@ export function createIsland(): IslandApi {
     Element.prototype,
     "attributes"
   )?.get as (this: Element) => NamedNodeMap;
-  const innerHTML = Object.getOwnPropertyDescriptor(
-    Element.prototype,
-    "innerHTML"
-  ) as PropertyDescriptor;
+  const childNodesOf = Object.getOwnPropertyDescriptor(
+    Node.prototype,
+    "childNodes"
+  )?.get as (this: Node) => NodeListOf<ChildNode>;
+  const cloneNode = Node.prototype.cloneNode;
+  const replaceChildren = Element.prototype.replaceChildren;
+  /** Copies of an element's children, to put back later. */
+  const copyChildren = (el: Element) =>
+    Array.from(childNodesOf.call(el), (n) => cloneNode.call(n, true));
   const tagNameOf = Object.getOwnPropertyDescriptor(
     Element.prototype,
     "tagName"
@@ -718,7 +723,7 @@ export function createIsland(): IslandApi {
     const hints = depthHints(payload.runs);
     const attrs = attributesOf.call(el);
     const saved = {
-      html: String(innerHTML.get?.call(el) ?? ""),
+      nodes: copyChildren(el),
       attrs: Array.from(attrs, (a) => [a.name, a.value] as [string, string]),
     };
     // A block that takes no marks (string-only, plain) takes pasted text flat.
@@ -843,9 +848,9 @@ export function createIsland(): IslandApi {
       return;
     }
     const { view, el, saved, host } = cur;
-    const html = String(innerHTML.get?.call(el) ?? "");
+    const kept = keepDom ? copyChildren(el) : saved.nodes;
     view.destroy();
-    innerHTML.set?.call(el, keepDom ? html : saved.html);
+    replaceChildren.call(el, ...kept);
     for (const a of Array.from(attributesOf.call(el))) {
       removeAttr.call(el, a.name);
     }

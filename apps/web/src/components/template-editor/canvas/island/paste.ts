@@ -52,5 +52,9 @@ export function cleanPastedHTML(html: string): string {
   for (const el of withText.slice(0, -1)) {
     el.after(parsed.createElement("br"));
   }
-  return parsed.body.innerHTML;
+  // Serialized node by node (ProseMirror wants a string here); the document is detached, so nothing runs.
+  const serializer = new XMLSerializer();
+  return Array.from(parsed.body.childNodes, (n) =>
+    serializer.serializeToString(n)
+  ).join("");
 }
