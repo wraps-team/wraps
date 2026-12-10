@@ -726,16 +726,20 @@ export function createIsland(): IslandApi {
       nodes: copyChildren(el),
       attrs: Array.from(attrs, (a) => [a.name, a.value] as [string, string]),
     };
-    // A block that takes no marks (string-only, plain) takes pasted text flat.
+    // A block that takes no marks (string-only, plain) takes pasted text flat, and so does a selection that
+    // touches a string-only mark, which takes nothing nested; there the text keeps the marks around the caret.
     const flat = payload.plainOnly || payload.stringOnly;
-    const flatten = (slice: Slice) =>
+    const flatAt = (st: EditorState) =>
+      flat || touchesStringOnly(st, payload.stringOnlyKeys);
+    const flatten = (slice: Slice, marks: readonly Mark[]) =>
       new Slice(
         Fragment.from(
           slice.content.size
             ? schema.text(
                 slice.content
                   .textBetween(0, slice.content.size, " ", " ")
-                  .replace(SPACES, " ") || " "
+                  .replace(SPACES, " ") || " ",
+                marks
               )
             : []
         ),
@@ -800,18 +804,22 @@ export function createIsland(): IslandApi {
           },
         },
         transformPastedHTML: (html) => cleanPastedHTML(html),
-        transformPasted: (slice) => (flat ? flatten(slice) : slice),
-        clipboardTextParser: (text, $context) => {
+        transformPasted: (slice, v) =>
+          flatAt(v.state)
+            ? flatten(slice, flat ? [] : v.state.selection.$from.marks())
+            : slice,
+        clipboardTextParser: (text, $context, _plain, v) => {
           const marks = $context.marks();
+          const breakNode = flatAt(v.state)
+            ? () => schema.text(" ", marks)
+            : () => schema.nodes.hard_break.create();
           const nodes: PMNode[] = [];
           text
             .replace(LINE_BREAKS, "\n")
             .split("\n")
             .forEach((line, i) => {
               if (i > 0) {
-                nodes.push(
-                  flat ? schema.text(" ") : schema.nodes.hard_break.create()
-                );
+                nodes.push(breakNode());
               }
               if (line) {
                 nodes.push(schema.text(line, marks));

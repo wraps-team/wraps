@@ -274,6 +274,36 @@ describe("an edit session", () => {
     expect(outside.sent.at(-1)?.type).toBe("wraps-canvas:commit");
   });
 
+  it("a paste into a string-only mark comes in flat, inside the mark; elsewhere it keeps its marks", () => {
+    const over = { stringOnlyKeys: ["e9"] };
+    const commitOf = (sent: IslandMessage[]) => {
+      const last = sent.at(-1);
+      return last?.type === "wraps-canvas:commit"
+        ? show(last.runs)
+        : last?.type;
+    };
+    const inside = mount(over);
+    // Between "gu" and "ide".
+    select(inside.view, 11, 11);
+    inside.view.pasteHTML(
+      "<p><b>X</b></p><p>Y</p>",
+      new Event("paste") as ClipboardEvent
+    );
+    inside.view.pasteText("1\n2", new Event("paste") as ClipboardEvent);
+    inside.island.finish();
+    expect(commitOf(inside.sent)).toBe(
+      "Read the guX Y1 2ide{link=https://wraps.dev} now."
+    );
+
+    const outside = mount(over);
+    select(outside.view, 0, 0);
+    outside.view.pasteHTML("<b>X</b>", new Event("paste") as ClipboardEvent);
+    outside.island.finish();
+    expect(commitOf(outside.sent)).toBe(
+      "X{bold}Read the guide{link=https://wraps.dev} now."
+    );
+  });
+
   it("the toolbar's mark buttons are disabled while the selection touches a string-only mark", () => {
     const { view } = mount({ stringOnlyKeys: ["e9"] });
     select(view, 10, 12);
