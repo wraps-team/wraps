@@ -2159,6 +2159,51 @@ describe("useCanvasEditor text edits", () => {
     expect(frame.edits()).toHaveLength(2);
   });
 
+  it("a keep that lands while the render after the refusal is out still lets the edit reopen on that render's load", async () => {
+    const h = await mount();
+    await act(async () => {
+      h.result.current.select("0.0#a1");
+    });
+    await styleSelected(h, "padding", "8px");
+    await tick(RENDER_DEBOUNCE_MS);
+    const frame = bindFrame(h);
+    let releaseRender: (() => void) | undefined;
+    api.s.override = (c) => {
+      if (c.path === "/ops") {
+        return REFUSAL;
+      }
+      if (c.path === "/render" && !releaseRender) {
+        return new Promise<Reply>((resolve) => {
+          releaseRender = () =>
+            resolve({
+              status: 200,
+              body: { html: `<p>v${api.s.version}</p>`, issues: [] },
+            });
+        });
+      }
+      return undefined;
+    };
+    await openEdit(h);
+    await act(async () => {
+      h.result.current.frameEdits.onCommit(block(), REFUSED_RUNS);
+    });
+    await tick();
+    expect(releaseRender).toBeDefined();
+    await act(async () => {
+      await h.result.current.flush();
+    });
+    expect(api.keeps()).toHaveLength(1);
+    await act(async () => {
+      releaseRender?.();
+    });
+    await tick();
+    expect(h.result.current.frame.stale).toBe(false);
+    frame.newDocument();
+    frame.load();
+    expect(frame.edits()).toHaveLength(2);
+    expect(frame.edits()[1]?.reason).toBe("<A> only takes plain text");
+  });
+
   it("a refused commit isn't reopened once the template moved: it is caught up, as a 409 is", async () => {
     const h = await mount();
     const frame = bindFrame(h);
