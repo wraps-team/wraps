@@ -510,15 +510,15 @@ message = "No dangerouslySetInnerHTML — sanitize content or use safe alternati
 # sandboxed allow-scripts without allow-same-origin, so its origin is opaque and "*" is the
 # only target that reaches it. The frame->parent direction still posts to the dashboard
 # origin, and every frame message carries a per-srcDoc nonce. canvas-frame.tsx routes every
-# parent->frame post through one helper (postToFrame).
+# parent->frame post through one helper (postToFrame). Pattern, severity, message and file
+# scope (no glob: every file) copy the preset's rule; only the exclusion is added.
 [[rule]]
 id = "no-postmessage-wildcard"
 type = "banned-pattern"
 severity = "error"
 pattern = "\\.postMessage\\(.*,\\s*['\"]\\*['\"]"
 regex = true
-glob = "**/*.{ts,tsx,js,jsx}"
-exclude_glob = ["**/node_modules/**", "apps/web/src/components/template-editor/canvas/canvas-frame.tsx"]
+exclude_glob = ["apps/web/src/components/template-editor/canvas/canvas-frame.tsx"]
 message = "postMessage with '*' origin exposes data to any window — specify the target origin"
 
 # Override security preset: innerHTML is fully removed; keep it out
