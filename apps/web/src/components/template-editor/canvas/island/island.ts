@@ -53,6 +53,8 @@ export type EditPayload = {
   /** Mark types whose new element would be string-only (see `string-only.ts`); absent from an older read. */
   newStringOnlyMarks?: string[];
   keyNodeIds: Record<string, string>;
+  /** The engine refused these runs when last committed: its reason, shown in the toolbar. Enter tries again. */
+  reason?: string;
 };
 
 export type IslandMessage =
@@ -67,7 +69,7 @@ export type At = { x: number; y: number; word: boolean } | null;
 
 export type IslandApi = {
   start(el: HTMLElement, payload: EditPayload, send: Send, at: At): void;
-  /** Ends the session: commits when the runs changed, else cancels. */
+  /** Ends the session: commits when the runs changed (or were refused before), else cancels. */
   finish(): void;
   cancel(): void;
   active(): boolean;
@@ -114,7 +116,7 @@ const DOC_STYLES = `
 
 const BAR_STYLES = `
 :host { all: initial; }
-.bar { position: fixed; z-index: 2147483000; display: flex; gap: 2px; align-items: center; padding: 4px; background: #18181b; border-radius: 9px; box-shadow: 0 6px 24px rgba(0,0,0,.22); font: 500 13px/1 system-ui, sans-serif; color: #fafafa; }
+.bar { position: fixed; z-index: 2147483000; display: flex; flex-wrap: wrap; max-width: 360px; gap: 2px; align-items: center; padding: 4px; background: #18181b; border-radius: 9px; box-shadow: 0 6px 24px rgba(0,0,0,.22); font: 500 13px/1 system-ui, sans-serif; color: #fafafa; }
 .bar[hidden], .menu[hidden] { display: none; }
 button { all: unset; box-sizing: border-box; min-width: 28px; height: 28px; padding: 0 7px; border-radius: 6px; text-align: center; cursor: pointer; color: #e4e4e7; font: inherit; }
 button:hover { background: #27272a; }
@@ -128,6 +130,7 @@ input[aria-invalid="true"] { box-shadow: inset 0 0 0 1px #f87171; }
 .menu li[aria-selected="true"], .menu li:hover { background: #fff7ed; color: #9a3412; }
 .menu .hint { color: #71717a; font: 12px system-ui, sans-serif; cursor: default; }
 .menu .hint:hover { background: none; color: #71717a; }
+.note { flex-basis: 100%; padding: 4px 6px 6px; color: #fecaca; font: 12px/1.4 system-ui, sans-serif; white-space: normal; }
 `;
 
 /** One session's state. */
@@ -146,6 +149,9 @@ type Session = {
   /** The link field or the variable name field is showing: don't rebuild the bar under the person's typing. */
   field: "link" | "variable" | null;
 };
+
+const refusedNote = (reason: string) =>
+  `Not saved: ${reason}. Press Enter to try again, or Esc to discard.`;
 
 export function createIsland(): IslandApi {
   // DOM methods taken now, before any template markup can shadow a name they're reached by.
@@ -269,9 +275,16 @@ export function createIsland(): IslandApi {
       return markType ? toggleMark(markType)(state, dispatch) : true;
     };
 
-  /** A variable can't go inside a string-only mark (it takes plain text only), kept or new. */
+  /**
+   * A variable can't go in a string-only element, which takes plain text only: a string-only block, or a
+   * string-only mark, kept or new.
+   */
   function variablesAllowed(state: EditorState): boolean {
-    return !!cur && !touchesStringOnly(state, ruleOf(cur.payload));
+    return (
+      !!cur &&
+      !cur.payload.stringOnly &&
+      !touchesStringOnly(state, ruleOf(cur.payload))
+    );
   }
 
   function insertVariable(view: EditorView, name: string, from?: number) {
@@ -377,11 +390,11 @@ export function createIsland(): IslandApi {
   }
 
   // A typed or pasted {{name}} becomes a variable chip, written as {{name}} (the form a new variable must take);
-  // inside a string-only mark it stays text.
-  function autoVarPlugin(rule: StringOnlyRule) {
+  // in a string-only block or mark it stays text.
+  function autoVarPlugin(rule: StringOnlyRule, block: boolean) {
     return new Plugin({
       appendTransaction(trs, _old, state) {
-        if (!trs.some((t) => t.docChanged)) {
+        if (block || !trs.some((t) => t.docChanged)) {
           return null;
         }
         const hits: {
@@ -463,6 +476,13 @@ export function createIsland(): IslandApi {
     const allowed = marksAllowed(st);
     bar.replaceChildren();
     menu.hidden = true;
+    if (cur.payload.reason) {
+      const note = make("div");
+      note.className = "note";
+      setAttr.call(note, "role", "alert");
+      note.textContent = refusedNote(cur.payload.reason);
+      append.call(bar, note);
+    }
     for (const b of BUTTONS) {
       const type = st.schema.marks[b.type] as MarkType;
       const on = sel.empty
@@ -794,7 +814,7 @@ export function createIsland(): IslandApi {
       doc: pmDoc,
       plugins: [
         suggestPlugin(payload.variables),
-        autoVarPlugin(ruleOf(payload)),
+        autoVarPlugin(ruleOf(payload), payload.stringOnly),
         history(),
         keymap(keys),
         keymap(baseKeymap),
@@ -895,7 +915,8 @@ export function createIsland(): IslandApi {
     }
     const { send, view, initial, payload, hints } = cur;
     const runs = docToRuns(view.state.doc, hints);
-    if (JSON.stringify(runs) === initial) {
+    // Runs the engine refused were never saved: committing them unchanged tries again.
+    if (!payload.reason && JSON.stringify(runs) === initial) {
       cancel();
       return;
     }

@@ -77,6 +77,8 @@ export type FrameCommand =
       newStringOnlyMarks: string[];
       keyNodeIds: Record<string, string>;
       islandUrl: string;
+      /** Set when this reopens a commit the engine refused: its reason, shown in the island's toolbar. */
+      reason?: string;
     }
   | { type: "wraps-canvas:finish" }
   | { type: "wraps-canvas:cancel" };
@@ -122,6 +124,8 @@ function postToFrame(
 type CanvasFrameProps = {
   /** The render route's html (with `data-node-id`s). Never put in the dashboard's DOM. */
   html: string;
+  /** Changes with each render that lands: each one loads a new document, even with the same html. */
+  revision?: number;
   /**
    * The current tree's id for a node id the frame sent, or null to drop the
    * message (an id that isn't in the tree, and can't be re-mapped to it).
@@ -145,6 +149,7 @@ type CanvasFrameProps = {
  */
 export function CanvasFrame({
   html,
+  revision = 0,
   resolveId,
   selectedId,
   width,
@@ -159,9 +164,10 @@ export function CanvasFrame({
     const n = newFrameNonce();
     return {
       nonce: n,
+      revision,
       srcDoc: withCanvasScript(html, window.location.origin, n),
     };
-  }, [html]);
+  }, [html, revision]);
 
   // The nonce of the srcDoc whose document has fired `load`.
   const loadedNonce = useRef<string | null>(null);
@@ -262,15 +268,11 @@ export function CanvasFrame({
     return () => el?.removeEventListener("load", highlight);
   }, [highlight]);
 
-  useEffect(() => {
-    const el = frameRef.current;
-    const onLoad = () => {
-      loadedNonce.current = latest.current.frame.nonce;
-      latest.current.edits?.onFrameLoad();
-    };
-    el?.addEventListener("load", onLoad);
-    return () => el?.removeEventListener("load", onLoad);
-  }, []);
+  // On the element, not in an effect: a load that came before a passive effect ran would be missed.
+  const onLoad = () => {
+    loadedNonce.current = latest.current.frame.nonce;
+    latest.current.edits?.onFrameLoad();
+  };
 
   return (
     <div
@@ -282,8 +284,10 @@ export function CanvasFrame({
         } as CSSProperties
       }
     >
+      {/** biome-ignore lint/a11y/noNoninteractiveElementInteractions: `load` is the document finishing, not a person's interaction; there is nothing here for a keyboard user to miss */}
       <iframe
         className="block h-(--canvas-h) w-full border-0"
+        onLoad={onLoad}
         ref={frameRef}
         sandbox={FRAME_SANDBOX}
         srcDoc={frame.srcDoc}

@@ -2039,7 +2039,7 @@ describe("useCanvasEditor text edits", () => {
     expect(h.result.current.textEdit).toBeNull();
   });
 
-  it("a refused setInline shows the error and re-renders the frame over the island's text", async () => {
+  it("a setInline that fails for another reason than the engine's shows the error and re-renders the frame over the island's text", async () => {
     const h = await mount();
     bindFrame(h);
     await openEdit(h);
@@ -2054,6 +2054,162 @@ describe("useCanvasEditor text edits", () => {
     await tick();
     expect(h.result.current.opError).toBe("Bad runs");
     expect(api.renders()).toHaveLength(renders + 1);
+  });
+
+  const REFUSED_RUNS = [
+    { type: "text" as const, text: "Hello {{plan}}", marks: [] },
+  ];
+  const REFUSAL: Reply = {
+    status: 422,
+    body: {
+      error: "invalid_op",
+      message: "op 0 (setInline): <A> only takes plain text",
+      opIndex: 0,
+    },
+  };
+
+  /** Opens a session, then commits runs the engine refuses (while `refuse` holds). */
+  async function refusedCommit(h: Hook) {
+    let refuse = true;
+    api.s.override = (c) => (c.path === "/ops" && refuse ? REFUSAL : undefined);
+    await openEdit(h);
+    const id = block();
+    await act(async () => {
+      h.result.current.frameEdits.onCommit(id, REFUSED_RUNS);
+    });
+    await tick();
+    return {
+      id,
+      accept: () => {
+        refuse = false;
+      },
+    };
+  }
+
+  it("a commit the engine refuses reopens on the block once the frame's next document loads, with the refused runs and the engine's reason", async () => {
+    const h = await mount();
+    const frame = bindFrame(h);
+    const renders = api.renders().length;
+    const revision = h.result.current.frame.revision;
+    const { id } = await refusedCommit(h);
+    // The frame is put back to the template's text first, as a new document even though the html is the same;
+    // nothing reopens on the old document.
+    expect(api.renders()).toHaveLength(renders + 1);
+    expect(h.result.current.frame.revision).toBe(revision + 1);
+    expect(frame.edits()).toHaveLength(1);
+    expect(h.result.current.textEdit).toBeNull();
+    expect(h.result.current.opError).toBeNull();
+    // Another block's edit waits for the reopen.
+    act(() => h.result.current.requestEdit(id));
+    expect(api.inlines()).toHaveLength(1);
+    frame.newDocument();
+    frame.load();
+    const [first, again] = frame.edits();
+    expect(again).toEqual({
+      ...first,
+      runs: REFUSED_RUNS,
+      reason: "<A> only takes plain text",
+    });
+    // The original read is reused: no second read.
+    expect(api.inlines()).toHaveLength(1);
+    expect(h.result.current.textEdit).toEqual({ phase: "open", id });
+  });
+
+  it("a reopened edit commits again on Enter, and Escape discards it", async () => {
+    const h = await mount();
+    const frame = bindFrame(h);
+    const { id, accept } = await refusedCommit(h);
+    frame.newDocument();
+    frame.load();
+    accept();
+    await act(async () => {
+      h.result.current.frameEdits.onCommit(id, RUNS);
+    });
+    await tick();
+    expect(setInlines()).toHaveLength(2);
+    expect(h.result.current.textEdit).toBeNull();
+    expect(frame.edits()).toHaveLength(2);
+
+    const h2 = await mount();
+    const frame2 = bindFrame(h2);
+    const second = await refusedCommit(h2);
+    frame2.newDocument();
+    frame2.load();
+    act(() => h2.result.current.frameEdits.onCancelled(second.id));
+    await tick();
+    expect(h2.result.current.textEdit).toBeNull();
+    expect(frame2.edits()).toHaveLength(2);
+  });
+
+  it("a keep between the refusal and the reopen still reopens: it moves the hash but no node", async () => {
+    const h = await mount();
+    await act(async () => {
+      h.result.current.select("0.0#a1");
+    });
+    await styleSelected(h, "padding", "8px");
+    await tick(RENDER_DEBOUNCE_MS);
+    const frame = bindFrame(h);
+    await refusedCommit(h);
+    await act(async () => {
+      await h.result.current.flush();
+    });
+    expect(api.keeps()).toHaveLength(1);
+    frame.newDocument();
+    frame.load();
+    expect(frame.edits()).toHaveLength(2);
+  });
+
+  it("a refused commit isn't reopened once the template moved: it is caught up, as a 409 is", async () => {
+    const h = await mount();
+    const frame = bindFrame(h);
+    const { accept } = await refusedCommit(h);
+    accept();
+    await act(async () => {
+      h.result.current.select("0.0#a1");
+    });
+    await styleSelected(h, "padding", "8px");
+    await tick();
+    frame.newDocument();
+    frame.load();
+    await tick();
+    expect(frame.edits()).toHaveLength(1);
+    expect(h.result.current.textEdit).toBeNull();
+    expect(h.result.current.notice?.message).toBe(NOTICES.refreshed);
+  });
+
+  it("a 409 for a commit keeps the conflict handling: caught up, not reopened", async () => {
+    const h = await mount();
+    const frame = bindFrame(h);
+    api.s.override = (c) => (c.path === "/ops" ? CONFLICT : undefined);
+    await openEdit(h);
+    await act(async () => {
+      h.result.current.frameEdits.onCommit(block(), RUNS);
+    });
+    await tick();
+    frame.newDocument();
+    frame.load();
+    expect(frame.edits()).toHaveLength(1);
+    expect(h.result.current.notice?.message).toBe(NOTICES.refreshed);
+  });
+
+  it("'wasn't saved' outlives the idle keep after a press with a silent frame", async () => {
+    const h = await mount();
+    await act(async () => {
+      h.result.current.select("0.0#a1");
+    });
+    await styleSelected(h, "padding", "8px");
+    await tick(RENDER_DEBOUNCE_MS);
+    bindFrame(h, "silent");
+    await openEdit(h);
+    await act(async () => {
+      window.dispatchEvent(new Event("pointerdown"));
+    });
+    await tick(FINISH_TIMEOUT_MS);
+    expect(h.result.current.notice?.message).toBe(NOTICES.editLost);
+    const keeps = api.keeps().length;
+    await tick(IDLE_KEEP_MS);
+    expect(api.keeps()).toHaveLength(keeps + 1);
+    expect(h.result.current.notice?.message).toBe(NOTICES.editLost);
   });
 
   it("an edit made during a text edit waits for its commit, and keeps its own target", async () => {

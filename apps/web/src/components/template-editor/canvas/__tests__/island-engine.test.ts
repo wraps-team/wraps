@@ -51,11 +51,17 @@ function files(dir: string, root = dir): Record<string, string> {
   return out;
 }
 
+/**
+ * What the island lets a block take: the string-only rule for its marks, and whether the block itself takes marks
+ * (not plain, not string-only) and variables (not string-only).
+ */
+type Rules = StringOnlyRule & { marks: boolean; vars: boolean };
+
 type Block = {
   id: string;
   runs: InlineRun[];
-  marksAllowed: boolean;
-  rule: StringOnlyRule;
+  stringOnly: boolean;
+  rule: Rules;
 };
 
 /** Every text block of a module set, with the runs the engine reads for it and what the island lets it take. */
@@ -67,8 +73,13 @@ function blocks(ms: ModuleSet): Block[] {
       seen.set(b.blockId, {
         id: b.blockId,
         runs: b.runs,
-        marksAllowed: !(b.plain || b.stringOnly),
-        rule: { keys: b.stringOnlyKeys, newTypes: b.newStringOnlyMarks },
+        stringOnly: b.stringOnly,
+        rule: {
+          keys: b.stringOnlyKeys,
+          newTypes: b.newStringOnlyMarks,
+          marks: !(b.plain || b.stringOnly),
+          vars: !b.stringOnly,
+        },
       });
     }
   }
@@ -116,21 +127,21 @@ function texts(doc: PMNode): { node: PMNode; pos: number }[] {
 
 /**
  * `type` added over `from`-`to` the way the toolbar does (the link field's addMark, else the mark button's toggle),
- * or null where the island's rules turn it down: the selection touches a string-only mark, or a new link would be a
- * string-only element with something nested in it.
+ * or null where the island's rules turn it down: the block takes no marks, the selection touches a string-only mark,
+ * or a new link would be a string-only element with something nested in it.
  */
 function markRange(
   state: EditorState,
   type: string,
   from: number,
   to: number,
-  rule: StringOnlyRule
+  rule: Rules
 ): EditorState | null {
   const markType = state.schema.marks[type];
   const selected = state.apply(
     state.tr.setSelection(TextSelection.create(state.doc, from, to))
   );
-  if (!markType || touchesStringOnly(selected, rule)) {
+  if (!(markType && rule.marks) || touchesStringOnly(selected, rule)) {
     return null;
   }
   if (type === "link") {
@@ -160,7 +171,7 @@ function markRange(
  * of `types` in turn; a step the island turns down leaves the text as it was. Two types on one range have the same
  * reach and no source depth: the engine's rank decides.
  */
-function addMarks(types: string[], rule: StringOnlyRule): IslandEdit {
+function addMarks(types: string[], rule: Rules): IslandEdit {
   return (state) => {
     const t = texts(state.doc).find(
       ({ node }) =>
@@ -193,17 +204,17 @@ function addMarks(types: string[], rule: StringOnlyRule): IslandEdit {
 
 /**
  * A `{{plan}}` chip at `pos` with the marks there, as the island inserts one, or null where its rules turn it down
- * (the caret touches a string-only mark).
+ * (a string-only block, or the caret touches a string-only mark).
  */
 function varAt(
   state: EditorState,
   pos: number,
-  rule: StringOnlyRule
+  rule: Rules
 ): EditorState | null {
   const caret = state.apply(
     state.tr.setSelection(TextSelection.create(state.doc, pos))
   );
-  if (touchesStringOnly(caret, rule)) {
+  if (!rule.vars || touchesStringOnly(caret, rule)) {
     return null;
   }
   const chip = state.schema.nodes.variable?.create(
@@ -221,15 +232,21 @@ const firstText = (state: EditorState, ok: (n: PMNode) => boolean) =>
   );
 
 /** A variable after the first character of the first text outside every string-only mark. */
-function addVar(rule: StringOnlyRule): IslandEdit {
+function addVar(rule: Rules): IslandEdit {
   return (state) => {
     const t = firstText(state, (n) => !n.marks.some(keyed(rule)));
+    if (t && !rule.vars) {
+      turnedDown.set(
+        "var-in-string-only-block",
+        (turnedDown.get("var-in-string-only-block") ?? 0) + 1
+      );
+    }
     return t ? varAt(state, t.pos + 1, rule) : null;
   };
 }
 
 /** A variable inside the first kept string-only mark; the island turns it down, so the text stays as it was. */
-function varInStringOnly(rule: StringOnlyRule): IslandEdit {
+function varInStringOnly(rule: Rules): IslandEdit {
   return (state) => {
     const t = firstText(state, (n) => n.marks.some(keyed(rule)));
     if (!t) {
@@ -247,7 +264,7 @@ function varInStringOnly(rule: StringOnlyRule): IslandEdit {
 }
 
 /** A new link on the first free text, then a variable inside it (turned down where a new link is an `A`). */
-function linkThenVar(rule: StringOnlyRule): IslandEdit {
+function linkThenVar(rule: Rules): IslandEdit {
   return (state) => {
     const linked = addMarks(["link"], rule)(state);
     if (!linked) {
@@ -271,7 +288,7 @@ function linkThenVar(rule: StringOnlyRule): IslandEdit {
  * A new mark over exactly the extent of the first kept mark (not string-only, not a link): the same reach as the
  * kept one, so the kept mark's source depth decides the nesting.
  */
-function overKept(rule: StringOnlyRule): IslandEdit {
+function overKept(rule: Rules): IslandEdit {
   return (state) => {
     const children: { node: PMNode; pos: number }[] = [];
     state.doc.forEach((node, pos) => {
@@ -304,7 +321,7 @@ function overKept(rule: StringOnlyRule): IslandEdit {
 }
 
 /** A kept mark (one the source wrote) stretched one character over the text after it. */
-function extendKept(rule: StringOnlyRule): IslandEdit {
+function extendKept(rule: Rules): IslandEdit {
   return (state) => {
     const all = texts(state.doc);
     for (let i = 0; i + 1 < all.length; i++) {
@@ -370,14 +387,15 @@ describe("the island's runs and the engine", () => {
     expect(count).toBeGreaterThan(500);
   }, 120_000);
 
-  it("on every corpus block, each toolbar mark, two marks on one range, a mark over a kept mark's extent and a stretched kept mark are runs setInline accepts", () => {
+  it("on every corpus block, string-only and plain ones too, each toolbar mark, two marks on one range, a mark over a kept mark's extent, a stretched kept mark and a variable are runs setInline accepts", () => {
     const tried = new Map<string, number>();
     const refused: string[] = [];
+    let stringOnlyBlocks = 0;
     for (const { entry, ms } of corpus()) {
       const hash = bundleHash(ms);
       for (const b of blocks(ms)) {
-        if (!b.marksAllowed) {
-          continue;
+        if (b.stringOnly) {
+          stringOnlyBlocks++;
         }
         const { rule } = b;
         const edits: [string, IslandEdit][] = [
@@ -418,6 +436,14 @@ describe("the island's runs and the engine", () => {
     // No variable goes inside a string-only mark, kept or new.
     expect(turnedDown.get("var-in-string-only") ?? 0).toBeGreaterThan(20);
     expect(turnedDown.get("link+var") ?? 0).toBeGreaterThan(50);
+    // Nor in a string-only block (the corpus has 9), which takes no marks either.
+    expect(stringOnlyBlocks).toBeGreaterThan(5);
+    expect(turnedDown.get("bold") ?? 0).toBeGreaterThanOrEqual(
+      stringOnlyBlocks
+    );
+    expect(turnedDown.get("var-in-string-only-block") ?? 0).toBe(
+      stringOnlyBlocks
+    );
     for (const name of EDITS) {
       expect(tried.get(name) ?? 0, name).toBeGreaterThan(50);
     }

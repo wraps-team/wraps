@@ -433,7 +433,7 @@ describe("an edit session", () => {
     });
   });
 
-  it("no variable goes inside a string-only mark, kept or new: the { } button is off and a typed {{name}} stays text", () => {
+  it("no variable chip goes in a string-only element, kept or new mark or the block: the { } button is off and a typed {{name}} stays text", () => {
     // The kept site-kit link on "guide" (9-14).
     const kept = mount({ stringOnlyKeys: ["e9"] });
     select(kept.view, 11, 11);
@@ -446,9 +446,25 @@ describe("an edit session", () => {
       IslandMessage,
       { type: "wraps-canvas:commit" }
     >;
-    expect(show(ck.runs)).toBe(
-      "Read the gu{{plan}}ide{link=https://wraps.dev} now."
+    // No chip, but the braces are still text setInline reads as a variable, which the <A> refuses: that commit
+    // reopens with the person's text (refused-edit.test.tsx), so these runs are not the saved result.
+    expect(ck.runs.some((r) => r.type === "var")).toBe(false);
+    expect(show(ck.runs)).toContain("{{plan}}");
+
+    // A string-only block (a button): no chip anywhere in it.
+    const button = mount({ stringOnly: true });
+    select(button.view, 2, 2);
+    expect(bar().button("Insert a variable").disabled).toBe(true);
+    button.view.dispatch(button.view.state.tr.insertText("{{plan}} ", 0));
+    expect(button.view.state.doc.textContent).toBe(
+      "{{plan}} Read the guide now."
     );
+    button.island.finish();
+    const cb = button.sent.at(-1) as Extract<
+      IslandMessage,
+      { type: "wraps-canvas:commit" }
+    >;
+    expect(cb.runs.some((r) => r.type === "var")).toBe(false);
 
     // A new link where new links are <A>.
     const fresh = mount({ newStringOnlyMarks: ["link"] });
@@ -468,6 +484,40 @@ describe("an edit session", () => {
       { type: "wraps-canvas:commit" }
     >;
     expect(cf.runs.some((r) => r.type === "var")).toBe(false);
+  });
+});
+
+describe("a reopened edit (a commit the engine refused)", () => {
+  const REASON = "<A> only takes plain text";
+
+  it("shows the engine's reason in the toolbar, and Enter commits the refused runs again even unchanged", () => {
+    const { island, sent } = mount({ reason: REASON });
+    const note = bar().root.querySelector("[role=alert]");
+    expect(note?.textContent).toBe(
+      `Not saved: ${REASON}. Press Enter to try again, or Esc to discard.`
+    );
+    expect(island.active()).toBe(true);
+    island.finish();
+    expect(sent.at(-1)).toEqual({
+      type: "wraps-canvas:commit",
+      id: "0.1#aaaaaa",
+      runs: payload().runs,
+    });
+  });
+
+  it("Escape discards it, putting back what the block showed", () => {
+    const { view, sent } = mount({ reason: REASON });
+    key(view, "Escape");
+    expect(sent.at(-1)).toEqual({
+      type: "wraps-canvas:cancelled",
+      id: "0.1#aaaaaa",
+    });
+    expect(document.body.innerHTML).toBe(BLOCK);
+  });
+
+  it("a first open shows no note", () => {
+    mount();
+    expect(bar().root.querySelector("[role=alert]")).toBeNull();
   });
 });
 
