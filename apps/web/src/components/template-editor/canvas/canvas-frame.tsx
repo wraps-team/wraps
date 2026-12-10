@@ -85,6 +85,8 @@ export type FrameChannel = {
   post: (command: FrameCommand) => void;
   /** Moves focus into the frame, so the island can take it (an edit started from the inspector). */
   focus: () => void;
+  /** The current srcDoc's document has fired `load`: its ids and nonce are the ones a session pins. */
+  ready: () => boolean;
 };
 
 /** The text-edit session's messages from the frame, ids already resolved against the tree. */
@@ -94,7 +96,7 @@ export type FrameEditHandlers = {
   onCommit: (id: string, runs: InlineRun[]) => void;
   onCancelled: (id: string) => void;
   onIslandError: (message: string) => void;
-  /** The frame loaded a document (a new render): any edit in it is gone. */
+  /** The frame loaded a document (a new render): any edit in the one before is gone. */
   onFrameLoad: () => void;
   bindChannel: (channel: FrameChannel | null) => void;
 };
@@ -160,6 +162,8 @@ export function CanvasFrame({
     };
   }, [html]);
 
+  // The nonce of the srcDoc whose document has fired `load`.
+  const loadedNonce = useRef<string | null>(null);
   const latest = useRef({ resolveId, onSelect, onHover, onUndo, edits, frame });
   latest.current = { resolveId, onSelect, onHover, onUndo, edits, frame };
 
@@ -238,6 +242,7 @@ export function CanvasFrame({
     bindChannel({
       post: (command) => postToFrame(frameRef.current, command),
       focus: () => frameRef.current?.focus(),
+      ready: () => loadedNonce.current === latest.current.frame.nonce,
     });
     return () => bindChannel(null);
   }, [bindChannel]);
@@ -258,7 +263,10 @@ export function CanvasFrame({
 
   useEffect(() => {
     const el = frameRef.current;
-    const onLoad = () => latest.current.edits?.onFrameLoad();
+    const onLoad = () => {
+      loadedNonce.current = latest.current.frame.nonce;
+      latest.current.edits?.onFrameLoad();
+    };
     el?.addEventListener("load", onLoad);
     return () => el?.removeEventListener("load", onLoad);
   }, []);

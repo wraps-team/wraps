@@ -163,6 +163,26 @@ describe("CanvasFrame", () => {
     expect(props.edits.bindChannel).toHaveBeenLastCalledWith(null);
   });
 
+  it("the channel is ready only once the current srcDoc's document has loaded", () => {
+    const { iframe, props, rerender } = mount();
+    const channel = props.edits.bindChannel.mock.calls[0]?.[0];
+    expect(channel?.ready()).toBe(false);
+    iframe.dispatchEvent(new Event("load"));
+    expect(channel?.ready()).toBe(true);
+    const first = nonceOf(iframe);
+    rerender(
+      <CanvasFrame
+        {...props}
+        html='<html><body><h1 data-node-id="0.0#h">Bye</h1></body></html>'
+      />
+    );
+    expect(nonceOf(iframe)).not.toBe(first);
+    expect(channel?.ready()).toBe(false);
+    iframe.dispatchEvent(new Event("load"));
+    expect(channel?.ready()).toBe(true);
+    expect(props.edits.onFrameLoad).toHaveBeenCalledTimes(2);
+  });
+
   it("ignores a message from any other source", () => {
     const { props } = mount();
     post({ type: "wraps-canvas:select", id: "0.0#h" }, window);

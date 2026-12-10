@@ -1810,8 +1810,9 @@ describe("useCanvasEditor text edits", () => {
   const block = () => `0.1#b${api.s.version}`;
 
   /**
-   * A stand-in for the frame. `onFinish` is how it answers the editor's
-   * finish: commit the runs (the default), cancel, or say nothing.
+   * A stand-in for the frame, its current document loaded. `onFinish` is how
+   * it answers the editor's finish: commit the runs (the default), cancel, or
+   * say nothing.
    */
   function bindFrame(
     h: Hook,
@@ -1835,11 +1836,22 @@ describe("useCanvasEditor text edits", () => {
         }
       }),
       focus: vi.fn(),
+      ready: vi.fn(() => loaded),
     };
+    let loaded = true;
     act(() => h.result.current.frameEdits.bindChannel(channel));
     return {
       channel,
       posted,
+      /** The frame took a new srcDoc whose document hasn't fired `load` yet. */
+      newDocument: () => {
+        loaded = false;
+      },
+      /** That document's `load`. */
+      load: () => {
+        loaded = true;
+        act(() => h.result.current.frameEdits.onFrameLoad());
+      },
       edits: () => posted.filter((c) => c.type === "wraps-canvas:edit"),
     };
   }
@@ -2061,7 +2073,7 @@ describe("useCanvasEditor text edits", () => {
     expect(h.result.current.notice?.message).toBe(NOTICES.refreshed);
   });
 
-  it("a request while a session is pending or open is ignored; a new frame document ends the session", async () => {
+  it("a request while a session is pending or open is ignored", async () => {
     const h = await mount();
     bindFrame(h);
     await act(async () => {
@@ -2072,7 +2084,96 @@ describe("useCanvasEditor text edits", () => {
     act(() => h.result.current.requestEdit(block()));
     await tick();
     expect(api.inlines()).toHaveLength(1);
-    act(() => h.result.current.frameEdits.onFrameLoad());
+    expect(h.result.current.textEdit?.phase).toBe("open");
+  });
+
+  it("no session opens before the frame's current document has loaded", async () => {
+    const h = await mount();
+    const frame = bindFrame(h);
+    frame.newDocument();
+    await act(async () => {
+      h.result.current.requestEdit(block());
+    });
+    await tick();
+    expect(h.result.current.notice?.message).toBe(NOTICES.waitForPreview);
+    expect(api.inlines()).toHaveLength(0);
     expect(h.result.current.textEdit).toBeNull();
+    frame.load();
+    await openEdit(h);
+    expect(h.result.current.textEdit?.phase).toBe("open");
+  });
+
+  it("a request that is still reading when the frame takes a new document doesn't open", async () => {
+    const h = await mount();
+    const frame = bindFrame(h);
+    await act(async () => {
+      h.result.current.requestEdit(block());
+      frame.newDocument();
+    });
+    await tick();
+    expect(api.inlines()).toHaveLength(1);
+    expect(frame.edits()).toHaveLength(0);
+    expect(h.result.current.textEdit).toBeNull();
+    expect(h.result.current.notice?.message).toBe(NOTICES.waitForPreview);
+  });
+
+  it("a new frame document ends an open session and says the edit was lost", async () => {
+    const h = await mount();
+    const frame = bindFrame(h);
+    await openEdit(h);
+    frame.newDocument();
+    frame.load();
+    expect(h.result.current.textEdit).toBeNull();
+    expect(h.result.current.notice?.message).toBe(NOTICES.editLost);
+    // Its commit, if one still arrives, is dropped.
+    act(() => h.result.current.frameEdits.onCommit(block(), RUNS));
+    await tick();
+    expect(setInlines()).toHaveLength(0);
+  });
+
+  it("a press then an exit with a silent frame share one finish, and the loss is said", async () => {
+    const h = await mount();
+    const frame = bindFrame(h, "silent");
+    await selectHeading(h);
+    await styleSelected(h, "textAlign", "center");
+    await tick(RENDER_DEBOUNCE_MS);
+    await openEdit(h);
+    let kept: Promise<boolean> = Promise.resolve(false);
+    await act(async () => {
+      window.dispatchEvent(new Event("pointerdown"));
+      kept = h.result.current.flush();
+    });
+    await tick(FINISH_TIMEOUT_MS);
+    await expect(kept).resolves.toBe(true);
+    expect(api.keeps()).toHaveLength(1);
+    expect(
+      frame.posted.filter((c) => c.type === "wraps-canvas:finish")
+    ).toHaveLength(1);
+    expect(frame.posted.at(-1)).toEqual({ type: "wraps-canvas:cancel" });
+    expect(h.result.current.notice?.message).toBe(NOTICES.editLost);
+    expect(h.result.current.textEdit).toBeNull();
+  });
+
+  it("a press alone with a silent frame says the edit was lost", async () => {
+    const h = await mount();
+    bindFrame(h, "silent");
+    await openEdit(h);
+    await act(async () => {
+      window.dispatchEvent(new Event("pointerdown"));
+    });
+    await tick(FINISH_TIMEOUT_MS);
+    expect(h.result.current.notice?.message).toBe(NOTICES.editLost);
+    expect(h.result.current.textEdit).toBeNull();
+  });
+
+  it("an island mounted for no open session is told to stand down", async () => {
+    const h = await mount();
+    const frame = bindFrame(h);
+    await openEdit(h);
+    act(() => h.result.current.frameEdits.onEditing(block()));
+    expect(frame.posted.at(-1)?.type).toBe("wraps-canvas:edit");
+    act(() => h.result.current.frameEdits.onCancelled(block()));
+    act(() => h.result.current.frameEdits.onEditing(block()));
+    expect(frame.posted.at(-1)).toEqual({ type: "wraps-canvas:cancel" });
   });
 });

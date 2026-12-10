@@ -249,6 +249,8 @@ type TextSession = {
   /** The block, once open. */
   id: string | null;
   committed: boolean;
+  /** The finish in flight: every caller waits on the same one and learns the same outcome. */
+  finishing?: Promise<boolean>;
 };
 
 function isTextField(target: EventTarget | null): boolean {
@@ -877,12 +879,17 @@ function createSession(queryClient: QueryClient, initial: Options) {
 
   // ---- text edits ----------------------------------------------------------
 
-  /** The frame is behind the tree, or about to be replaced: its ids can't be trusted for a session. */
+  /**
+   * The frame is behind the tree, about to be replaced, or its current
+   * document hasn't loaded yet (that load would end a session opened before
+   * it): its ids can't be trusted for a session.
+   */
   const frameBusy = () =>
     state.frame.stale ||
     state.frame.shifted ||
     state.frame.rendering ||
-    state.frame.html === null;
+    state.frame.html === null ||
+    !channel?.ready();
 
   function startText(): TextSession {
     const session: TextSession = {
@@ -1012,7 +1019,8 @@ function createSession(queryClient: QueryClient, initial: Options) {
    * Ends the session before something that must come after it: an open one
    * is asked to finish (commit if changed, else cancel), and waited for up to
    * `FINISH_TIMEOUT_MS`; a pending one is dropped, so no session opens after.
-   * Resolves true when the frame never answered (the edit is lost).
+   * Resolves true when the frame never answered (the edit is lost). Every
+   * caller during one finish gets the same promise, so each learns the loss.
    */
   function finishText(): Promise<boolean> {
     const session = text;
@@ -1023,7 +1031,10 @@ function createSession(queryClient: QueryClient, initial: Options) {
       endText();
       return Promise.resolve(false);
     }
-    return new Promise((resolve) => {
+    if (session.finishing) {
+      return session.finishing;
+    }
+    session.finishing = new Promise((resolve) => {
       let settled = false;
       const timer = setTimeout(() => {
         if (settled) {
@@ -1046,6 +1057,7 @@ function createSession(queryClient: QueryClient, initial: Options) {
       });
       channel?.post({ type: "wraps-canvas:finish" });
     });
+    return session.finishing;
   }
 
   /**
@@ -1185,9 +1197,15 @@ function createSession(queryClient: QueryClient, initial: Options) {
       const session = startText();
       enqueue(() => openText(session, id));
     },
-    /** The island mounted on the open session's block. */
-    frameEditing(_id: string) {
-      // Nothing to do: the session is already open. Kept for the protocol's sake.
+    /**
+     * The island mounted. One the parent isn't waiting on (its session already
+     * ended) is told to stand down, so nobody types into an edit whose commit
+     * would be dropped.
+     */
+    frameEditing(id: string) {
+      if (!isOpen(id)) {
+        channel?.post({ type: "wraps-canvas:cancel" });
+      }
     },
     /** The frame's commit: accepted once, for the open session's block only. */
     frameCommit(id: string, runs: InlineRun[]) {
@@ -1226,13 +1244,25 @@ function createSession(queryClient: QueryClient, initial: Options) {
      */
     outsidePress() {
       if (text?.phase === "open") {
-        finishText();
+        finishText().then((lost) => {
+          if (lost) {
+            set({ notice: { tone: "error", message: NOTICES.editLost } });
+          }
+        });
       }
     },
-    /** A new document loaded in the frame: an edit in the old one is gone. */
+    /**
+     * A new document loaded in the frame: an edit in the old one is gone. No
+     * session opens before the current document's load (see `frameBusy`), so
+     * this load is always a later one.
+     */
     frameLoaded() {
       if (text) {
+        const wasOpen = text.phase === "open";
         endText();
+        if (wasOpen) {
+          set({ notice: { tone: "error", message: NOTICES.editLost } });
+        }
       }
     },
     islandError(message: string) {

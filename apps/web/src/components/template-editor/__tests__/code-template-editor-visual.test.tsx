@@ -239,6 +239,8 @@ function stubApi(
     json(200, { turnId: "t", bundleHash: "bh-kept" })
 ) {
   const calls: Route[] = [];
+  let renders = 0;
+  let bundleHash = "bh-1";
   const fetchMock = vi.fn(async (url: string, init: RequestInit = {}) => {
     const method = init.method ?? "GET";
     calls.push({
@@ -252,13 +254,29 @@ function stubApi(
         : json(200, tree);
     }
     if (url.endsWith("/editor/render")) {
+      renders += 1;
       return json(200, {
-        html: '<html><body><h1 data-node-id="0.0#h">Welcome</h1></body></html>',
+        // Each render is a new document, as a real one after an edit would be.
+        html: `<html><body><h1 data-node-id="0.0#h">Welcome</h1><!-- ${renders} --></body></html>`,
         issues: [],
       });
     }
     if (url.endsWith("/editor/ops")) {
-      return json(200, { seq: 1, turnId: "t", bundleHash: "bh-2" });
+      bundleHash = "bh-2";
+      return json(200, { seq: 1, turnId: "t", bundleHash });
+    }
+    if (url.includes("/editor/inline?")) {
+      return json(200, {
+        ok: true,
+        bundleHash,
+        blockId: "0.0#h",
+        runs: [{ type: "text", text: "Welcome", marks: [] }],
+        variables: [],
+        stringOnly: false,
+        plainOnly: false,
+        stringOnlyKeys: [],
+        keyNodeIds: {},
+      });
     }
     if (url.endsWith("/keep")) {
       return keep();
@@ -304,6 +322,18 @@ function keepLimited(limited: number) {
 /** The nonce the canvas script in the frame's current document puts in its messages. */
 const frameNonce = (frame: HTMLIFrameElement) =>
   /var NONCE = "([^"]+)"/.exec(frame.getAttribute("srcdoc") ?? "")?.[1];
+
+/** A message from the frame's current document. */
+function fromFrame(frame: HTMLIFrameElement, data: Record<string, unknown>) {
+  act(() => {
+    window.dispatchEvent(
+      new MessageEvent("message", {
+        data: { ...data, nonce: frameNonce(frame) },
+        source: frame.contentWindow,
+      })
+    );
+  });
+}
 
 /** Select the heading in the canvas and centre it; resolves once the op is sent. */
 async function centreHeading(api: ReturnType<typeof stubApi>) {
@@ -556,6 +586,80 @@ describe("CodeTemplateEditor: the Visual view", () => {
     await waitFor(() => expect(publish).toHaveBeenCalledTimes(1));
     expect(keepsOf(api)).toHaveLength(3);
   });
+  it("a text edit can't start in a new render until its document has loaded", async () => {
+    const api = stubApi(editableTree);
+    renderEditor();
+    const frame = (await screen.findByTitle(
+      "Template canvas"
+    )) as HTMLIFrameElement;
+    await waitFor(() => expect(frameNonce(frame)).toBeTruthy());
+    act(() => {
+      frame.dispatchEvent(new Event("load"));
+    });
+    const first = frameNonce(frame);
+    await centreHeading(api);
+    // The edit's render replaces the frame's document.
+    await waitFor(() => expect(frameNonce(frame)).not.toBe(first));
+    const inlines = () => api.of((c) => c.url.includes("/editor/inline?"));
+
+    // A double-click in the new document before its load: refused, no read.
+    fromFrame(frame, { type: "wraps-canvas:edit-request", id: "0.0#h" });
+    expect(
+      await screen.findByText("Wait for the preview to update")
+    ).toBeTruthy();
+    expect(inlines()).toHaveLength(0);
+
+    // After its load the same request opens the edit.
+    const posted = vi.spyOn(frame.contentWindow as Window, "postMessage");
+    act(() => {
+      frame.dispatchEvent(new Event("load"));
+    });
+    fromFrame(frame, { type: "wraps-canvas:edit-request", id: "0.0#h" });
+    await waitFor(() =>
+      expect(posted).toHaveBeenCalledWith(
+        expect.objectContaining({ type: "wraps-canvas:edit", id: "0.0#h" }),
+        "*"
+      )
+    );
+    expect(inlines()).toHaveLength(1);
+  });
+
+  it("Publish during a text edit the frame never finishes: the loss is said, and Publish goes ahead after the keep", async () => {
+    const publish = usePublishTemplate("acme", "t1").mutateAsync as ReturnType<
+      typeof vi.fn
+    >;
+    const api = stubApi(editableTree);
+    renderEditor();
+    const frame = (await screen.findByTitle(
+      "Template canvas"
+    )) as HTMLIFrameElement;
+    await waitFor(() => expect(frameNonce(frame)).toBeTruthy());
+    const first = frameNonce(frame);
+    await centreHeading(api);
+    await waitFor(() => expect(frameNonce(frame)).not.toBe(first));
+    act(() => {
+      frame.dispatchEvent(new Event("load"));
+    });
+    const posted = vi.spyOn(frame.contentWindow as Window, "postMessage");
+    const commands = (type: string) =>
+      posted.mock.calls.filter(([m]) => (m as { type?: string }).type === type);
+    fromFrame(frame, { type: "wraps-canvas:edit-request", id: "0.0#h" });
+    await waitFor(() => expect(commands("wraps-canvas:edit")).toHaveLength(1));
+
+    // A real press: pointerdown reaches the editor before the click reaches Publish.
+    const button = screen.getByText("publish");
+    fireEvent.pointerDown(button);
+    fireEvent.click(button);
+    await waitFor(() => expect(publish).toHaveBeenCalledTimes(1), {
+      timeout: 4000,
+    });
+    expect(screen.getByText("Your last text edit wasn't saved")).toBeTruthy();
+    expect(commands("wraps-canvas:finish")).toHaveLength(1);
+    expect(commands("wraps-canvas:cancel")).toHaveLength(1);
+    expect(keepsOf(api)).toHaveLength(1);
+    expect(api.of((c) => c.url.endsWith("/editor/ops"))).toHaveLength(1);
+  });
+
   it("Duplicate keeps the canvas draft first, and stops when it didn't land", async () => {
     const duplicate = useDuplicateTemplate("acme").mutateAsync as ReturnType<
       typeof vi.fn
