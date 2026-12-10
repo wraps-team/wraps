@@ -192,6 +192,82 @@ function addMarks(types: string[], rule: StringOnlyRule): IslandEdit {
 }
 
 /**
+ * A `{{plan}}` chip at `pos` with the marks there, as the island inserts one, or null where its rules turn it down
+ * (the caret touches a string-only mark).
+ */
+function varAt(
+  state: EditorState,
+  pos: number,
+  rule: StringOnlyRule
+): EditorState | null {
+  const caret = state.apply(
+    state.tr.setSelection(TextSelection.create(state.doc, pos))
+  );
+  if (touchesStringOnly(caret, rule)) {
+    return null;
+  }
+  const chip = state.schema.nodes.variable?.create(
+    { src: "{{plan}}" },
+    null,
+    state.doc.resolve(pos).marks()
+  );
+  return chip ? caret.apply(caret.tr.insert(pos, chip)) : null;
+}
+
+/** The first text of two or more characters that `ok` accepts, with its position. */
+const firstText = (state: EditorState, ok: (n: PMNode) => boolean) =>
+  texts(state.doc).find(
+    ({ node }) => (node.text?.length ?? 0) >= 2 && ok(node)
+  );
+
+/** A variable after the first character of the first text outside every string-only mark. */
+function addVar(rule: StringOnlyRule): IslandEdit {
+  return (state) => {
+    const t = firstText(state, (n) => !n.marks.some(keyed(rule)));
+    return t ? varAt(state, t.pos + 1, rule) : null;
+  };
+}
+
+/** A variable inside the first kept string-only mark; the island turns it down, so the text stays as it was. */
+function varInStringOnly(rule: StringOnlyRule): IslandEdit {
+  return (state) => {
+    const t = firstText(state, (n) => n.marks.some(keyed(rule)));
+    if (!t) {
+      return null;
+    }
+    const next = varAt(state, t.pos + 1, rule);
+    if (!next) {
+      turnedDown.set(
+        "var-in-string-only",
+        (turnedDown.get("var-in-string-only") ?? 0) + 1
+      );
+    }
+    return next ?? state;
+  };
+}
+
+/** A new link on the first free text, then a variable inside it (turned down where a new link is an `A`). */
+function linkThenVar(rule: StringOnlyRule): IslandEdit {
+  return (state) => {
+    const linked = addMarks(["link"], rule)(state);
+    if (!linked) {
+      return null;
+    }
+    const t = firstText(linked, (n) =>
+      n.marks.some((m) => m.type.name === "link" && !m.attrs.key)
+    );
+    if (!t) {
+      return linked;
+    }
+    const next = varAt(linked, t.pos + 1, rule);
+    if (!next) {
+      turnedDown.set("link+var", (turnedDown.get("link+var") ?? 0) + 1);
+    }
+    return next ?? linked;
+  };
+}
+
+/**
  * A new mark over exactly the extent of the first kept mark (not string-only, not a link): the same reach as the
  * kept one, so the kept mark's source depth decides the nesting.
  */
@@ -260,6 +336,8 @@ const EDITS = [
   "link+bold",
   "bold+link",
   "over-kept",
+  "var",
+  "link+var",
 ];
 
 const setInline = (ms: ModuleSet, id: string, runs: InlineRun[]) =>
@@ -311,6 +389,9 @@ describe("the island's runs and the engine", () => {
           ["link+bold", addMarks(["link", "bold"], rule)],
           ["bold+link", addMarks(["bold", "link"], rule)],
           ["over-kept", overKept(rule)],
+          ["var", addVar(rule)],
+          ["var-in-string-only", varInStringOnly(rule)],
+          ["link+var", linkThenVar(rule)],
         ];
         for (const [name, edit] of edits) {
           const runs = islandEdit(b.runs, edit);
@@ -334,6 +415,9 @@ describe("the island's runs and the engine", () => {
     // Where a new link is an <A>, the island turns down bold on it, and a link on bold of the same reach.
     expect(turnedDown.get("link+bold") ?? 0).toBeGreaterThan(50);
     expect(turnedDown.get("bold+link") ?? 0).toBeGreaterThan(50);
+    // No variable goes inside a string-only mark, kept or new.
+    expect(turnedDown.get("var-in-string-only") ?? 0).toBeGreaterThan(20);
+    expect(turnedDown.get("link+var") ?? 0).toBeGreaterThan(50);
     for (const name of EDITS) {
       expect(tried.get(name) ?? 0, name).toBeGreaterThan(50);
     }

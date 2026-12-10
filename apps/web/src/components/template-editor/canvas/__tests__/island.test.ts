@@ -432,6 +432,43 @@ describe("an edit session", () => {
       marks: [],
     });
   });
+
+  it("no variable goes inside a string-only mark, kept or new: the { } button is off and a typed {{name}} stays text", () => {
+    // The kept site-kit link on "guide" (9-14).
+    const kept = mount({ stringOnlyKeys: ["e9"] });
+    select(kept.view, 11, 11);
+    expect(bar().button("Insert a variable").disabled).toBe(true);
+    kept.view.dispatch(kept.view.state.tr.insertText("{{plan}}", 11));
+    select(kept.view, 2, 2);
+    expect(bar().button("Insert a variable").disabled).toBe(false);
+    kept.island.finish();
+    const ck = kept.sent.at(-1) as Extract<
+      IslandMessage,
+      { type: "wraps-canvas:commit" }
+    >;
+    expect(show(ck.runs)).toBe(
+      "Read the gu{{plan}}ide{link=https://wraps.dev} now."
+    );
+
+    // A new link where new links are <A>.
+    const fresh = mount({ newStringOnlyMarks: ["link"] });
+    select(fresh.view, 0, 4);
+    bar().button("Link").click();
+    const input = bar().root.querySelector("input") as HTMLInputElement;
+    input.value = "https://wraps.dev/new";
+    input.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Enter", bubbles: true })
+    );
+    select(fresh.view, 2, 2);
+    expect(bar().button("Insert a variable").disabled).toBe(true);
+    fresh.view.dispatch(fresh.view.state.tr.insertText("{{plan}}", 2));
+    fresh.island.finish();
+    const cf = fresh.sent.at(-1) as Extract<
+      IslandMessage,
+      { type: "wraps-canvas:commit" }
+    >;
+    expect(cf.runs.some((r) => r.type === "var")).toBe(false);
+  });
 });
 
 describe("the island's hand-off", () => {

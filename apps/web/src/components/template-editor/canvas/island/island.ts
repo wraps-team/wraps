@@ -36,6 +36,7 @@ import {
   runsToDoc,
 } from "./schema";
 import {
+  isStringOnly,
   newMarkFits,
   type StringOnlyRule,
   touchesStringOnly,
@@ -268,9 +269,14 @@ export function createIsland(): IslandApi {
       return markType ? toggleMark(markType)(state, dispatch) : true;
     };
 
+  /** A variable can't go inside a string-only mark (it takes plain text only), kept or new. */
+  function variablesAllowed(state: EditorState): boolean {
+    return !!cur && !touchesStringOnly(state, ruleOf(cur.payload));
+  }
+
   function insertVariable(view: EditorView, name: string, from?: number) {
     const src = `{{${name}}}`;
-    if (!NEW_VARIABLE.test(src)) {
+    if (!(NEW_VARIABLE.test(src) && variablesAllowed(view.state))) {
       return false;
     }
     const { state } = view;
@@ -311,7 +317,7 @@ export function createIsland(): IslandApi {
             | Partial<NonNullable<Sug>>
             | undefined;
           const sel = state.selection;
-          if (!sel.empty) {
+          if (!(sel.empty && variablesAllowed(state))) {
             return null;
           }
           const $f = sel.$from;
@@ -370,8 +376,9 @@ export function createIsland(): IslandApi {
     });
   }
 
-  // A typed or pasted {{name}} becomes a variable chip, written as {{name}} (the form a new variable must take).
-  function autoVarPlugin() {
+  // A typed or pasted {{name}} becomes a variable chip, written as {{name}} (the form a new variable must take);
+  // inside a string-only mark it stays text.
+  function autoVarPlugin(rule: StringOnlyRule) {
     return new Plugin({
       appendTransaction(trs, _old, state) {
         if (!trs.some((t) => t.docChanged)) {
@@ -384,7 +391,7 @@ export function createIsland(): IslandApi {
           marks: readonly Mark[];
         }[] = [];
         state.doc.descendants((n, pos) => {
-          if (!n.isText) {
+          if (!n.isText || n.marks.some((m) => isStringOnly(m, rule))) {
             return;
           }
           for (const m of (n.text ?? "").matchAll(TYPED_VARIABLE)) {
@@ -486,6 +493,7 @@ export function createIsland(): IslandApi {
       onClick: () => openLink(view),
     });
     button(bar, "{ }", "Insert a variable", {
+      disabled: !variablesAllowed(st),
       onClick: () => openVariables(view),
     });
     placeBar(view);
@@ -625,7 +633,7 @@ export function createIsland(): IslandApi {
   }
 
   function openVariables(view: EditorView) {
-    if (!cur) {
+    if (!(cur && variablesAllowed(view.state))) {
       return;
     }
     const { bar, menu, payload } = cur;
@@ -786,7 +794,7 @@ export function createIsland(): IslandApi {
       doc: pmDoc,
       plugins: [
         suggestPlugin(payload.variables),
-        autoVarPlugin(),
+        autoVarPlugin(ruleOf(payload)),
         history(),
         keymap(keys),
         keymap(baseKeymap),
