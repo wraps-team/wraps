@@ -1052,39 +1052,27 @@ export default function T() {
 describe("setInline and node ids (whether the canvas may re-map ids by path after one)", () => {
   // The canvas re-maps a held id by its index path only after ops that keep every block's path. A setInline
   // rewrites one block's children, so ids inside the block may change; this pins what happens to the others.
-  it("corpus: bolding a word keeps every id outside the edited block, and the block's own id", () => {
+
+  /**
+   * Applies `change` to one block per corpus template (the first it changes). Returns how many were checked, and
+   * each id that was lost: one outside the block, or the block's own.
+   */
+  function idsKeptAfter(change: (runs: InlineRun[]) => InlineRun[] | null): {
+    checked: number;
+    lost: string[];
+  } {
     const files = loadFiles(CORPUS);
     let checked = 0;
+    const lost: string[] = [];
     for (const entry of corpusTemplates()) {
       const ms = { entry, files };
       const tree = parseEntry(ms);
       for (const block of textBlocks(tree)) {
         const r = parseInline(ms, block.id);
-        const at = r.ok
-          ? r.runs.findIndex(
-              (x) =>
-                x.type === "text" &&
-                x.marks.length === 0 &&
-                /\w{3}/.test(x.text)
-            )
-          : -1;
-        if (!r.ok || at === -1) {
+        const runs = r.ok ? change(structuredClone(r.runs)) : null;
+        if (!runs) {
           continue;
         }
-        const runs = structuredClone(r.runs);
-        const run = runs[at] as Extract<InlineRun, { type: "text" }>;
-        const word = /\w{3,}/.exec(run.text) as RegExpExecArray;
-        runs.splice(
-          at,
-          1,
-          { type: "text", text: run.text.slice(0, word.index), marks: [] },
-          { type: "text", text: word[0], marks: [{ type: "bold" }] },
-          {
-            type: "text",
-            text: run.text.slice(word.index + word[0].length),
-            marks: [],
-          }
-        );
         const idsBefore = [...tree.nodes.keys()];
         const res = apply(ms, [{ op: "setInline", id: block.id, runs }], {
           bundleHash: bundleHash(ms),
@@ -1094,15 +1082,91 @@ describe("setInline and node ids (whether the canvas may re-map ids by path afte
         const outside = idsBefore.filter(
           (id) => !id.split("#")[0]?.startsWith(prefix)
         );
-        expect(
-          outside.filter((id) => !idsAfter.has(id)),
-          `${entry} ${block.id}`
-        ).toEqual([]);
-        expect(idsAfter.has(block.id)).toBe(true);
+        for (const id of [...outside, block.id]) {
+          if (!idsAfter.has(id)) {
+            lost.push(`${entry} ${block.id}: ${id}`);
+          }
+        }
         checked++;
         break; // one block per template keeps the run short
       }
     }
+    return { checked, lost };
+  }
+
+  /** The first unmarked text run with a word in it, and that word. */
+  function plainWord(runs: InlineRun[]) {
+    const at = runs.findIndex(
+      (x) => x.type === "text" && x.marks.length === 0 && /\w{3}/.test(x.text)
+    );
+    if (at === -1) {
+      return null;
+    }
+    const run = runs[at] as Extract<InlineRun, { type: "text" }>;
+    const word = /\w{3,}/.exec(run.text) as RegExpExecArray;
+    const end = word.index + word[0].length;
+    return {
+      at,
+      before: run.text.slice(0, word.index),
+      word: word[0],
+      after: run.text.slice(end),
+    };
+  }
+
+  it("corpus: bolding a word keeps every id outside the edited block, and the block's own id", () => {
+    const { checked, lost } = idsKeptAfter((runs) => {
+      const w = plainWord(runs);
+      if (!w) {
+        return null;
+      }
+      runs.splice(
+        w.at,
+        1,
+        { type: "text", text: w.before, marks: [] },
+        { type: "text", text: w.word, marks: [{ type: "bold" }] },
+        { type: "text", text: w.after, marks: [] }
+      );
+      return runs;
+    });
+    expect(lost).toEqual([]);
     expect(checked).toBeGreaterThan(30);
+  });
+
+  it("corpus: a line break after a word keeps every id outside the edited block, and the block's own id", () => {
+    const { checked, lost } = idsKeptAfter((runs) => {
+      const w = plainWord(runs);
+      if (!w) {
+        return null;
+      }
+      runs.splice(
+        w.at,
+        1,
+        { type: "text", text: w.before + w.word, marks: [] },
+        { type: "br", marks: [] },
+        { type: "text", text: w.after || "x", marks: [] }
+      );
+      return runs;
+    });
+    expect(lost).toEqual([]);
+    expect(checked).toBeGreaterThan(30);
+  });
+
+  it("corpus: removing a kept mark keeps every id outside the edited block, and the block's own id", () => {
+    const { checked, lost } = idsKeptAfter((runs) => {
+      const kept = runs
+        .flatMap((r) => r.marks)
+        .find((m) => m.key !== undefined);
+      if (!kept) {
+        return null;
+      }
+      return runs.map((r) => ({
+        ...r,
+        marks: r.marks.filter(
+          (m) => !(m.type === kept.type && m.key === kept.key)
+        ),
+      }));
+    });
+    expect(lost).toEqual([]);
+    expect(checked).toBeGreaterThan(10);
   });
 });
