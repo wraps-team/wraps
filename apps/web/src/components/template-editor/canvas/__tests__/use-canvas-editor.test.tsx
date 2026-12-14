@@ -2228,50 +2228,61 @@ describe("useCanvasEditor text edits", () => {
     expect(frame.edits()).toHaveLength(1);
   });
 
+  const HELLO = [{ type: "text", text: "Hello", marks: [] }];
+
   /**
-   * Opens a session and commits it into a 409; the tree read after it is
-   * `tree`, and the block's text read at that tree has `runs` (by default
-   * the runs the session opened with).
+   * What the API answers after a 409: the tree read returns `body`, then the
+   * block's text read at that tree has `runs` (by default the runs a session
+   * opens with).
    */
+  function refreshedTo(
+    id: string,
+    body: Record<string, unknown>,
+    runs: unknown[] = HELLO
+  ): Override {
+    return (c) => {
+      if (!c.path.startsWith("/tree")) {
+        return undefined;
+      }
+      api.s.override = (d) => {
+        if (!d.path.startsWith("/inline")) {
+          return undefined;
+        }
+        api.s.override = undefined;
+        return {
+          status: 200,
+          body: {
+            ok: true,
+            bundleHash: body.bundleHash,
+            blockId: id,
+            runs,
+            stringOnly: false,
+            plainOnly: false,
+            stringOnlyKeys: [],
+            newStringOnlyMarks: [],
+            keyNodeIds: {},
+            variables: [],
+          },
+        };
+      };
+      return { status: 200, body };
+    };
+  }
+
+  /** Opens a session and commits it into a 409, then the API answers as `refreshedTo`. */
   async function conflictedCommit(
     h: Hook,
     tree: (id: string) => Record<string, unknown>,
-    runs: unknown[] = [{ type: "text", text: "Hello", marks: [] }]
+    runs: unknown[] = HELLO
   ) {
     await openEdit(h);
     const id = block();
-    let conflict = true;
     api.s.override = (c) => {
-      if (c.path === "/ops" && conflict) {
-        conflict = false;
-        return CONFLICT;
+      if (c.path !== "/ops") {
+        return undefined;
       }
-      if (c.path.startsWith("/tree") && !conflict) {
-        const body = tree(id);
-        api.s.override = (d) => {
-          if (!d.path.startsWith("/inline")) {
-            return undefined;
-          }
-          api.s.override = undefined;
-          return {
-            status: 200,
-            body: {
-              ok: true,
-              bundleHash: body.bundleHash,
-              blockId: id,
-              runs,
-              stringOnly: false,
-              plainOnly: false,
-              stringOnlyKeys: [],
-              newStringOnlyMarks: [],
-              keyNodeIds: {},
-              variables: [],
-            },
-          };
-        };
-        return { status: 200, body };
-      }
-      return undefined;
+      api.s.override = refreshedTo(id, tree(id), runs);
+      return CONFLICT;
     };
     await act(async () => {
       h.result.current.frameEdits.onCommit(id, RUNS);
@@ -2722,5 +2733,261 @@ describe("useCanvasEditor text edits", () => {
     act(() => h.result.current.frameEdits.onCancelled(block()));
     act(() => h.result.current.frameEdits.onEditing(block()));
     expect(frame.posted.at(-1)).toEqual({ type: "wraps-canvas:cancel" });
+  });
+
+  /**
+   * The session as a table: each phase it can be in, each event that can
+   * reach it there, and the phase it settles in. "refused" names whether
+   * Enter may send again; "n/a" is an event that can't happen in that phase
+   * (see the last test). After every cell, whatever is left of the
+   * session still lets every exit go ahead (see `exitsWork`).
+   */
+  describe("a text session, phase x event", () => {
+    type Phase = "pending" | "open" | "saving" | "refused";
+    type Settled =
+      | Phase
+      | "refused, retry"
+      | "refused, no retry"
+      | "ended"
+      | "unmounted"
+      | "n/a";
+    type Session = {
+      h: Hook;
+      frame: ReturnType<typeof bindFrame>;
+      id: string;
+      /** The save out (saving only): answer it, or never, so it times out. */
+      answerOp: (reply?: Reply) => void;
+    };
+
+    /** Brings a session to `phase`; the frame answers `finish` as `onFinish` says. */
+    async function reach(
+      phase: Phase,
+      onFinish: "commit" | "silent"
+    ): Promise<Session> {
+      const h = await mount();
+      const frame = bindFrame(h, onFinish);
+      let answerOp: (reply?: Reply) => void = () => undefined;
+      if (phase === "pending") {
+        // The block's text read never answers within the cell.
+        api.s.override = (c) =>
+          c.path.startsWith("/inline")
+            ? new Promise<Reply>(() => undefined)
+            : undefined;
+        await act(async () => {
+          h.result.current.requestEdit(block());
+        });
+        return { h, frame, id: block(), answerOp };
+      }
+      await openEdit(h);
+      const id = block();
+      if (phase === "saving") {
+        api.s.override = (c) => {
+          if (c.path !== "/ops") {
+            return undefined;
+          }
+          api.s.override = undefined;
+          return new Promise<Reply>((resolve) => {
+            answerOp = (reply) => {
+              if (reply) {
+                resolve(reply);
+              } else {
+                api.s.version++;
+                api.s.seq++;
+                resolve({
+                  status: 200,
+                  body: {
+                    seq: api.s.seq,
+                    turnId: (c.body as { turnId: string }).turnId,
+                    bundleHash: `hash-${api.s.version}`,
+                  },
+                });
+              }
+            };
+          });
+        };
+        frame.enter(RUNS);
+        await tick();
+      }
+      if (phase === "refused") {
+        api.s.override = (c) => {
+          if (c.path !== "/ops") {
+            return undefined;
+          }
+          api.s.override = undefined;
+          return REFUSAL;
+        };
+        frame.enter(REFUSED_RUNS);
+        await tick();
+      }
+      expect(h.result.current.textEdit?.phase).toBe(phase);
+      return { h, frame, id, answerOp: (reply) => answerOp(reply) };
+    }
+
+    /** Starts a flush; `done` is its outcome. */
+    const flush = async (s: Session) => {
+      let done: Promise<boolean> = Promise.resolve(false);
+      await act(async () => {
+        done = s.h.result.current.flush();
+      });
+      return { done };
+    };
+
+    const EVENTS: Record<
+      string,
+      { finish?: "silent"; run: (s: Session) => Promise<void> | void }
+    > = {
+      commit: {
+        run: (s) =>
+          act(() => s.h.result.current.frameEdits.onCommit(s.id, RUNS)),
+      },
+      saved: { run: (s) => s.answerOp() },
+      "refused, retry": { run: (s) => s.answerOp(REFUSAL) },
+      "refused, no retry (409, text changed)": {
+        run: (s) => {
+          api.s.override = refreshedTo(s.id, elsewhere(s.id), [
+            { type: "text", text: "Changed elsewhere", marks: [] },
+          ]);
+          s.answerOp(CONFLICT);
+        },
+      },
+      "finish timeout": {
+        finish: "silent",
+        run: async (s) => {
+          await flush(s);
+          await tick(FINISH_TIMEOUT_MS);
+        },
+      },
+      // The save's answer never comes: `callEditor` gives up.
+      "op timeout": { run: () => tick(EDITOR_TIMEOUT_MS) },
+      Escape: { run: (s) => s.frame.escape() },
+      Enter: { run: (s) => s.frame.enter(RUNS) },
+      // A press in the dashboard, which also stands for the frame's blur.
+      blur: {
+        run: () =>
+          act(() => {
+            window.dispatchEvent(new Event("pointerdown"));
+          }),
+      },
+      flush: {
+        run: async (s) => {
+          await flush(s);
+        },
+      },
+      "frame unbind": { run: (s) => s.frame.unbind() },
+      "frame load": {
+        run: (s) => {
+          s.frame.newDocument();
+          s.frame.load();
+        },
+      },
+      // The 409's tree is code-only, so the view swaps the frame for "only as code".
+      "tree not editable": {
+        run: async (s) => {
+          api.s.override = refreshedTo(s.id, {
+            ...elsewhere(s.id),
+            codeOnly: true,
+          });
+          s.answerOp(CONFLICT);
+          await tick();
+          s.frame.unbind();
+        },
+      },
+      "editor unmount": { run: (s) => s.h.unmount() },
+    };
+
+    const op = (settled: Settled): Settled[] => ["n/a", "n/a", settled, "n/a"];
+    // Columns: pending, open, saving, refused.
+    const TABLE: Record<keyof typeof EVENTS, Settled[]> = {
+      commit: ["pending", "ended", "saving", "ended"],
+      saved: op("ended"),
+      "refused, retry": op("refused, retry"),
+      "refused, no retry (409, text changed)": op("refused, no retry"),
+      "finish timeout": ["ended", "refused, retry", "saving", "refused, retry"],
+      "op timeout": op("refused, retry"),
+      Escape: ["pending", "ended", "saving", "ended"],
+      Enter: ["pending", "ended", "saving", "ended"],
+      blur: ["pending", "ended", "saving", "refused, retry"],
+      flush: ["ended", "ended", "saving", "refused, retry"],
+      "frame unbind": ["ended", "ended", "ended", "ended"],
+      "frame load": ["ended", "ended", "ended", "ended"],
+      "tree not editable": op("ended"),
+      "editor unmount": ["unmounted", "unmounted", "unmounted", "unmounted"],
+    };
+    const PHASES: Phase[] = ["pending", "open", "saving", "refused"];
+
+    const settledOf = (s: Session): Settled => {
+      const edit = s.h.result.current.textEdit;
+      if (edit === null) {
+        return "ended";
+      }
+      if (edit.phase !== "refused") {
+        return edit.phase;
+      }
+      const last = s.frame.answers().at(-1) as { retry?: boolean } | undefined;
+      return last?.retry ? "refused, retry" : "refused, no retry";
+    };
+
+    /**
+     * Every exit still goes ahead: a save still out ends on its own (its
+     * timeout at the latest), Escape closes an island, and then a flush
+     * resolves true.
+     */
+    async function exitsWork(s: Session) {
+      if (s.h.result.current.textEdit?.phase === "saving") {
+        await tick(EDITOR_TIMEOUT_MS);
+      }
+      expect(s.h.result.current.textEdit?.phase).not.toBe("saving");
+      s.frame.escape();
+      const { done } = await flush(s);
+      // A text read still out for a pending session gives up first.
+      await tick(EDITOR_TIMEOUT_MS);
+      await expect(done).resolves.toBe(true);
+      expect(s.h.result.current.textEdit).toBeNull();
+    }
+
+    const cells = Object.entries(TABLE).flatMap(([event, row]) =>
+      PHASES.map((phase, i) => ({ event, phase, settled: row[i] as Settled }))
+    );
+
+    it.each(cells.filter((c) => c.settled !== "n/a"))(
+      "$phase + $event -> $settled",
+      async ({ event, phase, settled }) => {
+        const e = EVENTS[event] as (typeof EVENTS)[string];
+        const s = await reach(phase, e.finish ?? "commit");
+        const before = api.s.calls.length;
+        await e.run(s);
+        await tick();
+        if (settled === "unmounted") {
+          await tick(EDITOR_TIMEOUT_MS);
+          // Nothing but a page-leaving keep goes out after the editor is gone.
+          expect(api.s.calls.slice(before).filter((c) => !c.keepalive)).toEqual(
+            []
+          );
+          return;
+        }
+        expect(settledOf(s)).toBe(settled);
+        await exitsWork(s);
+      }
+    );
+
+    it("every n/a cell is an event that can't happen in that phase", () => {
+      // Why each can't happen: no save is out unless the session is saving,
+      // and only a save's 409 re-reads the tree during a session (renders
+      // and the tab-return refresh wait for it to end).
+      const onlyWhileSaving = [
+        "saved",
+        "refused, retry",
+        "refused, no retry (409, text changed)",
+        "op timeout",
+        "tree not editable",
+      ];
+      expect(
+        cells
+          .filter((c) => c.settled === "n/a")
+          .every(
+            (c) => onlyWhileSaving.includes(c.event) && c.phase !== "saving"
+          )
+      ).toBe(true);
+    });
   });
 });
