@@ -69,7 +69,10 @@ import { ISLAND_PATH } from "./island/island-url";
  *   refresh wait for it to end, and `edit` and `undo` are refused (a pending
  *   session is just dropped). `flush` asks an open session to finish and
  *   waits for the save; anything but `saved` makes it resolve false.
- *   Unmount and `pagehide` can't wait, so an edit not saved by then is lost.
+ *   Unmount and `pagehide` can't wait, so an edit not saved by then is lost,
+ *   and so is one whose frame goes away (a new document, or the view stops
+ *   showing the frame because the template can only be edited as code): the
+ *   session ends at once, and a `flush` waiting on it resolves false.
  */
 
 export const IDLE_KEEP_MS = 5000;
@@ -299,6 +302,8 @@ type TextSession = {
   phase: TextPhase;
   /** The block, once open. */
   id: string | null;
+  /** The block's runs the edit started from, once open. */
+  runs: InlineRun[] | null;
   /** Waiting for the session to save or end: true when nothing typed is left unsaved, false on a refusal. */
   waiters: Array<(saved: boolean) => void>;
   /** The wait for the frame's answer to `finish`, while one is out. */
@@ -972,6 +977,7 @@ function createSession(queryClient: QueryClient, initial: Options) {
     const session: TextSession = {
       phase: "pending",
       id: null,
+      runs: null,
       waiters: [],
     };
     text = session;
@@ -990,13 +996,16 @@ function createSession(queryClient: QueryClient, initial: Options) {
     }
   }
 
-  /** Ends the session: wakes whoever waits for it, then runs what it held. */
-  function endText() {
+  /**
+   * Ends the session: wakes whoever waits for it (told it saved unless the
+   * edit was `lost`), then runs what it held.
+   */
+  function endText(lost = false) {
     const session = text;
     text = null;
     set({ textEdit: null });
     if (session) {
-      settle(session, true);
+      settle(session, !lost);
     }
     if (renderDue) {
       renderDue = false;
@@ -1014,7 +1023,8 @@ function createSession(queryClient: QueryClient, initial: Options) {
   /**
    * The session's commit wasn't saved: the island goes back to editing with
    * the person's text and `reason`. Enter sends it again only with `retry`
-   * (its block is still in the tree); either way Escape discards it.
+   * (its block is still in the tree, and after a 409 still has the text the
+   * edit started from); either way Escape discards it.
    */
   function refuseText(session: TextSession, reason: string, retry: boolean) {
     session.phase = "refused";
@@ -1030,16 +1040,58 @@ function createSession(queryClient: QueryClient, initial: Options) {
     settle(session, false);
   }
 
+  /**
+   * The island is gone with its document or its frame: the session ends as
+   * lost. One that is saving says so only if its save fails (see `saveText`).
+   */
+  function loseText() {
+    const session = text;
+    if (!session) {
+      return;
+    }
+    endText(true);
+    if (session.phase === "open" || session.phase === "refused") {
+      set({ notice: { tone: "error", message: NOTICES.editLost } });
+    }
+  }
+
+  /** The block's text around `nodeId`, in the open draft when there is one. */
+  function readInline(nodeId: string) {
+    const readTurn = open ? turnId : null;
+    const q = new URLSearchParams({
+      nodeId,
+      ...(readTurn ? { turnId: readTurn } : {}),
+    });
+    return callEditor(url(`/inline?${q}`), { method: "GET" });
+  }
+
+  /**
+   * After a 409 and the tree read that followed it: whether the session's
+   * block still has the text the edit started from, at the bundleHash now
+   * held. Only then may Enter send the edit again; a block's id covers its
+   * tag and literal props, not its text, so another editor may have changed
+   * the text under the same id.
+   */
+  async function textUnchanged(session: TextSession, id: string) {
+    if (!state.tree?.nodes.some((n) => n.id === id)) {
+      return false;
+    }
+    const r = await readInline(id);
+    const parsed = inlineReadSchema.safeParse(r.status === 200 ? r.body : null);
+    const read = parsed.success && parsed.data.ok ? parsed.data : null;
+    return (
+      read !== null &&
+      read.blockId === id &&
+      read.bundleHash === bundleHash &&
+      JSON.stringify(read.runs) === JSON.stringify(session.runs)
+    );
+  }
+
   async function openText(session: TextSession, requested: string) {
     if (text !== session || disposed) {
       return;
     }
-    const readTurn = open ? turnId : null;
-    const q = new URLSearchParams({
-      nodeId: requested,
-      ...(readTurn ? { turnId: readTurn } : {}),
-    });
-    const r = await callEditor(url(`/inline?${q}`), { method: "GET" });
+    const r = await readInline(requested);
     if (text !== session) {
       return;
     }
@@ -1102,6 +1154,7 @@ function createSession(queryClient: QueryClient, initial: Options) {
     }
     session.phase = "open";
     session.id = read.blockId;
+    session.runs = read.runs;
     set({ textEdit: { phase: "open", id: read.blockId } });
     channel.focus();
     channel.post({
@@ -1191,12 +1244,17 @@ function createSession(queryClient: QueryClient, initial: Options) {
           };
     enqueue(async () => {
       let failure: string | null = COULDNT_SAVE;
+      // After a 409, whether Enter may send the same runs again (see `textUnchanged`).
+      let unchanged: boolean | null = null;
       try {
         failure = await editTask(build, target, false, true);
+        if (failure === CHANGED_ELSEWHERE && text === session) {
+          unchanged = await textUnchanged(session, id);
+        }
       } finally {
         pendingTargets.delete(target);
         if (text !== session) {
-          // The session ended without its outcome (the frame loaded another document).
+          // The session ended without its outcome (its frame went away).
           if (failure !== null) {
             set({ notice: { tone: "error", message: NOTICES.editLost } });
           }
@@ -1207,7 +1265,7 @@ function createSession(queryClient: QueryClient, initial: Options) {
           refuseText(
             session,
             failure,
-            state.tree?.nodes.some((n) => n.id === id) ?? false
+            unchanged ?? state.tree?.nodes.some((n) => n.id === id) ?? false
           );
         }
       }
@@ -1316,7 +1374,10 @@ function createSession(queryClient: QueryClient, initial: Options) {
       }
       return finishText().then((saved) => {
         if (!saved) {
-          set({ notice: { tone: "error", message: NOTICES.fixText } });
+          // A session that ended as lost already said so.
+          if (text) {
+            set({ notice: { tone: "error", message: NOTICES.fixText } });
+          }
           return false;
         }
         return enqueue(() => keepTask(false));
@@ -1327,6 +1388,9 @@ function createSession(queryClient: QueryClient, initial: Options) {
     /** The frame's handle, while a frame is mounted. */
     bindFrame(next: FrameChannel | null) {
       channel = next;
+      if (next === null && !disposed) {
+        loseText();
+      }
     },
     /**
      * Opens a text edit on the block around `id` (a double-click or Enter in
@@ -1403,13 +1467,7 @@ function createSession(queryClient: QueryClient, initial: Options) {
      * no render replaces the frame during one, so this load is a later one.
      */
     frameLoaded() {
-      if (text) {
-        const shown = text.phase !== "pending";
-        endText();
-        if (shown) {
-          set({ notice: { tone: "error", message: NOTICES.editLost } });
-        }
-      }
+      loseText();
     },
     islandError(message: string) {
       if (text) {
@@ -1437,7 +1495,11 @@ function createSession(queryClient: QueryClient, initial: Options) {
     },
     dispose() {
       // Can't wait for the frame: an edit still open is lost.
+      const session = text;
       text = null;
+      if (session) {
+        settle(session, false);
+      }
       renderDue = false;
       visibleDue = false;
       // Keep before marking disposed: the keep reads no state after it.

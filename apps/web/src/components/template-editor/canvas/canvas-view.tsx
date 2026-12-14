@@ -92,6 +92,7 @@ export function CanvasView({
   if (!canvas.tree) {
     return canvas.treeError ? (
       <Unavailable
+        notice={canvas.notice?.message ?? null}
         onOpenCode={onOpenCode}
         reasons={[canvas.treeError]}
         title="This template can't be loaded in the visual editor"
@@ -106,6 +107,7 @@ export function CanvasView({
   if (!isVisualEditable(canvas.tree)) {
     return (
       <Unavailable
+        notice={canvas.notice?.message ?? null}
         onOpenCode={onOpenCode}
         reasons={reasonsOf(canvas.tree)}
         title="This template can only be edited as code"
@@ -256,16 +258,20 @@ function Centered({ children }: { children: ReactNode }) {
 function Unavailable({
   title,
   reasons,
+  notice,
   onOpenCode,
 }: {
   title: string;
   reasons: string[];
+  /** The canvas's notice, such as a text edit lost when the frame went away. */
+  notice: string | null;
   onOpenCode: () => void;
 }) {
   return (
     <div className="flex flex-1 items-center justify-center p-8">
       <div className="max-w-md space-y-3">
         <h2 className="font-medium text-base">{title}</h2>
+        <output className="block text-sm">{notice}</output>
         {reasons.length > 0 ? (
           <ul className="list-inside list-disc space-y-1 text-muted-foreground text-sm">
             {reasons.map((reason) => (

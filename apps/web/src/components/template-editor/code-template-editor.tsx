@@ -31,7 +31,12 @@ import {
 } from "@/lib/save-source-payload";
 import { cn } from "@/lib/utils";
 import { useTemplateStore } from "@/stores/template-store";
-import { canvasKeys, fetchTree, isVisualEditable } from "./canvas/canvas-api";
+import {
+  canvasKeys,
+  EDITOR_TIMEOUT_MS,
+  fetchTree,
+  isVisualEditable,
+} from "./canvas/canvas-api";
 import {
   type AIApplyOutcome,
   CodeTemplateAIPanel,
@@ -413,20 +418,32 @@ export function CodeTemplateEditor({
 
   // Refetch the template and move the base to it. Source and hash come from
   // the same response, and the code view remounts from them.
+  // Bounded like the canvas's own calls: a Visual keep, and a text edit's
+  // save behind it, wait on this.
   const reloadBase = useCallback(async () => {
-    const latest = await queryClient.fetchQuery({
-      queryKey: templateKeys.detail(orgSlug, templateId),
-      queryFn: async () => {
-        const response = await fetch(
-          `/api/${orgSlug}/emails/templates/${templateId}`
-        );
-        if (!response.ok) {
-          throw new Error("Failed to load template");
-        }
-        return response.json() as Promise<Template>;
-      },
-      staleTime: 0,
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timedOut = new Promise<never>((_, reject) => {
+      timer = setTimeout(
+        () => reject(new Error("Timed out loading the template")),
+        EDITOR_TIMEOUT_MS
+      );
     });
+    const latest = await Promise.race([
+      queryClient.fetchQuery({
+        queryKey: templateKeys.detail(orgSlug, templateId),
+        queryFn: async () => {
+          const response = await fetch(
+            `/api/${orgSlug}/emails/templates/${templateId}`
+          );
+          if (!response.ok) {
+            throw new Error("Failed to load template");
+          }
+          return response.json() as Promise<Template>;
+        },
+        staleTime: 0,
+      }),
+      timedOut,
+    ]).finally(() => clearTimeout(timer));
     adoptBase({
       source: latest.source ?? null,
       hash: latest.sourceHash ?? null,

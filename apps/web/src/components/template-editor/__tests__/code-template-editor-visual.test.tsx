@@ -186,6 +186,7 @@ import {
   useDuplicateTemplate,
   usePublishTemplate,
 } from "@/hooks/use-template-queries";
+import { EDITOR_TIMEOUT_MS } from "../canvas/canvas-api";
 import {
   COULDNT_SAVE,
   KEEP_RETRY_MS,
@@ -692,9 +693,12 @@ describe("CodeTemplateEditor: the Visual view", () => {
     const settled = () =>
       waitFor(() => expect(saveStatus()).not.toBe("saving"));
 
-    /** Opens a text edit on the heading, whose commit the engine refuses. */
-    async function refusedSession() {
-      const api = stubApi(editableTree, undefined, REFUSAL);
+    /** Opens a text edit on the heading, whose commit the engine refuses (or `ops` answers). */
+    async function refusedSession(
+      ops = REFUSAL,
+      tree: Parameters<typeof stubApi>[0] = editableTree
+    ) {
+      const api = stubApi(tree, undefined, ops);
       renderEditor();
       const frame = (await screen.findByTitle(
         "Template canvas"
@@ -778,6 +782,38 @@ describe("CodeTemplateEditor: the Visual view", () => {
       s.expectTextKept();
     });
 
+    it("unless its frame went away: a 409 that leaves the template code-only shows the loss there, and Open in Code reaches Code", async () => {
+      let changed = false;
+      await refusedSession(
+        () => {
+          changed = true;
+          return Promise.resolve(
+            json(409, { error: "conflict", reason: "bundleHash" })
+          );
+        },
+        () =>
+          Promise.resolve(
+            json(
+              200,
+              changed
+                ? {
+                    ...editableTree,
+                    bundleHash: "bh-elsewhere",
+                    codeOnly: true,
+                    codeOnlyReasons: ["uses .map"],
+                  }
+                : editableTree
+            )
+          )
+      );
+      expect(await screen.findByText("uses .map")).toBeTruthy();
+      expect(screen.queryByTitle("Template canvas")).toBeNull();
+      expect(screen.getByText(NOTICES.editLost)).toBeTruthy();
+      fireEvent.click(screen.getByRole("button", { name: "Open in Code" }));
+      expect(await screen.findByLabelText("source")).toBeTruthy();
+      expect(currentView()).toBe("code");
+    });
+
     it("the Save failed an exit showed clears once Escape discards the refused text", async () => {
       const s = await refusedSession();
       fireEvent.click(screen.getByText("publish"));
@@ -831,6 +867,31 @@ describe("CodeTemplateEditor: the Visual view", () => {
     expect(keepsOf(api)).toHaveLength(1);
     expect(currentView()).toBe("visual");
     expect(screen.queryByLabelText("source")).toBeNull();
+  });
+
+  it("a keep whose saved version never loads stops the switch after the editor's timeout, not never", async () => {
+    const api = stubApi(editableTree);
+    const inner = globalThis.fetch;
+    vi.stubGlobal("fetch", (url: string, init?: RequestInit) =>
+      url === "/api/acme/emails/templates/t1"
+        ? new Promise<Response>(() => undefined)
+        : inner(url, init)
+    );
+    renderEditor();
+    await centreHeading(api);
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      fireEvent.click(screen.getByText("tab code"));
+      await waitFor(() => expect(keepsOf(api)).toHaveLength(1));
+      expect(saveStatus()).toBe("saving");
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(EDITOR_TIMEOUT_MS);
+      });
+      await waitFor(() => expect(saveStatus()).toBe("error"));
+      expect(currentView()).toBe("visual");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("while the kept source isn't loaded, every Code click stays on Visual; once the reload works the next click switches with it", async () => {

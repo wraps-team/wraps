@@ -1885,6 +1885,11 @@ describe("useCanvasEditor text edits", () => {
         island = null;
         act(() => h.result.current.frameEdits.onFrameLoad());
       },
+      /** The frame unmounted (the view stopped showing it), the island in it too. */
+      unbind: () => {
+        island = null;
+        act(() => h.result.current.frameEdits.bindChannel(null));
+      },
       edits: () => posted.filter((c) => c.type === "wraps-canvas:edit"),
       /** The editor's answers to commits. */
       answers: () =>
@@ -2223,10 +2228,15 @@ describe("useCanvasEditor text edits", () => {
     expect(frame.edits()).toHaveLength(1);
   });
 
-  /** Opens a session and commits it into a 409; the tree read after it is `tree`. */
+  /**
+   * Opens a session and commits it into a 409; the tree read after it is
+   * `tree`, and the block's text read at that tree has `runs` (by default
+   * the runs the session opened with).
+   */
   async function conflictedCommit(
     h: Hook,
-    tree: (id: string) => Record<string, unknown>
+    tree: (id: string) => Record<string, unknown>,
+    runs: unknown[] = [{ type: "text", text: "Hello", marks: [] }]
   ) {
     await openEdit(h);
     const id = block();
@@ -2237,8 +2247,29 @@ describe("useCanvasEditor text edits", () => {
         return CONFLICT;
       }
       if (c.path.startsWith("/tree") && !conflict) {
-        api.s.override = undefined;
-        return { status: 200, body: tree(id) };
+        const body = tree(id);
+        api.s.override = (d) => {
+          if (!d.path.startsWith("/inline")) {
+            return undefined;
+          }
+          api.s.override = undefined;
+          return {
+            status: 200,
+            body: {
+              ok: true,
+              bundleHash: body.bundleHash,
+              blockId: id,
+              runs,
+              stringOnly: false,
+              plainOnly: false,
+              stringOnlyKeys: [],
+              newStringOnlyMarks: [],
+              keyNodeIds: {},
+              variables: [],
+            },
+          };
+        };
+        return { status: 200, body };
       }
       return undefined;
     };
@@ -2320,6 +2351,50 @@ describe("useCanvasEditor text edits", () => {
     await tick();
     expect(h.result.current.textEdit).toBeNull();
     expect(api.renders()).toHaveLength(renders + 1);
+  });
+
+  it("a 409 whose block is still there but its text changed elsewhere: refused without retry, so Enter sends nothing over the other change", async () => {
+    const h = await mount();
+    const frame = bindFrame(h);
+    const id = await conflictedCommit(h, (blockId) => elsewhere(blockId), [
+      { type: "text", text: "Hello from elsewhere", marks: [] },
+    ]);
+    expect(frame.answers()).toEqual([
+      {
+        type: "wraps-canvas:refused",
+        id,
+        reason: CHANGED_ELSEWHERE,
+        retry: false,
+      },
+    ]);
+    expect(h.result.current.textEdit).toEqual({ phase: "refused", id });
+    frame.escape();
+    await tick();
+    expect(setInlines()).toHaveLength(1);
+    expect(h.result.current.textEdit).toBeNull();
+  });
+
+  it("refused, Enter, refused again, then Escape: each refusal keeps the island open, and Escape ends the session so exits go ahead", async () => {
+    const h = await mount();
+    const frame = bindFrame(h);
+    const { id } = await refusedCommit(h);
+    frame.enter(REFUSED_RUNS);
+    await tick();
+    expect(setInlines()).toHaveLength(2);
+    expect(frame.answers()).toEqual([
+      expect.objectContaining({ type: "wraps-canvas:refused", id }),
+      expect.objectContaining({ type: "wraps-canvas:refused", id }),
+    ]);
+    expect(h.result.current.textEdit).toEqual({ phase: "refused", id });
+    frame.escape();
+    expect(h.result.current.textEdit).toBeNull();
+    let flushed: Promise<boolean> = Promise.resolve(false);
+    await act(async () => {
+      flushed = h.result.current.flush();
+    });
+    await tick();
+    await expect(flushed).resolves.toBe(true);
+    expect(setInlines()).toHaveLength(2);
   });
 
   it.each([
@@ -2564,6 +2639,78 @@ describe("useCanvasEditor text edits", () => {
     act(() => h.result.current.frameEdits.onCommit(block(), RUNS));
     await tick();
     expect(setInlines()).toHaveLength(0);
+  });
+
+  it("a frame that unmounts ends the session as lost: the flush waiting on it resolves false, the next one true", async () => {
+    const h = await mount();
+    const frame = bindFrame(h, "silent");
+    await openEdit(h);
+    let waiting: Promise<boolean> = Promise.resolve(true);
+    await act(async () => {
+      waiting = h.result.current.flush();
+    });
+    frame.unbind();
+    await tick();
+    await expect(waiting).resolves.toBe(false);
+    expect(h.result.current.textEdit).toBeNull();
+    expect(h.result.current.notice?.message).toBe(NOTICES.editLost);
+    let next: Promise<boolean> = Promise.resolve(false);
+    await act(async () => {
+      next = h.result.current.flush();
+    });
+    await tick();
+    await expect(next).resolves.toBe(true);
+  });
+
+  it("a 409 that leaves the template code-only unmounts the frame: the refused session ends as lost and edits unlock", async () => {
+    const h = await mount();
+    const frame = bindFrame(h);
+    await conflictedCommit(h, (blockId) => ({
+      ...elsewhere(blockId),
+      codeOnly: true,
+    }));
+    expect(h.result.current.textEdit?.phase).toBe("refused");
+    // The view shows "only as code" in place of the frame.
+    frame.unbind();
+    expect(h.result.current.textEdit).toBeNull();
+    expect(h.result.current.notice?.message).toBe(NOTICES.editLost);
+    let flushed: Promise<boolean> = Promise.resolve(false);
+    await act(async () => {
+      flushed = h.result.current.flush();
+    });
+    await tick();
+    await expect(flushed).resolves.toBe(true);
+  });
+
+  it("a save the frame unmounts during shows the loss only if the save fails", async () => {
+    const h = await mount();
+    const frame = bindFrame(h);
+    await openEdit(h);
+    const release = holdNextOps();
+    frame.enter(RUNS);
+    await tick();
+    frame.unbind();
+    expect(h.result.current.textEdit).toBeNull();
+    expect(h.result.current.notice).toBeNull();
+    release();
+    await tick();
+    expect(setInlines()).toHaveLength(1);
+    expect(h.result.current.notice).toBeNull();
+  });
+
+  it("an editor unmounting with a flush waiting on its session resolves that flush false and sends nothing more", async () => {
+    const h = await mount();
+    bindFrame(h, "silent");
+    await openEdit(h);
+    let waiting: Promise<boolean> = Promise.resolve(true);
+    await act(async () => {
+      waiting = h.result.current.flush();
+    });
+    const calls = api.s.calls.length;
+    h.unmount();
+    await tick(FINISH_TIMEOUT_MS + EDITOR_TIMEOUT_MS);
+    await expect(waiting).resolves.toBe(false);
+    expect(api.s.calls.slice(calls).filter((c) => !c.keepalive)).toEqual([]);
   });
 
   it("an island mounted for no open session is told to stand down", async () => {
