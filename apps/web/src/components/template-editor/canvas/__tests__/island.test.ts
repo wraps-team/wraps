@@ -573,6 +573,8 @@ describe("a refused commit", () => {
     // The person goes to the dashboard. Firefox leaves the block the frame's active element.
     frameFocused(false);
     const focus = vi.spyOn(m.view, "focus");
+    // ProseMirror's own press handling places the caret through Selection.modify, which jsdom lacks.
+    vi.spyOn(m.view, "posAtCoords").mockReturnValue(null);
     m.view.dom.dispatchEvent(
       new MouseEvent("mousedown", { bubbles: true, button: 0 })
     );
