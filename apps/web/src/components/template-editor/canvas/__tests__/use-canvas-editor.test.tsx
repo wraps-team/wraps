@@ -2160,7 +2160,6 @@ describe("useCanvasEditor text edits", () => {
     await tick(RENDER_DEBOUNCE_MS);
     const frame = bindFrame(h);
     const renders = api.renders().length;
-    const revision = h.result.current.frame.revision;
     const { id } = await refusedCommit(h);
     expect(frame.answers()).toEqual([
       {
@@ -2173,7 +2172,6 @@ describe("useCanvasEditor text edits", () => {
     expect(h.result.current.textEdit).toEqual({ phase: "refused", id });
     expect(h.result.current.opError).toBeNull();
     expect(api.renders()).toHaveLength(renders);
-    expect(h.result.current.frame.revision).toBe(revision);
     let flushed: Promise<boolean> = Promise.resolve(true);
     await act(async () => {
       flushed = h.result.current.flush();
@@ -2217,13 +2215,11 @@ describe("useCanvasEditor text edits", () => {
     const h = await mount();
     const frame = bindFrame(h);
     const renders = api.renders().length;
-    const revision = h.result.current.frame.revision;
     await refusedCommit(h);
     frame.escape();
     await tick(RENDER_DEBOUNCE_MS);
     expect(h.result.current.textEdit).toBeNull();
     expect(api.renders()).toHaveLength(renders);
-    expect(h.result.current.frame.revision).toBe(revision);
     expect(frame.edits()).toHaveLength(1);
   });
 

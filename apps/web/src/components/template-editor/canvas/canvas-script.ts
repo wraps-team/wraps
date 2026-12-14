@@ -116,8 +116,7 @@ const script = (parentOrigin: string, nonce: string) => `(function () {
         plainOnly: m.plainOnly,
         stringOnlyKeys: m.stringOnlyKeys,
         newStringOnlyMarks: m.newStringOnlyMarks,
-        keyNodeIds: m.keyNodeIds,
-        reason: m.reason
+        keyNodeIds: m.keyNodeIds
       }, post, where);
     } catch (err) {
       islandError(err && err.message ? err.message : err);

@@ -458,7 +458,7 @@ describe("an edit session", () => {
       { type: "wraps-canvas:commit" }
     >;
     // No chip, but the braces are still text setInline reads as a variable, which the <A> refuses: that commit
-    // reopens with the person's text (refused-edit.test.tsx), so these runs are not the saved result.
+    // keeps the island open with the person's text (refused-edit.test.tsx), so these runs are not the saved result.
     expect(ck.runs.some((r) => r.type === "var")).toBe(false);
     expect(show(ck.runs)).toContain("{{plan}}");
 

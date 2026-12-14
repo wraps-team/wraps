@@ -195,7 +195,6 @@ export function CanvasView({
                 onSelect={canvas.select}
                 onUndo={canvas.undo}
                 resolveId={resolveId}
-                revision={canvas.frame.revision}
                 selectedId={canvas.selectedId}
                 width={WIDTHS[device]}
               />

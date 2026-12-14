@@ -190,8 +190,6 @@ export type CanvasFrame = {
   shifted: boolean;
   /** The last render failed and won't be retried on its own: the view offers Retry. */
   retryable: boolean;
-  /** Bumped by each render that lands: every one is a new frame document, even when its html is the same. */
-  revision: number;
 };
 
 export type CanvasNotice = { tone: "info" | "error"; message: string };
@@ -225,7 +223,6 @@ const INITIAL: CanvasState = {
     stale: false,
     shifted: false,
     retryable: false,
-    revision: 0,
   },
   notice: null,
   opError: null,
@@ -302,8 +299,6 @@ type TextSession = {
   phase: TextPhase;
   /** The block, once open. */
   id: string | null;
-  /** The block's inline read, once open; a refused commit reopens with it. */
-  read: InlineRead | null;
   /** Waiting for the session to save or end: true when nothing typed is left unsaved, false on a refusal. */
   waiters: Array<(saved: boolean) => void>;
   /** The wait for the frame's answer to `finish`, while one is out. */
@@ -379,13 +374,6 @@ function createSession(queryClient: QueryClient, initial: Options) {
   let renderDue = false;
   let visibleDue = false;
   let channel: FrameChannel | null = null;
-  // A commit the engine refused, waiting to reopen on the block (see `tryReopen`).
-  let reopen: {
-    read: InlineRead;
-    runs: InlineRun[];
-    reason: string;
-    hash: string;
-  } | null = null;
 
   /** Queues a task that may shift paths; edits are refused until it settles. */
   function enqueueStructural(task: () => Promise<void>): Promise<void> {
@@ -656,7 +644,6 @@ function createSession(queryClient: QueryClient, initial: Options) {
             stale: current ? false : state.frame.stale,
             shifted: current ? false : state.frame.shifted,
             retryable: false,
-            revision: state.frame.revision + 1,
           },
         });
         return;
@@ -766,7 +753,6 @@ function createSession(queryClient: QueryClient, initial: Options) {
       endTurn();
       keepRetried = false;
       if (parsed.success) {
-        const hashBefore = bundleHash;
         bundleHash = parsed.data.bundleHash;
         // The kept source is the draft's: same nodes, new hash.
         if (state.tree) {
@@ -774,10 +760,6 @@ function createSession(queryClient: QueryClient, initial: Options) {
             canvasKeys.tree(opts.orgSlug, opts.templateId, null),
             { ...state.tree, bundleHash: parsed.data.bundleHash }
           );
-        }
-        // A keep moves the hash but no node: a refused commit still reopens.
-        if (reopen?.hash === hashBefore) {
-          reopen.hash = parsed.data.bundleHash;
         }
         // "Your last text edit wasn't saved" outlives the idle keep that follows it.
         set(state.notice?.message === NOTICES.editLost ? {} : { notice: null });
@@ -990,7 +972,6 @@ function createSession(queryClient: QueryClient, initial: Options) {
     const session: TextSession = {
       phase: "pending",
       id: null,
-      read: null,
       waiters: [],
     };
     text = session;
@@ -1097,7 +1078,7 @@ function createSession(queryClient: QueryClient, initial: Options) {
       await catchUp();
       return;
     }
-    openOn(session, read, read.runs);
+    openOn(session, read);
   }
 
   async function catchUp() {
@@ -1110,16 +1091,10 @@ function createSession(queryClient: QueryClient, initial: Options) {
   }
 
   /**
-   * Opens the island on the read's block with `runs`: the read's own, or a
-   * refused commit's, shown with the engine's `reason`. Refused while the
-   * frame can't be trusted for a session (see `frameBusy`).
+   * Opens the island on the read's block. Refused while the frame can't be
+   * trusted for a session (see `frameBusy`).
    */
-  function openOn(
-    session: TextSession,
-    read: InlineRead,
-    runs: InlineRun[],
-    reason?: string
-  ) {
+  function openOn(session: TextSession, read: InlineRead) {
     if (frameBusy() || !channel) {
       endText();
       set({ notice: { tone: "info", message: NOTICES.waitForPreview } });
@@ -1127,13 +1102,12 @@ function createSession(queryClient: QueryClient, initial: Options) {
     }
     session.phase = "open";
     session.id = read.blockId;
-    session.read = read;
     set({ textEdit: { phase: "open", id: read.blockId } });
     channel.focus();
     channel.post({
       type: "wraps-canvas:edit",
       id: read.blockId,
-      runs,
+      runs: read.runs,
       variables: read.variables,
       stringOnly: read.stringOnly,
       plainOnly: read.plainOnly,
@@ -1141,33 +1115,7 @@ function createSession(queryClient: QueryClient, initial: Options) {
       newStringOnlyMarks: read.newStringOnlyMarks,
       keyNodeIds: read.keyNodeIds,
       islandUrl: `${window.location.origin}${ISLAND_PATH}`,
-      ...(reason === undefined ? {} : { reason }),
     });
-  }
-
-  /**
-   * Reopens a commit the engine refused, once the frame shows the template's
-   * text again (the render after the refusal) and can be trusted for a
-   * session. A refused op changed nothing, so the original read still holds
-   * while the bundleHash hasn't moved; if it has, the template changed
-   * underneath, as a 409 says.
-   */
-  function tryReopen() {
-    const r = reopen;
-    if (!r || text || disposed) {
-      return;
-    }
-    if (bundleHash !== r.hash) {
-      reopen = null;
-      enqueue(catchUp);
-      return;
-    }
-    if (frameBusy() || !channel || structural > 0) {
-      // Tried again when the frame's next document loads.
-      return;
-    }
-    reopen = null;
-    openOn(startText(), r.read, r.runs, r.reason);
   }
 
   /** Whether a frame message names the open session's block. */
@@ -1390,7 +1338,7 @@ function createSession(queryClient: QueryClient, initial: Options) {
       if (text || disposed) {
         return;
       }
-      if (frameBusy() || structural > 0 || reopen) {
+      if (frameBusy() || structural > 0) {
         set({ notice: { tone: "info", message: NOTICES.waitForPreview } });
         return;
       }
@@ -1462,7 +1410,6 @@ function createSession(queryClient: QueryClient, initial: Options) {
           set({ notice: { tone: "error", message: NOTICES.editLost } });
         }
       }
-      tryReopen();
     },
     islandError(message: string) {
       if (text) {
@@ -1491,7 +1438,6 @@ function createSession(queryClient: QueryClient, initial: Options) {
     dispose() {
       // Can't wait for the frame: an edit still open is lost.
       text = null;
-      reopen = null;
       renderDue = false;
       visibleDue = false;
       // Keep before marking disposed: the keep reads no state after it.

@@ -213,18 +213,6 @@ describe("CanvasFrame", () => {
     expect(props.edits.onFrameLoad).toHaveBeenCalledTimes(2);
   });
 
-  it("a new render with the same html is still a new document", () => {
-    const { iframe, props, rerender } = mount();
-    iframe.dispatchEvent(new Event("load"));
-    const first = nonceOf(iframe);
-    rerender(<CanvasFrame {...props} />);
-    expect(nonceOf(iframe)).toBe(first);
-    rerender(<CanvasFrame {...props} revision={1} />);
-    expect(nonceOf(iframe)).not.toBe(first);
-    const channel = props.edits.bindChannel.mock.calls[0]?.[0];
-    expect(channel?.ready()).toBe(false);
-  });
-
   it("ignores a message from any other source", () => {
     const { props } = mount();
     post({ type: "wraps-canvas:select", id: "0.0#h" }, window);

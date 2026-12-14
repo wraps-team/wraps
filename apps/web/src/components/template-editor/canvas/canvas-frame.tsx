@@ -85,8 +85,6 @@ export type FrameCommand =
       newStringOnlyMarks: string[];
       keyNodeIds: Record<string, string>;
       islandUrl: string;
-      /** Set when this reopens a commit the engine refused: its reason, shown in the island's toolbar. */
-      reason?: string;
     }
   | { type: "wraps-canvas:finish" }
   | { type: "wraps-canvas:cancel" }
@@ -147,8 +145,6 @@ function postToFrame(
 type CanvasFrameProps = {
   /** The render route's html (with `data-node-id`s). Never put in the dashboard's DOM. */
   html: string;
-  /** Changes with each render that lands: each one loads a new document, even with the same html. */
-  revision?: number;
   /**
    * The current tree's id for a node id the frame sent, or null to drop the
    * message (an id that isn't in the tree, and can't be re-mapped to it).
@@ -172,7 +168,6 @@ type CanvasFrameProps = {
  */
 export function CanvasFrame({
   html,
-  revision = 0,
   resolveId,
   selectedId,
   width,
@@ -187,10 +182,9 @@ export function CanvasFrame({
     const n = newFrameNonce();
     return {
       nonce: n,
-      revision,
       srcDoc: withCanvasScript(html, window.location.origin, n),
     };
-  }, [html, revision]);
+  }, [html]);
 
   // The nonce of the srcDoc whose document has fired `load`.
   const loadedNonce = useRef<string | null>(null);
