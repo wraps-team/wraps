@@ -186,7 +186,11 @@ import {
   useDuplicateTemplate,
   usePublishTemplate,
 } from "@/hooks/use-template-queries";
-import { KEEP_RETRY_MS, NOTICES } from "../canvas/use-canvas-editor";
+import {
+  COULDNT_SAVE,
+  KEEP_RETRY_MS,
+  NOTICES,
+} from "../canvas/use-canvas-editor";
 import { CodeTemplateEditor } from "../code-template-editor";
 
 const template = {
@@ -236,7 +240,8 @@ type Route = { method: string; url: string; body: unknown };
 function stubApi(
   tree: unknown | (() => Promise<Response>),
   keep: () => Promise<Response> = async () =>
-    json(200, { turnId: "t", bundleHash: "bh-kept" })
+    json(200, { turnId: "t", bundleHash: "bh-kept" }),
+  ops?: () => Promise<Response>
 ) {
   const calls: Route[] = [];
   let renders = 0;
@@ -260,6 +265,9 @@ function stubApi(
         html: `<html><body><h1 data-node-id="0.0#h">Welcome</h1><!-- ${renders} --></body></html>`,
         issues: [],
       });
+    }
+    if (url.endsWith("/editor/ops") && ops) {
+      return ops();
     }
     if (url.endsWith("/editor/ops")) {
       bundleHash = "bh-2";
@@ -624,7 +632,7 @@ describe("CodeTemplateEditor: the Visual view", () => {
     expect(inlines()).toHaveLength(1);
   });
 
-  it("Publish during a text edit the frame never finishes: the loss is said, and Publish goes ahead after the keep", async () => {
+  it("Publish during a text edit the frame never finishes: refused with Couldn't save, the island keeps the text, and Publish stops", async () => {
     const publish = usePublishTemplate("acme", "t1").mutateAsync as ReturnType<
       typeof vi.fn
     >;
@@ -650,14 +658,131 @@ describe("CodeTemplateEditor: the Visual view", () => {
     const button = screen.getByText("publish");
     fireEvent.pointerDown(button);
     fireEvent.click(button);
-    await waitFor(() => expect(publish).toHaveBeenCalledTimes(1), {
-      timeout: 4000,
-    });
-    expect(screen.getByText("Your last text edit wasn't saved")).toBeTruthy();
+    expect(
+      await screen.findByText(NOTICES.fixText, undefined, { timeout: 4000 })
+    ).toBeTruthy();
+    expect(commands("wraps-canvas:refused")).toEqual([
+      [
+        expect.objectContaining({
+          id: "0.0#h",
+          reason: COULDNT_SAVE,
+          retry: true,
+        }),
+        "*",
+      ],
+    ]);
+    expect(publish).not.toHaveBeenCalled();
     expect(commands("wraps-canvas:finish")).toHaveLength(1);
-    expect(commands("wraps-canvas:cancel")).toHaveLength(1);
-    expect(keepsOf(api)).toHaveLength(1);
-    expect(api.of((c) => c.url.endsWith("/editor/ops"))).toHaveLength(1);
+    expect(commands("wraps-canvas:cancel")).toHaveLength(0);
+    expect(keepsOf(api)).toHaveLength(0);
+    expect(saveStatus()).toBe("error");
+  });
+
+  describe("a text edit the engine refused stops every exit, and the island keeps the text", () => {
+    const REFUSAL = () =>
+      Promise.resolve(
+        json(422, {
+          error: "invalid_op",
+          message: "op 0 (setInline): <Heading> only takes plain text",
+          opIndex: 0,
+        })
+      );
+
+    /** The exit's flush answered: the save status left "saving" (the click set it). */
+    const settled = () =>
+      waitFor(() => expect(saveStatus()).not.toBe("saving"));
+
+    /** Opens a text edit on the heading, whose commit the engine refuses. */
+    async function refusedSession() {
+      const api = stubApi(editableTree, undefined, REFUSAL);
+      renderEditor();
+      const frame = (await screen.findByTitle(
+        "Template canvas"
+      )) as HTMLIFrameElement;
+      await waitFor(() => expect(frameNonce(frame)).toBeTruthy());
+      act(() => {
+        frame.dispatchEvent(new Event("load"));
+      });
+      const posted = vi.spyOn(frame.contentWindow as Window, "postMessage");
+      const commands = (type: string) =>
+        posted.mock.calls.filter(
+          ([m]) => (m as { type?: string }).type === type
+        );
+      fromFrame(frame, { type: "wraps-canvas:edit-request", id: "0.0#h" });
+      await waitFor(() =>
+        expect(commands("wraps-canvas:edit")).toHaveLength(1)
+      );
+      fromFrame(frame, { type: "wraps-canvas:editing", id: "0.0#h" });
+      fromFrame(frame, {
+        type: "wraps-canvas:commit",
+        id: "0.0#h",
+        runs: [{ type: "text", text: "Welcome {{x}}", marks: [] }],
+      });
+      await waitFor(() =>
+        expect(api.of((c) => c.url.endsWith("/editor/ops"))).toHaveLength(1)
+      );
+      const nonce = frameNonce(frame);
+      // Each exit's finish: the island answers that it holds the unchanged text.
+      posted.mockImplementation((m) => {
+        if ((m as { type?: string }).type === "wraps-canvas:finish") {
+          queueMicrotask(() =>
+            fromFrame(frame, { type: "wraps-canvas:held", id: "0.0#h" })
+          );
+        }
+      });
+      return {
+        api,
+        /** Nothing told the island to drop the text, and the frame kept its document. */
+        expectTextKept: () => {
+          expect(commands("wraps-canvas:cancel")).toHaveLength(0);
+          expect(commands("wraps-canvas:saved")).toHaveLength(0);
+          expect(frameNonce(frame)).toBe(nonce);
+          expect(api.of((c) => c.url.endsWith("/editor/ops"))).toHaveLength(1);
+          expect(keepsOf(api)).toHaveLength(0);
+        },
+      };
+    }
+
+    it("the Code tab stays on Visual", async () => {
+      const s = await refusedSession();
+      fireEvent.click(screen.getByText("tab code"));
+      await settled();
+      expect(currentView()).toBe("visual");
+      expect(screen.getByText(NOTICES.fixText)).toBeTruthy();
+      s.expectTextKept();
+    });
+
+    it("Publish doesn't publish", async () => {
+      const publish = usePublishTemplate("acme", "t1")
+        .mutateAsync as ReturnType<typeof vi.fn>;
+      const s = await refusedSession();
+      fireEvent.click(screen.getByText("publish"));
+      await settled();
+      expect(publish).not.toHaveBeenCalled();
+      expect(screen.getByText(NOTICES.fixText)).toBeTruthy();
+      s.expectTextKept();
+    });
+
+    it("Duplicate doesn't duplicate", async () => {
+      const duplicate = useDuplicateTemplate("acme").mutateAsync as ReturnType<
+        typeof vi.fn
+      >;
+      const s = await refusedSession();
+      fireEvent.click(screen.getByText("duplicate"));
+      await settled();
+      expect(duplicate).not.toHaveBeenCalled();
+      expect(screen.getByText(NOTICES.fixText)).toBeTruthy();
+      s.expectTextKept();
+    });
+
+    it("Send test doesn't open the modal", async () => {
+      const s = await refusedSession();
+      fireEvent.click(screen.getByText("send test"));
+      await settled();
+      expect(screen.queryByText("send test modal")).toBeNull();
+      expect(screen.getByText(NOTICES.fixText)).toBeTruthy();
+      s.expectTextKept();
+    });
   });
 
   it("Duplicate keeps the canvas draft first, and stops when it didn't land", async () => {

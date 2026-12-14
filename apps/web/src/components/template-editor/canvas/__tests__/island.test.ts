@@ -191,7 +191,7 @@ describe("an edit session", () => {
     expect(island.owns(document.body)).toBe(false);
   });
 
-  it("Enter commits the changed runs once and tears down, keeping the edited text until the next render", () => {
+  it("Enter commits the changed runs once, read-only while saving; saved tears down, keeping the edited text until the next render", () => {
     const { el, sent, view, island } = mount();
     view.dispatch(view.state.tr.insertText("Please ", 0));
     key(view, "Enter");
@@ -206,6 +206,17 @@ describe("an edit session", () => {
         ],
       },
     ]);
+    // Saving: still mounted, read-only, and Enter, Escape, a finish or a blur sends nothing more.
+    expect(island.active()).toBe(true);
+    expect(view.editable).toBe(false);
+    expect(bar().root.querySelector("[role=status]")?.textContent).toBe(
+      "Saving..."
+    );
+    key(view, "Enter");
+    key(view, "Escape");
+    island.finish();
+    expect(sent).toHaveLength(2);
+    island.answer({ type: "wraps-canvas:saved", id: "0.1#aaaaaa", nonce: "n" });
     expect(island.active()).toBe(false);
     expect(el.textContent).toBe("Please Read the guide now.");
     expect(el.hasAttribute("contenteditable")).toBe(false);
@@ -487,37 +498,115 @@ describe("an edit session", () => {
   });
 });
 
-describe("a reopened edit (a commit the engine refused)", () => {
+describe("a refused commit", () => {
   const REASON = "<A> only takes plain text";
+  const ID = "0.1#aaaaaa";
+  const refused = (retry = true) => ({
+    type: "wraps-canvas:refused",
+    id: ID,
+    reason: REASON,
+    retry,
+    nonce: "n",
+  });
 
-  it("shows the engine's reason in the toolbar, and Enter commits the refused runs again even unchanged", () => {
-    const { island, sent } = mount({ reason: REASON });
-    const note = bar().root.querySelector("[role=alert]");
-    expect(note?.textContent).toBe(
+  /** Mounts, types, presses Enter, and has the dashboard refuse it. */
+  function refusedMount(retry = true) {
+    const m = mount();
+    m.view.dispatch(m.view.state.tr.insertText("Please ", 0));
+    key(m.view, "Enter");
+    m.island.answer(refused(retry));
+    return { ...m, typed: m.view.state.doc.textContent };
+  }
+
+  it("stays mounted and editable with the person's text and the reason, without taking focus", () => {
+    const m = mount();
+    m.view.dispatch(m.view.state.tr.insertText("Please ", 0));
+    key(m.view, "Enter");
+    const focus = vi.spyOn(m.view, "focus");
+    m.island.answer(refused());
+    expect(m.island.active()).toBe(true);
+    expect(m.view.editable).toBe(true);
+    expect(m.view.state.doc.textContent).toBe("Please Read the guide now.");
+    expect(bar().root.querySelector("[role=alert]")?.textContent).toBe(
       `Not saved: ${REASON}. Press Enter to try again, or Esc to discard.`
     );
-    expect(island.active()).toBe(true);
+    expect(focus).not.toHaveBeenCalled();
+  });
+
+  it("only Enter sends the same runs again; a finish answers held, and sends runs changed since", () => {
+    const { island, sent, view } = refusedMount();
+    const commits = () => sent.filter((m) => m.type === "wraps-canvas:commit");
     island.finish();
-    expect(sent.at(-1)).toEqual({
-      type: "wraps-canvas:commit",
-      id: "0.1#aaaaaa",
-      runs: payload().runs,
-    });
+    expect(sent.at(-1)).toEqual({ type: "wraps-canvas:held", id: ID });
+    expect(commits()).toHaveLength(1);
+    key(view, "Enter");
+    expect(commits()).toHaveLength(2);
+    expect(commits()[1]).toEqual(commits()[0]);
+    island.answer(refused());
+    view.dispatch(view.state.tr.insertText("Now ", 0));
+    island.finish();
+    expect(commits()).toHaveLength(3);
+    expect(view.editable).toBe(false);
+  });
+
+  it("without retry (the block is gone) nothing is sent, Enter included, and the note says to copy the text", () => {
+    const { island, sent, view } = refusedMount(false);
+    expect(bar().root.querySelector("[role=alert]")?.textContent).toBe(
+      `Not saved: ${REASON}. Copy your text if you need it, then press Esc.`
+    );
+    const before = sent.length;
+    key(view, "Enter");
+    view.dispatch(view.state.tr.insertText("More ", 0));
+    key(view, "Enter");
+    island.finish();
+    expect(sent.slice(before)).toEqual([{ type: "wraps-canvas:held", id: ID }]);
+    expect(island.active()).toBe(true);
   });
 
   it("Escape discards it, putting back what the block showed", () => {
-    const { view, sent } = mount({ reason: REASON });
+    const { view, sent } = refusedMount();
     key(view, "Escape");
-    expect(sent.at(-1)).toEqual({
-      type: "wraps-canvas:cancelled",
-      id: "0.1#aaaaaa",
-    });
+    expect(sent.at(-1)).toEqual({ type: "wraps-canvas:cancelled", id: ID });
     expect(document.body.innerHTML).toBe(BLOCK);
   });
 
   it("a first open shows no note", () => {
     mount();
     expect(bar().root.querySelector("[role=alert]")).toBeNull();
+  });
+
+  it.each([
+    ["an extra key", { ...refused(), extra: 1 }],
+    [
+      "a missing key",
+      { type: "wraps-canvas:refused", id: ID, reason: REASON, nonce: "n" },
+    ],
+    ["retry as a string", { ...refused(), retry: "true" }],
+    ["reason as a number", { ...refused(), reason: 1 }],
+    [
+      "no nonce",
+      { type: "wraps-canvas:refused", id: ID, reason: REASON, retry: true },
+    ],
+    ["another block's id", { ...refused(), id: "0.2#cccccc" }],
+    [
+      "saved with an extra key",
+      { type: "wraps-canvas:saved", id: ID, nonce: "n", reason: REASON },
+    ],
+    [
+      "saved for another block",
+      { type: "wraps-canvas:saved", id: "0.2#cccccc", nonce: "n" },
+    ],
+    ["an unknown type", { type: "wraps-canvas:other", id: ID, nonce: "n" }],
+  ])("drops an answer with %s: the island stays saving", (_name, answer) => {
+    const m = mount();
+    m.view.dispatch(m.view.state.tr.insertText("Please ", 0));
+    key(m.view, "Enter");
+    m.island.answer(answer);
+    expect(m.island.active()).toBe(true);
+    expect(m.view.editable).toBe(false);
+    expect(bar().root.querySelector("[role=status]")?.textContent).toBe(
+      "Saving..."
+    );
   });
 });
 

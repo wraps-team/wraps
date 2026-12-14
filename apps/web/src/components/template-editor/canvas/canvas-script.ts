@@ -15,7 +15,9 @@ import { ISLAND_GLOBAL } from "./island/global";
  *   loads the rich-text island (a classic script from the dashboard's own
  *   origin, once) and mounts it on that block; `wraps-canvas:finish` and
  *   `wraps-canvas:cancel` end the session, and the island's `editing`,
- *   `commit` and `cancelled` go back to the parent;
+ *   `commit`, `cancelled` and `held` go back to the parent; the parent's
+ *   answer to a commit (`wraps-canvas:saved` / `wraps-canvas:refused`) goes
+ *   to the island only when it carries this document's nonce;
  * - accepts `wraps-canvas:highlight` from the parent;
  * - stops link navigation and form submission inside the frame, also while
  *   a block is being edited: every click's default is prevented (the caret
@@ -221,6 +223,8 @@ const script = (parentOrigin: string, nonce: string) => `(function () {
       finish(false);
     } else if (m.type === "wraps-canvas:cancel") {
       finish(true);
+    } else if (m.type === "wraps-canvas:saved" || m.type === "wraps-canvas:refused") {
+      if (m.nonce === NONCE && editing()) island.answer(m);
     }
   });
   function height() {

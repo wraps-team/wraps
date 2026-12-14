@@ -53,14 +53,60 @@ export type EditPayload = {
   /** Mark types whose new element would be string-only (see `string-only.ts`); absent from an older read. */
   newStringOnlyMarks?: string[];
   keyNodeIds: Record<string, string>;
-  /** The engine refused these runs when last committed: its reason, shown in the toolbar. Enter tries again. */
-  reason?: string;
 };
 
 export type IslandMessage =
   | { type: "wraps-canvas:editing"; id: string }
   | { type: "wraps-canvas:commit"; id: string; runs: InlineRun[] }
-  | { type: "wraps-canvas:cancelled"; id: string };
+  | { type: "wraps-canvas:cancelled"; id: string }
+  /** `finish` after a refusal, with nothing it may send: the text stays, still not saved. */
+  | { type: "wraps-canvas:held"; id: string };
+
+type Answer =
+  | { type: "wraps-canvas:saved"; id: string; nonce: string }
+  | {
+      type: "wraps-canvas:refused";
+      id: string;
+      reason: string;
+      retry: boolean;
+      nonce: string;
+    };
+
+const ANSWER_KEYS = {
+  "wraps-canvas:saved": ["id", "nonce", "type"],
+  "wraps-canvas:refused": ["id", "nonce", "reason", "retry", "type"],
+} as const;
+
+/**
+ * The dashboard's answer to a commit, as the frame script hands it on (it already checked the document's nonce):
+ * exactly these keys with these types, as a strict zod object would take them. The island bundles no zod (see
+ * `island-asset.test.ts`), so this is checked by hand.
+ */
+function parseAnswer(m: unknown): Answer | null {
+  if (typeof m !== "object" || m === null) {
+    return null;
+  }
+  const a = m as Record<string, unknown>;
+  const keys =
+    typeof a.type === "string"
+      ? ANSWER_KEYS[a.type as keyof typeof ANSWER_KEYS]
+      : undefined;
+  if (
+    !keys ||
+    Object.keys(a).sort().join() !== keys.join() ||
+    typeof a.id !== "string" ||
+    typeof a.nonce !== "string"
+  ) {
+    return null;
+  }
+  if (
+    a.type === "wraps-canvas:refused" &&
+    !(typeof a.reason === "string" && typeof a.retry === "boolean")
+  ) {
+    return null;
+  }
+  return a as Answer;
+}
 
 export type Send = (m: IslandMessage) => void;
 
@@ -69,9 +115,14 @@ export type At = { x: number; y: number; word: boolean } | null;
 
 export type IslandApi = {
   start(el: HTMLElement, payload: EditPayload, send: Send, at: At): void;
-  /** Ends the session: commits when the runs changed (or were refused before), else cancels. */
+  /**
+   * Ends the session: commits changed runs, else cancels. After a refusal it sends only runs changed since, and
+   * answers `held` otherwise. Does nothing while a commit is saving.
+   */
   finish(): void;
   cancel(): void;
+  /** The dashboard's answer to the commit: `saved` tears the island down; `refused` makes it editable again. */
+  answer(message: unknown): void;
   active(): boolean;
   /** Whether `node` is the block being edited or the island's toolbar (its shadow host). */
   owns(node: Node | null): boolean;
@@ -131,6 +182,7 @@ input[aria-invalid="true"] { box-shadow: inset 0 0 0 1px #f87171; }
 .menu .hint { color: #71717a; font: 12px system-ui, sans-serif; cursor: default; }
 .menu .hint:hover { background: none; color: #71717a; }
 .note { flex-basis: 100%; padding: 4px 6px 6px; color: #fecaca; font: 12px/1.4 system-ui, sans-serif; white-space: normal; }
+.status { padding: 6px 8px; color: #e4e4e7; font: 12px/1.4 system-ui, sans-serif; }
 `;
 
 /** One session's state. */
@@ -148,10 +200,16 @@ type Session = {
   menu: HTMLElement;
   /** The link field or the variable name field is showing: don't rebuild the bar under the person's typing. */
   field: "link" | "variable" | null;
+  /** A commit was sent and the dashboard hasn't answered: the block is read-only. */
+  saving: boolean;
+  /** The dashboard refused the last commit: why, whether Enter may send it again, and the runs it refused. */
+  refused: { reason: string; retry: boolean; runs: string } | null;
 };
 
-const refusedNote = (reason: string) =>
-  `Not saved: ${reason}. Press Enter to try again, or Esc to discard.`;
+const refusedNote = (reason: string, retry: boolean) =>
+  retry
+    ? `Not saved: ${reason}. Press Enter to try again, or Esc to discard.`
+    : `Not saved: ${reason}. Copy your text if you need it, then press Esc.`;
 
 export function createIsland(): IslandApi {
   // DOM methods taken now, before any template markup can shadow a name they're reached by.
@@ -476,11 +534,20 @@ export function createIsland(): IslandApi {
     const allowed = marksAllowed(st);
     bar.replaceChildren();
     menu.hidden = true;
-    if (cur.payload.reason) {
+    if (cur.saving) {
+      const note = make("div");
+      note.className = "status";
+      setAttr.call(note, "role", "status");
+      note.textContent = "Saving...";
+      append.call(bar, note);
+      placeBar(view);
+      return;
+    }
+    if (cur.refused) {
       const note = make("div");
       note.className = "note";
       setAttr.call(note, "role", "alert");
-      note.textContent = refusedNote(cur.payload.reason);
+      note.textContent = refusedNote(cur.refused.reason, cur.refused.retry);
       append.call(bar, note);
     }
     for (const b of BUTTONS) {
@@ -788,12 +855,15 @@ export function createIsland(): IslandApi {
       );
     const keys: Record<string, Command> = {
       Enter: () => {
-        commit();
+        commit(true);
         return true;
       },
       "Shift-Enter": lineBreak(),
       Escape: () => {
-        cancel();
+        // A commit that is saving can't be taken back: its answer comes first.
+        if (!cur?.saving) {
+          cancel();
+        }
         return true;
       },
       "Mod-b": toggle("bold"),
@@ -882,6 +952,8 @@ export function createIsland(): IslandApi {
       bar,
       menu,
       field: null,
+      saving: false,
+      refused: null,
     };
     view.focus();
     const placed = at ? selectionAt(view, at) : null;
@@ -909,19 +981,58 @@ export function createIsland(): IslandApi {
     cur = null;
   }
 
-  function commit() {
-    if (!cur) {
+  /**
+   * Sends the runs and waits, read-only, for the dashboard's answer. `explicit` is Enter: after a refusal only Enter
+   * sends the same runs again; a `finish` (blur, a press outside, the dashboard's) sends only runs changed since,
+   * and answers `held` otherwise. Nothing is sent for a block that is gone (`retry` false): only Escape ends that.
+   */
+  function commit(explicit: boolean) {
+    if (!cur || cur.saving) {
       return;
     }
-    const { send, view, initial, payload, hints } = cur;
+    const { send, view, initial, payload, hints, refused } = cur;
     const runs = docToRuns(view.state.doc, hints);
-    // Runs the engine refused were never saved: committing them unchanged tries again.
-    if (!payload.reason && JSON.stringify(runs) === initial) {
+    const now = JSON.stringify(runs);
+    if (refused) {
+      if (!refused.retry || (!explicit && now === refused.runs)) {
+        if (!explicit) {
+          send({ type: "wraps-canvas:held", id: payload.id });
+        }
+        return;
+      }
+    } else if (now === initial) {
       cancel();
       return;
     }
-    teardown(true);
+    cur.saving = true;
+    cur.field = null;
+    view.setProps({ editable: () => false });
+    renderBar(view);
     send({ type: "wraps-canvas:commit", id: payload.id, runs });
+  }
+
+  function answer(message: unknown) {
+    const m = parseAnswer(message);
+    if (!(m && cur) || m.id !== cur.payload.id) {
+      return;
+    }
+    if (m.type === "wraps-canvas:saved") {
+      if (cur.saving) {
+        teardown(true);
+      }
+      return;
+    }
+    // Editable again with the person's text and the reason. Focus stays where it is: a refusal after a blur
+    // doesn't pull the person back into the frame.
+    const { view, hints } = cur;
+    cur.saving = false;
+    cur.refused = {
+      reason: m.reason,
+      retry: m.retry,
+      runs: JSON.stringify(docToRuns(view.state.doc, hints)),
+    };
+    view.setProps({ editable: () => true });
+    renderBar(view);
   }
 
   function cancel() {
@@ -934,13 +1045,14 @@ export function createIsland(): IslandApi {
   }
 
   function finish() {
-    commit();
+    commit(false);
   }
 
   return {
     start,
     finish,
     cancel,
+    answer,
     active: () => cur !== null,
     owns: (n) =>
       cur !== null &&

@@ -56,6 +56,9 @@ const frameMessageSchema = z.discriminatedUnion("type", [
     .object({ type: z.literal("wraps-canvas:cancelled"), id: nodeId, nonce })
     .strict(),
   z
+    .object({ type: z.literal("wraps-canvas:held"), id: nodeId, nonce })
+    .strict(),
+  z
     .object({
       type: z.literal("wraps-canvas:island-error"),
       message: z.string().max(200),
@@ -64,7 +67,12 @@ const frameMessageSchema = z.discriminatedUnion("type", [
     .strict(),
 ]);
 
-/** What the dashboard sends the frame to open, finish or cancel a text edit. */
+/**
+ * What the dashboard sends the frame to open, finish or cancel a text edit,
+ * and the answer to its commit: `saved`, or `refused` (the island goes back
+ * to editing with `reason`; Enter sends it again only with `retry`). The
+ * channel adds the current document's nonce to each.
+ */
 export type FrameCommand =
   | {
       type: "wraps-canvas:edit";
@@ -81,7 +89,14 @@ export type FrameCommand =
       reason?: string;
     }
   | { type: "wraps-canvas:finish" }
-  | { type: "wraps-canvas:cancel" };
+  | { type: "wraps-canvas:cancel" }
+  | { type: "wraps-canvas:saved"; id: string }
+  | {
+      type: "wraps-canvas:refused";
+      id: string;
+      reason: string;
+      retry: boolean;
+    };
 
 /** The parent's handle on the frame, for the editor's text sessions. */
 export type FrameChannel = {
@@ -92,12 +107,18 @@ export type FrameChannel = {
   ready: () => boolean;
 };
 
-/** The text-edit session's messages from the frame, ids already resolved against the tree. */
+/**
+ * The text-edit session's messages from the frame. An edit request's id is
+ * resolved against the tree; the island's own messages carry the id the
+ * session sent it, passed as is for the session to check.
+ */
 export type FrameEditHandlers = {
   onEditRequest: (id: string) => void;
   onEditing: (id: string) => void;
   onCommit: (id: string, runs: InlineRun[]) => void;
   onCancelled: (id: string) => void;
+  /** After a refusal, the island answered `finish` without sending: its text still isn't saved. */
+  onHeld: (id: string) => void;
   onIslandError: (message: string) => void;
   /** The frame loaded a document (a new render): any edit in the one before is gone. */
   onFrameLoad: () => void;
@@ -116,7 +137,9 @@ export const FRAME_SANDBOX = "allow-scripts";
  */
 function postToFrame(
   frame: HTMLIFrameElement | null,
-  message: FrameCommand | { type: "wraps-canvas:highlight"; id: string | null }
+  message:
+    | (FrameCommand & { nonce: string })
+    | { type: "wraps-canvas:highlight"; id: string | null }
 ) {
   frame?.contentWindow?.postMessage(message, "*");
 }
@@ -213,25 +236,27 @@ export function CanvasFrame({
         case "wraps-canvas:island-error":
           cb.edits?.onIslandError(m.message);
           return;
-        case "wraps-canvas:edit-request":
-        case "wraps-canvas:editing":
-        case "wraps-canvas:commit":
-        case "wraps-canvas:cancelled": {
+        case "wraps-canvas:edit-request": {
           const id = cb.resolveId(m.id);
-          if (id === null || !cb.edits) {
-            return;
-          }
-          if (m.type === "wraps-canvas:edit-request") {
-            cb.edits.onEditRequest(id);
-          } else if (m.type === "wraps-canvas:editing") {
-            cb.edits.onEditing(id);
-          } else if (m.type === "wraps-canvas:commit") {
-            cb.edits.onCommit(id, m.runs);
-          } else {
-            cb.edits.onCancelled(id);
+          if (id !== null) {
+            cb.edits?.onEditRequest(id);
           }
           return;
         }
+        // The island's messages name the block the session sent it, also
+        // once the tree has moved on (a 409): the session checks the id.
+        case "wraps-canvas:editing":
+          cb.edits?.onEditing(m.id);
+          return;
+        case "wraps-canvas:commit":
+          cb.edits?.onCommit(m.id, m.runs);
+          return;
+        case "wraps-canvas:cancelled":
+          cb.edits?.onCancelled(m.id);
+          return;
+        case "wraps-canvas:held":
+          cb.edits?.onHeld(m.id);
+          return;
         default:
           return m satisfies never;
       }
@@ -247,7 +272,11 @@ export function CanvasFrame({
       return;
     }
     bindChannel({
-      post: (command) => postToFrame(frameRef.current, command),
+      post: (command) =>
+        postToFrame(frameRef.current, {
+          ...command,
+          nonce: latest.current.frame.nonce,
+        }),
       focus: () => frameRef.current?.focus(),
       ready: () => loadedNonce.current === latest.current.frame.nonce,
     });

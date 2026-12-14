@@ -3,8 +3,8 @@
  */
 
 // A commit the engine refuses never loses what the person typed: for each kind of edit the island lets through but
-// `setInline` refuses, the real engine refuses it, and the editor reopens the block with the person's text and the
-// engine's reason. The island, the editor hook and the engine are real; the API and the frame are stand-ins.
+// `setInline` refuses, the real engine refuses it, and the island stays open on the block with the person's text and
+// the engine's reason. The island, the editor hook and the engine are real; the API and the frame are stand-ins.
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, renderHook } from "@testing-library/react";
 import {
@@ -183,6 +183,7 @@ type Hook = Awaited<ReturnType<typeof mountEditor>>;
 function frame(h: Hook) {
   const posted: FrameCommand[] = [];
   const inbox: IslandMessage[] = [];
+  let rendered = "";
   let island: IslandApi | null = null;
   const deliver = () =>
     act(() => {
@@ -192,6 +193,8 @@ function frame(h: Hook) {
           edits.onCommit(m.id, m.runs);
         } else if (m.type === "wraps-canvas:cancelled") {
           edits.onCancelled(m.id);
+        } else if (m.type === "wraps-canvas:held") {
+          edits.onHeld(m.id);
         } else {
           edits.onEditing(m.id);
         }
@@ -201,15 +204,23 @@ function frame(h: Hook) {
     post: (c: FrameCommand) => {
       posted.push(c);
       if (c.type === "wraps-canvas:edit") {
+        // The block as the render shows it: the template's text.
         document.body.innerHTML = `<p data-node-id="${c.id}"></p>`;
         const el = document.body.firstElementChild as HTMLElement;
+        el.textContent = c.runs
+          .map((run) => ("text" in run ? run.text : ""))
+          .join("");
+        rendered = el.outerHTML;
         const { type: _t, islandUrl: _u, ...payload } = c;
         island = createIsland();
         island.start(el, payload, (m) => inbox.push(m), null);
       } else if (c.type === "wraps-canvas:finish") {
         island?.finish();
-      } else {
+      } else if (c.type === "wraps-canvas:cancel") {
         island?.cancel();
+      } else {
+        // The frame script hands the answer on with its document's nonce (the channel adds it).
+        island?.answer({ ...c, nonce: "n" });
       }
     },
     focus: () => undefined,
@@ -219,10 +230,15 @@ function frame(h: Hook) {
   act(() => h.result.current.frameEdits.bindChannel(channel));
   return {
     edits: () => posted.filter((c) => c.type === "wraps-canvas:edit"),
+    answers: () =>
+      posted.filter(
+        (c) =>
+          c.type === "wraps-canvas:saved" || c.type === "wraps-canvas:refused"
+      ),
     view: () => views.at(-1) as EditorView,
     deliver,
-    /** The `load` of the document the render after the refusal put in the frame. */
-    reload: () => act(() => h.result.current.frameEdits.onFrameLoad()),
+    /** The block as the frame's document rendered it, before the island mounted. */
+    rendered: () => rendered,
   };
 }
 
@@ -297,30 +313,47 @@ async function refusedEdit(
   const view = f.view();
   edit(view);
   const typed = view.state.doc.textContent;
+  const rendersBefore = renders(api);
   key(view, "Enter");
   await f.deliver();
   await tick();
   await tick();
-  return { h, f, api, typed, block, before: ms, after: api.ms() };
+  return {
+    h,
+    f,
+    api,
+    typed,
+    block,
+    rendersBefore,
+    before: ms,
+    after: api.ms(),
+  };
 }
 
-/** The session reopened on the block with the person's text and the engine's reason, and the template unchanged. */
-function expectReopened(
+const renders = (api: ReturnType<typeof engineApi>) =>
+  api.fetchMock.mock.calls.filter(([u]) => String(u).endsWith("/render"))
+    .length;
+
+/**
+ * The island stayed open on the block with the person's text and the engine's reason, editable, with the template
+ * unchanged and the frame neither re-rendered nor sent a second edit.
+ */
+function expectKeptOpen(
   r: Awaited<ReturnType<typeof refusedEdit>>,
   reason: string
 ) {
   const { h, f, typed, block } = r;
   expect(r.after).toBe(r.before);
-  // Nothing reopens on the frame's old document, which still shows the island's text.
-  expect(f.edits()).toHaveLength(1);
-  f.reload();
-  const reopened = f.edits()[1];
-  expect(reopened?.id).toBe(block.blockId);
-  expect(reopened?.reason).toBe(reason);
+  expect(f.answers()).toEqual([
+    { type: "wraps-canvas:refused", id: block.blockId, reason, retry: true },
+  ]);
   expect(h.result.current.textEdit).toEqual({
-    phase: "open",
+    phase: "refused",
     id: block.blockId,
   });
+  expect(f.edits()).toHaveLength(1);
+  expect(renders(r.api)).toBe(r.rendersBefore);
+  expect(f.view().editable).toBe(true);
   expect(f.view().state.doc.textContent).toBe(typed);
   expect(document.body.querySelector("p")?.textContent).toBe(typed);
   expect(bar().querySelector("[role=alert]")?.textContent).toContain(reason);
@@ -336,7 +369,7 @@ afterEach(() => {
   document.body.innerHTML = "";
 });
 
-it("typed braces inside a string-only link: the engine reads a variable the <A> refuses, and the edit reopens", async () => {
+it("typed braces inside a string-only link: the engine reads a variable the <A> refuses, and the island stays open", async () => {
   const r = await refusedEdit(
     siteKit(`<P>Read the <A href="https://wraps.dev">guide</A> now.</P>`),
     (view) => {
@@ -346,7 +379,7 @@ it("typed braces inside a string-only link: the engine reads a variable the <A> 
     }
   );
   expect(r.typed).toBe("Read the gu{{plan}}ide now.");
-  expectReopened(r, "<A> only takes plain text");
+  expectKeptOpen(r, "<A> only takes plain text");
   // The person takes the braces out and presses Enter: the retry lands.
   const view = r.f.view();
   const from = at(view, "{{plan}}");
@@ -360,7 +393,7 @@ it("typed braces inside a string-only link: the engine reads a variable the <A> 
   );
 });
 
-it("a variable typed into a string-only block stays text, which the engine refuses, and the edit reopens", async () => {
+it("a variable typed into a string-only block stays text, which the engine refuses, and the island stays open", async () => {
   const r = await refusedEdit(
     siteKit(
       `<PrimaryButton href="https://wraps.dev">Get started</PrimaryButton>`
@@ -371,10 +404,10 @@ it("a variable typed into a string-only block stays text, which the engine refus
     true
   );
   expect(r.typed).toBe("{{plan}} Get started");
-  expectReopened(r, "<PrimaryButton> only takes plain text");
+  expectKeptOpen(r, "<PrimaryButton> only takes plain text");
 });
 
-it("a pasted bold link where new links are <A>: the engine refuses bold inside the <A>, and the edit reopens", async () => {
+it("a pasted bold link where new links are <A>: the engine refuses bold inside the <A>, and the island stays open", async () => {
   const r = await refusedEdit(siteKit("<P>Read the guide now.</P>"), (view) => {
     select(view, at(view, "the"));
     view.pasteHTML(
@@ -383,10 +416,10 @@ it("a pasted bold link where new links are <A>: the engine refuses bold inside t
     );
   });
   expect(r.typed).toBe("Read xthe guide now.");
-  expectReopened(r, "<A> only takes plain text");
+  expectKeptOpen(r, "<A> only takes plain text");
 });
 
-it("deleting the text a bold reached past a new link leaves them the same reach: refused, and the edit reopens", async () => {
+it("deleting the text a bold reached past a new link leaves them the same reach: refused, and the island stays open", async () => {
   const r = await refusedEdit(
     siteKit("<P>Read the docs today.</P>"),
     (view) => {
@@ -400,10 +433,10 @@ it("deleting the text a bold reached past a new link leaves them the same reach:
     }
   );
   expect(r.typed).toBe("docs today.");
-  expectReopened(r, "<A> only takes plain text");
+  expectKeptOpen(r, "<A> only takes plain text");
 });
 
-it("two new links to one URL side by side merge into one the same reach as the bold: refused, and the edit reopens", async () => {
+it("two new links to one URL side by side merge into one the same reach as the bold: refused, and the island stays open", async () => {
   const r = await refusedEdit(
     siteKit("<P>Read the docs today.</P>"),
     (view) => {
@@ -418,5 +451,29 @@ it("two new links to one URL side by side merge into one the same reach as the b
     }
   );
   expect(r.typed).toBe("Read the docs today.");
-  expectReopened(r, "<A> only takes plain text");
+  expectKeptOpen(r, "<A> only takes plain text");
+});
+
+it("Escape after a refusal puts the template's text back in the block, with no render and no new document", async () => {
+  const r = await refusedEdit(
+    siteKit(
+      `<PrimaryButton href="https://wraps.dev">Get started</PrimaryButton>`
+    ),
+    (view) => {
+      view.dispatch(view.state.tr.insertText("{{plan}} ", 0));
+    },
+    true
+  );
+  expectKeptOpen(r, "<PrimaryButton> only takes plain text");
+  key(r.f.view(), "Escape");
+  await r.f.deliver();
+  await tick(1000);
+  expect(r.h.result.current.textEdit).toBeNull();
+  const p = document.body.querySelector("p");
+  expect(p?.outerHTML).toBe(r.f.rendered());
+  expect(p?.textContent).toBe("Get started");
+  // The frame was never re-rendered or sent another document: the island's own copy is what came back.
+  expect(renders(r.api)).toBe(r.rendersBefore);
+  expect(r.f.edits()).toHaveLength(1);
+  expect(r.api.ms()).toBe(r.before);
 });

@@ -22,6 +22,7 @@ function editHandlers() {
     onEditing: vi.fn(),
     onCommit: vi.fn(),
     onCancelled: vi.fn(),
+    onHeld: vi.fn(),
     onIslandError: vi.fn(),
     onFrameLoad: vi.fn(),
     bindChannel: vi.fn<(c: FrameChannel | null) => void>(),
@@ -124,7 +125,7 @@ describe("CanvasFrame", () => {
     expect(props.onSelect).toHaveBeenCalledWith("0.0#h");
   });
 
-  it("passes the text-edit messages on with resolved ids, and drops runs that don't parse", () => {
+  it("passes an edit request on with its resolved id, the island's messages with the id it sent, and drops runs that don't parse", () => {
     const { send, props } = mount();
     const runs = [
       { type: "text", text: "Hi ", marks: [] },
@@ -141,22 +142,51 @@ describe("CanvasFrame", () => {
       id: "0.0#h",
       runs: [{ type: "html", html: "<b>x</b>", marks: [] }],
     });
-    send({ type: "wraps-canvas:commit", id: "9.9#zz", runs });
     send({ type: "wraps-canvas:island-error", message: "x".repeat(201) });
+    send({ type: "wraps-canvas:held", id: "0.0#h", extra: true });
+    // An edit request for an id the tree doesn't have is dropped; the island's messages name the session's block
+    // even once the tree moved on (after a 409), and the session checks them.
+    send({ type: "wraps-canvas:edit-request", id: "9.9#zz" });
+    send({ type: "wraps-canvas:commit", id: "9.9#zz", runs });
+    send({ type: "wraps-canvas:cancelled", id: "9.9#zz" });
+    send({ type: "wraps-canvas:held", id: "9.9#zz" });
     expect(props.edits.onEditRequest.mock.calls).toEqual([["0.0#h"]]);
     expect(props.edits.onEditing.mock.calls).toEqual([["0.0#h"]]);
-    expect(props.edits.onCommit.mock.calls).toEqual([["0.0#h", runs]]);
-    expect(props.edits.onCancelled.mock.calls).toEqual([["0.0#h"]]);
+    expect(props.edits.onCommit.mock.calls).toEqual([
+      ["0.0#h", runs],
+      ["9.9#zz", runs],
+    ]);
+    expect(props.edits.onCancelled.mock.calls).toEqual([["0.0#h"], ["9.9#zz"]]);
+    expect(props.edits.onHeld.mock.calls).toEqual([["9.9#zz"]]);
     expect(props.edits.onIslandError.mock.calls).toEqual([["boom"]]);
   });
 
-  it("binds a channel that posts commands to the frame with target '*', and tells the editor when the frame loads", () => {
+  it("binds a channel that posts commands to the frame with target '*' and the current document's nonce, and tells the editor when the frame loads", () => {
     const { iframe, props, unmount } = mount();
     const channel = props.edits.bindChannel.mock.calls[0]?.[0];
     expect(channel).toBeTruthy();
     const spy = vi.spyOn(iframe.contentWindow as Window, "postMessage");
     channel?.post({ type: "wraps-canvas:finish" });
-    expect(spy).toHaveBeenCalledWith({ type: "wraps-canvas:finish" }, "*");
+    expect(spy).toHaveBeenCalledWith(
+      { type: "wraps-canvas:finish", nonce: nonceOf(iframe) },
+      "*"
+    );
+    channel?.post({
+      type: "wraps-canvas:refused",
+      id: "0.0#h",
+      reason: "r",
+      retry: true,
+    });
+    expect(spy).toHaveBeenLastCalledWith(
+      {
+        type: "wraps-canvas:refused",
+        id: "0.0#h",
+        reason: "r",
+        retry: true,
+        nonce: nonceOf(iframe),
+      },
+      "*"
+    );
     iframe.dispatchEvent(new Event("load"));
     expect(props.edits.onFrameLoad).toHaveBeenCalledTimes(1);
     unmount();
@@ -403,6 +433,7 @@ describe("the canvas script", () => {
       cancel: vi.fn(() => {
         block = null;
       }),
+      answer: vi.fn(),
       active: () => block !== null,
       owns: (n: Node) => block?.contains(n) ?? false,
     };
@@ -527,6 +558,33 @@ describe("the canvas script", () => {
     await flush();
     expect(s.posted()).toEqual([
       { type: "wraps-canvas:cancelled", id: "0.9#gone" },
+    ]);
+    s.done();
+  });
+
+  it("hands the parent's answer to a commit to the island only with this document's nonce", () => {
+    const s = runScript('<p data-node-id="0.1#t">a</p>');
+    const saved = { type: "wraps-canvas:saved", id: "0.1#t" };
+    const refused = {
+      type: "wraps-canvas:refused",
+      id: "0.1#t",
+      reason: "r",
+      retry: true,
+    };
+    // No island yet: nothing to hand on.
+    fromParent({ ...saved, nonce: NONCE });
+    fromParent(editMessage("0.1#t"));
+    const island = fakeIsland();
+    loadIsland(island);
+    fromParent({ ...refused, nonce: "another document's" });
+    fromParent(refused);
+    fromParent({ ...saved, nonce: "another document's" });
+    expect(island.answer).not.toHaveBeenCalled();
+    fromParent({ ...refused, nonce: NONCE });
+    fromParent({ ...saved, nonce: NONCE });
+    expect(island.answer.mock.calls).toEqual([
+      [{ ...refused, nonce: NONCE }],
+      [{ ...saved, nonce: NONCE }],
     ]);
     s.done();
   });
