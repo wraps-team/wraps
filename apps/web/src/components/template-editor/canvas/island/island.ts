@@ -202,6 +202,8 @@ type Session = {
   field: "link" | "variable" | null;
   /** A commit was sent and the dashboard hasn't answered: the block is read-only. */
   saving: boolean;
+  /** The caret was in the block when the commit was sent (an Enter, not a blur or a press elsewhere). */
+  hadFocus: boolean;
   /** The dashboard refused the last commit: why, whether Enter may send it again, and the runs it refused. */
   refused: { reason: string; retry: boolean; runs: string } | null;
 };
@@ -243,6 +245,11 @@ export function createIsland(): IslandApi {
     ?.get as (this: Document) => HTMLElement;
   const headOf = Object.getOwnPropertyDescriptor(Document.prototype, "head")
     ?.get as (this: Document) => HTMLElement;
+  const activeOf = Object.getOwnPropertyDescriptor(
+    Document.prototype,
+    "activeElement"
+  )?.get as (this: Document) => Element | null;
+  const hasFocus = Document.prototype.hasFocus;
   const doc = document;
   const make = <K extends keyof HTMLElementTagNameMap>(tag: K) =>
     createElement.call(doc, tag) as HTMLElementTagNameMap[K];
@@ -953,6 +960,7 @@ export function createIsland(): IslandApi {
       menu,
       field: null,
       saving: false,
+      hadFocus: false,
       refused: null,
     };
     view.focus();
@@ -1005,6 +1013,7 @@ export function createIsland(): IslandApi {
       return;
     }
     cur.saving = true;
+    cur.hadFocus = view.hasFocus();
     cur.field = null;
     view.setProps({ editable: () => false });
     renderBar(view);
@@ -1022,9 +1031,10 @@ export function createIsland(): IslandApi {
       }
       return;
     }
-    // Editable again with the person's text and the reason. Focus stays where it is: a refusal after a blur
-    // doesn't pull the person back into the frame.
-    const { view, hints } = cur;
+    // Editable again with the person's text and the reason. Going read-only dropped the caret to the frame's
+    // body; it goes back only if it was in the block and is still there, so that Enter or Esc acts on the note.
+    // A refusal after a blur or a press in the dashboard doesn't pull the person back into the frame.
+    const { view, hints, hadFocus } = cur;
     cur.saving = false;
     cur.refused = {
       reason: m.reason,
@@ -1033,6 +1043,14 @@ export function createIsland(): IslandApi {
     };
     view.setProps({ editable: () => true });
     renderBar(view);
+    const active = activeOf.call(doc);
+    if (
+      hadFocus &&
+      hasFocus.call(doc) &&
+      (active === null || active === bodyOf.call(doc))
+    ) {
+      view.focus();
+    }
   }
 
   function cancel() {

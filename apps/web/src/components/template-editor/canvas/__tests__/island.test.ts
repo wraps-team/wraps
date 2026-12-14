@@ -176,6 +176,7 @@ function key(view: EditorView, k: string, mods: KeyboardEventInit = {}) {
 
 afterEach(() => {
   document.body.innerHTML = "";
+  vi.restoreAllMocks();
 });
 
 describe("an edit session", () => {
@@ -518,11 +519,18 @@ describe("a refused commit", () => {
     return { ...m, typed: m.view.state.doc.textContent };
   }
 
-  it("stays mounted and editable with the person's text and the reason, without taking focus", () => {
+  /** Whether the frame's document has focus (jsdom answers from its active element, a browser from the window). */
+  const frameFocused = (focused: boolean) =>
+    vi.spyOn(Document.prototype, "hasFocus").mockReturnValue(focused);
+
+  it("stays mounted and editable with the person's text and the reason, with the caret back after an Enter", () => {
+    frameFocused(true);
     const m = mount();
     m.view.dispatch(m.view.state.tr.insertText("Please ", 0));
+    expect(m.view.hasFocus()).toBe(true);
     key(m.view, "Enter");
-    const focus = vi.spyOn(m.view, "focus");
+    expect(m.view.editable).toBe(false);
+    m.view.dom.blur(); // what going read-only does in a browser: the caret falls to the frame's body
     m.island.answer(refused());
     expect(m.island.active()).toBe(true);
     expect(m.view.editable).toBe(true);
@@ -530,7 +538,25 @@ describe("a refused commit", () => {
     expect(bar().root.querySelector("[role=alert]")?.textContent).toBe(
       `Not saved: ${REASON}. Press Enter to try again, or Esc to discard.`
     );
-    expect(focus).not.toHaveBeenCalled();
+    expect(m.view.hasFocus()).toBe(true);
+  });
+
+  it("doesn't take focus back when the commit came from a blur, or the person has gone to the dashboard", () => {
+    frameFocused(true);
+    const blurred = mount();
+    blurred.view.dispatch(blurred.view.state.tr.insertText("Please ", 0));
+    blurred.view.dom.blur();
+    blurred.island.finish();
+    blurred.island.answer(refused());
+    expect(blurred.view.hasFocus()).toBe(false);
+
+    frameFocused(false);
+    const away = mount();
+    away.view.dispatch(away.view.state.tr.insertText("Please ", 0));
+    key(away.view, "Enter");
+    away.view.dom.blur();
+    away.island.answer(refused());
+    expect(away.view.hasFocus()).toBe(false);
   });
 
   it("only Enter sends the same runs again; a finish answers held, and sends runs changed since", () => {
