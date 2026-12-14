@@ -539,6 +539,11 @@ describe("a refused commit", () => {
       `Not saved: ${REASON}. Press Enter to try again, or Esc to discard.`
     );
     expect(m.view.hasFocus()).toBe(true);
+    // The caret is in the block again, so the note's Enter acts: the same runs go once more.
+    key(m.view, "Enter");
+    const commits = m.sent.filter((s) => s.type === "wraps-canvas:commit");
+    expect(commits).toHaveLength(2);
+    expect(commits[1]).toEqual(commits[0]);
   });
 
   it("doesn't take focus back when the commit came from a blur, or the person has gone to the dashboard", () => {
