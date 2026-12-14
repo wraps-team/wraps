@@ -907,6 +907,16 @@ export function createIsland(): IslandApi {
           // IME: while a composition is open, keys belong to the input method (Enter picks a candidate and must
           // not commit the block). Returning true skips ProseMirror's own keydown handling without preventDefault.
           keydown: (_v, e) => e.isComposing || e.keyCode === 229,
+          // A press in the block while the dashboard has focus (a refused edit stays open across exits) must
+          // bring focus back into the frame. ProseMirror focuses only when the block isn't the frame's active
+          // element, and Firefox keeps it active while focus is in the dashboard; ProseMirror then prevents the
+          // press's default, so nothing would move focus here.
+          mousedown: (v) => {
+            if (!hasFocus.call(doc)) {
+              v.focus();
+            }
+            return false;
+          },
           // The double-click's first click mounted nothing; select the word under the second ourselves.
           dblclick: (v, e) => {
             const s = selectionAt(v, {

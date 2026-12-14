@@ -564,6 +564,29 @@ describe("a refused commit", () => {
     expect(away.view.hasFocus()).toBe(false);
   });
 
+  it("a press in the block while focus is in the dashboard brings focus back into the frame", () => {
+    frameFocused(true);
+    const m = mount();
+    m.view.dispatch(m.view.state.tr.insertText("Please ", 0));
+    key(m.view, "Enter");
+    m.island.answer(refused());
+    // The person goes to the dashboard. Firefox leaves the block the frame's active element.
+    frameFocused(false);
+    const focus = vi.spyOn(m.view, "focus");
+    m.view.dom.dispatchEvent(
+      new MouseEvent("mousedown", { bubbles: true, button: 0 })
+    );
+    expect(focus).toHaveBeenCalled();
+
+    // With focus already in the frame, a press leaves focus to ProseMirror.
+    frameFocused(true);
+    focus.mockClear();
+    m.view.dom.dispatchEvent(
+      new MouseEvent("mousedown", { bubbles: true, button: 0 })
+    );
+    expect(focus).not.toHaveBeenCalled();
+  });
+
   it("only Enter sends the same runs again; a finish answers held, and sends runs changed since", () => {
     const { island, sent, view } = refusedMount();
     const commits = () => sent.filter((m) => m.type === "wraps-canvas:commit");
