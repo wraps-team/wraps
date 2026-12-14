@@ -733,6 +733,9 @@ describe("CodeTemplateEditor: the Visual view", () => {
       return {
         api,
         /** Nothing told the island to drop the text, and the frame kept its document. */
+        /** Escape in the island: it tells the dashboard the edit was discarded. */
+        escape: () =>
+          fromFrame(frame, { type: "wraps-canvas:cancelled", id: "0.0#h" }),
         expectTextKept: () => {
           expect(commands("wraps-canvas:cancel")).toHaveLength(0);
           expect(commands("wraps-canvas:saved")).toHaveLength(0);
@@ -773,6 +776,15 @@ describe("CodeTemplateEditor: the Visual view", () => {
       expect(duplicate).not.toHaveBeenCalled();
       expect(screen.getByText(NOTICES.fixText)).toBeTruthy();
       s.expectTextKept();
+    });
+
+    it("the Save failed an exit showed clears once Escape discards the refused text", async () => {
+      const s = await refusedSession();
+      fireEvent.click(screen.getByText("publish"));
+      await settled();
+      expect(saveStatus()).toBe("error");
+      s.escape();
+      await waitFor(() => expect(saveStatus()).toBe("saved"));
     });
 
     it("Send test doesn't open the modal", async () => {

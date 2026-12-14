@@ -78,6 +78,7 @@ const view = () =>
       flushRef={{ current: null }}
       onKept={() => true}
       onOpenCode={() => undefined}
+      onRefusedTextEnded={() => undefined}
       orgSlug="acme"
       templateId="t1"
     />

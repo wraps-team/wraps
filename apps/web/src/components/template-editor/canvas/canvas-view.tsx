@@ -11,6 +11,7 @@ import {
   type RefObject,
   useCallback,
   useEffect,
+  useRef,
   useState,
 } from "react";
 import { Button } from "@/components/ui/button";
@@ -34,6 +35,8 @@ type CanvasViewProps = {
   onKept: (result: KeepResult) => Promise<boolean> | boolean;
   /** Set to the canvas's flush while mounted; a view switch awaits it. */
   flushRef: RefObject<(() => Promise<boolean>) | null>;
+  /** A text edit the engine refused has ended (Escape, or a retry that saved): nothing is left unsaved. */
+  onRefusedTextEnded: () => void;
   onOpenCode: () => void;
 };
 
@@ -47,11 +50,22 @@ export function CanvasView({
   templateId,
   onKept,
   flushRef,
+  onRefusedTextEnded,
   onOpenCode,
 }: CanvasViewProps) {
   const canvas = useCanvasEditor({ orgSlug, templateId, onKept });
   const [device, setDevice] = useState<Device>("desktop");
-  const { flush } = canvas;
+  const { flush, textEdit } = canvas;
+
+  const wasRefused = useRef(false);
+  useEffect(() => {
+    if (textEdit?.phase === "refused") {
+      wasRefused.current = true;
+    } else if (textEdit === null && wasRefused.current) {
+      wasRefused.current = false;
+      onRefusedTextEnded();
+    }
+  }, [textEdit, onRefusedTextEnded]);
 
   useEffect(() => {
     flushRef.current = flush;

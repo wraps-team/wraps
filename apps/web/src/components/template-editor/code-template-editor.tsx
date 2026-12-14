@@ -163,6 +163,12 @@ export function CodeTemplateEditor({
     return closed;
   }, []);
 
+  // An exit stopped by a refused text edit showed "Save failed"; once that
+  // edit is discarded or saved, nothing it held is unsaved.
+  const clearRefusedSaveStatus = useCallback(() => {
+    setSaveStatus((s) => (s === "error" ? "saved" : s));
+  }, []);
+
   // A conflict toast acts on the tab that raised it: dismiss it when the tab
   // changes or the editor goes away. Leaving Visual keeps its draft first, so
   // the next view starts from the kept source; if it didn't land, stay.
@@ -578,6 +584,7 @@ export function CodeTemplateEditor({
                 flushRef={canvasFlushRef}
                 onKept={handleCanvasKept}
                 onOpenCode={() => handleViewChange("code")}
+                onRefusedTextEnded={clearRefusedSaveStatus}
                 orgSlug={orgSlug}
                 templateId={templateId}
               />
