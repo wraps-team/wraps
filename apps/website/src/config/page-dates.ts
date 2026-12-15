@@ -123,7 +123,7 @@ export const PAGE_DATES: Record<string, string> = {
   "/docs/quickstart/platform": "2026-11-22T11:03:47-07:00",
   "/docs/quickstart/sms": "2026-11-22T11:03:47-07:00",
   "/docs/reference": "2026-11-22T11:03:47-07:00",
-  "/docs/reference/api": "2026-12-15T11:44:54-07:00",
+  "/docs/reference/api": "2026-12-15T11:50:56-07:00",
   "/docs/reference/environment-variables": "2026-11-22T11:03:47-07:00",
   "/docs/reference/errors": "2026-11-22T11:03:47-07:00",
   "/docs/reference/json-output": "2026-11-22T11:03:47-07:00",
