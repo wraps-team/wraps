@@ -46,8 +46,8 @@ const SCHEDULE_PAST_TOLERANCE_MS = 60 * 1000;
 const nullableString = (description?: string) =>
   t.Union([t.String(), t.Null()], description ? { description } : {});
 
-// GET /v1/batch/:id/content. Each field has the name the PATCH /v1/batch/:id
-// body uses for it, so a value read here can be sent back unchanged.
+// GET /v1/batch/:id/content. Each field PATCH /v1/batch/:id can set has the
+// name its body uses; id, status, channel, textContent and updatedAt can't be set.
 const broadcastContentResponseSchema = t.Object({
   id: t.String(),
   status: t.String(),
@@ -61,7 +61,9 @@ const broadcastContentResponseSchema = t.Object({
   templateId: nullableString(
     "Email template ID. The template is not rendered here."
   ),
-  htmlContent: nullableString("Raw HTML, when the broadcast has no template"),
+  htmlContent: nullableString(
+    "Raw HTML. When templateId is set, the template's compiled HTML is sent instead, if it has any"
+  ),
   textContent: nullableString(),
   variableMappings: t.Union([
     t.Array(
@@ -282,7 +284,7 @@ export const batchLifecycleRoutes = createAuthenticatedRoutes("/v1/batch")
         tags: ["batch"],
         summary: "Get batch content",
         description:
-          "Returns what a broadcast will send, or sent: subject, sender, body, template, variable mappings, audience and schedule. Each field has the name the PATCH /v1/batch/{id} body uses for it; textContent and updatedAt can't be set there. A template-based broadcast returns templateId; the template is not rendered.",
+          "Returns what a broadcast will send, or sent: subject, sender, body, template, variable mappings, audience and schedule. Each field PATCH /v1/batch/{id} can set has the name its body uses; id, status, channel, textContent and updatedAt can't be set there. A template-based broadcast returns templateId; the template is not rendered.",
       },
     }
   )
