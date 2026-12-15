@@ -186,7 +186,12 @@ import {
   useDuplicateTemplate,
   usePublishTemplate,
 } from "@/hooks/use-template-queries";
-import { KEEP_RETRY_MS, NOTICES } from "../canvas/use-canvas-editor";
+import { EDITOR_TIMEOUT_MS } from "../canvas/canvas-api";
+import {
+  COULDNT_SAVE,
+  KEEP_RETRY_MS,
+  NOTICES,
+} from "../canvas/use-canvas-editor";
 import { CodeTemplateEditor } from "../code-template-editor";
 
 const template = {
@@ -236,9 +241,12 @@ type Route = { method: string; url: string; body: unknown };
 function stubApi(
   tree: unknown | (() => Promise<Response>),
   keep: () => Promise<Response> = async () =>
-    json(200, { turnId: "t", bundleHash: "bh-kept" })
+    json(200, { turnId: "t", bundleHash: "bh-kept" }),
+  ops?: () => Promise<Response>
 ) {
   const calls: Route[] = [];
+  let renders = 0;
+  let bundleHash = "bh-1";
   const fetchMock = vi.fn(async (url: string, init: RequestInit = {}) => {
     const method = init.method ?? "GET";
     calls.push({
@@ -252,13 +260,32 @@ function stubApi(
         : json(200, tree);
     }
     if (url.endsWith("/editor/render")) {
+      renders += 1;
       return json(200, {
-        html: '<html><body><h1 data-node-id="0.0#h">Welcome</h1></body></html>',
+        // Each render is a new document, as a real one after an edit would be.
+        html: `<html><body><h1 data-node-id="0.0#h">Welcome</h1><!-- ${renders} --></body></html>`,
         issues: [],
       });
     }
+    if (url.endsWith("/editor/ops") && ops) {
+      return ops();
+    }
     if (url.endsWith("/editor/ops")) {
-      return json(200, { seq: 1, turnId: "t", bundleHash: "bh-2" });
+      bundleHash = "bh-2";
+      return json(200, { seq: 1, turnId: "t", bundleHash });
+    }
+    if (url.includes("/editor/inline?")) {
+      return json(200, {
+        ok: true,
+        bundleHash,
+        blockId: "0.0#h",
+        runs: [{ type: "text", text: "Welcome", marks: [] }],
+        variables: [],
+        stringOnly: false,
+        plainOnly: false,
+        stringOnlyKeys: [],
+        keyNodeIds: {},
+      });
     }
     if (url.endsWith("/keep")) {
       return keep();
@@ -301,6 +328,22 @@ function keepLimited(limited: number) {
   };
 }
 
+/** The nonce the canvas script in the frame's current document puts in its messages. */
+const frameNonce = (frame: HTMLIFrameElement) =>
+  /var NONCE = "([^"]+)"/.exec(frame.getAttribute("srcdoc") ?? "")?.[1];
+
+/** A message from the frame's current document. */
+function fromFrame(frame: HTMLIFrameElement, data: Record<string, unknown>) {
+  act(() => {
+    window.dispatchEvent(
+      new MessageEvent("message", {
+        data: { ...data, nonce: frameNonce(frame) },
+        source: frame.contentWindow,
+      })
+    );
+  });
+}
+
 /** Select the heading in the canvas and centre it; resolves once the op is sent. */
 async function centreHeading(api: ReturnType<typeof stubApi>) {
   const frame = (await screen.findByTitle(
@@ -309,7 +352,11 @@ async function centreHeading(api: ReturnType<typeof stubApi>) {
   act(() => {
     window.dispatchEvent(
       new MessageEvent("message", {
-        data: { type: "wraps-canvas:select", id: "0.0#h" },
+        data: {
+          type: "wraps-canvas:select",
+          id: "0.0#h",
+          nonce: frameNonce(frame),
+        },
         source: frame.contentWindow,
       })
     );
@@ -548,6 +595,244 @@ describe("CodeTemplateEditor: the Visual view", () => {
     await waitFor(() => expect(publish).toHaveBeenCalledTimes(1));
     expect(keepsOf(api)).toHaveLength(3);
   });
+  it("a text edit can't start in a new render until its document has loaded", async () => {
+    const api = stubApi(editableTree);
+    renderEditor();
+    const frame = (await screen.findByTitle(
+      "Template canvas"
+    )) as HTMLIFrameElement;
+    await waitFor(() => expect(frameNonce(frame)).toBeTruthy());
+    act(() => {
+      frame.dispatchEvent(new Event("load"));
+    });
+    const first = frameNonce(frame);
+    await centreHeading(api);
+    // The edit's render replaces the frame's document.
+    await waitFor(() => expect(frameNonce(frame)).not.toBe(first));
+    const inlines = () => api.of((c) => c.url.includes("/editor/inline?"));
+
+    // A double-click in the new document before its load: refused, no read.
+    fromFrame(frame, { type: "wraps-canvas:edit-request", id: "0.0#h" });
+    expect(
+      await screen.findByText("Wait for the preview to update")
+    ).toBeTruthy();
+    expect(inlines()).toHaveLength(0);
+
+    // After its load the same request opens the edit.
+    const posted = vi.spyOn(frame.contentWindow as Window, "postMessage");
+    act(() => {
+      frame.dispatchEvent(new Event("load"));
+    });
+    fromFrame(frame, { type: "wraps-canvas:edit-request", id: "0.0#h" });
+    await waitFor(() =>
+      expect(posted).toHaveBeenCalledWith(
+        expect.objectContaining({ type: "wraps-canvas:edit", id: "0.0#h" }),
+        "*"
+      )
+    );
+    expect(inlines()).toHaveLength(1);
+  });
+
+  it("Publish during a text edit the frame never finishes: refused with Couldn't save, the island keeps the text, and Publish stops", async () => {
+    const publish = usePublishTemplate("acme", "t1").mutateAsync as ReturnType<
+      typeof vi.fn
+    >;
+    const api = stubApi(editableTree);
+    renderEditor();
+    const frame = (await screen.findByTitle(
+      "Template canvas"
+    )) as HTMLIFrameElement;
+    await waitFor(() => expect(frameNonce(frame)).toBeTruthy());
+    const first = frameNonce(frame);
+    await centreHeading(api);
+    await waitFor(() => expect(frameNonce(frame)).not.toBe(first));
+    act(() => {
+      frame.dispatchEvent(new Event("load"));
+    });
+    const posted = vi.spyOn(frame.contentWindow as Window, "postMessage");
+    const commands = (type: string) =>
+      posted.mock.calls.filter(([m]) => (m as { type?: string }).type === type);
+    fromFrame(frame, { type: "wraps-canvas:edit-request", id: "0.0#h" });
+    await waitFor(() => expect(commands("wraps-canvas:edit")).toHaveLength(1));
+
+    // A real press: pointerdown reaches the editor before the click reaches Publish.
+    const button = screen.getByText("publish");
+    fireEvent.pointerDown(button);
+    fireEvent.click(button);
+    expect(
+      await screen.findByText(NOTICES.fixText, undefined, { timeout: 4000 })
+    ).toBeTruthy();
+    expect(commands("wraps-canvas:refused")).toEqual([
+      [
+        expect.objectContaining({
+          id: "0.0#h",
+          reason: COULDNT_SAVE,
+          retry: true,
+        }),
+        "*",
+      ],
+    ]);
+    expect(publish).not.toHaveBeenCalled();
+    expect(commands("wraps-canvas:finish")).toHaveLength(1);
+    expect(commands("wraps-canvas:cancel")).toHaveLength(0);
+    expect(keepsOf(api)).toHaveLength(0);
+    expect(saveStatus()).toBe("error");
+  });
+
+  describe("a text edit the engine refused stops every exit, and the island keeps the text", () => {
+    const REFUSAL = () =>
+      Promise.resolve(
+        json(422, {
+          error: "invalid_op",
+          message: "op 0 (setInline): <Heading> only takes plain text",
+          opIndex: 0,
+        })
+      );
+
+    /** The exit's flush answered: the save status left "saving" (the click set it). */
+    const settled = () =>
+      waitFor(() => expect(saveStatus()).not.toBe("saving"));
+
+    /** Opens a text edit on the heading, whose commit the engine refuses (or `ops` answers). */
+    async function refusedSession(
+      ops = REFUSAL,
+      tree: Parameters<typeof stubApi>[0] = editableTree
+    ) {
+      const api = stubApi(tree, undefined, ops);
+      renderEditor();
+      const frame = (await screen.findByTitle(
+        "Template canvas"
+      )) as HTMLIFrameElement;
+      await waitFor(() => expect(frameNonce(frame)).toBeTruthy());
+      act(() => {
+        frame.dispatchEvent(new Event("load"));
+      });
+      const posted = vi.spyOn(frame.contentWindow as Window, "postMessage");
+      const commands = (type: string) =>
+        posted.mock.calls.filter(
+          ([m]) => (m as { type?: string }).type === type
+        );
+      fromFrame(frame, { type: "wraps-canvas:edit-request", id: "0.0#h" });
+      await waitFor(() =>
+        expect(commands("wraps-canvas:edit")).toHaveLength(1)
+      );
+      fromFrame(frame, { type: "wraps-canvas:editing", id: "0.0#h" });
+      fromFrame(frame, {
+        type: "wraps-canvas:commit",
+        id: "0.0#h",
+        runs: [{ type: "text", text: "Welcome {{x}}", marks: [] }],
+      });
+      await waitFor(() =>
+        expect(api.of((c) => c.url.endsWith("/editor/ops"))).toHaveLength(1)
+      );
+      const nonce = frameNonce(frame);
+      // Each exit's finish: the island answers that it holds the unchanged text.
+      posted.mockImplementation((m) => {
+        if ((m as { type?: string }).type === "wraps-canvas:finish") {
+          queueMicrotask(() =>
+            fromFrame(frame, { type: "wraps-canvas:held", id: "0.0#h" })
+          );
+        }
+      });
+      return {
+        api,
+        /** Nothing told the island to drop the text, and the frame kept its document. */
+        /** Escape in the island: it tells the dashboard the edit was discarded. */
+        escape: () =>
+          fromFrame(frame, { type: "wraps-canvas:cancelled", id: "0.0#h" }),
+        expectTextKept: () => {
+          expect(commands("wraps-canvas:cancel")).toHaveLength(0);
+          expect(commands("wraps-canvas:saved")).toHaveLength(0);
+          expect(frameNonce(frame)).toBe(nonce);
+          expect(api.of((c) => c.url.endsWith("/editor/ops"))).toHaveLength(1);
+          expect(keepsOf(api)).toHaveLength(0);
+        },
+      };
+    }
+
+    it("the Code tab stays on Visual", async () => {
+      const s = await refusedSession();
+      fireEvent.click(screen.getByText("tab code"));
+      await settled();
+      expect(currentView()).toBe("visual");
+      expect(screen.getByText(NOTICES.fixText)).toBeTruthy();
+      s.expectTextKept();
+    });
+
+    it("Publish doesn't publish", async () => {
+      const publish = usePublishTemplate("acme", "t1")
+        .mutateAsync as ReturnType<typeof vi.fn>;
+      const s = await refusedSession();
+      fireEvent.click(screen.getByText("publish"));
+      await settled();
+      expect(publish).not.toHaveBeenCalled();
+      expect(screen.getByText(NOTICES.fixText)).toBeTruthy();
+      s.expectTextKept();
+    });
+
+    it("Duplicate doesn't duplicate", async () => {
+      const duplicate = useDuplicateTemplate("acme").mutateAsync as ReturnType<
+        typeof vi.fn
+      >;
+      const s = await refusedSession();
+      fireEvent.click(screen.getByText("duplicate"));
+      await settled();
+      expect(duplicate).not.toHaveBeenCalled();
+      expect(screen.getByText(NOTICES.fixText)).toBeTruthy();
+      s.expectTextKept();
+    });
+
+    it("unless its frame went away: a 409 that leaves the template code-only shows the loss there, and Open in Code reaches Code", async () => {
+      let changed = false;
+      await refusedSession(
+        () => {
+          changed = true;
+          return Promise.resolve(
+            json(409, { error: "conflict", reason: "bundleHash" })
+          );
+        },
+        () =>
+          Promise.resolve(
+            json(
+              200,
+              changed
+                ? {
+                    ...editableTree,
+                    bundleHash: "bh-elsewhere",
+                    codeOnly: true,
+                    codeOnlyReasons: ["uses .map"],
+                  }
+                : editableTree
+            )
+          )
+      );
+      expect(await screen.findByText("uses .map")).toBeTruthy();
+      expect(screen.queryByTitle("Template canvas")).toBeNull();
+      expect(screen.getByText(NOTICES.editLost)).toBeTruthy();
+      fireEvent.click(screen.getByRole("button", { name: "Open in Code" }));
+      expect(await screen.findByLabelText("source")).toBeTruthy();
+      expect(currentView()).toBe("code");
+    });
+
+    it("the Save failed an exit showed clears once Escape discards the refused text", async () => {
+      const s = await refusedSession();
+      fireEvent.click(screen.getByText("publish"));
+      await settled();
+      expect(saveStatus()).toBe("error");
+      s.escape();
+      await waitFor(() => expect(saveStatus()).toBe("saved"));
+    });
+
+    it("Send test doesn't open the modal", async () => {
+      const s = await refusedSession();
+      fireEvent.click(screen.getByText("send test"));
+      await settled();
+      expect(screen.queryByText("send test modal")).toBeNull();
+      expect(screen.getByText(NOTICES.fixText)).toBeTruthy();
+      s.expectTextKept();
+    });
+  });
+
   it("Duplicate keeps the canvas draft first, and stops when it didn't land", async () => {
     const duplicate = useDuplicateTemplate("acme").mutateAsync as ReturnType<
       typeof vi.fn
@@ -582,6 +867,95 @@ describe("CodeTemplateEditor: the Visual view", () => {
     expect(keepsOf(api)).toHaveLength(1);
     expect(currentView()).toBe("visual");
     expect(screen.queryByLabelText("source")).toBeNull();
+  });
+
+  it("a keep whose saved version never loads stops the switch after the editor's timeout, not never", async () => {
+    const api = stubApi(editableTree);
+    const inner = globalThis.fetch;
+    vi.stubGlobal("fetch", (url: string, init?: RequestInit) =>
+      url === "/api/acme/emails/templates/t1"
+        ? new Promise<Response>(() => undefined)
+        : inner(url, init)
+    );
+    renderEditor();
+    await centreHeading(api);
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      fireEvent.click(screen.getByText("tab code"));
+      await waitFor(() => expect(keepsOf(api)).toHaveLength(1));
+      expect(saveStatus()).toBe("saving");
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(EDITOR_TIMEOUT_MS);
+      });
+      await waitFor(() => expect(saveStatus()).toBe("error"));
+      expect(currentView()).toBe("visual");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("a text save whose draft_limit keep can't load the saved version ends refused with retry, not stuck saving", async () => {
+    let opCalls = 0;
+    const api = stubApi(editableTree, undefined, () => {
+      opCalls += 1;
+      return Promise.resolve(
+        opCalls === 1
+          ? json(200, { seq: 1, turnId: "t", bundleHash: "bh-1" })
+          : json(422, { error: "draft_limit", message: "Too many drafts" })
+      );
+    });
+    const inner = globalThis.fetch;
+    vi.stubGlobal("fetch", (url: string, init?: RequestInit) =>
+      url === "/api/acme/emails/templates/t1"
+        ? new Promise<Response>(() => undefined)
+        : inner(url, init)
+    );
+    renderEditor();
+    const frame = (await screen.findByTitle(
+      "Template canvas"
+    )) as HTMLIFrameElement;
+    await waitFor(() => expect(frameNonce(frame)).toBeTruthy());
+    const first = frameNonce(frame);
+    // An op lands first, so a draft is open when the text save hits the limit.
+    await centreHeading(api);
+    await waitFor(() => expect(frameNonce(frame)).not.toBe(first));
+    act(() => {
+      frame.dispatchEvent(new Event("load"));
+    });
+    const posted = vi.spyOn(frame.contentWindow as Window, "postMessage");
+    const refused = () =>
+      posted.mock.calls.filter(
+        ([m]) => (m as { type?: string }).type === "wraps-canvas:refused"
+      );
+    fromFrame(frame, { type: "wraps-canvas:edit-request", id: "0.0#h" });
+    await waitFor(() =>
+      expect(
+        posted.mock.calls.filter(
+          ([m]) => (m as { type?: string }).type === "wraps-canvas:edit"
+        )
+      ).toHaveLength(1)
+    );
+    fromFrame(frame, { type: "wraps-canvas:editing", id: "0.0#h" });
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      fromFrame(frame, {
+        type: "wraps-canvas:commit",
+        id: "0.0#h",
+        runs: [{ type: "text", text: "Welcome back", marks: [] }],
+      });
+      await waitFor(() => expect(keepsOf(api)).toHaveLength(1));
+      expect(refused()).toHaveLength(0);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(EDITOR_TIMEOUT_MS);
+      });
+      await waitFor(() =>
+        expect(refused()).toEqual([
+          [expect.objectContaining({ id: "0.0#h", retry: true }), "*"],
+        ])
+      );
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("while the kept source isn't loaded, every Code click stays on Visual; once the reload works the next click switches with it", async () => {
@@ -725,7 +1099,7 @@ describe("CodeTemplateEditor: the Visual view", () => {
       act(() => {
         window.dispatchEvent(
           new MessageEvent("message", {
-            data: { type: "wraps-canvas:select", id },
+            data: { type: "wraps-canvas:select", id, nonce: frameNonce(frame) },
             source: frame.contentWindow,
           })
         );

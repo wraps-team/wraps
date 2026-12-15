@@ -13,8 +13,10 @@ export {
 export { type CompileResult, compile, type TemplateVariable } from "./compile";
 export { bundleHash, bundleHashOf, sourceHash } from "./hash";
 export {
+  type InlineBlock,
   type InlineMark,
   type InlineRun,
+  inlineBlockFor,
   inlineMarkSchema,
   inlineRunSchema,
   inlineRunsSchema,

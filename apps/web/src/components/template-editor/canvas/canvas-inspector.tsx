@@ -19,6 +19,7 @@ import {
   Code2,
   Plus,
   Trash2,
+  Type,
 } from "lucide-react";
 import {
   type KeyboardEvent,
@@ -146,6 +147,12 @@ type CanvasInspectorProps = {
   locked?: boolean;
   opError: string | null;
   onOpenCode: () => void;
+  /** Opens a rich-text edit of the selected block in the canvas. */
+  onEditText?: () => void;
+  /** A text edit is pending or open: "Edit text" waits for it. */
+  textEditing?: boolean;
+  /** The last text edit the read refused: the ids asked for and the reason. */
+  inlineRefusal?: { ids: string[]; reason: string } | null;
 };
 
 /**
@@ -160,6 +167,9 @@ export function CanvasInspector({
   locked = false,
   opError,
   onOpenCode,
+  onEditText,
+  textEditing = false,
+  inlineRefusal = null,
 }: CanvasInspectorProps) {
   const node = nodeById(tree, selectedId);
 
@@ -263,6 +273,9 @@ export function CanvasInspector({
     }, structural);
 
   const isTextBlock = tag === "Text" || tag === "Heading";
+  const refused = inlineRefusal?.ids.includes(node.id)
+    ? inlineRefusal.reason
+    : null;
 
   return (
     <InspectorShell opError={opError} title={tag === "Img" ? "Image" : tag}>
@@ -273,20 +286,35 @@ export function CanvasInspector({
       ) : null}
       {/* Disabling the fieldset disables every control in it. */}
       <fieldset className="flex min-w-0 flex-col gap-4" disabled={locked}>
-        {isTextBlock || tag === "Button" ? (
+        {node.childIds.length > 0 || isTextBlock || tag === "Button" ? (
           <Section title="Content">
-            <TextField
-              disabled={text === null}
-              hint={
-                text === null
-                  ? "This block has formatting or variables; edit it in the Code view."
-                  : undefined
-              }
-              key={`${path}:text`}
-              label={tag === "Button" ? "Label" : "Text"}
-              onCommit={setText}
-              value={text ?? ""}
-            />
+            {onEditText ? (
+              <div className="space-y-1.5">
+                <Button
+                  disabled={textEditing}
+                  onClick={onEditText}
+                  size="sm"
+                  variant="outline"
+                >
+                  <Type className="h-4 w-4" />
+                  Edit text
+                </Button>
+                <p className="text-muted-foreground text-xs">
+                  {refused === null
+                    ? "Or double-click the text in the canvas."
+                    : `This block can't be edited as rich text (${refused}); edit it in the Code view.`}
+                </p>
+              </div>
+            ) : null}
+            {/* A block whose only child is plain text also keeps a plain field. */}
+            {(isTextBlock || tag === "Button") && text !== null ? (
+              <TextField
+                key={`${path}:text`}
+                label={tag === "Button" ? "Label" : "Text"}
+                onCommit={setText}
+                value={text}
+              />
+            ) : null}
             {tag === "Button" ? (
               <CommitInput
                 key={`${path}:href`}
@@ -554,14 +582,10 @@ function useCommitField<E extends HTMLInputElement | HTMLTextAreaElement>(
 function TextField({
   label,
   value,
-  disabled,
-  hint,
   onCommit,
 }: {
   label: string;
   value: string;
-  disabled: boolean;
-  hint?: string;
   onCommit: CommitHandler;
 }) {
   const id = useId();
@@ -577,14 +601,12 @@ function TextField({
       <Label htmlFor={id}>{label}</Label>
       <Textarea
         defaultValue={value}
-        disabled={disabled}
         id={id}
         onBlur={(e) => commit(e.currentTarget.value)}
         onKeyDown={onKeyDown}
         ref={ref}
         rows={3}
       />
-      {hint ? <p className="text-muted-foreground text-xs">{hint}</p> : null}
     </div>
   );
 }

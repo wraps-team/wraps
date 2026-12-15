@@ -35,7 +35,7 @@
   "tasks": {
     "build": {
       "dependsOn": ["^build"],
-      "outputs": ["dist/**", ".next/**", "!.next/cache/**"],
+      "outputs": ["dist/**", ".next/**", "!.next/cache/**", "public/canvas/**"],
       "env": [
         "DATABASE_URL",
         "BETTER_AUTH_SECRET",

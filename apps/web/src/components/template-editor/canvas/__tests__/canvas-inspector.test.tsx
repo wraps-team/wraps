@@ -156,10 +156,73 @@ describe("CanvasInspector", () => {
     ]);
   });
 
-  it("disables the text control when the block's children aren't plain text", () => {
-    mount("0.0.5#rich");
+  it("a block with formatting or variables gets Edit text and no locked plain field", () => {
+    const onEditText = vi.fn();
+    render(
+      <CanvasInspector
+        edit={vi.fn()}
+        onEditText={onEditText}
+        onOpenCode={vi.fn()}
+        opError={null}
+        selectedId="0.0.5#rich"
+        tree={tree}
+      />
+    );
+    expect(screen.queryByLabelText("Text")).toBeNull();
+    expect(screen.queryByText(/formatting or variables/)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Edit text" }));
+    expect(onEditText).toHaveBeenCalledTimes(1);
+  });
+
+  it("a block with plain text keeps its plain field beside Edit text", () => {
+    render(
+      <CanvasInspector
+        edit={vi.fn()}
+        onEditText={vi.fn()}
+        onOpenCode={vi.fn()}
+        opError={null}
+        selectedId="0.0.1#t"
+        tree={tree}
+      />
+    );
+    expect(screen.getByLabelText("Text")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Edit text" })).toBeTruthy();
+  });
+
+  it("shows the read's reason when it refused the block, and waits while an edit is open", () => {
+    const { rerender } = render(
+      <CanvasInspector
+        edit={vi.fn()}
+        inlineRefusal={{
+          ids: ["0.0.5.0#a", "0.0.5#rich"],
+          reason: "contains <Img>",
+        }}
+        onEditText={vi.fn()}
+        onOpenCode={vi.fn()}
+        opError={null}
+        selectedId="0.0.5#rich"
+        tree={tree}
+      />
+    );
     expect(
-      (screen.getByLabelText("Text") as HTMLTextAreaElement).disabled
+      screen.getByText(
+        "This block can't be edited as rich text (contains <Img>); edit it in the Code view."
+      )
+    ).toBeTruthy();
+    rerender(
+      <CanvasInspector
+        edit={vi.fn()}
+        onEditText={vi.fn()}
+        onOpenCode={vi.fn()}
+        opError={null}
+        selectedId="0.0.5#rich"
+        textEditing
+        tree={tree}
+      />
+    );
+    expect(
+      (screen.getByRole("button", { name: "Edit text" }) as HTMLButtonElement)
+        .disabled
     ).toBe(true);
   });
 

@@ -7,7 +7,12 @@ import { act, cleanup, renderHook } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EDITOR_TIMEOUT_MS, resolveFrameId } from "../canvas-api";
+import type { FrameCommand } from "../canvas-frame";
+import { ISLAND_PATH } from "../island/island-url";
 import {
+  CHANGED_ELSEWHERE,
+  COULDNT_SAVE,
+  FINISH_TIMEOUT_MS,
   IDLE_KEEP_MS,
   KEEP_RETRY_MS,
   NOTICES,
@@ -75,6 +80,23 @@ function fakeApi() {
         if (p.startsWith("/tree")) {
           return { status: 200, body: tree() };
         }
+        if (p.startsWith("/inline")) {
+          return {
+            status: 200,
+            body: {
+              bundleHash: hash(),
+              ok: true,
+              blockId: `0.1#b${s.version}`,
+              runs: [{ type: "text", text: "Hello", marks: [] }],
+              stringOnly: false,
+              plainOnly: false,
+              stringOnlyKeys: [],
+              newStringOnlyMarks: ["link"],
+              keyNodeIds: {},
+              variables: ["firstName"],
+            },
+          };
+        }
         if (p === "/ops") {
           s.version++;
           s.seq++;
@@ -128,6 +150,7 @@ function fakeApi() {
     discards: () => of((c) => c.method === "DELETE"),
     trees: () => of((c) => c.path.startsWith("/tree")),
     renders: () => of((c) => c.path === "/render"),
+    inlines: () => of((c) => c.path.startsWith("/inline")),
     writes: () => of((c) => c.method !== "GET" && c.path !== "/render"),
   };
 }
@@ -1778,6 +1801,1193 @@ describe("useCanvasEditor", () => {
         await tick(60_000);
         expect(api.trees().length).toBe(reads);
       });
+    });
+  });
+});
+
+describe("useCanvasEditor text edits", () => {
+  const RUNS = [
+    { type: "text" as const, text: "Hello ", marks: [] },
+    { type: "text" as const, text: "you", marks: [{ type: "bold" as const }] },
+  ];
+  const block = () => `0.1#b${api.s.version}`;
+  const REFUSED_RUNS = [
+    { type: "text" as const, text: "Hello {{plan}}", marks: [] },
+  ];
+  const REFUSAL: Reply = {
+    status: 422,
+    body: {
+      error: "invalid_op",
+      message: "op 0 (setInline): <A> only takes plain text",
+      opIndex: 0,
+    },
+  };
+
+  /**
+   * A stand-in for the frame and its island, its current document loaded.
+   * `onFinish` is how the island answers the editor's finish while editing:
+   * commit the runs (the default), cancel, or say nothing. Like the island,
+   * it then waits read-only for `saved` or `refused`; after a refusal a
+   * finish is answered `held` (the runs didn't change), unless `silent`.
+   */
+  function bindFrame(
+    h: Hook,
+    onFinish: "commit" | "cancel" | "silent" = "commit"
+  ) {
+    const posted: FrameCommand[] = [];
+    let island: { id: string; state: "editing" | "saving" | "refused" } | null =
+      null;
+    const edits = () => h.result.current.frameEdits;
+    const channel = {
+      post: vi.fn((c: FrameCommand) => {
+        posted.push(c);
+        if (c.type === "wraps-canvas:edit") {
+          island = { id: c.id, state: "editing" };
+        } else if (
+          c.type === "wraps-canvas:saved" ||
+          c.type === "wraps-canvas:cancel"
+        ) {
+          island = null;
+        } else if (c.type === "wraps-canvas:refused" && island) {
+          island.state = "refused";
+        } else if (
+          c.type === "wraps-canvas:finish" &&
+          island &&
+          onFinish !== "silent"
+        ) {
+          const { id, state } = island;
+          if (state === "refused") {
+            edits().onHeld(id);
+          } else if (state === "editing" && onFinish === "commit") {
+            island.state = "saving";
+            edits().onCommit(id, RUNS);
+          } else if (state === "editing") {
+            island = null;
+            edits().onCancelled(id);
+          }
+        }
+      }),
+      focus: vi.fn(),
+      ready: vi.fn(() => loaded),
+    };
+    let loaded = true;
+    act(() => h.result.current.frameEdits.bindChannel(channel));
+    return {
+      channel,
+      posted,
+      /** The frame took a new srcDoc whose document hasn't fired `load` yet. */
+      newDocument: () => {
+        loaded = false;
+      },
+      /** That document's `load`. */
+      load: () => {
+        loaded = true;
+        island = null;
+        act(() => h.result.current.frameEdits.onFrameLoad());
+      },
+      /** The frame unmounted (the view stopped showing it), the island in it too. */
+      unbind: () => {
+        island = null;
+        act(() => h.result.current.frameEdits.bindChannel(null));
+      },
+      edits: () => posted.filter((c) => c.type === "wraps-canvas:edit"),
+      /** The editor's answers to commits. */
+      answers: () =>
+        posted.filter(
+          (c) =>
+            c.type === "wraps-canvas:saved" || c.type === "wraps-canvas:refused"
+        ),
+      /** Enter in the island: sends its runs as the island would, also after a refusal. */
+      enter: (runs: typeof RUNS | typeof REFUSED_RUNS) => {
+        const at = island;
+        if (at && at.state !== "saving") {
+          at.state = "saving";
+          act(() => edits().onCommit(at.id, runs));
+        }
+      },
+      /** Escape in the island. */
+      escape: () => {
+        const at = island;
+        if (at && at.state !== "saving") {
+          island = null;
+          act(() => edits().onCancelled(at.id));
+        }
+      },
+    };
+  }
+
+  async function openEdit(h: Hook, id = block()) {
+    await act(async () => {
+      h.result.current.requestEdit(id);
+    });
+    await tick();
+  }
+
+  const setInlines = () =>
+    api
+      .ops()
+      .map((c) => (c.body as { ops: [{ op: string; id: string }] }).ops[0])
+      .filter((o) => o.op === "setInline");
+
+  it("opens on the read's block with its runs and the island URL, then commits once as one setInline", async () => {
+    const h = await mount();
+    const frame = bindFrame(h);
+    const id = block();
+    await openEdit(h, id);
+    expect(api.inlines()[0]?.path).toBe(
+      `/inline?nodeId=${encodeURIComponent(id)}`
+    );
+    expect(frame.edits()).toEqual([
+      expect.objectContaining({
+        type: "wraps-canvas:edit",
+        id,
+        runs: [{ type: "text", text: "Hello", marks: [] }],
+        variables: ["firstName"],
+        newStringOnlyMarks: ["link"],
+        islandUrl: `${window.location.origin}${ISLAND_PATH}`,
+      }),
+    ]);
+    expect(frame.channel.focus).toHaveBeenCalled();
+    expect(h.result.current.textEdit).toEqual({ phase: "open", id });
+    await act(async () => {
+      h.result.current.frameEdits.onCommit(id, RUNS);
+      h.result.current.frameEdits.onCommit(id, RUNS);
+    });
+    await tick(RENDER_DEBOUNCE_MS);
+    expect(api.ops().map((c) => (c.body as { ops: unknown[] }).ops)).toEqual([
+      [{ op: "setInline", id, runs: RUNS }],
+    ]);
+    expect(h.result.current.textEdit).toBeNull();
+    // The selection follows the block by path, and the frame re-renders.
+    expect(h.result.current.selectedId).toBe(block());
+    expect(api.renders()).toHaveLength(2);
+  });
+
+  it("a read from an API without newStringOnlyMarks opens with none", async () => {
+    const h = await mount();
+    const frame = bindFrame(h);
+    api.s.override = (c) =>
+      c.path.startsWith("/inline")
+        ? {
+            status: 200,
+            body: {
+              bundleHash: `hash-${api.s.version}`,
+              ok: true,
+              blockId: block(),
+              runs: [{ type: "text", text: "Hello", marks: [] }],
+              stringOnly: false,
+              plainOnly: false,
+              stringOnlyKeys: [],
+              keyNodeIds: {},
+              variables: [],
+            },
+          }
+        : undefined;
+    await openEdit(h);
+    expect(frame.edits()).toEqual([
+      expect.objectContaining({ newStringOnlyMarks: [] }),
+    ]);
+  });
+
+  it("drops a commit with no session, for another block, or after the session ended", async () => {
+    const h = await mount();
+    bindFrame(h);
+    act(() => h.result.current.frameEdits.onCommit(block(), RUNS));
+    await openEdit(h);
+    act(() => h.result.current.frameEdits.onCommit("0.0#a1", RUNS));
+    act(() => h.result.current.frameEdits.onCancelled("0.0#a1"));
+    expect(h.result.current.textEdit?.phase).toBe("open");
+    act(() => h.result.current.frameEdits.onCancelled(block()));
+    expect(h.result.current.textEdit).toBeNull();
+    act(() => h.result.current.frameEdits.onCommit(block(), RUNS));
+    await tick();
+    expect(api.ops()).toHaveLength(0);
+  });
+
+  it("reads with the open draft's turnId, and refuses while the preview is behind the tree", async () => {
+    const h = await mount();
+    bindFrame(h);
+    await selectHeading(h);
+    await styleSelected(h, "textAlign", "center");
+    await tick();
+    // The edit landed, its render hasn't: the frame's ids are a version behind.
+    await act(async () => {
+      h.result.current.requestEdit(block());
+    });
+    expect(h.result.current.notice?.message).toBe(NOTICES.waitForPreview);
+    expect(api.inlines()).toHaveLength(0);
+    await tick(RENDER_DEBOUNCE_MS);
+    await openEdit(h);
+    const turnId = (api.ops()[0]?.body as { turnId: string }).turnId;
+    expect(api.inlines()[0]?.path).toContain(`turnId=${turnId}`);
+  });
+
+  it("while open, renders, the idle keep and the tab-return refresh wait; they run when it ends", async () => {
+    const h = await mount();
+    bindFrame(h);
+    await selectHeading(h);
+    await styleSelected(h, "textAlign", "center");
+    await tick(RENDER_DEBOUNCE_MS);
+    await openEdit(h);
+    const renders = api.renders().length;
+    const trees = api.trees().length;
+    await tick(IDLE_KEEP_MS * 2);
+    act(() => setVisibility("visible"));
+    act(() => h.result.current.retryRender());
+    await tick(RENDER_DEBOUNCE_MS);
+    expect(api.keeps()).toHaveLength(0);
+    expect(api.renders()).toHaveLength(renders);
+    expect(api.trees()).toHaveLength(trees);
+    act(() => h.result.current.frameEdits.onCancelled(block()));
+    await tick();
+    expect(api.renders()).toHaveLength(renders + 1);
+    expect(api.trees()).toHaveLength(trees + 1);
+    await tick(IDLE_KEEP_MS);
+    expect(api.keeps()).toHaveLength(1);
+  });
+
+  it("flush ends the edit first: its setInline goes before the keep (Publish, Duplicate, a view switch)", async () => {
+    const h = await mount();
+    bindFrame(h, "commit");
+    await openEdit(h);
+    let kept: Promise<boolean> = Promise.resolve(false);
+    await act(async () => {
+      kept = h.result.current.flush();
+    });
+    await tick();
+    await expect(kept).resolves.toBe(true);
+    expect(setInlines()).toHaveLength(1);
+    const order = api.s.calls
+      .filter((c) => c.path === "/ops" || c.path.endsWith("/keep"))
+      .map((c) => (c.path === "/ops" ? "ops" : "keep"));
+    expect(order).toEqual(["ops", "keep"]);
+  });
+
+  /** Opens a session, then commits runs the engine refuses (while `refuse` holds). */
+  async function refusedCommit(h: Hook) {
+    let refuse = true;
+    api.s.override = (c) => (c.path === "/ops" && refuse ? REFUSAL : undefined);
+    await openEdit(h);
+    const id = block();
+    await act(async () => {
+      h.result.current.frameEdits.onCommit(id, REFUSED_RUNS);
+    });
+    await tick();
+    return {
+      id,
+      accept: () => {
+        refuse = false;
+      },
+    };
+  }
+
+  it("a press in the dashboard finishes an open edit: its commit saves, then the island is told saved and the session ends", async () => {
+    const h = await mount();
+    const frame = bindFrame(h, "commit");
+    await openEdit(h);
+    const id = block();
+    await act(async () => {
+      window.dispatchEvent(new Event("pointerdown"));
+    });
+    await tick();
+    expect(frame.posted.map((c) => c.type)).toEqual([
+      "wraps-canvas:edit",
+      "wraps-canvas:finish",
+      "wraps-canvas:saved",
+    ]);
+    expect(frame.answers()).toEqual([{ type: "wraps-canvas:saved", id }]);
+    expect(setInlines()).toHaveLength(1);
+    expect(h.result.current.textEdit).toBeNull();
+  });
+
+  it("while its commit saves the session stays: one setInline, no render, and it ends on saved with the held render", async () => {
+    const h = await mount();
+    const frame = bindFrame(h);
+    await openEdit(h);
+    const id = block();
+    const release = holdNextOps();
+    const renders = api.renders().length;
+    frame.enter(RUNS);
+    await tick();
+    expect(h.result.current.textEdit).toEqual({ phase: "saving", id });
+    // A second commit while saving is dropped.
+    act(() => h.result.current.frameEdits.onCommit(id, RUNS));
+    await tick(RENDER_DEBOUNCE_MS);
+    expect(setInlines()).toHaveLength(1);
+    expect(frame.answers()).toEqual([]);
+    expect(api.renders()).toHaveLength(renders);
+    await act(async () => {
+      release();
+    });
+    await tick();
+    expect(frame.answers()).toEqual([{ type: "wraps-canvas:saved", id }]);
+    expect(h.result.current.textEdit).toBeNull();
+    expect(api.renders()).toHaveLength(renders + 1);
+  });
+
+  it("a block selected while the commit saves stays selected once it lands; a selection in the edited block follows it", async () => {
+    const h = await mount();
+    const frame = bindFrame(h);
+    await openEdit(h);
+    await act(async () => {
+      h.result.current.select(block());
+    });
+    let release = holdNextOps();
+    frame.enter(RUNS);
+    await tick();
+    await selectHeading(h);
+    await act(async () => {
+      release();
+    });
+    await tick();
+    expect(h.result.current.textEdit).toBeNull();
+    expect(h.result.current.selectedId).toBe(`0.0#a${api.s.version}`);
+    // Selected in the block (a mark inside it): the block is selected after.
+    await tick(RENDER_DEBOUNCE_MS);
+    await openEdit(h);
+    await act(async () => {
+      h.result.current.select(`0.1.0#m${api.s.version}`);
+    });
+    release = holdNextOps();
+    frame.enter(RUNS);
+    await tick();
+    await act(async () => {
+      release();
+    });
+    await tick();
+    expect(h.result.current.selectedId).toBe(block());
+  });
+
+  it("a commit the engine refuses keeps the island open with the reason: no render, no reload, and flush resolves false without keeping", async () => {
+    const h = await mount();
+    await selectHeading(h);
+    await styleSelected(h, "padding", "8px");
+    await tick(RENDER_DEBOUNCE_MS);
+    const frame = bindFrame(h);
+    const renders = api.renders().length;
+    const { id } = await refusedCommit(h);
+    expect(frame.answers()).toEqual([
+      {
+        type: "wraps-canvas:refused",
+        id,
+        reason: "<A> only takes plain text",
+        retry: true,
+      },
+    ]);
+    expect(h.result.current.textEdit).toEqual({ phase: "refused", id });
+    expect(h.result.current.opError).toBeNull();
+    expect(api.renders()).toHaveLength(renders);
+    let flushed: Promise<boolean> = Promise.resolve(true);
+    await act(async () => {
+      flushed = h.result.current.flush();
+    });
+    await tick();
+    await expect(flushed).resolves.toBe(false);
+    expect(h.result.current.notice?.message).toBe(NOTICES.fixText);
+    // The unchanged runs aren't sent again, and the draft isn't kept without them.
+    expect(setInlines()).toHaveLength(1);
+    expect(api.keeps()).toHaveLength(0);
+    expect(h.result.current.textEdit).toEqual({ phase: "refused", id });
+  });
+
+  it("after a refusal only Enter sends again: the retry saves, and the next flush keeps", async () => {
+    const h = await mount();
+    const frame = bindFrame(h);
+    const { id, accept } = await refusedCommit(h);
+    // A press in the dashboard: the island holds the unchanged runs.
+    await act(async () => {
+      window.dispatchEvent(new Event("pointerdown"));
+    });
+    await tick(FINISH_TIMEOUT_MS);
+    expect(setInlines()).toHaveLength(1);
+    expect(h.result.current.textEdit).toEqual({ phase: "refused", id });
+    accept();
+    frame.enter(REFUSED_RUNS);
+    await tick();
+    expect(setInlines()).toHaveLength(2);
+    expect(frame.answers().at(-1)).toEqual({ type: "wraps-canvas:saved", id });
+    expect(h.result.current.textEdit).toBeNull();
+    let flushed: Promise<boolean> = Promise.resolve(false);
+    await act(async () => {
+      flushed = h.result.current.flush();
+    });
+    await tick();
+    await expect(flushed).resolves.toBe(true);
+    expect(api.keeps()).toHaveLength(1);
+  });
+
+  it("Escape after a refusal ends the session with no render and no new document: the island puts the template's text back", async () => {
+    const h = await mount();
+    const frame = bindFrame(h);
+    const renders = api.renders().length;
+    await refusedCommit(h);
+    frame.escape();
+    await tick(RENDER_DEBOUNCE_MS);
+    expect(h.result.current.textEdit).toBeNull();
+    expect(api.renders()).toHaveLength(renders);
+    expect(frame.edits()).toHaveLength(1);
+  });
+
+  const HELLO = [{ type: "text", text: "Hello", marks: [] }];
+
+  /**
+   * What the API answers after a 409: the tree read returns `body`, then the
+   * block's text read at that tree has `runs` (by default the runs a session
+   * opens with).
+   */
+  function refreshedTo(
+    id: string,
+    body: Record<string, unknown>,
+    runs: unknown[] = HELLO
+  ): Override {
+    return (c) => {
+      if (!c.path.startsWith("/tree")) {
+        return undefined;
+      }
+      api.s.override = (d) => {
+        if (!d.path.startsWith("/inline")) {
+          return undefined;
+        }
+        api.s.override = undefined;
+        return {
+          status: 200,
+          body: {
+            ok: true,
+            bundleHash: body.bundleHash,
+            blockId: id,
+            runs,
+            stringOnly: false,
+            plainOnly: false,
+            stringOnlyKeys: [],
+            newStringOnlyMarks: [],
+            keyNodeIds: {},
+            variables: [],
+          },
+        };
+      };
+      return { status: 200, body };
+    };
+  }
+
+  /** Opens a session and commits it into a 409, then the API answers as `refreshedTo`. */
+  async function conflictedCommit(
+    h: Hook,
+    tree: (id: string) => Record<string, unknown>,
+    runs: unknown[] = HELLO
+  ) {
+    await openEdit(h);
+    const id = block();
+    api.s.override = (c) => {
+      if (c.path !== "/ops") {
+        return undefined;
+      }
+      api.s.override = refreshedTo(id, tree(id), runs);
+      return CONFLICT;
+    };
+    await act(async () => {
+      h.result.current.frameEdits.onCommit(id, RUNS);
+    });
+    await tick();
+    return id;
+  }
+  /** The template as another editor left it: the heading changed, and the text block is `blockId`. */
+  const elsewhere = (blockId: string) => ({
+    bundleHash: "hash-elsewhere",
+    entry: "templates/t.tsx",
+    codeOnly: false,
+    codeOnlyReasons: [],
+    codeNodes: [],
+    issues: [],
+    rootId: "0#rX",
+    nodes: [
+      {
+        id: "0#rX",
+        kind: "element",
+        tag: "Html",
+        childIds: ["0.0#aX", blockId],
+      },
+      { id: "0.0#aX", kind: "element", tag: "Heading", childIds: [] },
+      { id: blockId, kind: "element", tag: "Text", childIds: [] },
+    ],
+  });
+
+  it("a 409 with the block still in the refreshed tree: refused with retry, and Enter sends it again at the new bundleHash", async () => {
+    const h = await mount();
+    const frame = bindFrame(h);
+    const id = await conflictedCommit(h, (blockId) => elsewhere(blockId));
+    expect(frame.answers()).toEqual([
+      {
+        type: "wraps-canvas:refused",
+        id,
+        reason: CHANGED_ELSEWHERE,
+        retry: true,
+      },
+    ]);
+    expect(h.result.current.tree?.bundleHash).toBe("hash-elsewhere");
+    expect(h.result.current.textEdit).toEqual({ phase: "refused", id });
+    const renders = api.renders().length;
+    frame.enter(RUNS);
+    await tick();
+    expect(setInlines()).toHaveLength(2);
+    expect((api.ops().at(-1)?.body as { bundleHash: string }).bundleHash).toBe(
+      "hash-elsewhere"
+    );
+    expect(frame.answers().at(-1)).toEqual({ type: "wraps-canvas:saved", id });
+    expect(h.result.current.textEdit).toBeNull();
+    // The render held since the 409 runs once the session ends.
+    expect(api.renders().length).toBeGreaterThan(renders);
+  });
+
+  it("a 409 whose tree no longer has the block: refused without retry, flush resolves false, and Escape closes and renders", async () => {
+    const h = await mount();
+    const frame = bindFrame(h);
+    const id = await conflictedCommit(h, () => elsewhere("0.1#gone"));
+    expect(frame.answers()).toEqual([
+      {
+        type: "wraps-canvas:refused",
+        id,
+        reason: CHANGED_ELSEWHERE,
+        retry: false,
+      },
+    ]);
+    let flushed: Promise<boolean> = Promise.resolve(true);
+    await act(async () => {
+      flushed = h.result.current.flush();
+    });
+    await tick();
+    await expect(flushed).resolves.toBe(false);
+    expect(setInlines()).toHaveLength(1);
+    const renders = api.renders().length;
+    frame.escape();
+    await tick();
+    expect(h.result.current.textEdit).toBeNull();
+    expect(api.renders()).toHaveLength(renders + 1);
+  });
+
+  it("a 409 whose block is still there but its text changed elsewhere: refused without retry, so Enter sends nothing over the other change", async () => {
+    const h = await mount();
+    const frame = bindFrame(h);
+    const id = await conflictedCommit(h, (blockId) => elsewhere(blockId), [
+      { type: "text", text: "Hello from elsewhere", marks: [] },
+    ]);
+    expect(frame.answers()).toEqual([
+      {
+        type: "wraps-canvas:refused",
+        id,
+        reason: CHANGED_ELSEWHERE,
+        retry: false,
+      },
+    ]);
+    expect(h.result.current.textEdit).toEqual({ phase: "refused", id });
+    frame.escape();
+    await tick();
+    expect(setInlines()).toHaveLength(1);
+    expect(h.result.current.textEdit).toBeNull();
+  });
+
+  it("refused, Enter, refused again, then Escape: each refusal keeps the island open, and Escape ends the session so exits go ahead", async () => {
+    const h = await mount();
+    const frame = bindFrame(h);
+    const { id } = await refusedCommit(h);
+    frame.enter(REFUSED_RUNS);
+    await tick();
+    expect(setInlines()).toHaveLength(2);
+    expect(frame.answers()).toEqual([
+      expect.objectContaining({ type: "wraps-canvas:refused", id }),
+      expect.objectContaining({ type: "wraps-canvas:refused", id }),
+    ]);
+    expect(h.result.current.textEdit).toEqual({ phase: "refused", id });
+    frame.escape();
+    expect(h.result.current.textEdit).toBeNull();
+    let flushed: Promise<boolean> = Promise.resolve(false);
+    await act(async () => {
+      flushed = h.result.current.flush();
+    });
+    await tick();
+    await expect(flushed).resolves.toBe(true);
+    expect(setInlines()).toHaveLength(2);
+  });
+
+  it.each([
+    [
+      "a 429",
+      {
+        status: 429,
+        body: { error: "rate_limited", message: "Too many changes" },
+      },
+      "Too many changes",
+    ],
+    [
+      "a 422 draft_open",
+      {
+        status: 422,
+        body: {
+          error: "invalid_op",
+          message: "turn t has an open draft",
+          opIndex: null,
+        },
+      },
+      "turn t has an open draft",
+    ],
+    [
+      "another failure",
+      { status: 422, body: { error: "validation", message: "Bad runs" } },
+      "Bad runs",
+    ],
+  ] as const)(
+    "%s keeps the island open with the reason and retry, and shows no op error",
+    async (_name, reply, reason) => {
+      const h = await mount();
+      const frame = bindFrame(h);
+      api.s.override = (c) => (c.path === "/ops" ? reply : undefined);
+      await openEdit(h);
+      const id = block();
+      const renders = api.renders().length;
+      frame.enter(RUNS);
+      await tick();
+      expect(frame.answers()).toEqual([
+        { type: "wraps-canvas:refused", id, reason, retry: true },
+      ]);
+      expect(h.result.current.opError).toBeNull();
+      expect(api.renders()).toHaveLength(renders);
+    }
+  );
+
+  it("an op that never answers times out into Couldn't save, never stuck saving", async () => {
+    const h = await mount();
+    const frame = bindFrame(h);
+    api.s.override = (c) =>
+      c.path === "/ops" ? new Promise<Reply>(() => undefined) : undefined;
+    await openEdit(h);
+    const id = block();
+    frame.enter(RUNS);
+    await tick(EDITOR_TIMEOUT_MS - 1);
+    expect(h.result.current.textEdit).toEqual({ phase: "saving", id });
+    await tick(1);
+    expect(frame.answers()).toEqual([
+      { type: "wraps-canvas:refused", id, reason: COULDNT_SAVE, retry: true },
+    ]);
+    expect(h.result.current.textEdit).toEqual({ phase: "refused", id });
+  });
+
+  it("a finish the frame never answers refuses with Couldn't save: no cancel, no keep, flush resolves false", async () => {
+    const h = await mount();
+    const frame = bindFrame(h, "silent");
+    await selectHeading(h);
+    await styleSelected(h, "textAlign", "center");
+    await tick(RENDER_DEBOUNCE_MS);
+    await openEdit(h);
+    const id = block();
+    let kept: Promise<boolean> = Promise.resolve(true);
+    await act(async () => {
+      kept = h.result.current.flush();
+    });
+    await tick(FINISH_TIMEOUT_MS - 1);
+    expect(frame.answers()).toEqual([]);
+    await tick(1);
+    await expect(kept).resolves.toBe(false);
+    expect(frame.answers()).toEqual([
+      { type: "wraps-canvas:refused", id, reason: COULDNT_SAVE, retry: true },
+    ]);
+    expect(frame.posted.some((c) => c.type === "wraps-canvas:cancel")).toBe(
+      false
+    );
+    expect(api.keeps()).toHaveLength(0);
+    expect(h.result.current.notice?.message).toBe(NOTICES.fixText);
+    expect(h.result.current.textEdit).toEqual({ phase: "refused", id });
+  });
+
+  it("a press then an exit with a silent frame share one finish, and both learn it wasn't saved", async () => {
+    const h = await mount();
+    const frame = bindFrame(h, "silent");
+    await openEdit(h);
+    let kept: Promise<boolean> = Promise.resolve(true);
+    await act(async () => {
+      window.dispatchEvent(new Event("pointerdown"));
+      kept = h.result.current.flush();
+    });
+    await tick(FINISH_TIMEOUT_MS);
+    await expect(kept).resolves.toBe(false);
+    expect(
+      frame.posted.filter((c) => c.type === "wraps-canvas:finish")
+    ).toHaveLength(1);
+    expect(frame.answers()).toHaveLength(1);
+  });
+
+  it("while a text edit is open, saving or refused, edit and undo are refused and edit requests ignored", async () => {
+    const h = await mount();
+    const frame = bindFrame(h);
+    await selectHeading(h);
+    await styleSelected(h, "padding", "8px");
+    await tick(RENDER_DEBOUNCE_MS);
+    const opsBefore = api.ops().length;
+    const tryAll = async () => {
+      const { applied } = await queueEdit(h, padding);
+      await expect(applied).resolves.toBe(false);
+      expect(h.result.current.notice?.message).toBe(NOTICES.finishText);
+      act(() => h.result.current.dismissNotice());
+      await act(async () => {
+        await h.result.current.undo();
+      });
+      expect(h.result.current.notice?.message).toBe(NOTICES.finishText);
+      const reads = api.inlines().length;
+      act(() => h.result.current.frameEdits.onEditRequest(block()));
+      await tick();
+      expect(api.inlines()).toHaveLength(reads);
+      expect(api.undos()).toHaveLength(0);
+    };
+    // Open.
+    await openEdit(h);
+    await tryAll();
+    // Saving.
+    const release = holdNextOps();
+    frame.enter(RUNS);
+    await tick();
+    expect(h.result.current.textEdit?.phase).toBe("saving");
+    await tryAll();
+    await act(async () => {
+      release();
+    });
+    await tick(RENDER_DEBOUNCE_MS);
+    expect(h.result.current.textEdit).toBeNull();
+    // Refused.
+    api.s.override = (c) => (c.path === "/ops" ? REFUSAL : undefined);
+    await openEdit(h);
+    frame.enter(RUNS);
+    await tick();
+    expect(h.result.current.textEdit?.phase).toBe("refused");
+    await tryAll();
+    // Only the two text commits reached the API.
+    expect(opKinds().slice(opsBefore)).toEqual(["setInline", "setInline"]);
+  });
+
+  it("a block the read refuses is named with its reason, and a moved template is caught up instead of opened", async () => {
+    const h = await mount();
+    const frame = bindFrame(h);
+    api.s.override = (c) =>
+      c.path.startsWith("/inline")
+        ? {
+            status: 200,
+            body: {
+              bundleHash: "hash-1",
+              ok: false,
+              reason: "contains <Img>",
+              blockId: "0.1#b1",
+            },
+          }
+        : undefined;
+    await openEdit(h, "0.1.0#x1");
+    expect(h.result.current.inlineRefusal).toEqual({
+      ids: ["0.1.0#x1", "0.1#b1"],
+      reason: "contains <Img>",
+    });
+    expect(h.result.current.textEdit).toBeNull();
+    api.s.override = (c) => {
+      if (c.path.startsWith("/inline")) {
+        api.s.version = 5;
+      }
+      return undefined;
+    };
+    await openEdit(h);
+    expect(frame.edits()).toHaveLength(0);
+    expect(h.result.current.tree?.bundleHash).toBe("hash-5");
+    expect(h.result.current.notice?.message).toBe(NOTICES.refreshed);
+  });
+
+  it("a request while a session is pending or open is ignored", async () => {
+    const h = await mount();
+    bindFrame(h);
+    await act(async () => {
+      h.result.current.requestEdit(block());
+      h.result.current.requestEdit(block());
+    });
+    await tick();
+    act(() => h.result.current.requestEdit(block()));
+    await tick();
+    expect(api.inlines()).toHaveLength(1);
+    expect(h.result.current.textEdit?.phase).toBe("open");
+  });
+
+  it("no session opens before the frame's current document has loaded", async () => {
+    const h = await mount();
+    const frame = bindFrame(h);
+    frame.newDocument();
+    await act(async () => {
+      h.result.current.requestEdit(block());
+    });
+    await tick();
+    expect(h.result.current.notice?.message).toBe(NOTICES.waitForPreview);
+    expect(api.inlines()).toHaveLength(0);
+    expect(h.result.current.textEdit).toBeNull();
+    frame.load();
+    await openEdit(h);
+    expect(h.result.current.textEdit?.phase).toBe("open");
+  });
+
+  it("a request that is still reading when the frame takes a new document doesn't open", async () => {
+    const h = await mount();
+    const frame = bindFrame(h);
+    await act(async () => {
+      h.result.current.requestEdit(block());
+      frame.newDocument();
+    });
+    await tick();
+    expect(api.inlines()).toHaveLength(1);
+    expect(frame.edits()).toHaveLength(0);
+    expect(h.result.current.textEdit).toBeNull();
+    expect(h.result.current.notice?.message).toBe(NOTICES.waitForPreview);
+  });
+
+  it("a new frame document ends an open session and says the edit was lost", async () => {
+    const h = await mount();
+    const frame = bindFrame(h);
+    await openEdit(h);
+    frame.newDocument();
+    frame.load();
+    expect(h.result.current.textEdit).toBeNull();
+    expect(h.result.current.notice?.message).toBe(NOTICES.editLost);
+    // Its commit, if one still arrives, is dropped.
+    act(() => h.result.current.frameEdits.onCommit(block(), RUNS));
+    await tick();
+    expect(setInlines()).toHaveLength(0);
+  });
+
+  it("a frame that unmounts ends the session as lost: the flush waiting on it resolves false, the next one true", async () => {
+    const h = await mount();
+    const frame = bindFrame(h, "silent");
+    await openEdit(h);
+    let waiting: Promise<boolean> = Promise.resolve(true);
+    await act(async () => {
+      waiting = h.result.current.flush();
+    });
+    frame.unbind();
+    await tick();
+    await expect(waiting).resolves.toBe(false);
+    expect(h.result.current.textEdit).toBeNull();
+    expect(h.result.current.notice?.message).toBe(NOTICES.editLost);
+    let next: Promise<boolean> = Promise.resolve(false);
+    await act(async () => {
+      next = h.result.current.flush();
+    });
+    await tick();
+    await expect(next).resolves.toBe(true);
+  });
+
+  it("a 409 that leaves the template code-only unmounts the frame: the refused session ends as lost and edits unlock", async () => {
+    const h = await mount();
+    const frame = bindFrame(h);
+    await conflictedCommit(h, (blockId) => ({
+      ...elsewhere(blockId),
+      codeOnly: true,
+    }));
+    expect(h.result.current.textEdit?.phase).toBe("refused");
+    // The view shows "only as code" in place of the frame.
+    frame.unbind();
+    expect(h.result.current.textEdit).toBeNull();
+    expect(h.result.current.notice?.message).toBe(NOTICES.editLost);
+    let flushed: Promise<boolean> = Promise.resolve(false);
+    await act(async () => {
+      flushed = h.result.current.flush();
+    });
+    await tick();
+    await expect(flushed).resolves.toBe(true);
+  });
+
+  it("a save the frame unmounts during shows the loss only if the save fails", async () => {
+    const h = await mount();
+    const frame = bindFrame(h);
+    await openEdit(h);
+    const release = holdNextOps();
+    frame.enter(RUNS);
+    await tick();
+    frame.unbind();
+    expect(h.result.current.textEdit).toBeNull();
+    expect(h.result.current.notice).toBeNull();
+    release();
+    await tick();
+    expect(setInlines()).toHaveLength(1);
+    expect(h.result.current.notice).toBeNull();
+  });
+
+  it("an editor unmounting with a flush waiting on its session resolves that flush false and sends nothing more", async () => {
+    const h = await mount();
+    bindFrame(h, "silent");
+    await openEdit(h);
+    let waiting: Promise<boolean> = Promise.resolve(true);
+    await act(async () => {
+      waiting = h.result.current.flush();
+    });
+    const calls = api.s.calls.length;
+    h.unmount();
+    await tick(FINISH_TIMEOUT_MS + EDITOR_TIMEOUT_MS);
+    await expect(waiting).resolves.toBe(false);
+    expect(api.s.calls.slice(calls).filter((c) => !c.keepalive)).toEqual([]);
+  });
+
+  it("an island mounted for no open session is told to stand down", async () => {
+    const h = await mount();
+    const frame = bindFrame(h);
+    await openEdit(h);
+    act(() => h.result.current.frameEdits.onEditing(block()));
+    expect(frame.posted.at(-1)?.type).toBe("wraps-canvas:edit");
+    act(() => h.result.current.frameEdits.onCancelled(block()));
+    act(() => h.result.current.frameEdits.onEditing(block()));
+    expect(frame.posted.at(-1)).toEqual({ type: "wraps-canvas:cancel" });
+  });
+
+  /**
+   * The session as a table: each phase it can be in, each event that can
+   * reach it there, and the phase it settles in. "refused" names whether
+   * Enter may send again; "n/a" is an event that can't happen in that phase
+   * (see the last test). After every cell, whatever is left of the
+   * session still lets every exit go ahead (see `exitsWork`).
+   */
+  describe("a text session, phase x event", () => {
+    type Phase = "pending" | "open" | "saving" | "refused";
+    type Settled =
+      | Phase
+      | "refused, retry"
+      | "refused, no retry"
+      | "ended"
+      | "unmounted"
+      | "n/a";
+    type Session = {
+      h: Hook;
+      frame: ReturnType<typeof bindFrame>;
+      id: string;
+      /** The save out (saving only): answer it, or never, so it times out. */
+      answerOp: (reply?: Reply) => void;
+    };
+
+    /** Brings a session to `phase`; the frame answers `finish` as `onFinish` says. */
+    async function reach(
+      phase: Phase,
+      onFinish: "commit" | "silent"
+    ): Promise<Session> {
+      const h = await mount();
+      const frame = bindFrame(h, onFinish);
+      let answerOp: (reply?: Reply) => void = () => undefined;
+      if (phase === "pending") {
+        // The block's text read never answers within the cell.
+        api.s.override = (c) =>
+          c.path.startsWith("/inline")
+            ? new Promise<Reply>(() => undefined)
+            : undefined;
+        await act(async () => {
+          h.result.current.requestEdit(block());
+        });
+        return { h, frame, id: block(), answerOp };
+      }
+      await openEdit(h);
+      const id = block();
+      if (phase === "saving") {
+        api.s.override = (c) => {
+          if (c.path !== "/ops") {
+            return undefined;
+          }
+          api.s.override = undefined;
+          return new Promise<Reply>((resolve) => {
+            answerOp = (reply) => {
+              if (reply) {
+                resolve(reply);
+              } else {
+                api.s.version++;
+                api.s.seq++;
+                resolve({
+                  status: 200,
+                  body: {
+                    seq: api.s.seq,
+                    turnId: (c.body as { turnId: string }).turnId,
+                    bundleHash: `hash-${api.s.version}`,
+                  },
+                });
+              }
+            };
+          });
+        };
+        frame.enter(RUNS);
+        await tick();
+      }
+      if (phase === "refused") {
+        api.s.override = (c) => {
+          if (c.path !== "/ops") {
+            return undefined;
+          }
+          api.s.override = undefined;
+          return REFUSAL;
+        };
+        frame.enter(REFUSED_RUNS);
+        await tick();
+      }
+      expect(h.result.current.textEdit?.phase).toBe(phase);
+      return { h, frame, id, answerOp: (reply) => answerOp(reply) };
+    }
+
+    /** Starts a flush; `done` is its outcome. */
+    const flush = async (s: Session) => {
+      let done: Promise<boolean> = Promise.resolve(false);
+      await act(async () => {
+        done = s.h.result.current.flush();
+      });
+      return { done };
+    };
+
+    const EVENTS: Record<
+      string,
+      { finish?: "silent"; run: (s: Session) => Promise<void> | void }
+    > = {
+      commit: {
+        run: (s) =>
+          act(() => s.h.result.current.frameEdits.onCommit(s.id, RUNS)),
+      },
+      saved: { run: (s) => s.answerOp() },
+      "refused, retry": { run: (s) => s.answerOp(REFUSAL) },
+      "refused, no retry (409, text changed)": {
+        run: (s) => {
+          api.s.override = refreshedTo(s.id, elsewhere(s.id), [
+            { type: "text", text: "Changed elsewhere", marks: [] },
+          ]);
+          s.answerOp(CONFLICT);
+        },
+      },
+      "finish timeout": {
+        finish: "silent",
+        run: async (s) => {
+          await flush(s);
+          await tick(FINISH_TIMEOUT_MS);
+        },
+      },
+      // The save's answer never comes: `callEditor` gives up.
+      "op timeout": { run: () => tick(EDITOR_TIMEOUT_MS) },
+      Escape: { run: (s) => s.frame.escape() },
+      Enter: { run: (s) => s.frame.enter(RUNS) },
+      // A press in the dashboard, which also stands for the frame's blur.
+      blur: {
+        run: () =>
+          act(() => {
+            window.dispatchEvent(new Event("pointerdown"));
+          }),
+      },
+      flush: {
+        run: async (s) => {
+          await flush(s);
+        },
+      },
+      "frame unbind": { run: (s) => s.frame.unbind() },
+      "frame load": {
+        run: (s) => {
+          s.frame.newDocument();
+          s.frame.load();
+        },
+      },
+      // The 409's tree is code-only, so the view swaps the frame for "only as code".
+      "tree not editable": {
+        run: async (s) => {
+          api.s.override = refreshedTo(s.id, {
+            ...elsewhere(s.id),
+            codeOnly: true,
+          });
+          s.answerOp(CONFLICT);
+          await tick();
+          s.frame.unbind();
+        },
+      },
+      "editor unmount": { run: (s) => s.h.unmount() },
+    };
+
+    const op = (settled: Settled): Settled[] => ["n/a", "n/a", settled, "n/a"];
+    // Columns: pending, open, saving, refused.
+    const TABLE: Record<keyof typeof EVENTS, Settled[]> = {
+      commit: ["pending", "ended", "saving", "ended"],
+      saved: op("ended"),
+      "refused, retry": op("refused, retry"),
+      "refused, no retry (409, text changed)": op("refused, no retry"),
+      "finish timeout": ["ended", "refused, retry", "saving", "refused, retry"],
+      "op timeout": op("refused, retry"),
+      Escape: ["pending", "ended", "saving", "ended"],
+      Enter: ["pending", "ended", "saving", "ended"],
+      blur: ["pending", "ended", "saving", "refused, retry"],
+      flush: ["ended", "ended", "saving", "refused, retry"],
+      "frame unbind": ["ended", "ended", "ended", "ended"],
+      "frame load": ["ended", "ended", "ended", "ended"],
+      "tree not editable": op("ended"),
+      "editor unmount": ["unmounted", "unmounted", "unmounted", "unmounted"],
+    };
+    const PHASES: Phase[] = ["pending", "open", "saving", "refused"];
+
+    const settledOf = (s: Session): Settled => {
+      const edit = s.h.result.current.textEdit;
+      if (edit === null) {
+        return "ended";
+      }
+      if (edit.phase !== "refused") {
+        return edit.phase;
+      }
+      const last = s.frame.answers().at(-1) as { retry?: boolean } | undefined;
+      return last?.retry ? "refused, retry" : "refused, no retry";
+    };
+
+    /**
+     * Every exit still goes ahead: a save still out ends on its own (its
+     * timeout at the latest), Escape closes an island, and then a flush
+     * resolves true.
+     */
+    async function exitsWork(s: Session) {
+      if (s.h.result.current.textEdit?.phase === "saving") {
+        await tick(EDITOR_TIMEOUT_MS);
+      }
+      expect(s.h.result.current.textEdit?.phase).not.toBe("saving");
+      s.frame.escape();
+      const { done } = await flush(s);
+      // A text read still out for a pending session gives up first.
+      await tick(EDITOR_TIMEOUT_MS);
+      await expect(done).resolves.toBe(true);
+      expect(s.h.result.current.textEdit).toBeNull();
+    }
+
+    const cells = Object.entries(TABLE).flatMap(([event, row]) =>
+      PHASES.map((phase, i) => ({ event, phase, settled: row[i] as Settled }))
+    );
+
+    it.each(cells.filter((c) => c.settled !== "n/a"))(
+      "$phase + $event -> $settled",
+      async ({ event, phase, settled }) => {
+        const e = EVENTS[event] as (typeof EVENTS)[string];
+        const s = await reach(phase, e.finish ?? "commit");
+        const before = api.s.calls.length;
+        await e.run(s);
+        await tick();
+        if (settled === "unmounted") {
+          await tick(EDITOR_TIMEOUT_MS);
+          // Nothing but a page-leaving keep goes out after the editor is gone.
+          expect(api.s.calls.slice(before).filter((c) => !c.keepalive)).toEqual(
+            []
+          );
+          return;
+        }
+        expect(settledOf(s)).toBe(settled);
+        await exitsWork(s);
+      }
+    );
+
+    it("every n/a cell is an event that can't happen in that phase", () => {
+      // Why each can't happen: no save is out unless the session is saving,
+      // and only a save's 409 re-reads the tree during a session (renders
+      // and the tab-return refresh wait for it to end).
+      const onlyWhileSaving = [
+        "saved",
+        "refused, retry",
+        "refused, no retry (409, text changed)",
+        "op timeout",
+        "tree not editable",
+      ];
+      expect(
+        cells
+          .filter((c) => c.settled === "n/a")
+          .every(
+            (c) => onlyWhileSaving.includes(c.event) && c.phase !== "saving"
+          )
+      ).toBe(true);
     });
   });
 });

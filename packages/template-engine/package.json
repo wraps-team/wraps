@@ -12,6 +12,10 @@
     "./handlebars-rule": {
       "types": "./dist/handlebars-rule.d.ts",
       "default": "./src/handlebars-rule.ts"
+    },
+    "./inline-schema": {
+      "types": "./dist/inline-schema.d.ts",
+      "default": "./src/inline-schema.ts"
     }
   },
   "scripts": {

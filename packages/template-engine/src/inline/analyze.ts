@@ -14,29 +14,23 @@ import {
   unwrap,
 } from "../parse";
 import { InlineRefused } from "./errors";
+import {
+  ATOM_TYPES,
+  type AtomType,
+  type InlineMark,
+  type InlineRun,
+  MARK_TYPES,
+  type MarkType,
+} from "./run-types";
 
-export const MARK_TYPES = [
-  "link",
-  "span",
-  "bold",
-  "italic",
-  "underline",
-  "strike",
-  "code",
-] as const;
-export type MarkType = (typeof MARK_TYPES)[number];
-export const ATOM_TYPES = ["br", "var", "hb", "ref", "code"] as const;
-export type AtomType = (typeof ATOM_TYPES)[number];
-
-export type InlineMark = {
-  type: MarkType;
-  key?: string;
-  href?: string;
-  hrefExpr?: string;
-};
-export type InlineRun =
-  | { type: "text"; text: string; marks: InlineMark[] }
-  | { type: AtomType; src?: string; marks: InlineMark[] };
+export {
+  ATOM_TYPES,
+  type AtomType,
+  type InlineMark,
+  type InlineRun,
+  MARK_TYPES,
+  type MarkType,
+} from "./run-types";
 
 /** A mark while the planner works: a new mark may copy the opening tag of a kept one. */
 export type UMark = InlineMark & { copyOf?: string };

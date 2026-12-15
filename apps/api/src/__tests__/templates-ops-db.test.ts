@@ -240,6 +240,7 @@ beforeEach(() => {
 describe("an org outside the rollout", () => {
   const routes = (id: string): Array<[string, string, unknown?]> => [
     ["GET", `/v1/templates/${id}/tree`],
+    ["GET", `/v1/templates/${id}/inline?nodeId=0.1%23abcdef`],
     ["GET", `/v1/templates/${id}/ops`],
     ["GET", `/v1/templates/${id}/drafts`],
     [
@@ -747,6 +748,177 @@ describe("where an ops edit came from", () => {
     });
     expect(kept.kind).toBe("ok");
     expect(await origin(id)).toBe("dashboard");
+  });
+});
+
+const RICH = `import { Html, Text } from "@react-email/components";
+export default function T() {
+  return (
+    <Html>
+      <Text>
+        Hi {"{{firstName}}"}, read <strong>this</strong> now.
+      </Text>
+      <Text>{"line one\\nline two"}</Text>
+    </Html>
+  );
+}
+`;
+
+type InlineBody = {
+  bundleHash: string | null;
+  ok: boolean;
+  blockId?: string;
+  reason?: string;
+  runs?: Array<{ type: string; text?: string; src?: string; marks: unknown[] }>;
+  stringOnly?: boolean;
+  plainOnly?: boolean;
+  stringOnlyKeys?: string[];
+  newStringOnlyMarks?: string[];
+  keyNodeIds?: Record<string, string>;
+  variables?: string[];
+};
+
+async function inline(id: string, nodeId: string, turnId?: string) {
+  const q = new URLSearchParams({ nodeId, ...(turnId ? { turnId } : {}) });
+  return json("GET", `/v1/templates/${id}/inline?${q}`) as Promise<{
+    status: number;
+    body: InlineBody;
+  }>;
+}
+
+describe("the inline read", () => {
+  async function seedRich() {
+    const id = await seedTemplate({
+      source: RICH,
+      variableSchema: [
+        {
+          name: "firstName",
+          sesName: "firstName",
+          type: "string",
+          required: false,
+        },
+      ],
+    });
+    const t = (await json("GET", `/v1/templates/${id}/tree`)).body as {
+      bundleHash: string;
+      nodes: Array<TreeNode & { tag?: string }>;
+    };
+    const texts = t.nodes.filter((n) => n.tag === "Text");
+    const strong = t.nodes.find((n) => n.tag === "strong");
+    return {
+      id,
+      t,
+      block: texts[0]?.id as string,
+      pre: texts[1]?.id as string,
+      strong: strong?.id as string,
+    };
+  }
+
+  it("answers for the block around a mark: runs with the variable and the bold, its key's node id, and the row's variables", async () => {
+    const { id, t, block, strong } = await seedRich();
+    const res = await inline(id, strong);
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({
+      bundleHash: t.bundleHash,
+      ok: true,
+      blockId: block,
+      stringOnly: false,
+      plainOnly: false,
+      stringOnlyKeys: [],
+      newStringOnlyMarks: [],
+      variables: ["firstName"],
+    });
+    const runs = res.body.runs ?? [];
+    expect(runs.find((r) => r.type === "var")?.src).toBe("{{firstName}}");
+    const bold = runs.find((r) => r.text === "this");
+    expect(bold?.marks).toEqual([{ type: "bold", key: expect.any(String) }]);
+    const key = (bold?.marks[0] as { key: string }).key;
+    expect(res.body.keyNodeIds).toEqual({ [key]: strong });
+  });
+
+  it("its runs round-trip through setInline unchanged: the draft's bundleHash is the template's, and a turnId read of it gives that hash", async () => {
+    const { id, t, block } = await seedRich();
+    const read = await inline(id, block);
+    const staged = await json("POST", `/v1/templates/${id}/ops`, {
+      body: {
+        bundleHash: t.bundleHash,
+        ops: [{ op: "setInline", id: block, runs: read.body.runs }],
+        turnId: "inline-same",
+      },
+    });
+    expect(staged.status).toBe(200);
+    // The bundleHash hashes the closure's bytes: equal means the source is byte-identical.
+    expect(staged.body.bundleHash).toBe(t.bundleHash);
+    const again = await inline(id, block, "inline-same");
+    expect(again.body.bundleHash).toBe(staged.body.bundleHash);
+    expect(again.body.runs).toEqual(read.body.runs);
+  });
+
+  it("a draft turnId reads the draft, with the ops response's bundleHash; without it, the template", async () => {
+    const { id, t, block } = await seedRich();
+    const read = await inline(id, block);
+    const runs = structuredClone(read.body.runs ?? []);
+    const first = runs[0] as { text: string };
+    first.text = first.text.replace("Hi", "Hello");
+    const staged = await json("POST", `/v1/templates/${id}/ops`, {
+      body: {
+        bundleHash: t.bundleHash,
+        ops: [{ op: "setInline", id: block, runs }],
+        turnId: "inline-draft",
+      },
+    });
+    expect(staged.status).toBe(200);
+    expect(staged.body.bundleHash).not.toBe(t.bundleHash);
+    const draft = await inline(id, block, "inline-draft");
+    expect(draft.body.bundleHash).toBe(staged.body.bundleHash);
+    expect(draft.body.runs?.[0]?.text).toMatch(/^Hello/);
+    const saved = await inline(id, block);
+    expect(saved.body.bundleHash).toBe(t.bundleHash);
+    expect(saved.body.runs?.[0]?.text).toMatch(/^Hi/);
+    expect((await inline(id, block, "no-such-turn")).status).toBe(404);
+  });
+
+  it("a block that can't be rich text is ok:false with its reason and blockId", async () => {
+    const { id, pre } = await seedRich();
+    const res = await inline(id, pre);
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({
+      ok: false,
+      blockId: pre,
+      reason: "preformatted text (a string with \\n)",
+    });
+  });
+
+  it("passes a well-formed node id to the engine unchanged, and refuses a malformed one", async () => {
+    const id = await seedTemplate();
+    const res = await inline(id, "0.2.1#a1b2c3");
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({
+      ok: false,
+      reason: "no node 0.2.1#a1b2c3",
+    });
+    for (const bad of [
+      "0.2.1",
+      "0.2.1#A1B2C3",
+      "0.2.1#a1b2c3/..",
+      `${"0.".repeat(511)}0#a1b2c3`,
+    ]) {
+      expect((await inline(id, bad)).status, bad).toBe(422);
+    }
+    expect((await json("GET", `/v1/templates/${id}/inline`)).status).toBe(422);
+  });
+
+  it("another org's template is 404", async () => {
+    const other = `${PREFIX}-other-inline`;
+    await db.insert(template).values({
+      id: other,
+      organizationId: ids.otherOrg,
+      name: "Theirs",
+      content: {},
+      source: RICH,
+      sourceFormat: "react-email",
+    } as typeof template.$inferInsert);
+    expect((await inline(other, "0#abcdef")).status).toBe(404);
   });
 });
 

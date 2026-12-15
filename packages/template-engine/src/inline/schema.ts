@@ -1,7 +1,7 @@
 // The runs `setInline` takes, as a strict zod schema (the editor island's model).
 import { z } from "zod";
 import { LIMITS } from "../values";
-import { ATOM_TYPES, MARK_TYPES } from "./analyze";
+import { ATOM_TYPES, MARK_TYPES } from "./run-types";
 
 export const inlineMarkSchema = z
   .object({

@@ -39,6 +39,12 @@ type Forward = {
   upstreamPath: string;
   /** Query parameters to forward, already validated. */
   query?: Record<string, string>;
+  /**
+   * Why the caller's own input check failed, if it did: answered as a 422
+   * after the session, rollout and permission checks, with no API call, so
+   * the route stays hidden from callers outside the rollout as the API's does.
+   */
+  invalid?: string;
   /** Route pattern for logs, never the raw path. */
   route: string;
 };
@@ -87,6 +93,13 @@ export async function forwardToTemplateOps(f: Forward): Promise<Response> {
   ]);
   if (denied) {
     return denied;
+  }
+
+  if (f.invalid !== undefined) {
+    return NextResponse.json(
+      { error: "invalid_request", message: f.invalid },
+      { status: 422, headers: NO_STORE }
+    );
   }
 
   const apiUrl = process.env.NEXT_PUBLIC_API_URL;

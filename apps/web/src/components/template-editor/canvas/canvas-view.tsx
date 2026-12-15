@@ -11,6 +11,7 @@ import {
   type RefObject,
   useCallback,
   useEffect,
+  useRef,
   useState,
 } from "react";
 import { Button } from "@/components/ui/button";
@@ -34,6 +35,8 @@ type CanvasViewProps = {
   onKept: (result: KeepResult) => Promise<boolean> | boolean;
   /** Set to the canvas's flush while mounted; a view switch awaits it. */
   flushRef: RefObject<(() => Promise<boolean>) | null>;
+  /** A text edit the engine refused has ended (Escape, or a retry that saved): nothing is left unsaved. */
+  onRefusedTextEnded: () => void;
   onOpenCode: () => void;
 };
 
@@ -47,11 +50,22 @@ export function CanvasView({
   templateId,
   onKept,
   flushRef,
+  onRefusedTextEnded,
   onOpenCode,
 }: CanvasViewProps) {
   const canvas = useCanvasEditor({ orgSlug, templateId, onKept });
   const [device, setDevice] = useState<Device>("desktop");
-  const { flush } = canvas;
+  const { flush, textEdit } = canvas;
+
+  const wasRefused = useRef(false);
+  useEffect(() => {
+    if (textEdit?.phase === "refused") {
+      wasRefused.current = true;
+    } else if (textEdit === null && wasRefused.current) {
+      wasRefused.current = false;
+      onRefusedTextEnded();
+    }
+  }, [textEdit, onRefusedTextEnded]);
 
   useEffect(() => {
     flushRef.current = flush;
@@ -68,9 +82,17 @@ export function CanvasView({
     [tree, stale, shifted]
   );
 
+  const { requestEdit, selectedId } = canvas;
+  const editText = useCallback(() => {
+    if (selectedId !== null) {
+      requestEdit(selectedId);
+    }
+  }, [requestEdit, selectedId]);
+
   if (!canvas.tree) {
     return canvas.treeError ? (
       <Unavailable
+        notice={canvas.notice?.message ?? null}
         onOpenCode={onOpenCode}
         reasons={[canvas.treeError]}
         title="This template can't be loaded in the visual editor"
@@ -85,6 +107,7 @@ export function CanvasView({
   if (!isVisualEditable(canvas.tree)) {
     return (
       <Unavailable
+        notice={canvas.notice?.message ?? null}
         onOpenCode={onOpenCode}
         reasons={reasonsOf(canvas.tree)}
         title="This template can only be edited as code"
@@ -97,10 +120,13 @@ export function CanvasView({
       <ResizablePanel defaultSize={32} minSize={22}>
         <CanvasInspector
           edit={canvas.edit}
+          inlineRefusal={canvas.inlineRefusal}
           locked={canvas.structuralPending}
+          onEditText={editText}
           onOpenCode={onOpenCode}
           opError={canvas.opError}
           selectedId={canvas.selectedId}
+          textEditing={canvas.textEdit !== null}
           tree={canvas.tree}
         />
       </ResizablePanel>
@@ -180,6 +206,7 @@ export function CanvasView({
               </Centered>
             ) : (
               <CanvasFrame
+                edits={canvas.frameEdits}
                 html={canvas.frame.html}
                 onSelect={canvas.select}
                 onUndo={canvas.undo}
@@ -231,16 +258,20 @@ function Centered({ children }: { children: ReactNode }) {
 function Unavailable({
   title,
   reasons,
+  notice,
   onOpenCode,
 }: {
   title: string;
   reasons: string[];
+  /** The canvas's notice, such as a text edit lost when the frame went away. */
+  notice: string | null;
   onOpenCode: () => void;
 }) {
   return (
     <div className="flex flex-1 items-center justify-center p-8">
       <div className="max-w-md space-y-3">
         <h2 className="font-medium text-base">{title}</h2>
+        <output className="block text-sm">{notice}</output>
         {reasons.length > 0 ? (
           <ul className="list-inside list-disc space-y-1 text-muted-foreground text-sm">
             {reasons.map((reason) => (

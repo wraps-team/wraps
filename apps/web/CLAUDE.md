@@ -111,6 +111,8 @@ Each form's Zod schema and TanStack `formOptions` live in `src/lib/forms/`: for 
 - Variables: `{{variableName}}` or `{{variableName|fallback}}` for SES substitution
 - `transformVariablesForSes(html)` flattens nested vars: `{{contact.email}}` to `{{contactEmail}}`
 - SMS templates are separate — no SES publishing needed
+- The Visual canvas's rich-text island (ProseMirror, `canvas/island/`) is a content-hashed classic script in `public/canvas/` (gitignored), built by `scripts/build-canvas-island.mjs` in `build` and `dev`, because the canvas frame is a sandboxed opaque-origin srcdoc that can load a classic script but not a module, and a static file keeps it out of `srcDoc` and the dashboard's bundle.
+- The script writes `canvas/island/island-url.ts`, which is committed (typecheck and knip need it in a fresh checkout); `__tests__/island-asset.test.ts` fails when it is stale, so run the script and commit it with any island change. `dev` builds the island only at startup: restart `pnpm dev` after editing island source.
 
 ## Workflow Builder
 

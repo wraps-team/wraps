@@ -36,6 +36,7 @@ vi.mock("@/lib/organization", () => ({
 import { POST as keepRoute } from "../drafts/[turnId]/keep/route";
 import { DELETE as discardRoute } from "../drafts/[turnId]/route";
 import { POST as undoRoute } from "../drafts/[turnId]/undo/route";
+import { GET as inlineRoute } from "../inline/route";
 import { POST as opsRoute } from "../ops/route";
 import { POST as renderRoute } from "../render/route";
 import { GET as treeRoute } from "../tree/route";
@@ -53,6 +54,8 @@ type RouteCase = {
   permission: "read" | "write";
   upstream: string;
   body?: string;
+  /** The request URL, when the route reads its query. */
+  url?: string;
 };
 
 const ROUTES: RouteCase[] = [
@@ -62,6 +65,14 @@ const ROUTES: RouteCase[] = [
     method: "GET",
     permission: "read",
     upstream: "/v1/templates/tpl_1/tree",
+  },
+  {
+    name: "inline",
+    handler: inlineRoute as Handler,
+    method: "GET",
+    permission: "read",
+    upstream: "/v1/templates/tpl_1/inline?nodeId=0.1%23abcdef",
+    url: "http://localhost/x?nodeId=0.1%23abcdef",
   },
   {
     name: "render",
@@ -115,7 +126,11 @@ const fetchMock = vi.fn();
 function call(
   route: RouteCase,
   orgSlug: string,
-  { id = "tpl_1", turnId = "turn_1", url = "http://localhost/x" } = {}
+  {
+    id = "tpl_1",
+    turnId = "turn_1",
+    url = route.url ?? "http://localhost/x",
+  } = {}
 ) {
   return route.handler(
     new Request(url, {
@@ -279,6 +294,54 @@ describe("template editor proxy routes", () => {
       const res = await call(tree, ORG.slug, {
         url: "http://localhost/x?turnId=..%2Fx",
       });
+      expect(res.status).toBe(404);
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("inline ?nodeId=", () => {
+    const inline = ROUTES[1] as RouteCase;
+    const at = (query: string) => ({ url: `http://localhost/x?${query}` });
+
+    it("passes a node id upstream unchanged as a query parameter, with turnId and nothing else", async () => {
+      await call(
+        inline,
+        ORG.slug,
+        at(`nodeId=${encodeURIComponent("0.2.1#a1b2c3")}&turnId=turn_9&evil=1`)
+      );
+      const [url] = fetchMock.mock.calls[0] as [string];
+      const upstream = new URL(url);
+      expect(upstream.pathname).toBe("/v1/templates/tpl_1/inline");
+      expect([...upstream.searchParams]).toEqual([
+        ["nodeId", "0.2.1#a1b2c3"],
+        ["turnId", "turn_9"],
+      ]);
+    });
+
+    it("is a 422 for a malformed node id, with no API call", async () => {
+      for (const nodeId of [
+        "",
+        "0.2.1",
+        "0.2/1#a1b2c3",
+        "../0#a1b2c3",
+        "0.2%2F1#a1b2c3",
+        "0.2.1#A1B2C3",
+        "0.2.1#a1b2c3/..",
+        `${"0.".repeat(511)}0#a1b2c3`,
+      ]) {
+        const res = await call(
+          inline,
+          ORG.slug,
+          at(`nodeId=${encodeURIComponent(nodeId)}`)
+        );
+        expect(res.status, nodeId).toBe(422);
+      }
+      expect((await call(inline, ORG.slug, at(""))).status).toBe(422);
+      expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    it("refuses a malformed node id only after the rollout check: outside it, still the 404", async () => {
+      const res = await call(inline, OUTSIDE.slug, at("nodeId=nope"));
       expect(res.status).toBe(404);
       expect(fetchMock).not.toHaveBeenCalled();
     });

@@ -165,8 +165,9 @@ export const config = {
      * (src/lib/utils/slug.ts) does not reserve these words. Same reason the
      * extension group ends in `$`.
      *
-     * Mirrors apps/website/src/middleware.ts, which already excludes this set.
+     * Mirrors apps/website/src/middleware.ts, which already excludes this set,
+     * plus `js` for the canvas island (public/canvas/island-<hash>.js).
      */
-    "/((?!api(?:/|$)|_next(?:/|$)|monitoring(?:/|$)|__nextjs|.*\\.(?:png|jpe?g|gif|webp|avif|svg|ico|txt|xml|json|map|woff2?|ttf|otf|pdf|mp4|zip)$).*)",
+    "/((?!api(?:/|$)|_next(?:/|$)|monitoring(?:/|$)|__nextjs|.*\\.(?:png|jpe?g|gif|webp|avif|svg|ico|txt|xml|json|map|woff2?|ttf|otf|pdf|mp4|zip|js)$).*)",
   ],
 };

@@ -4,6 +4,7 @@ import {
   apply,
   bundleHash,
   type InlineRun,
+  inlineBlockFor,
   internalOpSchema,
   LIMITS,
   OpError,
@@ -12,6 +13,9 @@ import {
   parseInline,
   render,
 } from "../src/index";
+import { textBlocks } from "../src/inline/analyze";
+import { parseEntry } from "../src/parse";
+import { CORPUS, corpusTemplates, loadFiles } from "./helpers";
 import {
   applyOps,
   blockIds,
@@ -890,5 +894,288 @@ export default function T() {
         { op: "setInline", id: (tree.children[0] as { id: string }).id, runs },
       ])
     ).toThrow(/block can't be edited as rich text: contains <Hr>/);
+  });
+});
+
+describe("inlineBlockFor: the editor's read, for the text block around any node", () => {
+  /** Every node id in the tree, with its tag (elements) or kind. */
+  function nodesOf(ms: ReturnType<typeof moduleSetOf>) {
+    const out: { id: string; tag: string }[] = [];
+    const walk = (n: {
+      id: string;
+      kind: string;
+      tag?: string;
+      children?: unknown[];
+    }) => {
+      out.push({ id: n.id, tag: n.tag ?? n.kind });
+      for (const c of (n.children ?? []) as (typeof n)[]) {
+        walk(c);
+      }
+    };
+    const root = parse(ms).root;
+    if (root) {
+      walk(root as Parameters<typeof walk>[0]);
+    }
+    return out;
+  }
+
+  it("an id inside a mark (the <strong>, the <Link>, its text) answers for the enclosing block", () => {
+    const ms = moduleSetOf(FIXTURE);
+    const block = blockIds(ms)[1] as string;
+    const strong = nodesOf(ms).find((n) => n.tag === "strong")?.id as string;
+    const link = nodesOf(ms).find((n) => n.tag === "Link")?.id as string;
+    const linkText = nodesOf(ms).find(
+      (n) => n.tag === "text" && n.id.startsWith(`${link.split("#")[0]}.`)
+    )?.id as string;
+    const direct = parseInline(ms, block);
+    for (const id of [block, strong, link, linkText]) {
+      const r = inlineBlockFor(ms, id);
+      expect(r.ok, id).toBe(true);
+      if (!r.ok) {
+        continue;
+      }
+      expect(r.blockId).toBe(block);
+      expect(direct.ok && r.runs).toEqual(direct.ok && direct.runs);
+    }
+  });
+
+  it("maps each mark key to its element's tree id, so the island can find the mark's rendered tag", () => {
+    const ms = moduleSetOf(FIXTURE);
+    const r = inlineBlockFor(ms, blockIds(ms)[1] as string);
+    if (!r.ok) {
+      throw new Error(r.reason);
+    }
+    const nodes = nodesOf(ms);
+    const keys = new Set(r.runs.flatMap((run) => run.marks.map((m) => m.key)));
+    expect(keys.size).toBe(2);
+    const tags = Object.entries(r.keyNodeIds).map(
+      ([key, id]) =>
+        [keys.has(key), nodes.find((n) => n.id === id)?.tag] as const
+    );
+    expect(tags.sort()).toEqual([
+      [true, "Link"],
+      [true, "strong"],
+    ]);
+    expect(r.stringOnlyKeys).toEqual([]);
+  });
+
+  it("an <A> or <Code> inside a block lists its key as string-only; the block itself is not", () => {
+    const ms = moduleSetOf(SITE_KIT);
+    const r = inlineBlockFor(ms, blockIds(ms)[0] as string);
+    if (!r.ok) {
+      throw new Error(r.reason);
+    }
+    expect(r.stringOnly).toBe(false);
+    const markKey = (text: string) =>
+      r.runs.find((run) => run.type === "text" && run.text === text)?.marks[0]
+        ?.key;
+    expect(r.stringOnlyKeys.sort()).toEqual(
+      [markKey("guide"), markKey("wraps init")].sort()
+    );
+  });
+
+  it("says which new marks would be string-only: a new link is an <A> where the template links with <A>", () => {
+    const kit = moduleSetOf(SITE_KIT);
+    const k = inlineBlockFor(kit, blockIds(kit)[0] as string);
+    expect(k.ok && k.newStringOnlyMarks).toEqual(["code", "link"]);
+    const plain = moduleSetOf(FIXTURE);
+    const p = inlineBlockFor(plain, blockIds(plain)[1] as string);
+    expect(p.ok && p.newStringOnlyMarks).toEqual([]);
+  });
+
+  it("passes parseInline's plain and stringOnly through for the block", () => {
+    const ms = moduleSetOf(FIXTURE);
+    const preview = nodesOf(ms).find((n) => n.tag === "Preview")?.id as string;
+    const r = inlineBlockFor(ms, preview);
+    expect(r.ok && r.plain).toBe(true);
+    const buttons = moduleSetOf(`import { Html } from "@react-email/components";
+import { PrimaryButton } from "./_components/site-kit";
+export default function T() {
+  return (
+    <Html>
+      <PrimaryButton href="https://wraps.dev">Get started</PrimaryButton>
+    </Html>
+  );
+}
+`);
+    const b = inlineBlockFor(buttons, blockIds(buttons)[0] as string);
+    expect(b.ok && b.stringOnly).toBe(true);
+  });
+
+  it("a node with no text block at or above it is refused with no blockId; a block that can't be rich text names itself", () => {
+    const ms = moduleSetOf(FIXTURE);
+    const root = parse(ms).root?.id as string;
+    const none = inlineBlockFor(ms, root);
+    expect(none).toEqual({ ok: false, reason: "not inside a text block" });
+    expect(inlineBlockFor(ms, "0.9#abcdef")).toMatchObject({ ok: false });
+    const pre =
+      moduleSetOf(`import { Html, Text } from "@react-email/components";
+export default function T() {
+  return (
+    <Html>
+      <Text>{"line one\\nline two"}</Text>
+    </Html>
+  );
+}
+`);
+    const id = blockIds(pre)[0] as string;
+    const r = inlineBlockFor(pre, id);
+    expect(r).toEqual({
+      ok: false,
+      reason: "preformatted text (a string with \\n)",
+      blockId: id,
+    });
+  });
+
+  it("corpus: for every text block, the read gives parseInline's runs, and setInline of them leaves the source byte-identical", () => {
+    const files = loadFiles(CORPUS);
+    let blocks = 0;
+    for (const entry of corpusTemplates()) {
+      const ms = { entry, files };
+      for (const block of textBlocks(parseEntry(ms))) {
+        const direct = parseInline(ms, block.id);
+        const r = inlineBlockFor(ms, block.id);
+        expect(r.ok, `${entry} ${block.id}`).toBe(direct.ok);
+        if (!(r.ok && direct.ok)) {
+          continue;
+        }
+        blocks++;
+        expect(r.blockId).toBe(block.id);
+        expect(r.runs).toEqual(direct.runs);
+        const res = apply(
+          ms,
+          [{ op: "setInline", id: r.blockId, runs: r.runs }],
+          {
+            bundleHash: bundleHash(ms),
+          }
+        );
+        expect(res.moduleSet.files[entry], `${entry} ${block.id}`).toBe(
+          files[entry]
+        );
+      }
+    }
+    expect(blocks).toBeGreaterThan(500);
+  });
+});
+
+describe("setInline and node ids (whether the canvas may re-map ids by path after one)", () => {
+  // The canvas re-maps a held id by its index path only after ops that keep every block's path. A setInline
+  // rewrites one block's children, so ids inside the block may change; this pins what happens to the others.
+
+  /**
+   * Applies `change` to one block per corpus template (the first it changes). Returns how many were checked, and
+   * each id that was lost: one outside the block, or the block's own.
+   */
+  function idsKeptAfter(change: (runs: InlineRun[]) => InlineRun[] | null): {
+    checked: number;
+    lost: string[];
+  } {
+    const files = loadFiles(CORPUS);
+    let checked = 0;
+    const lost: string[] = [];
+    for (const entry of corpusTemplates()) {
+      const ms = { entry, files };
+      const tree = parseEntry(ms);
+      for (const block of textBlocks(tree)) {
+        const r = parseInline(ms, block.id);
+        const runs = r.ok ? change(structuredClone(r.runs)) : null;
+        if (!runs) {
+          continue;
+        }
+        const idsBefore = [...tree.nodes.keys()];
+        const res = apply(ms, [{ op: "setInline", id: block.id, runs }], {
+          bundleHash: bundleHash(ms),
+        });
+        const idsAfter = new Set(parseEntry(res.moduleSet).nodes.keys());
+        const prefix = `${block.id.split("#")[0]}.`;
+        const outside = idsBefore.filter(
+          (id) => !id.split("#")[0]?.startsWith(prefix)
+        );
+        for (const id of [...outside, block.id]) {
+          if (!idsAfter.has(id)) {
+            lost.push(`${entry} ${block.id}: ${id}`);
+          }
+        }
+        checked++;
+        break; // one block per template keeps the run short
+      }
+    }
+    return { checked, lost };
+  }
+
+  /** The first unmarked text run with a word in it, and that word. */
+  function plainWord(runs: InlineRun[]) {
+    const at = runs.findIndex(
+      (x) => x.type === "text" && x.marks.length === 0 && /\w{3}/.test(x.text)
+    );
+    if (at === -1) {
+      return null;
+    }
+    const run = runs[at] as Extract<InlineRun, { type: "text" }>;
+    const word = /\w{3,}/.exec(run.text) as RegExpExecArray;
+    const end = word.index + word[0].length;
+    return {
+      at,
+      before: run.text.slice(0, word.index),
+      word: word[0],
+      after: run.text.slice(end),
+    };
+  }
+
+  it("corpus: bolding a word keeps every id outside the edited block, and the block's own id", () => {
+    const { checked, lost } = idsKeptAfter((runs) => {
+      const w = plainWord(runs);
+      if (!w) {
+        return null;
+      }
+      runs.splice(
+        w.at,
+        1,
+        { type: "text", text: w.before, marks: [] },
+        { type: "text", text: w.word, marks: [{ type: "bold" }] },
+        { type: "text", text: w.after, marks: [] }
+      );
+      return runs;
+    });
+    expect(lost).toEqual([]);
+    expect(checked).toBeGreaterThan(30);
+  });
+
+  it("corpus: a line break after a word keeps every id outside the edited block, and the block's own id", () => {
+    const { checked, lost } = idsKeptAfter((runs) => {
+      const w = plainWord(runs);
+      if (!w) {
+        return null;
+      }
+      runs.splice(
+        w.at,
+        1,
+        { type: "text", text: w.before + w.word, marks: [] },
+        { type: "br", marks: [] },
+        { type: "text", text: w.after || "x", marks: [] }
+      );
+      return runs;
+    });
+    expect(lost).toEqual([]);
+    expect(checked).toBeGreaterThan(30);
+  });
+
+  it("corpus: removing a kept mark keeps every id outside the edited block, and the block's own id", () => {
+    const { checked, lost } = idsKeptAfter((runs) => {
+      const kept = runs
+        .flatMap((r) => r.marks)
+        .find((m) => m.key !== undefined);
+      if (!kept) {
+        return null;
+      }
+      return runs.map((r) => ({
+        ...r,
+        marks: r.marks.filter(
+          (m) => !(m.type === kept.type && m.key === kept.key)
+        ),
+      }));
+    });
+    expect(lost).toEqual([]);
+    expect(checked).toBeGreaterThan(10);
   });
 });
