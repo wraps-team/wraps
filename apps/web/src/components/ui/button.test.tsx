@@ -7,6 +7,7 @@
 import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { Button } from "@wraps/ui/components/ui/button";
+import Link from "next/link";
 import { createRef } from "react";
 import { renderToString } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -23,6 +24,7 @@ const DISABLED_ATTRS = [
 ];
 const TYPE_ATTR = /\stype=/;
 const ROLE_ATTR = /\srole=/;
+const DISABLED_ATTR = /\sdisabled(=|\s|>)/;
 
 afterEach(() => {
   cleanup();
@@ -59,32 +61,60 @@ describe("Button", () => {
     expect(onSubmit).not.toHaveBeenCalled();
   });
 
-  it("asChild renders exactly one anchor with the button classes", () => {
-    const { container } = render(
-      <Button asChild variant="outline">
-        <a href="/x">Go</a>
-      </Button>
-    );
-    expect(container.children).toHaveLength(1);
-    const el = container.firstElementChild as HTMLElement;
-    expect(el.tagName).toBe("A");
-    expect(el).toHaveAttribute("href", "/x");
-    expect(el).toHaveTextContent("Go");
-    expect(el.className).toContain("border");
-    expect(el).toHaveAttribute("data-slot", "button");
-    expect(el).not.toHaveAttribute("type");
-    expect(el).not.toHaveAttribute("role");
-    expect(el.children).toHaveLength(0);
-  });
+  it.each([
+    ["a", () => <a href="/x" />],
+    ["Next Link", () => <Link href="/x" />],
+  ])(
+    "render=%s gives one link with button classes and no button semantics",
+    (_n, make) => {
+      const html = renderToString(
+        <Button render={make()} variant="outline">
+          Go
+        </Button>
+      );
+      expect(html).not.toMatch(TYPE_ATTR);
+      expect(html).not.toMatch(ROLE_ATTR);
+      expect(html).not.toMatch(DISABLED_ATTR);
+      expect(html).toContain('href="/x"');
+      expect(html).toContain('data-slot="button"');
 
-  it("asChild anchor has no type or role in server-rendered HTML either", () => {
+      const { container } = render(
+        <Button render={make()} variant="outline">
+          Go
+        </Button>
+      );
+      expect(container.children).toHaveLength(1);
+      const el = container.firstElementChild as HTMLElement;
+      expect(el.tagName).toBe("A");
+      expect(el).toHaveAttribute("href", "/x");
+      expect(el).toHaveTextContent("Go");
+      expect(el.className).toContain("border");
+      expect(el).toHaveAttribute("data-slot", "button");
+      expect(el).not.toHaveAttribute("type");
+      expect(el).not.toHaveAttribute("role");
+    }
+  );
+
+  it("a disabled link button is inert after mount and bare in server HTML", () => {
     const html = renderToString(
-      <Button asChild>
-        <a href="/x">Go</a>
+      <Button disabled render={<a href="/x" />}>
+        Go
       </Button>
     );
+    expect(html).not.toMatch(DISABLED_ATTR);
     expect(html).not.toMatch(TYPE_ATTR);
-    expect(html).not.toMatch(ROLE_ATTR);
+
+    const onClick = vi.fn();
+    const { container } = render(
+      <Button disabled onClick={onClick} render={<a href="/x" />}>
+        Go
+      </Button>
+    );
+    const el = container.firstElementChild as HTMLElement;
+    expect(el).toHaveAttribute("aria-disabled", "true");
+    expect(el).toHaveAttribute("tabindex", "-1");
+    expect(fireEvent.click(el)).toBe(false);
+    expect(onClick).not.toHaveBeenCalled();
   });
 
   it("loading disables the button and shows a spinner", () => {
@@ -94,24 +124,14 @@ describe("Button", () => {
     expect(el.querySelector("svg")).not.toBeNull();
   });
 
-  it("loading with asChild shows no spinner", () => {
-    const { container } = render(
-      <Button asChild loading>
-        <a href="/x">Go</a>
-      </Button>
-    );
-    expect(container.querySelector("svg")).toBeNull();
-    expect(container.children).toHaveLength(1);
-  });
-
-  it("forwards a ref to the DOM element in both modes", () => {
+  it("forwards a ref to the DOM element for a button and a link render element", () => {
     const buttonRef = createRef<HTMLButtonElement>();
     const linkRef = createRef<HTMLButtonElement>();
     render(
       <>
         <Button ref={buttonRef}>A</Button>
-        <Button asChild ref={linkRef}>
-          <a href="/x">B</a>
+        <Button ref={linkRef} render={<a href="/x" />}>
+          B
         </Button>
       </>
     );
@@ -119,14 +139,14 @@ describe("Button", () => {
     expect(linkRef.current?.tagName).toBe("A");
   });
 
-  it("fires onClick on the button and on the asChild anchor", () => {
+  it("fires onClick on the button and on a link render element", () => {
     const onButton = vi.fn();
     const onLink = vi.fn((e: React.MouseEvent) => e.preventDefault());
     render(
       <>
         <Button onClick={onButton}>A</Button>
-        <Button asChild onClick={onLink}>
-          <a href="/x">B</a>
+        <Button onClick={onLink} render={<a href="/x" />}>
+          B
         </Button>
       </>
     );
