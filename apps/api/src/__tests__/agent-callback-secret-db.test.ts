@@ -283,6 +283,19 @@ beforeAll(async () => {
       updatedAt: now,
     } as typeof awsAccount.$inferInsert)
     .onConflictDoNothing();
+  // seedBaseOrg gives both orgs' accounts the same webhook secret. The webhook
+  // takes the first account whose secret matches, in no set order, so the other
+  // org's account could win and the agent lookup would 404. Real secrets are
+  // random and unique; give the other org's account its own.
+  await db
+    .update(awsAccount)
+    .set({ webhookSecret: `${PREFIX}-other-org-webhook-secret` })
+    .where(
+      and(
+        eq(awsAccount.id, ids.otherAwsAccount),
+        eq(awsAccount.organizationId, ids.otherOrg)
+      )
+    );
 });
 
 beforeEach(async () => {
