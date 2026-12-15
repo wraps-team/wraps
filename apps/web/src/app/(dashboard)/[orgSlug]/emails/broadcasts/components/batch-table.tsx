@@ -335,7 +335,7 @@ export function BatchTable({
           <Checkbox
             aria-label="Select row"
             checked={row.getIsSelected()}
-            onCheckedChange={(value: boolean) => row.toggleSelected(!!value)}
+            onCheckedChange={(value) => row.toggleSelected(!!value)}
             onClick={(e: React.MouseEvent) => e.stopPropagation()}
           />
         ),
