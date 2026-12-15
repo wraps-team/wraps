@@ -49,7 +49,7 @@ overrides:
   nodemailer: ^10.0.6
   next: 16.4.5
   'path-to-regexp@6': ^6.3.0
-  tar: ^7.5.11
+  'tar@<8': ^7.5.24  # latest 7.x (closes GHSA-ph3c only); every other tar advisory is patched only in 8.x, so tar 8 is held back until pacote and node-gyp accept it
   '@smithy/types': ^4.12.0
   '@aws-sdk/util-dynamodb': 3.996.9
   fast-xml-parser: ^5.3.8
@@ -66,27 +66,36 @@ overrides:
   'path-to-regexp@8': ^8.4.0
   qs: ^6.16.0
   markdown-it: ^14.1.1
-  seroval: ^1.4.1
+  # Safe only while no Solid SSR consumer exists: solid-js@1.9.14 wants seroval ~1.5.4 and
+  # only asciinema-player pulls solid (browser-only). Re-check before any SSR use of solid.
+  seroval: ~1.6.8
   stage-js: 1.0.0-alpha.17
   'zod@>=4': 4.6.7
   deepmerge-ts: ^8.0.2
   '@better-fetch/fetch': 1.3.3
   better-call: 1.4.5
   '@better-auth/utils': 0.5.1
-  react-router: ^7.18.2
+  react-router: ^7.18.7
   undici: ^7.30.1
   'diff@<5': ^4.0.4
   'diff@>=5 <8': ^5.2.2
   'diff@>=8': ^8.0.3
+  'proxy-addr@<2.0.8': 2.0.8
+  'body-parser@<1.20.9': ^1.20.9
+  'ws@<7.5.14': ^7.5.14
+  'mongodb@>=7 <7.8.0': ^7.8.0
+  'cross-spawn@>=7 <7.1.1': ^7.1.1
+  'source-map-js@<1.2.2': ^1.2.2
+  '@grpc/grpc-js@<1.14.5': ^1.14.5
   tmp: ^0.2.4
   'minimatch@<4': ^3.1.4
   'minimatch@>=9 <10': ^9.0.7
   'minimatch@>=10': ^10.2.3
-  dompurify: ^3.4.17
+  dompurify: ^3.5.0
   flatted: ^3.4.0
   serialize-javascript: ^7.0.3
   rollup: ^4.59.0
-  vite: ^7.3.2
+  vite: ^7.3.7
   'ajv@<7': ^6.14.0
   'ajv@>=8': ^8.18.0
   esbuild: ^0.28.0
