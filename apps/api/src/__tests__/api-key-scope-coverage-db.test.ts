@@ -382,6 +382,7 @@ const SCOPED_ROWS: Record<string, string> = {
   "GET /v1/brand-kits/:id": "campaigns:read",
   "GET /v1/batch/": "campaigns:read",
   "GET /v1/batch/:id": "campaigns:read",
+  "GET /v1/batch/:id/content": "campaigns:read",
   "GET /v1/batch/:id/recipients": "campaigns:read",
   "GET /v1/batch/:id/clicks": "campaigns:read",
   "GET /v1/email/logs/": "analytics:read",

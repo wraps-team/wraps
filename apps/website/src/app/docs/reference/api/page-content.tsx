@@ -483,6 +483,12 @@ Every \`/v1/batch\` route requires the Pro plan or above.
 
 Counts are maintained incrementally during the send and reflect SES events received so far.
 
+### Get Batch Content
+
+\`GET /v1/batch/:id/content\` -- Returns what a broadcast will send, or sent, in any status. Each field that \`PATCH /v1/batch/:id\` can set has the name its body uses; \`id\`, \`status\`, \`textContent\` and \`updatedAt\` can't be set there. A template-based broadcast returns \`templateId\`; the template is not rendered. Returns 404 for a batch id that doesn't belong to your organization. Needs \`broadcasts:read\` (API key scope \`campaigns:read\`).
+
+**Response (200):** \`{ id, status, channel, name, subject, previewText, from, fromName, replyTo, templateId, htmlContent, textContent, variableMappings, body, senderId, audienceType, topicId, segmentId, awsAccountId, scheduledFor, updatedAt }\` -- every field but \`id\`, \`status\`, \`channel\` and \`updatedAt\` can be \`null\`. \`body\` and \`senderId\` are the SMS fields. \`scheduledFor\` and \`updatedAt\` are ISO 8601.
+
 ### List Recipients
 
 \`GET /v1/batch/:id/recipients\` -- Returns per-recipient outcomes for a batch send. \`limit\` defaults to 50 and is capped at **1000** -- this route returns JSON through Lambda, which has a response-size ceiling a larger page could exceed. \`status\` filters by any \`message_send\` status (\`pending\`, \`queued\`, \`sent\`, \`delivered\`, \`opened\`, \`clicked\`, \`bounced\`, \`complained\`, \`suppressed\`, \`failed\`, \`opted_out\`, \`skipped\`). Returns 404 -- not an empty list -- for a batch id that doesn't belong to your organization.
