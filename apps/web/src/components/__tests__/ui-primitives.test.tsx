@@ -30,6 +30,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 afterEach(() => {
   cleanup();
+  vi.unstubAllGlobals();
 });
 
 describe("Checkbox", () => {
@@ -296,6 +297,5 @@ describe("ScrollArea", () => {
     expect(
       container.querySelector('[data-slot="scroll-area-viewport"]')
     ).toHaveClass("overflow-x-hidden!");
-    vi.unstubAllGlobals();
   });
 });
