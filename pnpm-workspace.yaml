@@ -49,7 +49,7 @@ overrides:
   nodemailer: ^10.0.6
   next: 16.4.5
   'path-to-regexp@6': ^6.3.0
-  tar: ^7.5.11
+  'tar@<8': ^7.5.24  # latest 7.x (closes GHSA-ph3c only); every other tar advisory is patched only in 8.x, so tar 8 is held back until pacote and node-gyp accept it
   '@smithy/types': ^4.12.0
   '@aws-sdk/util-dynamodb': 3.996.9
   fast-xml-parser: ^5.3.8
@@ -66,6 +66,8 @@ overrides:
   'path-to-regexp@8': ^8.4.0
   qs: ^6.16.0
   markdown-it: ^14.1.1
+  # Safe only while no Solid SSR consumer exists: solid-js@1.9.14 wants seroval ~1.5.4 and
+  # only asciinema-player pulls solid (browser-only). Re-check before any SSR use of solid.
   seroval: ~1.6.8
   stage-js: 1.0.0-alpha.17
   'zod@>=4': 4.6.7
