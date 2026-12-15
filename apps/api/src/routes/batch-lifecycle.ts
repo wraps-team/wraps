@@ -1,6 +1,7 @@
 /**
- * Broadcast lifecycle routes (draft edit and duplicate).
+ * Broadcast lifecycle routes (content read, draft edit and duplicate).
  *
+ * GET   /v1/batch/:id/content   - What a broadcast will send, or sent
  * POST  /v1/batch/:id/duplicate - Copy a broadcast into a new draft
  * PATCH /v1/batch/:id           - Edit a DRAFT broadcast (non-drafts return 409)
  *
@@ -41,6 +42,48 @@ const errorResponse = t.Object({ error: t.String() });
 // Same tolerance and wording as batch.ts `resolveSchedule`: a past schedule is
 // rejected rather than silently becoming an immediate send.
 const SCHEDULE_PAST_TOLERANCE_MS = 60 * 1000;
+
+const nullableString = (description?: string) =>
+  t.Union([t.String(), t.Null()], description ? { description } : {});
+
+// GET /v1/batch/:id/content. Each field has the name the PATCH /v1/batch/:id
+// body uses for it, so a value read here can be sent back unchanged.
+const broadcastContentResponseSchema = t.Object({
+  id: t.String(),
+  status: t.String(),
+  channel: t.String(),
+  name: nullableString(),
+  subject: nullableString(),
+  previewText: nullableString(),
+  from: nullableString(),
+  fromName: nullableString(),
+  replyTo: nullableString(),
+  templateId: nullableString(
+    "Email template ID. The template is not rendered here."
+  ),
+  htmlContent: nullableString("Raw HTML, when the broadcast has no template"),
+  textContent: nullableString(),
+  variableMappings: t.Union([
+    t.Array(
+      t.Object({
+        variableName: t.String(),
+        source: t.Union([
+          t.Object({ type: t.Literal("static"), value: t.String() }),
+          t.Object({ type: t.Literal("contact"), field: t.String() }),
+        ]),
+      })
+    ),
+    t.Null(),
+  ]),
+  body: nullableString("SMS body"),
+  senderId: nullableString("SMS sender ID"),
+  audienceType: nullableString("all, topic or segment"),
+  topicId: nullableString(),
+  segmentId: nullableString(),
+  awsAccountId: nullableString(),
+  scheduledFor: nullableString("ISO 8601 schedule, or null"),
+  updatedAt: t.String(),
+});
 
 const duplicateResponseSchema = t.Object({
   id: t.String({ description: "ID of the new draft" }),
@@ -183,6 +226,66 @@ async function findUnresolvedReference(
 export const batchLifecycleRoutes = createAuthenticatedRoutes("/v1/batch")
   .use(rateLimitMiddleware)
   .use(planGateMiddleware("batch"))
+  .get(
+    "/:id/content",
+    async (ctx) => {
+      const gate = await requirePermission(ctx, "broadcasts", ["read"]);
+      if (!gate.ok) {
+        return gate.body;
+      }
+      const { params, set } = ctx;
+      const authContext = getAuth(ctx);
+
+      const batch = await findBroadcast(params.id, authContext.organizationId);
+
+      if (!batch) {
+        set.status = 404;
+        return { error: "Batch not found" };
+      }
+
+      // Each field is listed by hand: the row also holds worker state
+      // (errorDetails, lastCursor) that this route must not return.
+      return {
+        id: batch.id,
+        status: batch.status,
+        channel: batch.channel,
+        name: batch.name,
+        subject: batch.subject,
+        previewText: batch.previewText,
+        from: batch.from,
+        fromName: batch.fromName,
+        replyTo: batch.replyTo,
+        templateId: batch.emailTemplateId,
+        htmlContent: batch.htmlContent,
+        textContent: batch.textContent,
+        variableMappings: batch.variableMappings,
+        body: batch.body,
+        senderId: batch.senderId,
+        audienceType: batch.audienceType,
+        topicId: batch.topicId,
+        segmentId: batch.segmentId,
+        awsAccountId: batch.awsAccountId,
+        scheduledFor: batch.scheduledFor?.toISOString() ?? null,
+        updatedAt: batch.updatedAt.toISOString(),
+      };
+    },
+    {
+      params: t.Object({
+        id: t.String({ description: "Batch ID", maxLength: 36 }),
+      }),
+      response: {
+        200: broadcastContentResponseSchema,
+        403: errorResponse,
+        404: errorResponse,
+      },
+      detail: {
+        tags: ["batch"],
+        summary: "Get batch content",
+        description:
+          "Returns what a broadcast will send, or sent: subject, sender, body, template, variable mappings, audience and schedule. Each field has the name the PATCH /v1/batch/{id} body uses for it; textContent and updatedAt can't be set there. A template-based broadcast returns templateId; the template is not rendered.",
+      },
+    }
+  )
   .post(
     "/:id/duplicate",
     async (ctx) => {
