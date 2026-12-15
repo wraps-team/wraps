@@ -130,6 +130,13 @@ describe("Button", () => {
     expect(el).toHaveAttribute("data-slot", "button");
     expect(el.className).toContain("border");
     expect(el).toHaveTextContent("Go");
+
+    // A function render is not classified, so the server HTML keeps the SDK's
+    // native-only props on the link; the function must drop them itself.
+    const html = renderToString(
+      <Button render={(props) => <a {...props} href="/fn" />}>Go</Button>
+    );
+    expect(html).toContain('type="submit"');
   });
 
   it("renders a lazy render element as a link, not a bare button", () => {

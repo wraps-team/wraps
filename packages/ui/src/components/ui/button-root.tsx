@@ -33,7 +33,7 @@ type PartProps = Record<string, unknown>;
 function resolveLazy<T>(value: T): T {
   let lazy = value as {
     $$typeof?: symbol;
-    _init?: Function;
+    _init?: (payload: unknown) => unknown;
     _payload?: unknown;
   };
   let resolved: unknown = value;
@@ -53,12 +53,14 @@ function ButtonRoot({ onClick, render, type, ...props }: ButtonRootProps) {
   const slot = props["data-slot" as keyof typeof props] as string | undefined;
 
   // Always a function: the SDK stamps its own data-slot over the caller's, so a
-  // caller's value is applied last, here. A link also loses the SDK's
-  // native-only props.
+  // caller's value is applied last, here. An element render that is not a
+  // <button> also loses the SDK's native-only props (type, disabled). A
+  // function render cannot be classified, so it gets them untouched and must
+  // drop them itself if it returns a link.
   // TODO(ui-sdk 0.1.0-beta.24): the SDK server-renders type="button" (and a
   // navigable disabled link) onto a link render element before mount; drop the
   // native-only props ourselves until it stops.
-  const renderProp = (partProps: PartProps, state: {}) => {
+  const renderProp = (partProps: PartProps, state: Record<string, unknown>) => {
     const base = isLink ? withoutNativeOnly(partProps) : partProps;
     const withSlot = slot === undefined ? base : { ...base, "data-slot": slot };
     if (typeof resolved === "function") {
