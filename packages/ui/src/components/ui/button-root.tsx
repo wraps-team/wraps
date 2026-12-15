@@ -2,18 +2,17 @@
 
 import { Button as SdkButton } from "@ui-sdk/react/button";
 import { mergeProps, type RenderProp } from "@ui-sdk/react/primitive";
+import {
+  markButtonComponent,
+  resolveLazy,
+  withoutNativeOnly,
+} from "@wraps/ui/lib/render";
 import * as React from "react";
 
 type ButtonRootProps = Omit<React.ComponentProps<"button">, "onClick"> & {
   onClick?: (event: React.MouseEvent<HTMLButtonElement>) => unknown;
   render?: RenderProp;
 };
-
-// Props the SDK adds for a native button; they are wrong on a link.
-function withoutNativeOnly(props: Record<string, unknown>) {
-  const { type: _type, disabled: _disabled, ...rest } = props;
-  return rest;
-}
 
 function reportUncaught(error: unknown) {
   if (typeof reportError === "function") {
@@ -26,23 +25,6 @@ function reportUncaught(error: unknown) {
 }
 
 type PartProps = Record<string, unknown>;
-
-// Mirrors resolveLazy in @ui-sdk/react's render-element.js, which the package
-// does not export. A Server Component's element (Next's Link) can arrive lazy.
-// TODO(ui-sdk 0.1.0-beta.24): import it once the SDK exports it.
-function resolveLazy<T>(value: T): T {
-  let lazy = value as {
-    $$typeof?: symbol;
-    _init?: (payload: unknown) => unknown;
-    _payload?: unknown;
-  };
-  let resolved: unknown = value;
-  while (lazy?.$$typeof === Symbol.for("react.lazy")) {
-    resolved = lazy._init?.(lazy._payload);
-    lazy = resolved as typeof lazy;
-  }
-  return resolved as T;
-}
 
 function ButtonRoot({ onClick, render, type, ...props }: ButtonRootProps) {
   const resolved = resolveLazy(render);
@@ -96,5 +78,8 @@ function ButtonRoot({ onClick, render, type, ...props }: ButtonRootProps) {
     />
   );
 }
+
+// Lets `partRender` keep a trigger's type="button" on this component.
+markButtonComponent(ButtonRoot);
 
 export { ButtonRoot };

@@ -1,5 +1,6 @@
 import { ButtonRoot } from "@wraps/ui/components/ui/button-root";
 import { Spinner } from "@wraps/ui/components/ui/spinner";
+import { markButtonComponent } from "@wraps/ui/lib/render";
 import { cn } from "@wraps/ui/lib/utils";
 import { cva, type VariantProps } from "class-variance-authority";
 import * as React from "react";
@@ -66,5 +67,8 @@ function Button({
     </ButtonRoot>
   );
 }
+
+// Lets `partRender` tell this Button from other components without importing it.
+markButtonComponent(Button);
 
 export { Button, buttonVariants };
