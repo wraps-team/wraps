@@ -105,6 +105,12 @@ export const COULDNT_SAVE = "Couldn't save";
 export const CHANGED_ELSEWHERE = "The template changed elsewhere";
 /** A text edit's block isn't in the tree any more. */
 const BLOCK_CHANGED = "That block changed elsewhere";
+/** A text edit's commit hit the compile budget. */
+const TOO_MANY_CHANGES = "Too many changes at once";
+/** The open-drafts cap: other drafts of this template are open, and a keep of this one can't help. */
+const TOO_MANY_DRAFTS = "Too many unsaved edits are open on this template";
+/** The route turned the request down, not the op (an unparseable template, an open draft under a commit). */
+const CANT_TAKE_EDIT = "The template can't take this edit";
 
 /**
  * Why an edit wasn't applied, and when a text edit's runs may be sent again
@@ -112,9 +118,10 @@ const BLOCK_CHANGED = "That block changed elsewhere";
  * - `resolves`: no tree that could hold other text was taken in, so whenever
  *   the block is still in the tree;
  * - `unchanged`: a changed tree was taken in, so only if the block still has
- *   the text the edit started from (see `textUnchanged`).
+ *   the text the edit started from (see `textUnchanged`);
+ * - `never`: sending the same request again gets the same answer.
  */
-type Failure = { reason: string; retry: "resolves" | "unchanged" };
+type Failure = { reason: string; retry: "resolves" | "unchanged" | "never" };
 
 const failed = (
   reason: string,
@@ -872,12 +879,14 @@ function createSession(queryClient: QueryClient, initial: Options) {
     if (r.status === 200) {
       const parsed = opsResponseSchema.safeParse(r.body);
       if (!parsed.success) {
-        const unparsed = "The change was applied but the response didn't parse";
         if (!quiet) {
-          set({ opError: unparsed });
+          set({
+            opError: "The change was applied but the response didn't parse",
+          });
         }
         await refreshTree({ adoptHash: true });
-        return failed(unparsed);
+        // Still a refusal: `open` and `seqs` don't move on a reply not understood.
+        return failed(COULDNT_SAVE);
       }
       open = true;
       seqs.push(parsed.data.seq);
@@ -905,16 +914,13 @@ function createSession(queryClient: QueryClient, initial: Options) {
         : failed(COULDNT_SAVE);
     }
     // A full draft: keep it, then retry under the new turnId. With no open
-    // draft the limit is the open-drafts cap, and a keep can't help. Only
-    // when the keep itself landed: a keep 409 dropped the draft's edits.
-    if (
-      r.status === 422 &&
-      errorCodeOf(r.body) === "draft_limit" &&
-      !retried &&
-      open &&
-      (await keepTask(false)) &&
-      !open
-    ) {
+    // draft (or once kept) the limit is the open-drafts cap, and a keep can't
+    // help. Only when the keep itself landed: a keep 409 dropped the draft's
+    // edits.
+    const draftLimit =
+      r.status === 422 && errorCodeOf(r.body) === "draft_limit";
+    const draftCap = draftLimit && (retried || !open);
+    if (draftLimit && !draftCap && (await keepTask(false)) && !open) {
       return editTask(build, target, true, quiet);
     }
     // Status 0 (a timeout or a network failure) doesn't prove the op wasn't
@@ -925,10 +931,23 @@ function createSession(queryClient: QueryClient, initial: Options) {
     if (!quiet) {
       set({ opError: message ?? "Couldn't apply the change" });
     }
-    if (r.status === 0) {
-      return failed(COULDNT_SAVE);
+    // A text edit's island shows only reasons written for the person: the
+    // engine's refusal of the runs, or one of these.
+    const refusal = refusalOf(r);
+    if (refusal !== null) {
+      return failed(refusal);
     }
-    return failed(refusalOf(r) ?? message ?? COULDNT_SAVE);
+    if (draftCap) {
+      return failed(TOO_MANY_DRAFTS, "never");
+    }
+    if (r.status === 422 && errorCodeOf(r.body) === "invalid_op") {
+      return failed(CANT_TAKE_EDIT, "never");
+    }
+    if (r.status === 429) {
+      return failed(TOO_MANY_CHANGES);
+    }
+    // A keep that 409ed took in a changed tree and dropped the target.
+    return failed(COULDNT_SAVE, target.dropped ? "unchanged" : "resolves");
   }
 
   /** Trusts the API's `lastSeq`: every seq above it is no longer staged. */
@@ -1280,13 +1299,12 @@ function createSession(queryClient: QueryClient, initial: Options) {
           channel?.post({ type: "wraps-canvas:saved", id });
           endText();
         } else {
-          refuseText(
-            session,
-            failure.reason,
-            failure.retry === "unchanged"
-              ? unchanged
-              : (state.tree?.nodes.some((n) => n.id === id) ?? false)
-          );
+          const retry = {
+            resolves: state.tree?.nodes.some((n) => n.id === id) ?? false,
+            unchanged,
+            never: false,
+          }[failure.retry];
+          refuseText(session, failure.reason, retry);
         }
       }
     });

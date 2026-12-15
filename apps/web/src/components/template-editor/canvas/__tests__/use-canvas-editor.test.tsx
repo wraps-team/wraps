@@ -2491,7 +2491,11 @@ describe("useCanvasEditor text edits", () => {
           },
         };
       };
-      const id = await conflictedCommit(h, (blockId) => elsewhere(blockId), after);
+      const id = await conflictedCommit(
+        h,
+        (blockId) => elsewhere(blockId),
+        after
+      );
       return { frame, id };
     }
 
@@ -2572,7 +2576,11 @@ describe("useCanvasEditor text edits", () => {
       { type: "text", text: "Hello from elsewhere", marks: [] },
     ]);
     expect(frame.answers()).toEqual([
-      expect.objectContaining({ type: "wraps-canvas:refused", id, retry: false }),
+      expect.objectContaining({
+        type: "wraps-canvas:refused",
+        id,
+        retry: false,
+      }),
     ]);
     expect(h.result.current.textEdit).toEqual({ phase: "refused", id });
   });
@@ -2581,7 +2589,11 @@ describe("useCanvasEditor text edits", () => {
     const h = await mount();
     const { frame, id } = await commitBehindAKeepConflict(h, HELLO);
     expect(frame.answers()).toEqual([
-      expect.objectContaining({ type: "wraps-canvas:refused", id, retry: true }),
+      expect.objectContaining({
+        type: "wraps-canvas:refused",
+        id,
+        retry: true,
+      }),
     ]);
     frame.enter(RUNS);
     await tick();
@@ -2612,35 +2624,61 @@ describe("useCanvasEditor text edits", () => {
     expect(setInlines()).toHaveLength(2);
   });
 
+  /**
+   * Every reason the island shows is written for the person: the engine's own
+   * refusal of the runs, or one of these. No API or developer text.
+   */
   it.each([
     [
       "a 429",
       {
         status: 429,
-        body: { error: "rate_limited", message: "Too many changes" },
+        body: { error: "Compile rate limit exceeded: 60 per minute" },
       },
-      "Too many changes",
+      "Too many changes at once",
+      true,
     ],
     [
-      "a 422 draft_open",
+      "a 422 the route turned down (an open draft under the turnId)",
       {
         status: 422,
         body: {
           error: "invalid_op",
-          message: "turn t has an open draft",
+          message:
+            "turn t has an open draft: use POST /v1/templates/t/drafts/t/keep",
           opIndex: null,
         },
       },
-      "turn t has an open draft",
+      "The template can't take this edit",
+      false,
+    ],
+    [
+      "a 422 draft_limit with no draft open",
+      {
+        status: 422,
+        body: {
+          error: "draft_limit",
+          message: "at most 20 open drafts per template; keep or discard one",
+        },
+      },
+      "Too many unsaved edits are open on this template",
+      false,
     ],
     [
       "another failure",
       { status: 422, body: { error: "validation", message: "Bad runs" } },
-      "Bad runs",
+      COULDNT_SAVE,
+      true,
+    ],
+    [
+      "a 500",
+      { status: 500, body: { error: "internal", message: "db timeout" } },
+      COULDNT_SAVE,
+      true,
     ],
   ] as const)(
-    "%s keeps the island open with the reason and retry, and shows no op error",
-    async (_name, reply, reason) => {
+    "%s keeps the island open with a reason for the person, and shows no op error",
+    async (_name, reply, reason, retry) => {
       const h = await mount();
       const frame = bindFrame(h);
       api.s.override = (c) => (c.path === "/ops" ? reply : undefined);
@@ -2650,12 +2688,68 @@ describe("useCanvasEditor text edits", () => {
       frame.enter(RUNS);
       await tick();
       expect(frame.answers()).toEqual([
-        { type: "wraps-canvas:refused", id, reason, retry: true },
+        { type: "wraps-canvas:refused", id, reason, retry },
       ]);
+      expect(h.result.current.textEdit).toEqual({ phase: "refused", id });
       expect(h.result.current.opError).toBeNull();
       expect(api.renders()).toHaveLength(renders);
+      expect(api.keeps()).toHaveLength(0);
     }
   );
+
+  it("a draft_limit whose keep fails: Couldn't save, with retry, and the island keeps the text", async () => {
+    const h = await mount();
+    const frame = bindFrame(h);
+    await selectHeading(h);
+    await styleSelected(h, "padding", "8px");
+    await tick(RENDER_DEBOUNCE_MS);
+    api.s.override = (c) => {
+      if (c.path === "/ops") {
+        return {
+          status: 422,
+          body: {
+            error: "draft_limit",
+            message: "at most 100 changes per draft; keep or discard it",
+          },
+        };
+      }
+      if (c.path.endsWith("/keep")) {
+        return { status: 500, body: { error: "internal" } };
+      }
+      return undefined;
+    };
+    await openEdit(h);
+    const id = block();
+    frame.enter(RUNS);
+    await tick();
+    expect(api.keeps()).toHaveLength(1);
+    expect(frame.answers()).toEqual([
+      { type: "wraps-canvas:refused", id, reason: COULDNT_SAVE, retry: true },
+    ]);
+    expect(h.result.current.textEdit).toEqual({ phase: "refused", id });
+  });
+
+  it("an ops reply that doesn't parse is refused as Couldn't save, and stays a refusal: nothing to undo", async () => {
+    const h = await mount();
+    const frame = bindFrame(h);
+    api.s.override = (c) =>
+      c.path === "/ops"
+        ? { status: 200, body: { unexpected: true } }
+        : undefined;
+    await openEdit(h);
+    const id = block();
+    frame.enter(RUNS);
+    await tick();
+    expect(frame.answers()).toEqual([
+      expect.objectContaining({
+        type: "wraps-canvas:refused",
+        id,
+        reason: COULDNT_SAVE,
+      }),
+    ]);
+    expect(h.result.current.textEdit?.phase).toBe("refused");
+    expect(h.result.current.canUndo).toBe(false);
+  });
 
   it("an op that never answers times out into Couldn't save, never stuck saving", async () => {
     const h = await mount();
