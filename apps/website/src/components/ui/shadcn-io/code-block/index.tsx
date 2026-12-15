@@ -81,19 +81,8 @@ import {
   SelectValue,
 } from "@wraps/ui/components/ui/select";
 import { CheckIcon, CopyIcon } from "lucide-react";
-import type {
-  ComponentProps,
-  HTMLAttributes,
-  ReactElement,
-  ReactNode,
-} from "react";
-import {
-  cloneElement,
-  createContext,
-  useContext,
-  useEffect,
-  useState,
-} from "react";
+import type { ComponentProps, HTMLAttributes, ReactNode } from "react";
+import { createContext, useContext, useEffect, useState } from "react";
 import { cn } from "@/lib/utils";
 
 export type BundledLanguage = string;
@@ -435,14 +424,12 @@ export const CodeBlockSelectItem = ({
 );
 
 export type CodeBlockCopyButtonProps = ComponentProps<typeof Button> & {
-  asChild?: boolean;
   onCopy?: () => void;
   onError?: (error: Error) => void;
   timeout?: number;
 };
 
 export const CodeBlockCopyButton = ({
-  asChild,
   onCopy,
   onError,
   timeout = 2000,
@@ -470,13 +457,6 @@ export const CodeBlockCopyButton = ({
       setTimeout(() => setIsCopied(false), timeout);
     }, onError);
   };
-
-  if (asChild) {
-    return cloneElement(children as ReactElement, {
-      // @ts-expect-error - we know this is a button
-      onClick: copyToClipboard,
-    });
-  }
 
   const Icon = isCopied ? CheckIcon : CopyIcon;
 
