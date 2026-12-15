@@ -794,27 +794,29 @@ export function CodeTemplateAIPanel({
               orgSlug={orgSlug}
             />
             <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button
-                  aria-label="Brand kit"
-                  className="h-7 w-7"
-                  size="icon"
-                  title="Brand kit"
-                  type="button"
-                  variant="ghost"
-                >
-                  {selectedBrandKit ? (
-                    <div
-                      className="h-3.5 w-3.5 rounded-full border"
-                      style={{
-                        backgroundColor:
-                          selectedBrandKit.primaryColor ?? undefined,
-                      }}
-                    />
-                  ) : (
-                    <Palette className="h-3.5 w-3.5" />
-                  )}
-                </Button>
+              <DropdownMenuTrigger
+                render={
+                  <Button
+                    aria-label="Brand kit"
+                    className="h-7 w-7"
+                    size="icon"
+                    title="Brand kit"
+                    type="button"
+                    variant="ghost"
+                  />
+                }
+              >
+                {selectedBrandKit ? (
+                  <div
+                    className="h-3.5 w-3.5 rounded-full border"
+                    style={{
+                      backgroundColor:
+                        selectedBrandKit.primaryColor ?? undefined,
+                    }}
+                  />
+                ) : (
+                  <Palette className="h-3.5 w-3.5" />
+                )}
               </DropdownMenuTrigger>
               <DropdownMenuContent align="start" side="top">
                 <DropdownMenuItem onClick={() => setSelectedBrandKitId("none")}>

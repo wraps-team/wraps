@@ -479,15 +479,17 @@ export function OrganizationSettingsMembers({
                     </div>
                     {canEdit && member.role !== "owner" && (
                       <DropdownMenu>
-                        <DropdownMenuTrigger asChild>
-                          <Button
-                            aria-label="More actions"
-                            disabled={isPending}
-                            size="icon"
-                            variant="ghost"
-                          >
-                            <MoreVertical className="h-4 w-4" />
-                          </Button>
+                        <DropdownMenuTrigger
+                          render={
+                            <Button
+                              aria-label="More actions"
+                              disabled={isPending}
+                              size="icon"
+                              variant="ghost"
+                            />
+                          }
+                        >
+                          <MoreVertical className="h-4 w-4" />
                         </DropdownMenuTrigger>
                         <DropdownMenuContent align="end">
                           <DropdownMenuItem

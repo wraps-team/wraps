@@ -42,16 +42,16 @@ export function CopyForAIButton({
 
   return (
     <DropdownMenu onOpenChange={setOpen} open={open}>
-      <DropdownMenuTrigger asChild>
-        <Button className="gap-2" size="sm" variant="outline">
-          <Copy className="h-4 w-4" />
-          <span className="hidden sm:inline">Copy page</span>
-          {open ? (
-            <ChevronUp className="h-3 w-3" />
-          ) : (
-            <ChevronDown className="h-3 w-3" />
-          )}
-        </Button>
+      <DropdownMenuTrigger
+        render={<Button className="gap-2" size="sm" variant="outline" />}
+      >
+        <Copy className="h-4 w-4" />
+        <span className="hidden sm:inline">Copy page</span>
+        {open ? (
+          <ChevronUp className="h-3 w-3" />
+        ) : (
+          <ChevronDown className="h-3 w-3" />
+        )}
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-72">
         <DropdownMenuItem

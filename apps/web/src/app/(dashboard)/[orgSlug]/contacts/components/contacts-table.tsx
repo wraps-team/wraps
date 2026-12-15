@@ -965,11 +965,11 @@ export function ContactsTable({
           */}
           {selectedContactIds.length > 0 && canEdit && (
             <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button size="touch" variant="outline">
-                  <Tags className="mr-2 h-4 w-4" />
-                  Actions ({selectedContactIds.length})
-                </Button>
+              <DropdownMenuTrigger
+                render={<Button size="touch" variant="outline" />}
+              >
+                <Tags className="mr-2 h-4 w-4" />
+                Actions ({selectedContactIds.length})
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end">
                 {topics.length > 0 && (
@@ -1024,19 +1024,21 @@ export function ContactsTable({
               <Tooltip>
                 <TooltipTrigger
                   render={
-                    <DropdownMenuTrigger asChild>
-                      <Button
-                        disabled={isExporting}
-                        size="touch"
-                        variant="outline"
-                      >
-                        {isExporting ? (
-                          <Loader2 className="h-4 w-4 animate-spin" />
-                        ) : (
-                          <Download className="h-4 w-4" />
-                        )}
-                        <span className="sr-only">Export</span>
-                      </Button>
+                    <DropdownMenuTrigger
+                      render={
+                        <Button
+                          disabled={isExporting}
+                          size="touch"
+                          variant="outline"
+                        />
+                      }
+                    >
+                      {isExporting ? (
+                        <Loader2 className="h-4 w-4 animate-spin" />
+                      ) : (
+                        <Download className="h-4 w-4" />
+                      )}
+                      <span className="sr-only">Export</span>
                     </DropdownMenuTrigger>
                   }
                 />

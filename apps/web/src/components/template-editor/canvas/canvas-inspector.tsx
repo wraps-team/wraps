@@ -425,11 +425,12 @@ export function CanvasInspector({
               Move down
             </Button>
             <DropdownMenu>
-              <DropdownMenuTrigger asChild disabled={!placement}>
-                <Button size="sm" variant="outline">
-                  <Plus className="h-4 w-4" />
-                  Insert below
-                </Button>
+              <DropdownMenuTrigger
+                disabled={!placement}
+                render={<Button size="sm" variant="outline" />}
+              >
+                <Plus className="h-4 w-4" />
+                Insert below
               </DropdownMenuTrigger>
               <DropdownMenuContent align="start">
                 {INSERT_ITEMS.map((item) => (

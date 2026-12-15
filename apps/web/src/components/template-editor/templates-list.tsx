@@ -558,19 +558,19 @@ export function TemplatesList({ organizationId, orgSlug }: TemplatesListProps) {
 
             {/* Filters Dropdown */}
             <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button className="h-9 gap-2" variant="outline">
-                  <Filter className="h-4 w-4" />
-                  Filters
-                  {activeFilterCount > 0 && (
-                    <Badge
-                      className="ml-1 h-5 w-5 rounded-full"
-                      variant="secondary"
-                    >
-                      {activeFilterCount}
-                    </Badge>
-                  )}
-                </Button>
+              <DropdownMenuTrigger
+                render={<Button className="h-9 gap-2" variant="outline" />}
+              >
+                <Filter className="h-4 w-4" />
+                Filters
+                {activeFilterCount > 0 && (
+                  <Badge
+                    className="ml-1 h-5 w-5 rounded-full"
+                    variant="secondary"
+                  >
+                    {activeFilterCount}
+                  </Badge>
+                )}
               </DropdownMenuTrigger>
               <DropdownMenuContent align="start" className="w-56">
                 <DropdownMenuLabel>Type</DropdownMenuLabel>
@@ -661,11 +661,13 @@ export function TemplatesList({ organizationId, orgSlug }: TemplatesListProps) {
             {/* Bulk Actions - shown when templates are selected */}
             {selectedTemplateIds.length > 0 && (
               <DropdownMenu>
-                <DropdownMenuTrigger asChild>
-                  <Button className="h-9" size="sm" variant="outline">
-                    <Tags className="mr-2 h-4 w-4" />
-                    Actions ({selectedTemplateIds.length})
-                  </Button>
+                <DropdownMenuTrigger
+                  render={
+                    <Button className="h-9" size="sm" variant="outline" />
+                  }
+                >
+                  <Tags className="mr-2 h-4 w-4" />
+                  Actions ({selectedTemplateIds.length})
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="start">
                   <DropdownMenuItem onClick={() => setBulkTypeDialogOpen(true)}>
@@ -1190,21 +1192,25 @@ function TemplateRow({
       <TableCell>
         <div className="opacity-0 transition-opacity group-hover:opacity-100">
           <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button aria-label="More actions" size="icon" variant="ghost">
-                {isPublishing ? (
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                ) : (
-                  <MoreHorizontal className="h-4 w-4" />
-                )}
-              </Button>
+            <DropdownMenuTrigger
+              render={
+                <Button aria-label="More actions" size="icon" variant="ghost" />
+              }
+            >
+              {isPublishing ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <MoreHorizontal className="h-4 w-4" />
+              )}
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end">
-              <DropdownMenuItem asChild>
-                <Link href={`/${orgSlug}/emails/templates/${template.id}`}>
-                  <Pencil className="mr-2 h-4 w-4" />
-                  Edit
-                </Link>
+              <DropdownMenuItem
+                render={
+                  <Link href={`/${orgSlug}/emails/templates/${template.id}`} />
+                }
+              >
+                <Pencil className="mr-2 h-4 w-4" />
+                Edit
               </DropdownMenuItem>
               <DropdownMenuItem onClick={onDuplicate}>
                 <Copy className="mr-2 h-4 w-4" />

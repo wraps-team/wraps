@@ -177,11 +177,11 @@ export function SmsTemplateEditor({
               <div className="flex items-center justify-between">
                 <Label htmlFor="sms-body">Message</Label>
                 <DropdownMenu>
-                  <DropdownMenuTrigger asChild>
-                    <Button size="sm" variant="outline">
-                      Insert Variable
-                      <ChevronDown className="ml-1 h-3 w-3" />
-                    </Button>
+                  <DropdownMenuTrigger
+                    render={<Button size="sm" variant="outline" />}
+                  >
+                    Insert Variable
+                    <ChevronDown className="ml-1 h-3 w-3" />
                   </DropdownMenuTrigger>
                   <DropdownMenuContent align="end">
                     {VARIABLES.map((v) => (

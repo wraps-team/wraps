@@ -186,11 +186,17 @@ export function MembersTable({
               {canManageMembers && (
                 <TableCell>
                   <DropdownMenu>
-                    <DropdownMenuTrigger asChild>
-                      <Button className="h-8 w-8" size="icon" variant="ghost">
-                        <MoreVertical className="h-4 w-4" />
-                        <span className="sr-only">Open menu</span>
-                      </Button>
+                    <DropdownMenuTrigger
+                      render={
+                        <Button
+                          className="h-8 w-8"
+                          size="icon"
+                          variant="ghost"
+                        />
+                      }
+                    >
+                      <MoreVertical className="h-4 w-4" />
+                      <span className="sr-only">Open menu</span>
                     </DropdownMenuTrigger>
                     <DropdownMenuContent align="end">
                       <DropdownMenuLabel>Actions</DropdownMenuLabel>

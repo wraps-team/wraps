@@ -132,16 +132,18 @@ export default function BrandKitsPage() {
               actions={
                 <div className="opacity-0 transition-opacity group-hover:opacity-100">
                   <DropdownMenu>
-                    <DropdownMenuTrigger asChild>
-                      <Button
-                        aria-label="More actions"
-                        className="h-8 w-8"
-                        onClick={(e) => e.stopPropagation()}
-                        size="icon"
-                        variant="ghost"
-                      >
-                        <MoreHorizontal className="h-4 w-4" />
-                      </Button>
+                    <DropdownMenuTrigger
+                      render={
+                        <Button
+                          aria-label="More actions"
+                          className="h-8 w-8"
+                          onClick={(e) => e.stopPropagation()}
+                          size="icon"
+                          variant="ghost"
+                        />
+                      }
+                    >
+                      <MoreHorizontal className="h-4 w-4" />
                     </DropdownMenuTrigger>
                     <DropdownMenuContent align="end">
                       <DropdownMenuItem

@@ -112,44 +112,49 @@ export function LandingNavbar() {
                               </span>
                             )}
                             {group.links.map((link) => (
-                              <NavigationMenuLink asChild key={link.name}>
-                                <a
-                                  className="block cursor-pointer select-none p-3 leading-none no-underline outline-none transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:bg-accent focus-visible:text-accent-foreground focus-visible:ring-2 focus-visible:ring-ring"
-                                  href={link.href}
-                                >
-                                  <div className="mb-1 font-medium text-sm leading-none">
-                                    {link.name}
-                                  </div>
-                                  {link.description && (
-                                    <p className="text-muted-foreground text-xs leading-snug">
-                                      {link.description}
-                                    </p>
-                                  )}
-                                </a>
+                              <NavigationMenuLink
+                                key={link.name}
+                                render={
+                                  <a
+                                    className="block cursor-pointer select-none p-3 leading-none no-underline outline-none transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:bg-accent focus-visible:text-accent-foreground focus-visible:ring-2 focus-visible:ring-ring"
+                                    href={link.href}
+                                  />
+                                }
+                              >
+                                <div className="mb-1 font-medium text-sm leading-none">
+                                  {link.name}
+                                </div>
+                                {link.description && (
+                                  <p className="text-muted-foreground text-xs leading-snug">
+                                    {link.description}
+                                  </p>
+                                )}
                               </NavigationMenuLink>
                             ))}
                           </div>
                         ))}
                         {menu.feature && (
-                          <NavigationMenuLink asChild>
-                            <a
-                              className="relative flex w-52 shrink-0 flex-col gap-2 bg-terminal p-4 text-terminal-foreground no-underline outline-none hover:bg-terminal hover:text-terminal-foreground focus:bg-terminal focus:text-terminal-foreground focus-visible:bg-terminal focus-visible:text-terminal-foreground focus-visible:ring-2 focus-visible:ring-ring"
-                              href={menu.feature.href}
-                            >
-                              <WrapsMotif
-                                aria-hidden="true"
-                                className="h-6 w-6 text-brand"
+                          <NavigationMenuLink
+                            render={
+                              <a
+                                className="relative flex w-52 shrink-0 flex-col gap-2 bg-terminal p-4 text-terminal-foreground no-underline outline-none hover:bg-terminal hover:text-terminal-foreground focus:bg-terminal focus:text-terminal-foreground focus-visible:bg-terminal focus-visible:text-terminal-foreground focus-visible:ring-2 focus-visible:ring-ring"
+                                href={menu.feature.href}
                               />
-                              <span className="font-semibold text-sm">
-                                {menu.feature.name}
-                              </span>
-                              <span className="text-terminal-muted text-xs leading-snug">
-                                {menu.feature.description}
-                              </span>
-                              <span className="mt-1 font-semibold text-brand text-sm">
-                                {menu.feature.cta} &rarr;
-                              </span>
-                            </a>
+                            }
+                          >
+                            <WrapsMotif
+                              aria-hidden="true"
+                              className="h-6 w-6 text-brand"
+                            />
+                            <span className="font-semibold text-sm">
+                              {menu.feature.name}
+                            </span>
+                            <span className="text-terminal-muted text-xs leading-snug">
+                              {menu.feature.description}
+                            </span>
+                            <span className="mt-1 font-semibold text-brand text-sm">
+                              {menu.feature.cta} &rarr;
+                            </span>
                           </NavigationMenuLink>
                         )}
                       </div>

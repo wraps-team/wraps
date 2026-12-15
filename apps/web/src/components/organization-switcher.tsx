@@ -84,34 +84,39 @@ export function OrganizationSwitcher() {
       <SidebarMenu>
         <SidebarMenuItem>
           <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <SidebarMenuButton size="lg" tooltip={activeOrganization.name}>
-                <Avatar className="h-8 w-8 rounded-lg">
-                  <AvatarImage
-                    alt={activeOrganization.name}
-                    src={activeOrganization.logo ?? undefined}
-                  />
-                  <AvatarFallback className="rounded-lg bg-primary text-primary-foreground">
-                    {getInitials(activeOrganization.name)}
-                  </AvatarFallback>
-                </Avatar>
-                <div className="grid flex-1 text-left text-sm leading-tight">
-                  <span className="truncate font-semibold">
-                    {activeOrganization.name}
-                  </span>
-                  <div className="flex items-center gap-1 text-xs">
-                    {userRole && (
-                      <Badge
-                        className="h-4"
-                        variant={getRoleBadgeVariant(userRole)}
-                      >
-                        {userRole}
-                      </Badge>
-                    )}
-                  </div>
+            <DropdownMenuTrigger
+              render={
+                <SidebarMenuButton
+                  size="lg"
+                  tooltip={activeOrganization.name}
+                />
+              }
+            >
+              <Avatar className="h-8 w-8 rounded-lg">
+                <AvatarImage
+                  alt={activeOrganization.name}
+                  src={activeOrganization.logo ?? undefined}
+                />
+                <AvatarFallback className="rounded-lg bg-primary text-primary-foreground">
+                  {getInitials(activeOrganization.name)}
+                </AvatarFallback>
+              </Avatar>
+              <div className="grid flex-1 text-left text-sm leading-tight">
+                <span className="truncate font-semibold">
+                  {activeOrganization.name}
+                </span>
+                <div className="flex items-center gap-1 text-xs">
+                  {userRole && (
+                    <Badge
+                      className="h-4"
+                      variant={getRoleBadgeVariant(userRole)}
+                    >
+                      {userRole}
+                    </Badge>
+                  )}
                 </div>
-                <ChevronsUpDown className="ml-auto size-4" />
-              </SidebarMenuButton>
+              </div>
+              <ChevronsUpDown className="ml-auto size-4" />
             </DropdownMenuTrigger>
             <DropdownMenuContent
               align="start"
