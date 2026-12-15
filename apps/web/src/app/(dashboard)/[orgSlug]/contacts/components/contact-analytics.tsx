@@ -250,7 +250,7 @@ function healthFilterHref(
  * state is a bare "No contacts found" with no filter context and no way back,
  * so a link that can only ever land there is worse than no link.
  *
- * `Button asChild` over a hand-styled anchor: it inherits the 40px touch target
+ * `Button render` over a hand-styled anchor: it inherits the 40px touch target
  * and the focus ring from `buttonVariants`, and the <Link> inside keeps Enter,
  * cmd-click and middle-click.
  *
