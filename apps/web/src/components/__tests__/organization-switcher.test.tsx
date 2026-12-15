@@ -95,7 +95,10 @@ describe("OrganizationSwitcher role badge", () => {
     renderSwitcher();
     // Positive control: the component got past its isLoading/!activeOrganization
     // skeleton guard and rendered the real org.
-    expect(screen.getByText("Acme")).toBeInTheDocument();
+    // The tooltip keeps its hidden text in the page, so match the visible name.
+    expect(
+      screen.getByText("Acme", { selector: "span.truncate" })
+    ).toBeInTheDocument();
     expect(screen.getByText("owner")).toBeInTheDocument();
   });
 
@@ -106,7 +109,10 @@ describe("OrganizationSwitcher role badge", () => {
     };
     renderSwitcher();
     // Still past the skeleton guard...
-    expect(screen.getByText("Acme")).toBeInTheDocument();
+    // The tooltip keeps its hidden text in the page, so match the visible name.
+    expect(
+      screen.getByText("Acme", { selector: "span.truncate" })
+    ).toBeInTheDocument();
     // ...but the badge text is absent, proving the assertion above matches on
     // the derivation and not on any text that happens to be on screen.
     expect(screen.queryByText("owner")).not.toBeInTheDocument();

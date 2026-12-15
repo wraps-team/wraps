@@ -12,7 +12,15 @@
  */
 
 import "@testing-library/jest-dom/vitest";
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+// The dialogs scope their queries: UI SDK makes the page behind a modal inert,
+// which jsdom does not apply to role queries, so the page's own buttons still match.
+import {
+  cleanup,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { NuqsTestingAdapter } from "nuqs/adapters/testing";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -138,7 +146,9 @@ describe("topic_created", () => {
     await userEvent.type(screen.getByLabelText(/^name$/i), "Newsletter");
     await userEvent.click(screen.getByLabelText(/require double opt-in/i));
     await userEvent.click(
-      screen.getByRole("button", { name: /^create topic$/i })
+      within(screen.getByRole("dialog")).getByRole("button", {
+        name: /^create topic$/i,
+      })
     );
 
     await waitFor(() => {
@@ -159,7 +169,9 @@ describe("topic_created", () => {
     );
     await userEvent.type(screen.getByLabelText(/^name$/i), "Newsletter");
     await userEvent.click(
-      screen.getByRole("button", { name: /^create topic$/i })
+      within(screen.getByRole("dialog")).getByRole("button", {
+        name: /^create topic$/i,
+      })
     );
 
     await waitFor(() => expect(createTopic).toHaveBeenCalled());

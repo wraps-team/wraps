@@ -18,6 +18,52 @@ if (typeof document !== "undefined") {
   if (!Element.prototype.getAnimations) {
     Element.prototype.getAnimations = () => [];
   }
+
+  // jsdom has no top layer, Popover API or `inert`. UI SDK opens its dialogs,
+  // popovers and tooltips as `popover="manual"` elements, and jsdom's UA sheet
+  // hides one it never saw `showPopover()` open, so Testing Library's role
+  // queries find nothing. These stubs only make that markup visible and let
+  // `CSS.supports` answer "no"; they do not model the top layer. Layering,
+  // inertness and what sits above a modal are checked in a real browser, not
+  // here. Focus trap, Escape and focus return are real jsdom behavior.
+  const css = ((globalThis as { CSS?: object }).CSS ??= {}) as {
+    supports?: () => boolean;
+  };
+  css.supports ??= () => false;
+  // Shown inline, not through a stylesheet rule: any rule in the document makes
+  // every getComputedStyle call (user-event runs one per ancestor per click)
+  // match selectors across the whole page, which made a table test 10x slower.
+  const popoverMethods = {
+    showPopover(this: HTMLElement) {
+      this.style.display = "block";
+    },
+    hidePopover(this: HTMLElement) {
+      this.style.removeProperty("display");
+    },
+    togglePopover(this: HTMLElement) {
+      this.style.display = this.style.display === "block" ? "" : "block";
+    },
+  };
+  // jsdom answers `:popover-open` by reading `el.popover` and then calling
+  // getComputedStyle, which evaluates the same UA rule again for every popover
+  // element: seconds per click on a table page. With `popover` unreadable the
+  // pseudo-class never matches, the UA rule keeps hiding closed popovers, and
+  // the stubs below show an open one with an inline style.
+  Object.defineProperty(HTMLElement.prototype, "popover", {
+    get: () => null,
+    set(this: HTMLElement, value: string) {
+      this.setAttribute("popover", value);
+    },
+    configurable: true,
+  });
+  for (const [method, value] of Object.entries(popoverMethods)) {
+    if (!(method in HTMLElement.prototype)) {
+      Object.defineProperty(HTMLElement.prototype, method, {
+        value,
+        configurable: true,
+      });
+    }
+  }
 }
 
 // Global mock: prevent activation-tracking from emitting real events to production.
