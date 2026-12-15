@@ -56,9 +56,9 @@ function Button({
   }) {
   return (
     <ButtonRoot
+      data-slot="button"
       {...props}
       className={cn(buttonVariants({ variant, size, className }))}
-      data-slot="button"
       disabled={disabled || loading}
     >
       {loading && <Spinner />}
