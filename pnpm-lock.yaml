@@ -369,8 +369,8 @@ importers:
         specifier: workspace:*
         version: link:../../packages/email-check
       '@wraps.dev/mcp':
-        specifier: 0.14.1
-        version: 0.14.1(@react-email/components@1.0.12(react-dom@19.2.8(react@19.2.8))(react@19.2.8))(react@19.2.8)(supports-color@8.1.1)
+        specifier: 0.15.0
+        version: 0.15.0(@react-email/components@1.0.12(react-dom@19.2.8(react@19.2.8))(react@19.2.8))(react@19.2.8)(supports-color@8.1.1)
       '@wraps/analytics':
         specifier: workspace:*
         version: link:../../packages/analytics
@@ -7931,8 +7931,8 @@ packages:
       react:
         optional: true
 
-  '@wraps.dev/mcp@0.14.1':
-    resolution: {integrity: sha512-Hwb1XVkLArWj7eteer2Zfm8qsYl/tl/4HROUA+NO/+ld9Xl7awKK99HtubTAONBNJ6BqNaT4LzBGkamYbSPJ7w==}
+  '@wraps.dev/mcp@0.15.0':
+    resolution: {integrity: sha512-5Y+Yg3slt4CFeJRs0Szjsa8nYRRT9856o/+xAAzvcMwgy/LvczsTKOl+//tIy20t+kFhe5W7YTj1L1duikwZSw==}
     engines: {node: '>=22.0.0'}
     hasBin: true
 
@@ -19488,7 +19488,7 @@ snapshots:
       '@react-email/components': 1.0.12(react-dom@19.2.8(react@19.2.8))(react@19.2.8)
       react: 19.2.8
 
-  '@wraps.dev/mcp@0.14.1(@react-email/components@1.0.12(react-dom@19.2.8(react@19.2.8))(react@19.2.8))(react@19.2.8)(supports-color@8.1.1)':
+  '@wraps.dev/mcp@0.15.0(@react-email/components@1.0.12(react-dom@19.2.8(react@19.2.8))(react@19.2.8))(react@19.2.8)(supports-color@8.1.1)':
     dependencies:
       '@aws-sdk/client-lambda': 3.1152.0
       '@aws-sdk/client-sesv2': 3.1152.0
