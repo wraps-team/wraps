@@ -5,7 +5,7 @@
 import "@testing-library/jest-dom/vitest";
 import { cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import type { ReactElement, ReactNode } from "react";
+import { cloneElement, type ReactElement, type ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { WorkflowWithMeta } from "@/actions/(ee)/workflows";
 
@@ -50,10 +50,11 @@ vi.mock("@wraps/ui/components/ui/dropdown-menu", () => ({
   ),
   DropdownMenuTrigger: ({
     children,
+    render,
   }: {
-    children: ReactElement;
-    asChild?: boolean;
-  }) => children,
+    children?: ReactNode;
+    render?: ReactElement;
+  }) => (render ? cloneElement(render, undefined, children) : children),
   DropdownMenuContent: ({ children }: { children: ReactNode }) => (
     <div>{children}</div>
   ),
