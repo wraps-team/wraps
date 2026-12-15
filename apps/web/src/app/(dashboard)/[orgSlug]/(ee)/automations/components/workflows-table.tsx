@@ -372,7 +372,7 @@ export function WorkflowsTable({
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end">
                 <DropdownMenuItem
-                  onClick={(e) => {
+                  onSelect={(e) => {
                     e.stopPropagation();
                     router.push(`/${orgSlug}/automations/${wf.id}`);
                   }}
@@ -381,7 +381,7 @@ export function WorkflowsTable({
                   Edit workflow
                 </DropdownMenuItem>
                 <DropdownMenuItem
-                  onClick={(e) => {
+                  onSelect={(e) => {
                     e.stopPropagation();
                     router.push(`/${orgSlug}/automations/${wf.id}/executions`);
                   }}
@@ -391,7 +391,7 @@ export function WorkflowsTable({
                 </DropdownMenuItem>
                 <DropdownMenuItem
                   disabled={isPending}
-                  onClick={(e) => {
+                  onSelect={(e) => {
                     e.stopPropagation();
                     handleDuplicate(wf.id);
                   }}
@@ -402,7 +402,7 @@ export function WorkflowsTable({
                 {canManage && canEnable && (
                   <DropdownMenuItem
                     disabled={isPending}
-                    onClick={(e) => {
+                    onSelect={(e) => {
                       e.stopPropagation();
                       handleEnable(wf.id);
                     }}
@@ -414,7 +414,7 @@ export function WorkflowsTable({
                 {canManage && canDisable && (
                   <DropdownMenuItem
                     disabled={isPending}
-                    onClick={(e) => {
+                    onSelect={(e) => {
                       e.stopPropagation();
                       handleDisable(wf.id);
                     }}
@@ -428,7 +428,7 @@ export function WorkflowsTable({
                     <DropdownMenuSeparator />
                     <DropdownMenuItem
                       disabled={isPending}
-                      onClick={(e) => {
+                      onSelect={(e) => {
                         e.stopPropagation();
                         setWorkflowToDelete(wf);
                         setDeleteDialogOpen(true);

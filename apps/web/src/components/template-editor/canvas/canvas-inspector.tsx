@@ -436,7 +436,9 @@ export function CanvasInspector({
                 {INSERT_ITEMS.map((item) => (
                   <DropdownMenuItem
                     key={item.label}
-                    onSelect={() => insertBelow(item.node)}
+                    onSelect={() => {
+                      void insertBelow(item.node);
+                    }}
                   >
                     {item.label}
                   </DropdownMenuItem>
@@ -445,7 +447,9 @@ export function CanvasInspector({
                 {COLUMN_COUNTS.map((count) => (
                   <DropdownMenuItem
                     key={count}
-                    onSelect={() => insertBelow({ palette: "Columns", count })}
+                    onSelect={() => {
+                      void insertBelow({ palette: "Columns", count });
+                    }}
                   >
                     {count} columns
                   </DropdownMenuItem>

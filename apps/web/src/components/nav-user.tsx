@@ -196,7 +196,9 @@ export function NavUser() {
             <DropdownMenuSeparator />
             <DropdownMenuItem
               className="cursor-pointer"
-              onClick={handleSignOut}
+              onSelect={() => {
+                void handleSignOut();
+              }}
             >
               <LogOut />
               Log out

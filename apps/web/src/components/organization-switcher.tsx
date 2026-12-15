@@ -184,7 +184,7 @@ export function OrganizationSwitcher() {
                 <DropdownMenuItem
                   className="gap-2"
                   key={org.id}
-                  onClick={() => {
+                  onSelect={() => {
                     if (org.slug) {
                       setActiveOrganization(org.slug);
                     }

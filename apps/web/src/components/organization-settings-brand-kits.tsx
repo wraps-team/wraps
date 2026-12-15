@@ -551,17 +551,27 @@ export function OrganizationSettingsBrandKits({
                       <MoreHorizontal className="h-4 w-4" />
                     </DropdownMenuTrigger>
                     <DropdownMenuContent align="end">
-                      <DropdownMenuItem onClick={() => handleOpenEdit(kit)}>
+                      <DropdownMenuItem
+                        onSelect={() => {
+                          handleOpenEdit(kit);
+                        }}
+                      >
                         Edit
                       </DropdownMenuItem>
                       {!kit.isDefault && (
-                        <DropdownMenuItem onClick={() => handleSetDefault(kit)}>
+                        <DropdownMenuItem
+                          onSelect={() => {
+                            handleSetDefault(kit);
+                          }}
+                        >
                           <Check className="mr-2 h-4 w-4" />
                           Set as Default
                         </DropdownMenuItem>
                       )}
                       <DropdownMenuItem
-                        onClick={() => handleDelete(kit)}
+                        onSelect={() => {
+                          handleDelete(kit);
+                        }}
                         variant="destructive"
                       >
                         <Trash2 className="mr-2 h-4 w-4" />

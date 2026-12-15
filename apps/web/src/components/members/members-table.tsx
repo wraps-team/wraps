@@ -205,7 +205,9 @@ export function MembersTable({
                       {(userRole === "owner" ||
                         (userRole === "admin" && member.role !== "owner")) && (
                         <DropdownMenuItem
-                          onClick={() => handleChangeRole(member)}
+                          onSelect={() => {
+                            handleChangeRole(member);
+                          }}
                         >
                           <UserCog className="mr-2 h-4 w-4" />
                           Change Role
@@ -215,7 +217,9 @@ export function MembersTable({
                         (userRole === "admin" && member.role !== "owner")) && (
                         <DropdownMenuItem
                           disabled={removingMemberId === member.id}
-                          onClick={() => setMemberToRemove(member)}
+                          onSelect={() => {
+                            setMemberToRemove(member);
+                          }}
                           variant="destructive"
                         >
                           <Trash2 className="mr-2 size-4" />

@@ -708,7 +708,11 @@ export function LegacyCodeTemplateAIPanel({
                 )}
               </DropdownMenuTrigger>
               <DropdownMenuContent align="start" side="top">
-                <DropdownMenuItem onClick={() => setSelectedBrandKitId("none")}>
+                <DropdownMenuItem
+                  onSelect={() => {
+                    setSelectedBrandKitId("none");
+                  }}
+                >
                   <Palette className="mr-2 h-3.5 w-3.5 text-muted-foreground" />
                   None
                   {selectedBrandKitId === "none" && (
@@ -718,7 +722,9 @@ export function LegacyCodeTemplateAIPanel({
                 {brandKits?.map((kit) => (
                   <DropdownMenuItem
                     key={kit.id}
-                    onClick={() => setSelectedBrandKitId(kit.id)}
+                    onSelect={() => {
+                      setSelectedBrandKitId(kit.id);
+                    }}
                   >
                     <div
                       className="mr-2 h-3.5 w-3.5 rounded-full border"

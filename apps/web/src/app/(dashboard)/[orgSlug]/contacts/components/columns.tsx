@@ -315,7 +315,7 @@ export function createColumns(
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end">
               <DropdownMenuItem
-                onClick={(e) => {
+                onSelect={(e) => {
                   e.stopPropagation();
                   actions.onViewDetails(contact);
                 }}
@@ -323,7 +323,7 @@ export function createColumns(
                 View details
               </DropdownMenuItem>
               <DropdownMenuItem
-                onClick={(e) => {
+                onSelect={(e) => {
                   e.stopPropagation();
                   actions.onEdit(contact);
                 }}
@@ -332,7 +332,7 @@ export function createColumns(
               </DropdownMenuItem>
               <DropdownMenuSeparator />
               <DropdownMenuItem
-                onClick={(e) => {
+                onSelect={(e) => {
                   e.stopPropagation();
                   actions.onDelete(contact);
                 }}

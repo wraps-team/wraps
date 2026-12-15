@@ -187,7 +187,9 @@ export function SmsTemplateEditor({
                     {VARIABLES.map((v) => (
                       <DropdownMenuItem
                         key={v.value}
-                        onClick={() => insertVariable(v.value)}
+                        onSelect={() => {
+                          insertVariable(v.value);
+                        }}
                       >
                         <span className="flex-1">{v.label}</span>
                         <span className="ml-2 font-mono text-muted-foreground text-xs">

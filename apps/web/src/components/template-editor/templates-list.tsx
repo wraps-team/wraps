@@ -670,19 +670,27 @@ export function TemplatesList({ organizationId, orgSlug }: TemplatesListProps) {
                   Actions ({selectedTemplateIds.length})
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="start">
-                  <DropdownMenuItem onClick={() => setBulkTypeDialogOpen(true)}>
+                  <DropdownMenuItem
+                    onSelect={() => {
+                      setBulkTypeDialogOpen(true);
+                    }}
+                  >
                     <CheckSquare className="mr-2 h-4 w-4" />
                     Change type
                   </DropdownMenuItem>
                   <DropdownMenuItem
-                    onClick={() => setBulkStatusDialogOpen(true)}
+                    onSelect={() => {
+                      setBulkStatusDialogOpen(true);
+                    }}
                   >
                     <Cloud className="mr-2 h-4 w-4" />
                     Change status
                   </DropdownMenuItem>
                   <DropdownMenuSeparator />
                   <DropdownMenuItem
-                    onClick={() => setBulkDeleteDialogOpen(true)}
+                    onSelect={() => {
+                      setBulkDeleteDialogOpen(true);
+                    }}
                     variant="destructive"
                   >
                     <Trash2 className="mr-2 h-4 w-4" />
@@ -1212,13 +1220,22 @@ function TemplateRow({
                 <Pencil className="mr-2 h-4 w-4" />
                 Edit
               </DropdownMenuItem>
-              <DropdownMenuItem onClick={onDuplicate}>
+              <DropdownMenuItem
+                onSelect={() => {
+                  onDuplicate();
+                }}
+              >
                 <Copy className="mr-2 h-4 w-4" />
                 Duplicate
               </DropdownMenuItem>
               <DropdownMenuSeparator />
               {hasSubject ? (
-                <DropdownMenuItem disabled={isPublishing} onClick={onPublish}>
+                <DropdownMenuItem
+                  disabled={isPublishing}
+                  onSelect={() => {
+                    onPublish();
+                  }}
+                >
                   <Cloud className="mr-2 h-4 w-4" />
                   {isPublished ? "Update on SES" : "Publish to SES"}
                 </DropdownMenuItem>
@@ -1231,13 +1248,23 @@ function TemplateRow({
                 </DropdownMenuItem>
               )}
               {isPublished && (
-                <DropdownMenuItem disabled={isPublishing} onClick={onUnpublish}>
+                <DropdownMenuItem
+                  disabled={isPublishing}
+                  onSelect={() => {
+                    onUnpublish();
+                  }}
+                >
                   <CloudOff className="mr-2 h-4 w-4" />
                   Unpublish
                 </DropdownMenuItem>
               )}
               <DropdownMenuSeparator />
-              <DropdownMenuItem onClick={onDelete} variant="destructive">
+              <DropdownMenuItem
+                onSelect={() => {
+                  onDelete();
+                }}
+                variant="destructive"
+              >
                 <Trash2 className="mr-2 h-4 w-4" />
                 Delete
               </DropdownMenuItem>

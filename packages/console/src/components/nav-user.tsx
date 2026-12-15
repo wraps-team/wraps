@@ -149,13 +149,19 @@ export function NavUser({
             </DropdownMenuLabel>
             <DropdownMenuSeparator />
             <DropdownMenuItem
-              onClick={() => setTheme(theme === "dark" ? "light" : "dark")}
+              onSelect={() => {
+                setTheme(theme === "dark" ? "light" : "dark");
+              }}
             >
               {theme === "dark" ? <Sun /> : <Moon />}
               {theme === "dark" ? "Light Mode" : "Dark Mode"}
             </DropdownMenuItem>
             <DropdownMenuSeparator />
-            <DropdownMenuItem onClick={handleCloseConsole}>
+            <DropdownMenuItem
+              onSelect={() => {
+                handleCloseConsole();
+              }}
+            >
               <X />
               Close Console
             </DropdownMenuItem>

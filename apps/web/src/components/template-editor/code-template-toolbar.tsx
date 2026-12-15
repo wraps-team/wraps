@@ -309,16 +309,29 @@ export function CodeTemplateToolbar({
               <MoreHorizontal className="h-4 w-4" />
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="w-48">
-              <DropdownMenuItem onClick={() => setShowRenameDialog(true)}>
+              <DropdownMenuItem
+                onSelect={() => {
+                  setShowRenameDialog(true);
+                }}
+              >
                 <FileSignature className="mr-2 h-4 w-4" />
                 Rename Template
               </DropdownMenuItem>
-              <DropdownMenuItem onClick={onDuplicate}>
+              <DropdownMenuItem
+                onSelect={() => {
+                  onDuplicate();
+                }}
+              >
                 <Copy className="mr-2 h-4 w-4" />
                 Duplicate Template
               </DropdownMenuItem>
               <DropdownMenuSeparator />
-              <DropdownMenuItem onClick={onDelete} variant="destructive">
+              <DropdownMenuItem
+                onSelect={() => {
+                  onDelete();
+                }}
+                variant="destructive"
+              >
                 <Trash2 className="mr-2 h-4 w-4" />
                 Delete Template
               </DropdownMenuItem>

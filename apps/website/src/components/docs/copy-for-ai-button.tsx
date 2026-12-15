@@ -56,8 +56,10 @@ export function CopyForAIButton({
       <DropdownMenuContent align="end" className="w-72">
         <DropdownMenuItem
           className="flex items-start gap-3"
-          onClick={() => handleCopy("markdown")}
-          onSelect={(e) => e.preventDefault()}
+          onSelect={(e) => {
+            e.preventDefault();
+            handleCopy("markdown");
+          }}
         >
           <div className="mt-0.5 rounded-md border bg-background p-1.5">
             {copied === "markdown" ? (
@@ -75,8 +77,10 @@ export function CopyForAIButton({
         </DropdownMenuItem>
         <DropdownMenuItem
           className="flex items-start gap-3"
-          onClick={() => handleCopy("slash")}
-          onSelect={(e) => e.preventDefault()}
+          onSelect={(e) => {
+            e.preventDefault();
+            handleCopy("slash");
+          }}
         >
           <div className="mt-0.5 rounded-md border bg-background p-1.5">
             {copied === "slash" ? (

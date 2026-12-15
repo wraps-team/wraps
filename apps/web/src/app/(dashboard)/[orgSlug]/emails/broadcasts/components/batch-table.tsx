@@ -602,11 +602,11 @@ export function BatchTable({
               <DropdownMenuContent align="end">
                 {isDraft ? (
                   <DropdownMenuItem
-                    onClick={() =>
+                    onSelect={() => {
                       router.push(
                         `/${orgSlug}/emails/broadcasts/${batch.id}/edit`
-                      )
-                    }
+                      );
+                    }}
                   >
                     <Pencil className="mr-2 h-4 w-4" />
                     Continue editing
@@ -614,19 +614,21 @@ export function BatchTable({
                 ) : (
                   <>
                     <DropdownMenuItem
-                      onClick={() =>
-                        router.push(`/${orgSlug}/emails/broadcasts/${batch.id}`)
-                      }
+                      onSelect={() => {
+                        router.push(
+                          `/${orgSlug}/emails/broadcasts/${batch.id}`
+                        );
+                      }}
                     >
                       View details
                     </DropdownMenuItem>
                     {canEditScheduled && (
                       <DropdownMenuItem
-                        onClick={() =>
+                        onSelect={() => {
                           router.push(
                             `/${orgSlug}/emails/broadcasts/${batch.id}/edit`
-                          )
-                        }
+                          );
+                        }}
                       >
                         <Pencil className="mr-2 h-4 w-4" />
                         Edit
@@ -639,7 +641,9 @@ export function BatchTable({
                     <DropdownMenuSeparator />
                     <DropdownMenuItem
                       disabled={isPending}
-                      onClick={() => handleDuplicate(batch.id)}
+                      onSelect={() => {
+                        handleDuplicate(batch.id);
+                      }}
                     >
                       <Copy className="mr-2 h-4 w-4" />
                       Duplicate
@@ -651,13 +655,13 @@ export function BatchTable({
                     <DropdownMenuSeparator />
                     <DropdownMenuItem
                       disabled={isPending}
-                      onClick={() =>
+                      onSelect={() => {
                         setPendingDestructive({
                           kind: "delete",
                           batchId: batch.id,
                           name: batch.name || "Untitled",
-                        })
-                      }
+                        });
+                      }}
                       variant="destructive"
                     >
                       <Trash2 className="mr-2 h-4 w-4" />
@@ -670,13 +674,13 @@ export function BatchTable({
                     <DropdownMenuSeparator />
                     <DropdownMenuItem
                       disabled={isPending}
-                      onClick={() =>
+                      onSelect={() => {
                         setPendingDestructive({
                           kind: "cancel",
                           batchId: batch.id,
                           name: batch.name || "Untitled",
-                        })
-                      }
+                        });
+                      }}
                       variant="destructive"
                     >
                       Cancel send

@@ -147,7 +147,7 @@ export default function BrandKitsPage() {
                     </DropdownMenuTrigger>
                     <DropdownMenuContent align="end">
                       <DropdownMenuItem
-                        onClick={(e) => {
+                        onSelect={(e) => {
                           e.stopPropagation();
                           router.push(
                             `/${orgSlug}/emails/brand-kits/${kit.id}`
@@ -158,7 +158,7 @@ export default function BrandKitsPage() {
                       </DropdownMenuItem>
                       {!kit.isDefault && (
                         <DropdownMenuItem
-                          onClick={(e) => {
+                          onSelect={(e) => {
                             e.stopPropagation();
                             handleSetDefault(kit);
                           }}
@@ -169,7 +169,7 @@ export default function BrandKitsPage() {
                       )}
                       <DropdownMenuSeparator />
                       <DropdownMenuItem
-                        onClick={(e) => {
+                        onSelect={(e) => {
                           e.stopPropagation();
                           handleDelete(kit);
                         }}

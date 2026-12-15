@@ -493,13 +493,17 @@ export function OrganizationSettingsMembers({
                         </DropdownMenuTrigger>
                         <DropdownMenuContent align="end">
                           <DropdownMenuItem
-                            onClick={() => handleOpenChangeRole(member)}
+                            onSelect={() => {
+                              handleOpenChangeRole(member);
+                            }}
                           >
                             Change Role
                           </DropdownMenuItem>
                           <DropdownMenuSeparator />
                           <DropdownMenuItem
-                            onClick={() => handleRemoveMember(member.id)}
+                            onSelect={() => {
+                              handleRemoveMember(member.id);
+                            }}
                             variant="destructive"
                           >
                             Remove Member

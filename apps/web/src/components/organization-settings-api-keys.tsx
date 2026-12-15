@@ -729,12 +729,18 @@ export function OrganizationSettingsApiKeys({
                         <MoreVertical className="h-4 w-4" />
                       </DropdownMenuTrigger>
                       <DropdownMenuContent align="end">
-                        <DropdownMenuItem onClick={() => openEditDialog(key)}>
+                        <DropdownMenuItem
+                          onSelect={() => {
+                            openEditDialog(key);
+                          }}
+                        >
                           Edit
                         </DropdownMenuItem>
                         <DropdownMenuSeparator />
                         <DropdownMenuItem
-                          onClick={() => handleDeleteApiKey(key.id)}
+                          onSelect={() => {
+                            handleDeleteApiKey(key.id);
+                          }}
                           variant="destructive"
                         >
                           <Trash2 className="mr-2 h-4 w-4" />

@@ -708,6 +708,53 @@ export function ContactsTable({
     });
   };
 
+  const handleExportAll = async () => {
+    setIsExporting(true);
+    try {
+      const result = await exportAllContacts(organizationId, {
+        // The URL, not `searchInput`. Every other filter here
+        // reads from the URL, and mixing the two sources let a
+        // not-yet-committed (or stale) term into an export of
+        // a list that was never filtered by it.
+        search: searchParam || undefined,
+        emailStatus: statusFilter ?? undefined,
+        topicId: topicFilter || undefined,
+      });
+      if (result.success) {
+        exportTableToCSV(
+          result.contacts,
+          contactCSVColumns,
+          `contacts-${new Date().toISOString().slice(0, 10)}.csv`
+        );
+        captureContactsExportedCsv({
+          row_count: result.contacts.length,
+          selection_only: false,
+          was_truncated: result.truncated,
+        });
+        // audit F23: the export used to report the truncated
+        // fetch's own length as "total", which reads as the
+        // whole match even when it silently dropped rows past
+        // MAX_EXPORT_ROWS. `total` is now the real matching
+        // count, so a truncated export says so explicitly.
+        if (result.truncated) {
+          toast.warning(
+            `Exported ${result.contacts.length} of ${result.total.toLocaleString()} matching contacts`,
+            {
+              description:
+                "This export is capped and left some contacts out. Narrow your filters to export the rest.",
+            }
+          );
+        } else {
+          toast.success(`Exported ${result.contacts.length} contacts to CSV`);
+        }
+      } else {
+        toast.error("Failed to export contacts");
+      }
+    } finally {
+      setIsExporting(false);
+    }
+  };
+
   const handleDeleteContact = async () => {
     if (!selectedContact) {
       return;
@@ -975,12 +1022,16 @@ export function ContactsTable({
                 {topics.length > 0 && (
                   <>
                     <DropdownMenuItem
-                      onClick={() => setBulkSubscribeDialogOpen(true)}
+                      onSelect={() => {
+                        setBulkSubscribeDialogOpen(true);
+                      }}
                     >
                       Subscribe to topic
                     </DropdownMenuItem>
                     <DropdownMenuItem
-                      onClick={() => setBulkUnsubscribeDialogOpen(true)}
+                      onSelect={() => {
+                        setBulkUnsubscribeDialogOpen(true);
+                      }}
                     >
                       Unsubscribe from topic
                     </DropdownMenuItem>
@@ -988,7 +1039,9 @@ export function ContactsTable({
                   </>
                 )}
                 <DropdownMenuItem
-                  onClick={() => setBulkDeleteDialogOpen(true)}
+                  onSelect={() => {
+                    setBulkDeleteDialogOpen(true);
+                  }}
                   variant="destructive"
                 >
                   <Trash2 className="mr-2 h-4 w-4" />
@@ -1047,7 +1100,7 @@ export function ContactsTable({
               <DropdownMenuContent align="end">
                 {selectedContactIds.length > 0 && (
                   <DropdownMenuItem
-                    onClick={() => {
+                    onSelect={() => {
                       const rows = table
                         .getSelectedRowModel()
                         .rows.map((r) => r.original);
@@ -1070,53 +1123,8 @@ export function ContactsTable({
                   </DropdownMenuItem>
                 )}
                 <DropdownMenuItem
-                  onClick={async () => {
-                    setIsExporting(true);
-                    try {
-                      const result = await exportAllContacts(organizationId, {
-                        // The URL, not `searchInput`. Every other filter here
-                        // reads from the URL, and mixing the two sources let a
-                        // not-yet-committed (or stale) term into an export of
-                        // a list that was never filtered by it.
-                        search: searchParam || undefined,
-                        emailStatus: statusFilter ?? undefined,
-                        topicId: topicFilter || undefined,
-                      });
-                      if (result.success) {
-                        exportTableToCSV(
-                          result.contacts,
-                          contactCSVColumns,
-                          `contacts-${new Date().toISOString().slice(0, 10)}.csv`
-                        );
-                        captureContactsExportedCsv({
-                          row_count: result.contacts.length,
-                          selection_only: false,
-                          was_truncated: result.truncated,
-                        });
-                        // audit F23: the export used to report the truncated
-                        // fetch's own length as "total", which reads as the
-                        // whole match even when it silently dropped rows past
-                        // MAX_EXPORT_ROWS. `total` is now the real matching
-                        // count, so a truncated export says so explicitly.
-                        if (result.truncated) {
-                          toast.warning(
-                            `Exported ${result.contacts.length} of ${result.total.toLocaleString()} matching contacts`,
-                            {
-                              description:
-                                "This export is capped and left some contacts out. Narrow your filters to export the rest.",
-                            }
-                          );
-                        } else {
-                          toast.success(
-                            `Exported ${result.contacts.length} contacts to CSV`
-                          );
-                        }
-                      } else {
-                        toast.error("Failed to export contacts");
-                      }
-                    } finally {
-                      setIsExporting(false);
-                    }
+                  onSelect={() => {
+                    void handleExportAll();
                   }}
                 >
                   Export all
