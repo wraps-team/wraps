@@ -193,14 +193,12 @@ export function createSMSRouter(config: ServerConfig): Router {
         configurationSet: configSetDetails
           ? {
               name: configSetDetails.name,
-              sendingEnabled: configSetDetails.sendingEnabled,
               defaultMessageType: configSetDetails.defaultMessageType,
               protectConfigurationId: configSetDetails.protectConfigurationId,
             }
           : config.smsConfigSetName
             ? {
                 name: config.smsConfigSetName,
-                sendingEnabled: true, // Fallback
               }
             : undefined,
         protectConfiguration: config.smsProtectEnabled
@@ -228,23 +226,6 @@ export function createSMSRouter(config: ServerConfig): Router {
       const errorMessage =
         error instanceof Error ? error.message : "Unknown error";
       console.error("Error fetching SMS settings:", error);
-      res.status(500).json({ error: errorMessage });
-    }
-  });
-
-  /**
-   * Update SMS sending enabled
-   * IMPORTANT: Must be defined BEFORE /:id route
-   */
-  router.put("/settings/sending", async (_req: Request, res: Response) => {
-    try {
-      console.log("SMS sending toggle request received");
-      // For now, just return success - actual implementation would need SDK calls
-      res.json({ success: true });
-    } catch (error: unknown) {
-      const errorMessage =
-        error instanceof Error ? error.message : "Unknown error";
-      console.error("Error updating SMS sending:", error);
       res.status(500).json({ error: errorMessage });
     }
   });
