@@ -507,6 +507,25 @@ describe("CanvasInspector", () => {
     expect(structural).toEqual([false, false, true, true, true]);
   });
 
+  it("closes the insert menu at once while the edit is still in flight", async () => {
+    const user = userEvent.setup();
+    const edit = vi.fn(() => new Promise<boolean>(() => undefined));
+    render(
+      <CanvasInspector
+        edit={edit}
+        locked={false}
+        onOpenCode={vi.fn()}
+        opError={null}
+        selectedId="0.0.1#t"
+        tree={tree}
+      />
+    );
+    await user.click(screen.getByRole("button", { name: "Insert below" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Text" }));
+    expect(edit).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("menuitem", { name: "Text" })).toBeNull();
+  });
+
   it("disables every edit and action control while a structural change is pending", () => {
     mount("0.0.2#btn", true);
     expect(screen.getByText("Applying the change...")).toBeTruthy();

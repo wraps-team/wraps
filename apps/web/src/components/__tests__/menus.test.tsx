@@ -51,7 +51,6 @@ import { type ReactElement, useState } from "react";
 import { renderToString } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Button as AppButton } from "@/components/ui/button";
-import { CopyForAIButton } from "../../../../website/src/components/docs/copy-for-ai-button";
 
 class ResizeObserverStub {
   observe() {
@@ -144,6 +143,68 @@ describe("DropdownMenu", () => {
     await user.keyboard("{Enter}");
 
     expect(onProfile).toHaveBeenCalledTimes(1);
+    await waitFor(() =>
+      expect(screen.queryByRole("menu")).not.toBeInTheDocument()
+    );
+  });
+
+  it("selects the focused item with Space and closes", async () => {
+    const user = userEvent.setup();
+    const onProfile = vi.fn();
+    render(<BasicMenu onProfile={onProfile} />);
+    screen.getByRole("button", { name: "Actions" }).focus();
+    await user.keyboard("{Enter}");
+    await screen.findByRole("menu");
+
+    await user.keyboard(" ");
+
+    expect(onProfile).toHaveBeenCalledTimes(1);
+    await waitFor(() =>
+      expect(screen.queryByRole("menu")).not.toBeInTheDocument()
+    );
+  });
+
+  it("is modal by default: the page behind is inert and scroll is locked", async () => {
+    const user = userEvent.setup();
+    render(
+      <div>
+        <p data-testid="page">Behind</p>
+        <BasicMenu />
+      </div>
+    );
+    await openMenu(user);
+
+    expect(document.documentElement.style.overflow).toBe("hidden");
+    expect(
+      (screen.getByTestId("page") as HTMLElement & { inert?: boolean }).inert
+    ).toBe(true);
+  });
+
+  it("lets a caller opt out of modal", async () => {
+    const user = userEvent.setup();
+    render(
+      <div>
+        <p data-testid="page">Behind</p>
+        <DropdownMenu modal={false}>
+          <DropdownMenuTrigger render={<Button>Actions</Button>} />
+          <DropdownMenuContent>
+            <DropdownMenuItem>One</DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </div>
+    );
+    await openMenu(user);
+
+    expect(document.documentElement.style.overflow).not.toBe("hidden");
+  });
+
+  it("closes the menu when a link item is clicked", async () => {
+    const user = userEvent.setup();
+    render(<BasicMenu />);
+    await openMenu(user);
+
+    await user.click(screen.getByRole("menuitem", { name: "Settings" }));
+
     await waitFor(() =>
       expect(screen.queryByRole("menu")).not.toBeInTheDocument()
     );
@@ -452,21 +513,48 @@ describe("NavigationMenu", () => {
   });
 });
 
-describe("CopyForAIButton", () => {
-  it("keeps the menu open after an item is chosen, and copies", async () => {
-    const user = userEvent.setup();
-    const writeText = vi.fn().mockResolvedValue(undefined);
-    Object.defineProperty(navigator, "clipboard", {
-      configurable: true,
-      value: { writeText },
-    });
-    render(<CopyForAIButton markdown="# Page" slashCommand="/page" />);
-    await user.click(screen.getByRole("button", { name: /Copy page/ }));
-    await screen.findByRole("menu");
+describe("NavigationMenuTrigger and MenubarTrigger server HTML", () => {
+  it("puts no type on an anchor render target of NavigationMenuTrigger", () => {
+    const html = renderToString(
+      <NavigationMenu>
+        <NavigationMenuList>
+          <NavigationMenuItem>
+            <NavigationMenuTrigger render={<a href="/x" id="t" />}>
+              Docs
+            </NavigationMenuTrigger>
+          </NavigationMenuItem>
+        </NavigationMenuList>
+      </NavigationMenu>
+    );
+    const tag = html.match(/<a\b[^>]*id="t"[^>]*>/)?.[0] ?? "";
+    expect(tag).not.toBe("");
+    expect(tag).not.toMatch(/\btype=/);
+    expect(tag).toMatch(/data-slot="navigation-menu-trigger"/);
+  });
 
-    await user.click(screen.getByRole("menuitem", { name: /Copy as Skill/ }));
+  it("keeps type=button on the default NavigationMenuTrigger", () => {
+    const html = renderToString(
+      <NavigationMenu>
+        <NavigationMenuList>
+          <NavigationMenuItem>
+            <NavigationMenuTrigger>Docs</NavigationMenuTrigger>
+          </NavigationMenuItem>
+        </NavigationMenuList>
+      </NavigationMenu>
+    );
+    expect(html.match(/<button\b[^>]*>/)?.[0]).toMatch(/type="button"/);
+  });
 
-    expect(writeText).toHaveBeenCalledWith("/page");
-    expect(screen.getByRole("menu")).toBeVisible();
+  it("puts no type on an anchor render target of MenubarTrigger", () => {
+    const html = renderToString(
+      <Menubar>
+        <MenubarMenu>
+          <MenubarTrigger render={<a href="/x" id="t" />}>File</MenubarTrigger>
+        </MenubarMenu>
+      </Menubar>
+    );
+    const tag = html.match(/<a\b[^>]*id="t"[^>]*>/)?.[0] ?? "";
+    expect(tag).not.toBe("");
+    expect(tag).not.toMatch(/\btype=/);
   });
 });
