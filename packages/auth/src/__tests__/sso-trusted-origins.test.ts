@@ -10,9 +10,20 @@
  * actually serve from, which is not the same set as their issuer hosts.
  */
 
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@wraps/email", () => ({ getWrapsClient: vi.fn() }));
+
+// The first import of `../index` builds the whole auth module graph: a cold
+// transform that is CPU work, a few seconds alone and 30-50 s on a machine
+// running other suites at a load of 70+. Done in the first test it was charged
+// to that test's 30 s and failed it. Do it once here, so the tests time what
+// they assert; the later `vi.resetModules()` imports hit the warm transform
+// cache and take about 100 ms.
+const COLD_IMPORT_ALLOWANCE_MS = 300_000;
+beforeAll(async () => {
+  await import("../index");
+}, COLD_IMPORT_ALLOWANCE_MS);
 
 async function isTrustedOrigin(url: string): Promise<boolean> {
   const { auth } = await import("../index");

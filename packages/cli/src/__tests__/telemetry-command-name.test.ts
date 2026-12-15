@@ -42,6 +42,17 @@ function resolveTsx(): string {
   return found;
 }
 
+/**
+ * How long a spawned CLI may run before it counts as hung. Its time goes to
+ * `tsx` transpiling `src/cli.ts` and everything it imports, which is CPU work
+ * (a few seconds alone, 15-60 s on a machine running other suites at a load of
+ * 70+), so this is not a bound on the CLI's speed: it only ends a child that
+ * never exits. The tests' own timeout leaves room for the spawn plus the
+ * assertions.
+ */
+const SPAWN_TIMEOUT_MS = 300_000;
+const TEST_TIMEOUT_MS = SPAWN_TIMEOUT_MS + 30_000;
+
 const homes: string[] = [];
 
 type TelemetryCapture = {
@@ -62,7 +73,7 @@ function runCli(args: string[]): TelemetryCapture {
     {
       cwd: PKG_ROOT,
       encoding: "utf-8",
-      timeout: 60_000,
+      timeout: SPAWN_TIMEOUT_MS,
       env: {
         ...process.env,
         HOME: home,
@@ -72,7 +83,12 @@ function runCli(args: string[]): TelemetryCapture {
     }
   );
 
-  const stdout = `${result.stdout ?? ""}${result.stderr ?? ""}`;
+  // A killed child leaves no output, and "no telemetry events captured" would
+  // then blame the capture, so say what happened to it.
+  const ended = result.error
+    ? `[spawn ended: ${result.error.message}; signal ${result.signal}]\n`
+    : "";
+  const stdout = `${ended}${result.stdout ?? ""}${result.stderr ?? ""}`;
   const events = [...stdout.matchAll(/"event": "([^"]*)"/g)].map((m) => m[1]);
   const commands = [...stdout.matchAll(/"command": "([^"]*)"/g)].map(
     (m) => m[1]
@@ -106,7 +122,7 @@ describe("telemetry identity never echoes raw argv", () => {
     for (const command of commands) {
       expect(command).not.toContain("acme-corp.com");
     }
-  }, 60_000);
+  }, TEST_TIMEOUT_MS);
 
   it("does not put a mistyped command's email address in the event name", () => {
     const { events, commands, stdout } = runCli([
@@ -128,7 +144,7 @@ describe("telemetry identity never echoes raw argv", () => {
       expect(command).not.toContain("alice@");
       expect(command).not.toContain("acme-corp.com");
     }
-  }, 60_000);
+  }, TEST_TIMEOUT_MS);
 
   it("does not put a pushed template slug in the event name", () => {
     const { events, commands, stdout } = runCli([
@@ -147,7 +163,7 @@ describe("telemetry identity never echoes raw argv", () => {
     for (const command of commands) {
       expect(command).not.toContain("northstar-onboarding");
     }
-  }, 60_000);
+  }, TEST_TIMEOUT_MS);
 
   it("still reports a real command pair verbatim", () => {
     // The scrub must not cost the dashboards their signal: a routed command
@@ -159,7 +175,7 @@ describe("telemetry identity never echoes raw argv", () => {
       `no telemetry events captured in:\n${stdout}`
     ).toBeGreaterThan(0);
     expect(events.some((e) => e.startsWith("command:email:agent"))).toBe(true);
-  }, 60_000);
+  }, TEST_TIMEOUT_MS);
 });
 
 describe("telemetryCommandName", () => {
