@@ -1084,7 +1084,12 @@ function createSession(queryClient: QueryClient, initial: Options) {
    * the person's text and `reason`. Enter sends it again only with `retry`
    * (see `Failure`); either way Escape discards it.
    */
-  function refuseText(session: TextSession, reason: string, retry: boolean) {
+  function refuseText(
+    session: TextSession,
+    reason: string,
+    retry: boolean,
+    seq?: number
+  ) {
     session.phase = "refused";
     session.refused = true;
     set({ textEdit: { phase: "refused", id: session.id } });
@@ -1094,6 +1099,7 @@ function createSession(queryClient: QueryClient, initial: Options) {
         id: session.id,
         reason,
         retry,
+        ...(seq === undefined ? {} : { seq }),
       });
     }
     settle(session, false);
@@ -1281,7 +1287,12 @@ function createSession(queryClient: QueryClient, initial: Options) {
    * `refuseText`). Settled inside the queued task, so a keep queued after the
    * commit runs only once the session's outcome is known.
    */
-  function saveText(session: TextSession, id: string, runs: InlineRun[]) {
+  function saveText(
+    session: TextSession,
+    id: string,
+    runs: InlineRun[],
+    seq: number
+  ) {
     clearTimeout(session.finishTimer);
     session.finishTimer = undefined;
     session.phase = "saving";
@@ -1317,7 +1328,7 @@ function createSession(queryClient: QueryClient, initial: Options) {
             set({ notice: { tone: "error", message: NOTICES.editLost } });
           }
         } else if (failure === null) {
-          channel?.post({ type: "wraps-canvas:saved", id });
+          channel?.post({ type: "wraps-canvas:saved", id, seq });
           endText();
         } else {
           const retry = {
@@ -1325,7 +1336,7 @@ function createSession(queryClient: QueryClient, initial: Options) {
             unchanged,
             never: false,
           }[failure.retry];
-          refuseText(session, failure.reason, retry);
+          refuseText(session, failure.reason, retry, seq);
         }
       }
     });
@@ -1487,9 +1498,11 @@ function createSession(queryClient: QueryClient, initial: Options) {
      * The frame's commit, for the session's block only, while the island is
      * editing (open, or refused and sent again): the session saves it (see
      * `saveText`). The frame passes the id it was sent, unresolved: the
-     * session's own id is the check, also once the tree has moved on.
+     * session's own id is the check, also once the tree has moved on. The
+     * answer (`saved` or `refused`) echoes the commit's `seq`; the finish
+     * timeout's `refused` names none, so the island can tell them apart.
      */
-    frameCommit(id: string, runs: InlineRun[]) {
+    frameCommit(id: string, runs: InlineRun[], seq: number) {
       const session = text;
       if (
         session?.id !== id ||
@@ -1497,7 +1510,7 @@ function createSession(queryClient: QueryClient, initial: Options) {
       ) {
         return;
       }
-      saveText(session, id, runs);
+      saveText(session, id, runs, seq);
     },
     /** The island discarded the edit (Escape, or `finish` with nothing changed). */
     frameCancelled(id: string) {

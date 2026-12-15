@@ -1838,6 +1838,8 @@ describe("useCanvasEditor text edits", () => {
     const posted: FrameCommand[] = [];
     let island: { id: string; state: "editing" | "saving" | "refused" } | null =
       null;
+    // Numbers the stand-in island's commits, as the island does.
+    let commits = 0;
     const edits = () => h.result.current.frameEdits;
     const channel = {
       post: vi.fn((c: FrameCommand) => {
@@ -1861,7 +1863,8 @@ describe("useCanvasEditor text edits", () => {
             edits().onHeld(id);
           } else if (state === "editing" && onFinish === "commit") {
             island.state = "saving";
-            edits().onCommit(id, RUNS);
+            commits += 1;
+            edits().onCommit(id, RUNS, commits);
           } else if (state === "editing") {
             island = null;
             edits().onCancelled(id);
@@ -1903,7 +1906,8 @@ describe("useCanvasEditor text edits", () => {
         const at = island;
         if (at && at.state !== "saving") {
           at.state = "saving";
-          act(() => edits().onCommit(at.id, runs));
+          commits += 1;
+          act(() => edits().onCommit(at.id, runs, commits));
         }
       },
       /** Escape in the island. */
@@ -1951,8 +1955,8 @@ describe("useCanvasEditor text edits", () => {
     expect(frame.channel.focus).toHaveBeenCalled();
     expect(h.result.current.textEdit).toEqual({ phase: "open", id });
     await act(async () => {
-      h.result.current.frameEdits.onCommit(id, RUNS);
-      h.result.current.frameEdits.onCommit(id, RUNS);
+      h.result.current.frameEdits.onCommit(id, RUNS, 1);
+      h.result.current.frameEdits.onCommit(id, RUNS, 2);
     });
     await tick(RENDER_DEBOUNCE_MS);
     expect(api.ops().map((c) => (c.body as { ops: unknown[] }).ops)).toEqual([
@@ -1993,14 +1997,14 @@ describe("useCanvasEditor text edits", () => {
   it("drops a commit with no session, for another block, or after the session ended", async () => {
     const h = await mount();
     bindFrame(h);
-    act(() => h.result.current.frameEdits.onCommit(block(), RUNS));
+    act(() => h.result.current.frameEdits.onCommit(block(), RUNS, 1));
     await openEdit(h);
-    act(() => h.result.current.frameEdits.onCommit("0.0#a1", RUNS));
+    act(() => h.result.current.frameEdits.onCommit("0.0#a1", RUNS, 1));
     act(() => h.result.current.frameEdits.onCancelled("0.0#a1"));
     expect(h.result.current.textEdit?.phase).toBe("open");
     act(() => h.result.current.frameEdits.onCancelled(block()));
     expect(h.result.current.textEdit).toBeNull();
-    act(() => h.result.current.frameEdits.onCommit(block(), RUNS));
+    act(() => h.result.current.frameEdits.onCommit(block(), RUNS, 1));
     await tick();
     expect(api.ops()).toHaveLength(0);
   });
@@ -2071,7 +2075,7 @@ describe("useCanvasEditor text edits", () => {
     await openEdit(h);
     const id = block();
     await act(async () => {
-      h.result.current.frameEdits.onCommit(id, REFUSED_RUNS);
+      h.result.current.frameEdits.onCommit(id, REFUSED_RUNS, 1);
     });
     await tick();
     return {
@@ -2096,7 +2100,9 @@ describe("useCanvasEditor text edits", () => {
       "wraps-canvas:finish",
       "wraps-canvas:saved",
     ]);
-    expect(frame.answers()).toEqual([{ type: "wraps-canvas:saved", id }]);
+    expect(frame.answers()).toEqual([
+      { type: "wraps-canvas:saved", id, seq: expect.any(Number) },
+    ]);
     expect(setInlines()).toHaveLength(1);
     expect(h.result.current.textEdit).toBeNull();
   });
@@ -2112,7 +2118,7 @@ describe("useCanvasEditor text edits", () => {
     await tick();
     expect(h.result.current.textEdit).toEqual({ phase: "saving", id });
     // A second commit while saving is dropped.
-    act(() => h.result.current.frameEdits.onCommit(id, RUNS));
+    act(() => h.result.current.frameEdits.onCommit(id, RUNS, 1));
     await tick(RENDER_DEBOUNCE_MS);
     expect(setInlines()).toHaveLength(1);
     expect(frame.answers()).toEqual([]);
@@ -2121,7 +2127,9 @@ describe("useCanvasEditor text edits", () => {
       release();
     });
     await tick();
-    expect(frame.answers()).toEqual([{ type: "wraps-canvas:saved", id }]);
+    expect(frame.answers()).toEqual([
+      { type: "wraps-canvas:saved", id, seq: expect.any(Number) },
+    ]);
     expect(h.result.current.textEdit).toBeNull();
     expect(api.renders()).toHaveLength(renders + 1);
   });
@@ -2170,6 +2178,7 @@ describe("useCanvasEditor text edits", () => {
     expect(frame.answers()).toEqual([
       {
         type: "wraps-canvas:refused",
+        seq: expect.any(Number),
         id,
         reason: "<A> only takes plain text",
         retry: true,
@@ -2206,7 +2215,11 @@ describe("useCanvasEditor text edits", () => {
     frame.enter(REFUSED_RUNS);
     await tick();
     expect(setInlines()).toHaveLength(2);
-    expect(frame.answers().at(-1)).toEqual({ type: "wraps-canvas:saved", id });
+    expect(frame.answers().at(-1)).toEqual({
+      type: "wraps-canvas:saved",
+      id,
+      seq: expect.any(Number),
+    });
     expect(h.result.current.textEdit).toBeNull();
     let flushed: Promise<FlushResult> = Promise.resolve("keep");
     await act(async () => {
@@ -2286,7 +2299,7 @@ describe("useCanvasEditor text edits", () => {
       return CONFLICT;
     };
     await act(async () => {
-      h.result.current.frameEdits.onCommit(id, RUNS);
+      h.result.current.frameEdits.onCommit(id, RUNS, 1);
     });
     await tick();
     return id;
@@ -2319,6 +2332,7 @@ describe("useCanvasEditor text edits", () => {
     expect(frame.answers()).toEqual([
       {
         type: "wraps-canvas:refused",
+        seq: expect.any(Number),
         id,
         reason: CHANGED_ELSEWHERE,
         retry: true,
@@ -2333,7 +2347,11 @@ describe("useCanvasEditor text edits", () => {
     expect((api.ops().at(-1)?.body as { bundleHash: string }).bundleHash).toBe(
       "hash-elsewhere"
     );
-    expect(frame.answers().at(-1)).toEqual({ type: "wraps-canvas:saved", id });
+    expect(frame.answers().at(-1)).toEqual({
+      type: "wraps-canvas:saved",
+      id,
+      seq: expect.any(Number),
+    });
     expect(h.result.current.textEdit).toBeNull();
     // The render held since the 409 runs once the session ends.
     expect(api.renders().length).toBeGreaterThan(renders);
@@ -2346,6 +2364,7 @@ describe("useCanvasEditor text edits", () => {
     expect(frame.answers()).toEqual([
       {
         type: "wraps-canvas:refused",
+        seq: expect.any(Number),
         id,
         reason: CHANGED_ELSEWHERE,
         retry: false,
@@ -2374,6 +2393,7 @@ describe("useCanvasEditor text edits", () => {
     expect(frame.answers()).toEqual([
       {
         type: "wraps-canvas:refused",
+        seq: expect.any(Number),
         id,
         reason: CHANGED_ELSEWHERE,
         retry: false,
@@ -2410,7 +2430,13 @@ describe("useCanvasEditor text edits", () => {
     frame.enter(RUNS);
     await tick();
     expect(frame.answers()).toEqual([
-      { type: "wraps-canvas:refused", id, reason: COULDNT_SAVE, retry: true },
+      {
+        type: "wraps-canvas:refused",
+        id,
+        reason: COULDNT_SAVE,
+        retry: true,
+        seq: expect.any(Number),
+      },
     ]);
     expect(h.result.current.textEdit).toEqual({ phase: "refused", id });
     frame.enter(RUNS);
@@ -2420,7 +2446,11 @@ describe("useCanvasEditor text edits", () => {
     expect((api.ops().at(-1)?.body as { bundleHash: string }).bundleHash).toBe(
       held
     );
-    expect(frame.answers().at(-1)).toEqual({ type: "wraps-canvas:saved", id });
+    expect(frame.answers().at(-1)).toEqual({
+      type: "wraps-canvas:saved",
+      id,
+      seq: expect.any(Number),
+    });
   });
 
   it("a 409 whose tree read lands but the block's text read fails: refused without retry", async () => {
@@ -2449,6 +2479,7 @@ describe("useCanvasEditor text edits", () => {
     expect(frame.answers()).toEqual([
       {
         type: "wraps-canvas:refused",
+        seq: expect.any(Number),
         id,
         reason: CHANGED_ELSEWHERE,
         retry: false,
@@ -2506,6 +2537,7 @@ describe("useCanvasEditor text edits", () => {
       expect(frame.answers()).toEqual([
         {
           type: "wraps-canvas:refused",
+          seq: expect.any(Number),
           id,
           reason: CHANGED_ELSEWHERE,
           retry: false,
@@ -2519,6 +2551,7 @@ describe("useCanvasEditor text edits", () => {
       expect(frame.answers()).toEqual([
         {
           type: "wraps-canvas:refused",
+          seq: expect.any(Number),
           id,
           reason: CHANGED_ELSEWHERE,
           retry: true,
@@ -2599,7 +2632,11 @@ describe("useCanvasEditor text edits", () => {
     frame.enter(RUNS);
     await tick();
     expect(setInlines()).toHaveLength(1);
-    expect(frame.answers().at(-1)).toEqual({ type: "wraps-canvas:saved", id });
+    expect(frame.answers().at(-1)).toEqual({
+      type: "wraps-canvas:saved",
+      id,
+      seq: expect.any(Number),
+    });
   });
 
   it("refused, Enter, refused again, then Escape: each refusal keeps the island open, and Escape ends the session so exits go ahead", async () => {
@@ -2689,7 +2726,13 @@ describe("useCanvasEditor text edits", () => {
       frame.enter(RUNS);
       await tick();
       expect(frame.answers()).toEqual([
-        { type: "wraps-canvas:refused", id, reason, retry },
+        {
+          type: "wraps-canvas:refused",
+          id,
+          reason,
+          retry,
+          seq: expect.any(Number),
+        },
       ]);
       expect(h.result.current.textEdit).toEqual({ phase: "refused", id });
       expect(h.result.current.opError).toBeNull();
@@ -2725,7 +2768,13 @@ describe("useCanvasEditor text edits", () => {
     await tick();
     expect(api.keeps()).toHaveLength(1);
     expect(frame.answers()).toEqual([
-      { type: "wraps-canvas:refused", id, reason: COULDNT_SAVE, retry: true },
+      {
+        type: "wraps-canvas:refused",
+        id,
+        reason: COULDNT_SAVE,
+        retry: true,
+        seq: expect.any(Number),
+      },
     ]);
     expect(h.result.current.textEdit).toEqual({ phase: "refused", id });
   });
@@ -2764,7 +2813,13 @@ describe("useCanvasEditor text edits", () => {
     expect(h.result.current.textEdit).toEqual({ phase: "saving", id });
     await tick(1);
     expect(frame.answers()).toEqual([
-      { type: "wraps-canvas:refused", id, reason: COULDNT_SAVE, retry: true },
+      {
+        type: "wraps-canvas:refused",
+        id,
+        reason: COULDNT_SAVE,
+        retry: true,
+        seq: expect.any(Number),
+      },
     ]);
     expect(h.result.current.textEdit).toEqual({ phase: "refused", id });
   });
@@ -2794,6 +2849,44 @@ describe("useCanvasEditor text edits", () => {
     expect(api.keeps()).toHaveLength(0);
     expect(h.result.current.notice?.message).toBe(NOTICES.fixText);
     expect(h.result.current.textEdit).toEqual({ phase: "refused", id });
+  });
+
+  it("an answer names the commit it answers: a refusal echoes its seq", async () => {
+    const h = await mount();
+    const frame = bindFrame(h);
+    api.s.override = (c) => (c.path === "/ops" ? REFUSAL : undefined);
+    await openEdit(h);
+    const id = block();
+    act(() => h.result.current.frameEdits.onCommit(id, REFUSED_RUNS, 4));
+    await tick();
+    expect(frame.answers()).toEqual([
+      expect.objectContaining({ type: "wraps-canvas:refused", id, seq: 4 }),
+    ]);
+  });
+
+  it("a commit that reaches the editor after its finish timed out is saved under its own seq; the timeout's refusal names none", async () => {
+    const h = await mount();
+    const frame = bindFrame(h, "silent");
+    await openEdit(h);
+    const id = block();
+    await act(async () => {
+      h.result.current.flush();
+    });
+    // 1. The frame doesn't answer finish in time: refused, for no commit.
+    await tick(FINISH_TIMEOUT_MS);
+    expect(frame.answers()).toEqual([
+      { type: "wraps-canvas:refused", id, reason: COULDNT_SAVE, retry: true },
+    ]);
+    // 2-4. The island took finish late and committed; the editor saves that commit and answers it by seq.
+    act(() => h.result.current.frameEdits.onCommit(id, RUNS, 7));
+    await tick();
+    expect(setInlines()).toHaveLength(1);
+    expect(frame.answers().at(-1)).toEqual({
+      type: "wraps-canvas:saved",
+      id,
+      seq: 7,
+    });
+    expect(h.result.current.textEdit).toBeNull();
   });
 
   it("a press then an exit with a silent frame share one finish, and both learn it wasn't saved", async () => {
@@ -2946,7 +3039,7 @@ describe("useCanvasEditor text edits", () => {
     expect(h.result.current.textEdit).toBeNull();
     expect(h.result.current.notice?.message).toBe(NOTICES.editLost);
     // Its commit, if one still arrives, is dropped.
-    act(() => h.result.current.frameEdits.onCommit(block(), RUNS));
+    act(() => h.result.current.frameEdits.onCommit(block(), RUNS, 1));
     await tick();
     expect(setInlines()).toHaveLength(0);
   });
@@ -3137,7 +3230,7 @@ describe("useCanvasEditor text edits", () => {
     > = {
       commit: {
         run: (s) =>
-          act(() => s.h.result.current.frameEdits.onCommit(s.id, RUNS)),
+          act(() => s.h.result.current.frameEdits.onCommit(s.id, RUNS, 1)),
       },
       saved: { run: (s) => s.answerOp() },
       "refused, retry": { run: (s) => s.answerOp(REFUSAL) },

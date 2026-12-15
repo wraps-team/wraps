@@ -57,25 +57,34 @@ export type EditPayload = {
 
 export type IslandMessage =
   | { type: "wraps-canvas:editing"; id: string }
-  | { type: "wraps-canvas:commit"; id: string; runs: InlineRun[] }
+  /** `seq` numbers the island's commits; the dashboard's answer names it. */
+  | { type: "wraps-canvas:commit"; id: string; runs: InlineRun[]; seq: number }
   | { type: "wraps-canvas:cancelled"; id: string }
   /** `finish` after a refusal, with nothing it may send: the text stays, still not saved. */
   | { type: "wraps-canvas:held"; id: string };
 
+/**
+ * `saved` and `refused` name the commit they answer by its `seq`. A `refused` with no `seq` answers no commit: the
+ * dashboard's wait for `finish` timed out before one reached it.
+ */
 type Answer =
-  | { type: "wraps-canvas:saved"; id: string; nonce: string }
+  | { type: "wraps-canvas:saved"; id: string; nonce: string; seq: number }
   | {
       type: "wraps-canvas:refused";
       id: string;
       reason: string;
       retry: boolean;
       nonce: string;
+      seq?: number;
     };
 
-const ANSWER_KEYS = {
-  "wraps-canvas:saved": ["id", "nonce", "type"],
-  "wraps-canvas:refused": ["id", "nonce", "reason", "retry", "type"],
-} as const;
+const ANSWER_KEYS: Record<Answer["type"], string[][]> = {
+  "wraps-canvas:saved": [["id", "nonce", "seq", "type"]],
+  "wraps-canvas:refused": [
+    ["id", "nonce", "reason", "retry", "seq", "type"],
+    ["id", "nonce", "reason", "retry", "type"],
+  ],
+};
 
 /**
  * The dashboard's answer to a commit, as the frame script hands it on (it already checked the document's nonce):
@@ -87,15 +96,15 @@ function parseAnswer(m: unknown): Answer | null {
     return null;
   }
   const a = m as Record<string, unknown>;
-  const keys =
-    typeof a.type === "string"
-      ? ANSWER_KEYS[a.type as keyof typeof ANSWER_KEYS]
-      : undefined;
+  const shapes = Object.hasOwn(ANSWER_KEYS, a.type as string)
+    ? ANSWER_KEYS[a.type as Answer["type"]]
+    : undefined;
+  const keys = Object.keys(a).sort().join();
   if (
-    !keys ||
-    Object.keys(a).sort().join() !== keys.join() ||
+    !shapes?.some((shape) => shape.join() === keys) ||
     typeof a.id !== "string" ||
-    typeof a.nonce !== "string"
+    typeof a.nonce !== "string" ||
+    ("seq" in a && !Number.isInteger(a.seq))
   ) {
     return null;
   }
@@ -202,6 +211,8 @@ type Session = {
   field: "link" | "variable" | null;
   /** A commit was sent and the dashboard hasn't answered: the block is read-only. */
   saving: boolean;
+  /** The last commit's `seq`: only an answer naming it is taken. */
+  seq: number;
   /** The caret was in the block when the commit was sent (an Enter, not a blur or a press elsewhere). */
   hadFocus: boolean;
   /** The dashboard refused the last commit: why, whether Enter may send it again, and the runs it refused. */
@@ -255,6 +266,8 @@ export function createIsland(): IslandApi {
     createElement.call(doc, tag) as HTMLElementTagNameMap[K];
 
   let cur: Session | null = null;
+  // Numbers every commit this island sends, across sessions, so no answer can name another session's commit.
+  let commits = 0;
   let styled = false;
 
   function injectStyles() {
@@ -970,6 +983,7 @@ export function createIsland(): IslandApi {
       menu,
       field: null,
       saving: false,
+      seq: 0,
       hadFocus: false,
       refused: null,
     };
@@ -1022,23 +1036,31 @@ export function createIsland(): IslandApi {
       cancel();
       return;
     }
+    commits += 1;
+    cur.seq = commits;
     cur.saving = true;
     cur.hadFocus = view.hasFocus();
     cur.field = null;
     view.setProps({ editable: () => false });
     renderBar(view);
-    send({ type: "wraps-canvas:commit", id: payload.id, runs });
+    send({ type: "wraps-canvas:commit", id: payload.id, runs, seq: cur.seq });
   }
 
+  /**
+   * Takes an answer only for the commit that is saving (its `seq`), or a refusal for no commit while none is: a
+   * timeout's refusal that crossed a late commit doesn't make the island editable under that commit's save.
+   */
   function answer(message: unknown) {
     const m = parseAnswer(message);
     if (!(m && cur) || m.id !== cur.payload.id) {
       return;
     }
+    const taken = cur.saving ? m.seq === cur.seq : m.seq === undefined;
+    if (!taken) {
+      return;
+    }
     if (m.type === "wraps-canvas:saved") {
-      if (cur.saving) {
-        teardown(true);
-      }
+      teardown(true);
       return;
     }
     // Editable again with the person's text and the reason. Going read-only dropped the caret to the frame's

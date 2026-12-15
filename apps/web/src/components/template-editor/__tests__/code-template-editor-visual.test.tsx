@@ -718,6 +718,7 @@ describe("CodeTemplateEditor: the Visual view", () => {
       fromFrame(frame, {
         type: "wraps-canvas:commit",
         id: "0.0#h",
+        seq: 1,
         runs: [{ type: "text", text: "Welcome {{x}}", marks: [] }],
       });
       await waitFor(() =>
@@ -876,6 +877,7 @@ describe("CodeTemplateEditor: the Visual view", () => {
       fromFrame(frame, {
         type: "wraps-canvas:commit",
         id: "0.0#h",
+        seq: 1,
         runs: [{ type: "text", text: "Welcome {{x}}", marks: [] }],
       });
       await waitFor(() => expect(opCalls).toBe(2));
@@ -1072,6 +1074,7 @@ describe("CodeTemplateEditor: the Visual view", () => {
       fromFrame(frame, {
         type: "wraps-canvas:commit",
         id: "0.0#h",
+        seq: 1,
         runs: [{ type: "text", text: "Welcome back", marks: [] }],
       });
       await waitFor(() => expect(keepsOf(api)).toHaveLength(1));

@@ -49,6 +49,7 @@ const frameMessageSchema = z.discriminatedUnion("type", [
       type: z.literal("wraps-canvas:commit"),
       id: nodeId,
       runs: inlineRunsSchema,
+      seq: z.number().int().min(1),
       nonce,
     })
     .strict(),
@@ -88,12 +89,14 @@ export type FrameCommand =
     }
   | { type: "wraps-canvas:finish" }
   | { type: "wraps-canvas:cancel" }
-  | { type: "wraps-canvas:saved"; id: string }
+  | { type: "wraps-canvas:saved"; id: string; seq: number }
   | {
       type: "wraps-canvas:refused";
       id: string;
       reason: string;
       retry: boolean;
+      /** The commit refused; none when `finish` went unanswered and no commit arrived. */
+      seq?: number;
     };
 
 /** The parent's handle on the frame, for the editor's text sessions. */
@@ -113,7 +116,7 @@ export type FrameChannel = {
 export type FrameEditHandlers = {
   onEditRequest: (id: string) => void;
   onEditing: (id: string) => void;
-  onCommit: (id: string, runs: InlineRun[]) => void;
+  onCommit: (id: string, runs: InlineRun[], seq: number) => void;
   onCancelled: (id: string) => void;
   /** After a refusal, the island answered `finish` without sending: its text still isn't saved. */
   onHeld: (id: string) => void;
@@ -243,7 +246,7 @@ export function CanvasFrame({
           cb.edits?.onEditing(m.id);
           return;
         case "wraps-canvas:commit":
-          cb.edits?.onCommit(m.id, m.runs);
+          cb.edits?.onCommit(m.id, m.runs, m.seq);
           return;
         case "wraps-canvas:cancelled":
           cb.edits?.onCancelled(m.id);
