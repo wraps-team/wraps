@@ -3068,15 +3068,28 @@ describe("useCanvasEditor text edits", () => {
   it("a 409 that leaves the template code-only unmounts the frame: the refused session ends as lost and edits unlock", async () => {
     const h = await mount();
     const frame = bindFrame(h);
-    await conflictedCommit(h, (blockId) => ({
+    const id = await conflictedCommit(h, (blockId) => ({
       ...elsewhere(blockId),
       codeOnly: true,
     }));
     expect(h.result.current.textEdit?.phase).toBe("refused");
+    // A render asked for while the refused session holds renders.
+    const renders = api.renders().length;
+    act(() => h.result.current.retryRender());
+    await tick(RENDER_DEBOUNCE_MS);
+    expect(api.renders()).toHaveLength(renders);
     // The view shows "only as code" in place of the frame.
     frame.unbind();
     expect(h.result.current.textEdit).toBeNull();
     expect(h.result.current.notice?.message).toBe(NOTICES.editLost);
+    await tick(RENDER_DEBOUNCE_MS);
+    expect(api.renders()).toHaveLength(renders + 1);
+    act(() => h.result.current.select(id));
+    const ops = api.ops().length;
+    const { applied } = await queueEdit(h, padding);
+    await tick();
+    await expect(applied).resolves.toBe(true);
+    expect(api.ops()).toHaveLength(ops + 1);
     let flushed: Promise<FlushResult> = Promise.resolve("keep");
     await act(async () => {
       flushed = h.result.current.flush();
@@ -3099,6 +3112,23 @@ describe("useCanvasEditor text edits", () => {
     await tick();
     expect(setInlines()).toHaveLength(1);
     expect(h.result.current.notice).toBeNull();
+  });
+
+  it("a save the frame unmounts during that then fails shows the loss", async () => {
+    const h = await mount();
+    const frame = bindFrame(h);
+    await openEdit(h);
+    // The save's answer never comes, so it times out after the unbind.
+    api.s.override = (c) =>
+      c.path === "/ops" ? new Promise<Reply>(() => undefined) : undefined;
+    frame.enter(RUNS);
+    await tick();
+    expect(h.result.current.textEdit?.phase).toBe("saving");
+    frame.unbind();
+    expect(h.result.current.textEdit).toBeNull();
+    expect(h.result.current.notice).toBeNull();
+    await tick(EDITOR_TIMEOUT_MS);
+    expect(h.result.current.notice?.message).toBe(NOTICES.editLost);
   });
 
   it("an editor unmounting with a flush waiting on its session resolves that flush lost and sends nothing more", async () => {
@@ -3130,8 +3160,8 @@ describe("useCanvasEditor text edits", () => {
   /**
    * The session as a table: each phase it can be in, each event that can
    * reach it there, and the phase it settles in. "refused" names whether
-   * Enter may send again; "n/a" is an event that can't happen in that phase
-   * (see the last test). After every cell, whatever is left of the
+   * Enter may send again; "n/a" is an event the row can't drive in that
+   * phase (see the last tests). After every cell, whatever is left of the
    * session still lets every exit go ahead (see `exitsWork`).
    */
   describe("a text session, phase x event", () => {
@@ -3273,6 +3303,10 @@ describe("useCanvasEditor text edits", () => {
         },
       },
       // The 409's tree is code-only, so the view swaps the frame for "only as code".
+      // Only a save has a 409, so the row is driven while saving. A code-only tree
+      // can reach the other phases too (a keep queued before the session, the
+      // tree-retry timer); there its effect is the same unbind, which the
+      // "frame unbind" row covers in every phase.
       "tree not editable": {
         run: async (s) => {
           api.s.override = refreshedTo(s.id, {
@@ -3362,24 +3396,33 @@ describe("useCanvasEditor text edits", () => {
       }
     );
 
-    it("every n/a cell is an event that can't happen in that phase", () => {
-      // Why each can't happen: no save is out unless the session is saving,
-      // and only a save's 409 re-reads the tree during a session (renders
-      // and the tab-return refresh wait for it to end).
-      const onlyWhileSaving = [
-        "saved",
-        "refused, retry",
-        "refused, no retry (409, text changed)",
-        "op timeout",
-        "tree not editable",
-      ];
+    const OP_ANSWERS = [
+      "saved",
+      "refused, retry",
+      "refused, no retry (409, text changed)",
+      "op timeout",
+    ];
+
+    it("an n/a cell is an op's answer outside saving, or a code-only tree outside saving, whose unbind the frame unbind row covers", () => {
+      const na = cells.filter((c) => c.settled === "n/a");
+      expect(na.every((c) => c.phase !== "saving")).toBe(true);
       expect(
-        cells
-          .filter((c) => c.settled === "n/a")
-          .every(
-            (c) => onlyWhileSaving.includes(c.event) && c.phase !== "saving"
-          )
+        na.every(
+          (c) => OP_ANSWERS.includes(c.event) || c.event === "tree not editable"
+        )
       ).toBe(true);
+      const unbind = TABLE["frame unbind"] as Settled[];
+      expect(unbind.every((settled) => settled !== "n/a")).toBe(true);
     });
+
+    it.each(PHASES)(
+      "%s: a save is out only while saving, so an op's answer has nothing to reach in any other phase",
+      async (phase) => {
+        const s = await reach(phase, "commit");
+        // Each save sent has had its answer, but the one a saving session waits on.
+        const out = api.ops().length - s.frame.answers().length;
+        expect(out).toBe(phase === "saving" ? 1 : 0);
+      }
+    );
   });
 });
