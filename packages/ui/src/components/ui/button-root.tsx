@@ -27,28 +27,47 @@ function reportUncaught(error: unknown) {
 
 type PartProps = Record<string, unknown>;
 
-function ButtonRoot({ onClick, render, type, ...props }: ButtonRootProps) {
-  const isLink = React.isValidElement(render) && render.type !== "button";
-  const slot = props["data-slot" as keyof typeof props] as string | undefined;
-  const element = React.isValidElement<PartProps>(render) ? render : undefined;
+// Mirrors resolveLazy in @ui-sdk/react's render-element.js, which the package
+// does not export. A Server Component's element (Next's Link) can arrive lazy.
+// TODO(ui-sdk 0.1.0-beta.24): import it once the SDK exports it.
+function resolveLazy<T>(value: T): T {
+  let lazy = value as {
+    $$typeof?: symbol;
+    _init?: Function;
+    _payload?: unknown;
+  };
+  let resolved: unknown = value;
+  while (lazy?.$$typeof === Symbol.for("react.lazy")) {
+    resolved = lazy._init?.(lazy._payload);
+    lazy = resolved as typeof lazy;
+  }
+  return resolved as T;
+}
 
-  // The SDK stamps its own data-slot over the caller's, so a caller's value is
-  // applied last, in a render function. Links also get the SDK's native-only
-  // props stripped there.
+function ButtonRoot({ onClick, render, type, ...props }: ButtonRootProps) {
+  const resolved = resolveLazy(render);
+  const element = React.isValidElement<PartProps>(resolved)
+    ? resolved
+    : undefined;
+  const isLink = element !== undefined && element.type !== "button";
+  const slot = props["data-slot" as keyof typeof props] as string | undefined;
+
+  // Always a function: the SDK stamps its own data-slot over the caller's, so a
+  // caller's value is applied last, here. A link also loses the SDK's
+  // native-only props.
   // TODO(ui-sdk 0.1.0-beta.24): the SDK server-renders type="button" (and a
   // navigable disabled link) onto a link render element before mount; drop the
   // native-only props ourselves until it stops.
-  const needsFunction = isLink || slot !== undefined;
-  const renderProp = needsFunction
-    ? (partProps: PartProps) => {
-        const base = isLink ? withoutNativeOnly(partProps) : partProps;
-        const withSlot =
-          slot === undefined ? base : { ...base, "data-slot": slot };
-        return element
-          ? React.cloneElement(element, mergeProps(withSlot, element.props))
-          : React.createElement("button", withSlot);
-      }
-    : render;
+  const renderProp = (partProps: PartProps, state: {}) => {
+    const base = isLink ? withoutNativeOnly(partProps) : partProps;
+    const withSlot = slot === undefined ? base : { ...base, "data-slot": slot };
+    if (typeof resolved === "function") {
+      return resolved(withSlot, state);
+    }
+    return element
+      ? React.cloneElement(element, mergeProps(withSlot, element.props))
+      : React.createElement("button", withSlot);
+  };
 
   return (
     <SdkButton

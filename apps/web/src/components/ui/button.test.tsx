@@ -117,6 +117,56 @@ describe("Button", () => {
     expect(onClick).not.toHaveBeenCalled();
   });
 
+  it("calls a function render with the part props and renders what it returns", () => {
+    const { container } = render(
+      <Button render={(props) => <a {...props} href="/fn" />} variant="outline">
+        Go
+      </Button>
+    );
+    const el = container.firstElementChild as HTMLElement;
+    expect(container.children).toHaveLength(1);
+    expect(el.tagName).toBe("A");
+    expect(el).toHaveAttribute("href", "/fn");
+    expect(el).toHaveAttribute("data-slot", "button");
+    expect(el.className).toContain("border");
+    expect(el).toHaveTextContent("Go");
+  });
+
+  it("renders a lazy render element as a link, not a bare button", () => {
+    // A lazy value as the SDK's own resolveLazy sees it: the render prop itself
+    // is the lazy object.
+    const resolved = {
+      $$typeof: Symbol.for("react.lazy"),
+      _payload: { status: "fulfilled", value: <a href="/lazy" /> },
+      _init: (p: { value: unknown }) => p.value,
+    } as unknown as React.ReactElement;
+    const html = renderToString(<Button render={resolved}>Go</Button>);
+    expect(html).toContain('href="/lazy"');
+    expect(html).toMatch(/^<a /);
+    expect(html).not.toMatch(TYPE_ATTR);
+    expect(html).not.toMatch(/<button/);
+  });
+
+  it("loading with a link render shows the spinner inside the link, inert", () => {
+    const element = (
+      <Button loading render={<a href="/x" />}>
+        Go
+      </Button>
+    );
+    const html = renderToString(element);
+    expect(html).not.toMatch(DISABLED_ATTR);
+    expect(html).not.toMatch(TYPE_ATTR);
+    expect(html).toContain("<svg");
+
+    const { container } = render(element);
+    const el = container.firstElementChild as HTMLElement;
+    expect(container.children).toHaveLength(1);
+    expect(el.tagName).toBe("A");
+    expect(el.querySelector("svg")).not.toBeNull();
+    expect(el).toHaveAttribute("aria-disabled", "true");
+    expect(el).toHaveAttribute("tabindex", "-1");
+  });
+
   it("loading disables the button and shows a spinner", () => {
     render(<Button loading>Save</Button>);
     const el = screen.getByRole("button");
