@@ -2385,6 +2385,77 @@ describe("useCanvasEditor text edits", () => {
     expect(h.result.current.textEdit).toBeNull();
   });
 
+  it("a 409 whose tree read fails: refused with Couldn't save and retry, and Enter sends it again at the hash it held", async () => {
+    const h = await mount();
+    const frame = bindFrame(h);
+    await openEdit(h);
+    const id = block();
+    const held = h.result.current.tree?.bundleHash;
+    api.s.override = (c) => {
+      if (c.path === "/ops") {
+        // Another editor saved: the server is at a hash this session never read.
+        api.s.version++;
+        api.s.override = (d) => {
+          if (d.path.startsWith("/tree")) {
+            api.s.override = undefined;
+            return { status: 500, body: { error: "internal" } };
+          }
+          return undefined;
+        };
+        return CONFLICT;
+      }
+      return undefined;
+    };
+    frame.enter(RUNS);
+    await tick();
+    expect(frame.answers()).toEqual([
+      { type: "wraps-canvas:refused", id, reason: COULDNT_SAVE, retry: true },
+    ]);
+    expect(h.result.current.textEdit).toEqual({ phase: "refused", id });
+    frame.enter(RUNS);
+    await tick();
+    expect(setInlines()).toHaveLength(2);
+    // Nothing was adopted: the retry sends the hash the session held.
+    expect((api.ops().at(-1)?.body as { bundleHash: string }).bundleHash).toBe(
+      held
+    );
+    expect(frame.answers().at(-1)).toEqual({ type: "wraps-canvas:saved", id });
+  });
+
+  it("a 409 whose tree read lands but the block's text read fails: refused without retry", async () => {
+    const h = await mount();
+    const frame = bindFrame(h);
+    await openEdit(h);
+    const id = block();
+    api.s.override = (c) => {
+      if (c.path !== "/ops") {
+        return undefined;
+      }
+      api.s.override = (d) => {
+        if (d.path.startsWith("/tree")) {
+          return { status: 200, body: elsewhere(id) };
+        }
+        if (d.path.startsWith("/inline")) {
+          api.s.override = undefined;
+          return { status: 500, body: { error: "internal" } };
+        }
+        return undefined;
+      };
+      return CONFLICT;
+    };
+    frame.enter(RUNS);
+    await tick();
+    expect(frame.answers()).toEqual([
+      {
+        type: "wraps-canvas:refused",
+        id,
+        reason: CHANGED_ELSEWHERE,
+        retry: false,
+      },
+    ]);
+    expect(h.result.current.tree?.bundleHash).toBe("hash-elsewhere");
+  });
+
   it("refused, Enter, refused again, then Escape: each refusal keeps the island open, and Escape ends the session so exits go ahead", async () => {
     const h = await mount();
     const frame = bindFrame(h);

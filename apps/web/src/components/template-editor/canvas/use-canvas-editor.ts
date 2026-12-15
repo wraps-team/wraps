@@ -107,6 +107,21 @@ export const CHANGED_ELSEWHERE = "The template changed elsewhere";
 const BLOCK_CHANGED = "That block changed elsewhere";
 
 /**
+ * Why an edit wasn't applied, and when a text edit's runs may be sent again
+ * (Enter, after the refusal; see `saveText`):
+ * - `resolves`: no tree that could hold other text was taken in, so whenever
+ *   the block is still in the tree;
+ * - `unchanged`: a changed tree was taken in, so only if the block still has
+ *   the text the edit started from (see `textUnchanged`).
+ */
+type Failure = { reason: string; retry: "resolves" | "unchanged" };
+
+const failed = (
+  reason: string,
+  retry: Failure["retry"] = "resolves"
+): Failure => ({ reason, retry });
+
+/**
  * The ops that keep every block's index path: only after these is an id
  * re-mapped by path. A setInline rewrites one block's children: every id
  * outside the block, and the block's own, stay (the engine's corpus test
@@ -830,20 +845,20 @@ function createSession(queryClient: QueryClient, initial: Options) {
     target: Target,
     retried: boolean,
     quiet = false
-  ): Promise<string | null> {
+  ): Promise<Failure | null> {
     if (target.dropped) {
       if (!quiet) {
         set({ notice: { tone: "error", message: NOTICES.blockChanged } });
       }
-      return BLOCK_CHANGED;
+      return failed(BLOCK_CHANGED);
     }
     const tree = state.tree;
     if (!tree || tree.rootId === null || bundleHash === null) {
-      return COULDNT_SAVE;
+      return failed(COULDNT_SAVE);
     }
     const edit = build({ targetId: target.id, tree });
     if (!edit) {
-      return BLOCK_CHANGED;
+      return failed(BLOCK_CHANGED);
     }
     if (!quiet) {
       set({ opError: null });
@@ -861,7 +876,7 @@ function createSession(queryClient: QueryClient, initial: Options) {
           set({ opError: unparsed });
         }
         await refreshTree({ adoptHash: true });
-        return unparsed;
+        return failed(unparsed);
       }
       open = true;
       seqs.push(parsed.data.seq);
@@ -878,11 +893,15 @@ function createSession(queryClient: QueryClient, initial: Options) {
       return null;
     }
     if (r.status === 409) {
-      await refreshTree({ adoptHash: true });
+      const refreshed = await refreshTree({ adoptHash: true });
       if (!quiet) {
         set({ notice: { tone: "info", message: NOTICES.refreshed } });
       }
-      return CHANGED_ELSEWHERE;
+      // With no tree read, the hash held is the old one: sending again
+      // 409s again and re-reads, so it can't land over another change.
+      return refreshed
+        ? failed(CHANGED_ELSEWHERE, "unchanged")
+        : failed(COULDNT_SAVE);
     }
     // A full draft: keep it, then retry under the new turnId. With no open
     // draft the limit is the open-drafts cap, and a keep can't help. Only
@@ -906,9 +925,9 @@ function createSession(queryClient: QueryClient, initial: Options) {
       set({ opError: message ?? "Couldn't apply the change" });
     }
     if (r.status === 0) {
-      return COULDNT_SAVE;
+      return failed(COULDNT_SAVE);
     }
-    return refusalOf(r) ?? message ?? COULDNT_SAVE;
+    return failed(refusalOf(r) ?? message ?? COULDNT_SAVE);
   }
 
   /** Trusts the API's `lastSeq`: every seq above it is no longer staged. */
@@ -1023,8 +1042,7 @@ function createSession(queryClient: QueryClient, initial: Options) {
   /**
    * The session's commit wasn't saved: the island goes back to editing with
    * the person's text and `reason`. Enter sends it again only with `retry`
-   * (its block is still in the tree, and after a 409 still has the text the
-   * edit started from); either way Escape discards it.
+   * (see `Failure`); either way Escape discards it.
    */
   function refuseText(session: TextSession, reason: string, retry: boolean) {
     session.phase = "refused";
@@ -1066,9 +1084,8 @@ function createSession(queryClient: QueryClient, initial: Options) {
   }
 
   /**
-   * After a 409 and the tree read that followed it: whether the session's
-   * block still has the text the edit started from, at the bundleHash now
-   * held. Only then may Enter send the edit again; a block's id covers its
+   * After a save took in a changed tree: whether the session's block still
+   * has the text the edit started from, at the bundleHash now held. Only then may Enter send the edit again; a block's id covers its
    * tag and literal props, not its text, so another editor may have changed
    * the text under the same id.
    */
@@ -1243,12 +1260,12 @@ function createSession(queryClient: QueryClient, initial: Options) {
             select: { kind: "block", path: pathOf(targetId) },
           };
     enqueue(async () => {
-      let failure: string | null = COULDNT_SAVE;
-      // After a 409, whether Enter may send the same runs again (see `textUnchanged`).
-      let unchanged: boolean | null = null;
+      let failure: Failure | null = failed(COULDNT_SAVE);
+      // After a changed tree was taken in, whether the block's text is still the session's.
+      let unchanged = false;
       try {
         failure = await editTask(build, target, false, true);
-        if (failure === CHANGED_ELSEWHERE && text === session) {
+        if (failure?.retry === "unchanged" && text === session) {
           unchanged = await textUnchanged(session, id);
         }
       } finally {
@@ -1264,8 +1281,10 @@ function createSession(queryClient: QueryClient, initial: Options) {
         } else {
           refuseText(
             session,
-            failure,
-            unchanged ?? state.tree?.nodes.some((n) => n.id === id) ?? false
+            failure.reason,
+            failure.retry === "unchanged"
+              ? unchanged
+              : (state.tree?.nodes.some((n) => n.id === id) ?? false)
           );
         }
       }
