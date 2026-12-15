@@ -419,21 +419,24 @@ export function CodeTemplateEditor({
   // Refetch the template and move the base to it. Source and hash come from
   // the same response, and the code view remounts from them.
   // Bounded like the canvas's own calls: a Visual keep, and a text edit's
-  // save behind it, wait on this.
+  // save behind it, wait on this. A timeout also aborts the request, so the
+  // next reload sends a new one instead of joining the hung one.
   const reloadBase = useCallback(async () => {
+    const queryKey = templateKeys.detail(orgSlug, templateId);
     let timer: ReturnType<typeof setTimeout> | undefined;
     const timedOut = new Promise<never>((_, reject) => {
-      timer = setTimeout(
-        () => reject(new Error("Timed out loading the template")),
-        EDITOR_TIMEOUT_MS
-      );
+      timer = setTimeout(() => {
+        queryClient.cancelQueries({ queryKey, exact: true });
+        reject(new Error("Timed out loading the template"));
+      }, EDITOR_TIMEOUT_MS);
     });
     const latest = await Promise.race([
       queryClient.fetchQuery({
-        queryKey: templateKeys.detail(orgSlug, templateId),
-        queryFn: async () => {
+        queryKey,
+        queryFn: async ({ signal }) => {
           const response = await fetch(
-            `/api/${orgSlug}/emails/templates/${templateId}`
+            `/api/${orgSlug}/emails/templates/${templateId}`,
+            { signal }
           );
           if (!response.ok) {
             throw new Error("Failed to load template");

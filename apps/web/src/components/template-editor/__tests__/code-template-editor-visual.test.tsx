@@ -892,6 +892,53 @@ describe("CodeTemplateEditor: the Visual view", () => {
     }
   });
 
+  it("a template reload that timed out is aborted, so the next try sends a new request instead of waiting on the hung one", async () => {
+    const api = stubApi(editableTree);
+    const inner = globalThis.fetch;
+    const reloads: Array<AbortSignal | undefined> = [];
+    let hang = true;
+    vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
+      if (url !== "/api/acme/emails/templates/t1") {
+        return inner(url, init);
+      }
+      const signal = init?.signal ?? undefined;
+      reloads.push(signal);
+      if (!hang) {
+        return inner(url, init);
+      }
+      // Hangs until aborted, as a real request would.
+      return new Promise<Response>((_, reject) => {
+        signal?.addEventListener("abort", () =>
+          reject(new DOMException("aborted", "AbortError"))
+        );
+      });
+    });
+    renderEditor();
+    await centreHeading(api);
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      fireEvent.click(screen.getByText("tab code"));
+      await waitFor(() => expect(keepsOf(api)).toHaveLength(1));
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(EDITOR_TIMEOUT_MS);
+      });
+      await waitFor(() => expect(saveStatus()).toBe("error"));
+      expect(reloads).toHaveLength(1);
+      expect(reloads[0]?.aborted).toBe(true);
+
+      hang = false;
+      fireEvent.click(screen.getByText("tab code"));
+      const source = (await screen.findByLabelText(
+        "source"
+      )) as HTMLTextAreaElement;
+      expect(reloads).toHaveLength(2);
+      expect(source.value).toBe("kept source");
+      expect(currentView()).toBe("code");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("a text save whose draft_limit keep can't load the saved version ends refused with retry, not stuck saving", async () => {
     let opCalls = 0;
     const api = stubApi(editableTree, undefined, () => {
