@@ -119,6 +119,7 @@ overrides:
 
 catalog:
   '@aws-sdk/client-acm': 3.1152.0
+  '@aws-sdk/client-apigatewaymanagementapi': 3.1152.0
   '@aws-sdk/client-cloudformation': 3.1152.0
   '@aws-sdk/client-cloudfront': 3.1152.0
   '@aws-sdk/client-cloudwatch': 3.1152.0
