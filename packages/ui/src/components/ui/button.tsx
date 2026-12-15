@@ -1,8 +1,9 @@
-import { Slot } from "@radix-ui/react-slot";
+import { Button as SdkButton } from "@ui-sdk/react/button";
+import { mergeProps } from "@ui-sdk/react/primitive";
 import { Spinner } from "@wraps/ui/components/ui/spinner";
 import { cn } from "@wraps/ui/lib/utils";
 import { cva, type VariantProps } from "class-variance-authority";
-import type * as React from "react";
+import * as React from "react";
 
 const buttonVariants = cva(
   "inline-flex shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-md font-medium text-sm outline-none transition-all focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50 aria-invalid:border-destructive aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 [&_svg:not([class*='size-'])]:size-4 [&_svg]:pointer-events-none [&_svg]:shrink-0 aria-pressed:bg-accent aria-pressed:text-accent-foreground",
@@ -50,37 +51,59 @@ function Button({
   loading = false,
   children,
   disabled,
+  type,
+  onClick,
   ...props
 }: React.ComponentProps<"button"> &
   VariantProps<typeof buttonVariants> & {
     asChild?: boolean;
     loading?: boolean;
   }) {
-  const Comp = asChild ? Slot : "button";
+  const classes = cn(buttonVariants({ variant, size, className }));
 
+  // Like Radix Slot: merge onto the single child with no button semantics, so a
+  // link stays a plain link (no type, no role, no pending handling).
   if (asChild) {
-    return (
-      <Comp
-        className={cn(buttonVariants({ variant, size, className }))}
-        data-slot="button"
-        disabled={disabled || loading}
-        {...props}
-      >
-        {children}
-      </Comp>
+    const child = React.Children.only(children) as React.ReactElement<
+      Record<string, unknown>
+    >;
+    return React.cloneElement(
+      child,
+      mergeProps(
+        {
+          ...props,
+          className: classes,
+          "data-slot": "button",
+          disabled: disabled || loading,
+          onClick,
+          type,
+        },
+        child.props
+      )
     );
   }
 
   return (
-    <Comp
-      className={cn(buttonVariants({ variant, size, className }))}
+    <SdkButton
+      {...props}
+      className={classes}
       data-slot="button"
       disabled={disabled || loading}
-      {...props}
+      // The SDK makes a button pending while a returned Promise settles. Callers
+      // here never opted into that, so the handler's return value is dropped.
+      onClick={
+        onClick
+          ? (event) => {
+              onClick(event as React.MouseEvent<HTMLButtonElement>);
+            }
+          : undefined
+      }
+      // @ui-sdk defaults to type="button"; a native button defaults to submit.
+      type={type ?? "submit"}
     >
       {loading && <Spinner />}
       {children}
-    </Comp>
+    </SdkButton>
   );
 }
 
