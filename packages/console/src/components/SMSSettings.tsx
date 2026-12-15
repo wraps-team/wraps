@@ -3,18 +3,7 @@ import {
   AlertDescription,
   AlertTitle,
 } from "@wraps/ui/components/ui/alert";
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "@wraps/ui/components/ui/alert-dialog";
 import { Badge } from "@wraps/ui/components/ui/badge";
-import { Button } from "@wraps/ui/components/ui/button";
 import {
   Card,
   CardContent,
@@ -33,7 +22,6 @@ import {
   Shield,
 } from "lucide-react";
 import * as React from "react";
-import { toast } from "sonner";
 
 type SMSSettings = {
   phoneNumber?: {
@@ -53,7 +41,6 @@ type SMSSettings = {
   };
   configurationSet?: {
     name: string;
-    sendingEnabled: boolean;
     defaultMessageType?: string;
     protectConfigurationId?: string;
   };
@@ -316,14 +303,9 @@ function ProtectConfigSection({
 
 function ConfigurationSetSection({
   configSet,
-  onRefresh,
 }: {
   configSet?: SMSSettings["configurationSet"];
-  onRefresh?: () => Promise<void>;
 }) {
-  const [sendingDialogOpen, setSendingDialogOpen] = React.useState(false);
-  const [isUpdating, setIsUpdating] = React.useState(false);
-
   if (!configSet) {
     return (
       <Card>
@@ -337,40 +319,6 @@ function ConfigurationSetSection({
       </Card>
     );
   }
-
-  const handleToggleSending = async () => {
-    setIsUpdating(true);
-    try {
-      const token = sessionStorage.getItem("wraps-auth-token");
-      const newState = !configSet.sendingEnabled;
-
-      const response = await fetch(`/api/sms/settings/sending?token=${token}`, {
-        method: "PUT",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({ enabled: newState }),
-      });
-
-      if (!response.ok) {
-        throw new Error(`Failed to update: ${response.statusText}`);
-      }
-
-      setSendingDialogOpen(false);
-      toast.success(newState ? "SMS sending enabled" : "SMS sending disabled");
-
-      if (onRefresh) {
-        await onRefresh();
-      }
-    } catch (error) {
-      console.error("Failed to toggle sending:", error);
-      toast.error("Failed to update setting", {
-        description: error instanceof Error ? error.message : "Unknown error",
-      });
-    } finally {
-      setIsUpdating(false);
-    }
-  };
 
   return (
     <Card>
@@ -388,61 +336,6 @@ function ConfigurationSetSection({
             Configuration Set Name
           </p>
         </div>
-
-        <Separator />
-
-        <div className="flex items-center justify-between">
-          <div className="flex-1 space-y-0.5">
-            <p className="font-medium text-sm">SMS Sending</p>
-            <p className="text-muted-foreground text-sm">
-              {configSet.sendingEnabled
-                ? "Messages can be sent"
-                : "Message sending is disabled"}
-            </p>
-          </div>
-          <Button
-            onClick={() => setSendingDialogOpen(true)}
-            size="sm"
-            variant={configSet.sendingEnabled ? "destructive" : "default"}
-          >
-            {configSet.sendingEnabled ? "Disable" : "Enable"}
-          </Button>
-        </div>
-
-        <AlertDialog
-          onOpenChange={setSendingDialogOpen}
-          open={sendingDialogOpen}
-        >
-          <AlertDialogContent>
-            <AlertDialogHeader>
-              <AlertDialogTitle>
-                {configSet.sendingEnabled
-                  ? "Disable SMS sending?"
-                  : "Enable SMS sending?"}
-              </AlertDialogTitle>
-              <AlertDialogDescription>
-                {configSet.sendingEnabled
-                  ? "All outgoing SMS messages will be blocked until you re-enable sending."
-                  : "This will allow SMS messages to be sent through this configuration set."}
-              </AlertDialogDescription>
-            </AlertDialogHeader>
-            <AlertDialogFooter>
-              <AlertDialogCancel disabled={isUpdating}>
-                Cancel
-              </AlertDialogCancel>
-              <AlertDialogAction
-                disabled={isUpdating}
-                onClick={handleToggleSending}
-              >
-                {isUpdating
-                  ? "Updating..."
-                  : configSet.sendingEnabled
-                    ? "Disable sending"
-                    : "Enable sending"}
-              </AlertDialogAction>
-            </AlertDialogFooter>
-          </AlertDialogContent>
-        </AlertDialog>
       </CardContent>
     </Card>
   );
@@ -620,10 +513,7 @@ export function SMSSettings() {
 
       <div className="mt-6 grid gap-6 md:grid-cols-2">
         <PhoneNumberSection phoneNumber={settings?.phoneNumber} />
-        <ConfigurationSetSection
-          configSet={settings?.configurationSet}
-          onRefresh={fetchSettings}
-        />
+        <ConfigurationSetSection configSet={settings?.configurationSet} />
         <ProtectConfigSection protectConfig={settings?.protectConfiguration} />
         <EventTrackingSection eventTracking={settings?.eventTracking} />
       </div>

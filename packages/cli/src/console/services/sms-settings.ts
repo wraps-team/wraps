@@ -18,7 +18,6 @@ export type PhoneNumberDetails = {
 
 export type ConfigurationSetDetails = {
   name: string;
-  sendingEnabled: boolean;
   defaultMessageType?: string;
   defaultSenderId?: string;
   protectConfigurationId?: string;
@@ -191,9 +190,6 @@ export async function fetchConfigurationSetDetails(
 
     return {
       name: configSet.ConfigurationSetName || configSetName,
-      // If the config set exists and isn't deleted, sending is enabled
-      // There's no explicit "sending enabled" flag - if it exists, it works
-      sendingEnabled: true,
       defaultMessageType: configSet.DefaultMessageType,
       defaultSenderId: configSet.DefaultSenderId,
       protectConfigurationId: configSet.ProtectConfigurationId,
