@@ -189,6 +189,7 @@ export function MembersTable({
                     <DropdownMenuTrigger
                       render={
                         <Button
+                          aria-label="Open menu"
                           className="h-8 w-8"
                           size="icon"
                           variant="ghost"
