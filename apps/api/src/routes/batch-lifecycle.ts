@@ -47,7 +47,7 @@ const nullableString = (description?: string) =>
   t.Union([t.String(), t.Null()], description ? { description } : {});
 
 // GET /v1/batch/:id/content. Each field PATCH /v1/batch/:id can set has the
-// name its body uses; id, status, channel, textContent and updatedAt can't be set.
+// name its body uses; id, status, textContent and updatedAt can't be set.
 const broadcastContentResponseSchema = t.Object({
   id: t.String(),
   status: t.String(),
@@ -284,7 +284,7 @@ export const batchLifecycleRoutes = createAuthenticatedRoutes("/v1/batch")
         tags: ["batch"],
         summary: "Get batch content",
         description:
-          "Returns what a broadcast will send, or sent: subject, sender, body, template, variable mappings, audience and schedule. Each field PATCH /v1/batch/{id} can set has the name its body uses; id, status, channel, textContent and updatedAt can't be set there. A template-based broadcast returns templateId; the template is not rendered.",
+          "Returns what a broadcast will send, or sent: subject, sender, body, template, variable mappings, audience and schedule. Each field PATCH /v1/batch/{id} can set has the name its body uses; id, status, textContent and updatedAt can't be set there. A template-based broadcast returns templateId; the template is not rendered.",
       },
     }
   )

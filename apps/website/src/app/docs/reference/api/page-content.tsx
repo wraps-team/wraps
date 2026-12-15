@@ -485,7 +485,7 @@ Counts are maintained incrementally during the send and reflect SES events recei
 
 ### Get Batch Content
 
-\`GET /v1/batch/:id/content\` -- Returns what a broadcast will send, or sent, in any status. Each field that \`PATCH /v1/batch/:id\` can set has the name its body uses; \`id\`, \`status\`, \`channel\`, \`textContent\` and \`updatedAt\` can't be set there. A template-based broadcast returns \`templateId\`; the template is not rendered. Returns 404 for a batch id that doesn't belong to your organization. Needs \`broadcasts:read\` (API key scope \`campaigns:read\`).
+\`GET /v1/batch/:id/content\` -- Returns what a broadcast will send, or sent, in any status. Each field that \`PATCH /v1/batch/:id\` can set has the name its body uses; \`id\`, \`status\`, \`textContent\` and \`updatedAt\` can't be set there. A template-based broadcast returns \`templateId\`; the template is not rendered. Returns 404 for a batch id that doesn't belong to your organization. Needs \`broadcasts:read\` (API key scope \`campaigns:read\`).
 
 **Response (200):** \`{ id, status, channel, name, subject, previewText, from, fromName, replyTo, templateId, htmlContent, textContent, variableMappings, body, senderId, audienceType, topicId, segmentId, awsAccountId, scheduledFor, updatedAt }\` -- every field but \`id\`, \`status\`, \`channel\` and \`updatedAt\` can be \`null\`. \`body\` and \`senderId\` are the SMS fields. \`scheduledFor\` and \`updatedAt\` are ISO 8601.
 
