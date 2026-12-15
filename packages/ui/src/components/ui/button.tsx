@@ -43,6 +43,16 @@ const buttonVariants = cva(
   }
 );
 
+function reportClickError(error: unknown) {
+  if (typeof globalThis.reportError === "function") {
+    globalThis.reportError(error);
+    return;
+  }
+  queueMicrotask(() => {
+    throw error;
+  });
+}
+
 function Button({
   className,
   variant,
@@ -60,9 +70,11 @@ function Button({
     loading?: boolean;
   }) {
   const classes = cn(buttonVariants({ variant, size, className }));
+  const callerSlot = (props as { "data-slot"?: string })["data-slot"];
 
   // Like Radix Slot: merge onto the single child with no button semantics, so a
-  // link stays a plain link (no type, no role, no pending handling).
+  // link stays a plain link (no type, no role, no pending handling). Unlike
+  // Slot, mergeProps skips this onClick when the child's onClick prevented default.
   if (asChild) {
     const child = React.Children.only(children) as React.ReactElement<
       Record<string, unknown>
@@ -71,9 +83,9 @@ function Button({
       child,
       mergeProps(
         {
+          "data-slot": "button",
           ...props,
           className: classes,
-          "data-slot": "button",
           disabled: disabled || loading,
           onClick,
           type,
@@ -85,17 +97,29 @@ function Button({
 
   return (
     <SdkButton
-      {...props}
-      className={classes}
       data-slot="button"
+      {...props}
+      // The SDK stamps its own data-slot over the caller's; put the caller's back.
+      className={classes}
       disabled={disabled || loading}
-      // The SDK makes a button pending while a returned Promise settles. Callers
-      // here never opted into that, so the handler's return value is dropped.
       onClick={
         onClick
           ? (event) => {
-              onClick(event as React.MouseEvent<HTMLButtonElement>);
+              try {
+                onClick(event as React.MouseEvent<HTMLButtonElement>);
+              } catch (error) {
+                reportClickError(error);
+              }
             }
+          : undefined
+      }
+      // The SDK makes a button pending while a returned Promise settles. Callers
+      // here never opted into that, so the handler's return value is dropped. The
+      // SDK also swallows a synchronous throw, so rethrow it where React would
+      // have: the window error event, which Sentry listens to.
+      render={
+        callerSlot
+          ? (rootProps) => <button {...rootProps} data-slot={callerSlot} />
           : undefined
       }
       // @ui-sdk defaults to type="button"; a native button defaults to submit.

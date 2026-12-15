@@ -136,10 +136,10 @@ id = "no-ui-sdk-direct"
 type = "banned-import"
 severity = "error"
 packages = ["@ui-sdk/react", "@ui-sdk/core"]
-glob = "apps/**/*.{ts,tsx}"
-exclude_glob = ["**/components/ui/**"]
+glob = "{apps/**,packages/console/**}/*.{ts,tsx}"
+exclude_glob = ["**/components/ui/**", "packages/ui/**"]
 message = "Import UI SDK components through packages/ui, not @ui-sdk directly."
-suggest = "Import the component from '@repo/ui' instead"
+suggest = "Import the component from '@wraps/ui/components/ui/<name>' instead"
 
 # T2: Server action form error handling
 [[rule]]

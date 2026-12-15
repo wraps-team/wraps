@@ -12,6 +12,15 @@ import { renderToString } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 const unsettled: Array<() => void> = [];
+const ATTR_NAME = /\s([a-z-]+)="/g;
+const DISABLED_ATTRS = [
+  "aria-disabled",
+  "class",
+  "data-disabled",
+  "data-slot",
+  "disabled",
+  "type",
+];
 const TYPE_ATTR = /\stype=/;
 const ROLE_ATTR = /\srole=/;
 
@@ -137,5 +146,61 @@ describe("Button", () => {
     expect(el).not.toHaveAttribute("aria-busy");
     fireEvent.click(el);
     expect(onClick).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps a caller's data-slot in both modes", () => {
+    const { container } = render(
+      <>
+        <Button data-slot="x">A</Button>
+        <Button asChild data-slot="y">
+          <a href="/x">B</a>
+        </Button>
+      </>
+    );
+    expect(container.children[0]).toHaveAttribute("data-slot", "x");
+    expect(container.children[1]).toHaveAttribute("data-slot", "y");
+  });
+
+  it("reports a synchronous onClick throw to the window", () => {
+    const boom = new Error("boom");
+    const seen: unknown[] = [];
+    const listener = (e: ErrorEvent) => {
+      seen.push(e.error);
+      e.preventDefault();
+    };
+    // jsdom has no reportError; browsers dispatch a window error event.
+    const original = window.reportError;
+    window.reportError = (error: unknown) => {
+      window.dispatchEvent(new ErrorEvent("error", { error }));
+    };
+    window.addEventListener("error", listener);
+    try {
+      render(
+        <Button
+          onClick={() => {
+            throw boom;
+          }}
+        >
+          Go
+        </Button>
+      );
+      fireEvent.click(screen.getByRole("button"));
+    } finally {
+      window.removeEventListener("error", listener);
+      window.reportError = original;
+    }
+    expect(seen).toContain(boom);
+  });
+
+  it("pins the plain button's server-rendered attributes", () => {
+    const html = renderToString(<Button>Go</Button>);
+    const names = [...html.matchAll(ATTR_NAME)].map((m) => m[1]).sort();
+    expect(names).toEqual(["class", "data-slot", "type"]);
+    expect(html).toContain('type="submit"');
+    const disabled = renderToString(<Button disabled>Go</Button>);
+    const disabledNames = [...disabled.matchAll(ATTR_NAME)]
+      .map((m) => m[1])
+      .sort();
+    expect(disabledNames).toEqual(DISABLED_ATTRS);
   });
 });
