@@ -831,11 +831,12 @@ export default function ReplyThreadingPageContent() {
                 </code>{" "}
                 events.
               </p>
-              <Button asChild variant="outline">
-                <Link href="/docs/quickstart/email/inbound">
-                  Inbound Quickstart
-                  <ArrowRight className="ml-2 h-4 w-4" />
-                </Link>
+              <Button
+                variant="outline"
+                render={<Link href="/docs/quickstart/email/inbound" />}
+              >
+                Inbound Quickstart
+                <ArrowRight className="ml-2 h-4 w-4" />
               </Button>
             </CardContent>
           </Card>
@@ -852,11 +853,12 @@ export default function ReplyThreadingPageContent() {
                 </code>{" "}
                 and every outbound SES event type.
               </p>
-              <Button asChild variant="outline">
-                <Link href="/docs/infrastructure/events">
-                  Event Reference
-                  <ArrowRight className="ml-2 h-4 w-4" />
-                </Link>
+              <Button
+                variant="outline"
+                render={<Link href="/docs/infrastructure/events" />}
+              >
+                Event Reference
+                <ArrowRight className="ml-2 h-4 w-4" />
               </Button>
             </CardContent>
           </Card>

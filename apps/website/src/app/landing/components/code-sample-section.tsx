@@ -57,18 +57,26 @@ export function CodeSampleSection() {
             boto3, or plain SMTP and the events still land.
           </p>
           <div className="mt-7 flex flex-wrap gap-3">
-            <Button asChild className="cursor-pointer" variant="brand">
-              <Link href="/docs/sdk-reference">Read the docs</Link>
+            <Button
+              className="cursor-pointer"
+              variant="brand"
+              render={<Link href="/docs/sdk-reference" />}
+            >
+              Read the docs
             </Button>
-            <Button asChild className="cursor-pointer" variant="outline">
-              <a
-                href="https://github.com/wraps-team/wraps"
-                rel="noopener noreferrer"
-                target="_blank"
-              >
-                <Github aria-hidden="true" className="size-4" />
-                View on GitHub
-              </a>
+            <Button
+              className="cursor-pointer"
+              variant="outline"
+              render={
+                <a
+                  href="https://github.com/wraps-team/wraps"
+                  rel="noopener noreferrer"
+                  target="_blank"
+                />
+              }
+            >
+              <Github aria-hidden="true" className="size-4" />
+              View on GitHub
             </Button>
           </div>
         </div>

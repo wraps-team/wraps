@@ -135,17 +135,24 @@ function SandboxState({ orgSlug }: Pick<EmailsListStateProps, "orgSlug">) {
       </EmptyHeader>
       <EmptyContent>
         <div className="flex flex-wrap items-center justify-center gap-2">
-          <Button asChild size="sm">
-            <a
-              href={PRODUCTION_ACCESS_DOCS}
-              rel="noopener noreferrer"
-              target="_blank"
-            >
-              Request production access
-            </a>
+          <Button
+            size="sm"
+            render={
+              <a
+                href={PRODUCTION_ACCESS_DOCS}
+                rel="noopener noreferrer"
+                target="_blank"
+              />
+            }
+          >
+            Request production access
           </Button>
-          <Button asChild size="sm" variant="outline">
-            <Link href={`/${orgSlug}`}>Send a test to a verified address</Link>
+          <Button
+            size="sm"
+            variant="outline"
+            render={<Link href={`/${orgSlug}`} />}
+          >
+            Send a test to a verified address
           </Button>
         </div>
       </EmptyContent>
@@ -172,17 +179,21 @@ function NeverSentState({
       </EmptyHeader>
       <EmptyContent>
         <div className="flex flex-wrap items-center justify-center gap-2">
-          <Button asChild size="sm">
-            <Link href={`/${orgSlug}`}>Send your first email</Link>
+          <Button size="sm" render={<Link href={`/${orgSlug}`} />}>
+            Send your first email
           </Button>
-          <Button asChild size="sm" variant="ghost">
-            <a
-              href="https://wraps.dev/docs/quickstart/email"
-              rel="noopener noreferrer"
-              target="_blank"
-            >
-              View documentation
-            </a>
+          <Button
+            size="sm"
+            variant="ghost"
+            render={
+              <a
+                href="https://wraps.dev/docs/quickstart/email"
+                rel="noopener noreferrer"
+                target="_blank"
+              />
+            }
+          >
+            View documentation
           </Button>
         </div>
         {sandboxStatus === null ? (

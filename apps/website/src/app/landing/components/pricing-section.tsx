@@ -106,10 +106,10 @@ export function PricingSection() {
                 </ul>
                 <div className="mt-auto grid">
                   <Button
-                    asChild
                     variant={plan.id === "pro" ? "brand" : "outline"}
+                    render={<a href={tier.ctaLink} />}
                   >
-                    <a href={tier.ctaLink}>{plan.cta}</a>
+                    {plan.cta}
                   </Button>
                 </div>
               </FlowBox>

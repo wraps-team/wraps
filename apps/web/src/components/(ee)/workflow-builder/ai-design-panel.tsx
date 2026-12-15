@@ -311,8 +311,12 @@ export function AIDesignPanel({ orgSlug, workflowId }: AIDesignPanelProps) {
               <p className="mb-4 max-w-[200px] text-muted-foreground text-xs">
                 You've used all {aiUsage.limit} AI messages this month.
               </p>
-              <Button asChild className="h-8" size="sm">
-                <a href={`/${orgSlug}/settings/billing`}>Upgrade Plan</a>
+              <Button
+                className="h-8"
+                size="sm"
+                render={<a href={`/${orgSlug}/settings/billing`} />}
+              >
+                Upgrade Plan
               </Button>
             </div>
           ) : (

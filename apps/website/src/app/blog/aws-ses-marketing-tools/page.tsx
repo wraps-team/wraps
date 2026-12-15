@@ -198,14 +198,12 @@ export default function Page() {
               usefully, three things it does not.
             </p>
             <div className="flex flex-wrap gap-3">
-              <Button asChild>
-                <Link href="/for/marketing">
-                  Wraps for marketing teams
-                  <ArrowRight className="ml-2 h-4 w-4" />
-                </Link>
+              <Button render={<Link href="/for/marketing" />}>
+                Wraps for marketing teams
+                <ArrowRight className="ml-2 h-4 w-4" />
               </Button>
-              <Button asChild variant="outline">
-                <Link href="/byoc">How the architecture works</Link>
+              <Button variant="outline" render={<Link href="/byoc" />}>
+                How the architecture works
               </Button>
             </div>
           </section>

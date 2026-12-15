@@ -182,35 +182,43 @@ export function LandingNavbar() {
         {/* Desktop CTA */}
         <div className="hidden items-center space-x-2 xl:flex">
           <Button
-            asChild
             className="cursor-pointer"
             size="icon"
             variant="ghost"
+            render={
+              <a
+                aria-label="GitHub Repository"
+                href={GITHUB_URL}
+                rel="noopener noreferrer"
+                target="_blank"
+              />
+            }
           >
-            <a
-              aria-label="GitHub Repository"
-              href={GITHUB_URL}
-              rel="noopener noreferrer"
-              target="_blank"
-            >
-              <Github aria-hidden="true" className="h-5 w-5" />
-            </a>
+            <Github aria-hidden="true" className="h-5 w-5" />
           </Button>
-          <Button asChild className="cursor-pointer" variant="ghost">
-            <a href={SIGN_IN_URL}>Log in</a>
+          <Button
+            className="cursor-pointer"
+            variant="ghost"
+            render={<a href={SIGN_IN_URL} />}
+          >
+            Log in
           </Button>
-          <Button asChild className="cursor-pointer" variant="brand">
-            <a
-              href={SIGN_UP_URL}
-              onClick={() =>
-                trackEvent("cta_click", {
-                  location: "navbar_desktop",
-                  cta_text: "Start free",
-                })
-              }
-            >
-              Start free
-            </a>
+          <Button
+            className="cursor-pointer"
+            variant="brand"
+            render={
+              <a
+                href={SIGN_UP_URL}
+                onClick={() =>
+                  trackEvent("cta_click", {
+                    location: "navbar_desktop",
+                    cta_text: "Start free",
+                  })
+                }
+              />
+            }
+          >
+            Start free
           </Button>
         </div>
 
@@ -256,19 +264,19 @@ export function LandingNavbar() {
                       />
                     </Button>
                     <Button
-                      asChild
                       className="h-8 w-8 cursor-pointer"
                       size="icon"
                       variant="ghost"
+                      render={
+                        <a
+                          aria-label="GitHub Repository"
+                          href={GITHUB_URL}
+                          rel="noopener noreferrer"
+                          target="_blank"
+                        />
+                      }
                     >
-                      <a
-                        aria-label="GitHub Repository"
-                        href={GITHUB_URL}
-                        rel="noopener noreferrer"
-                        target="_blank"
-                      >
-                        <Github aria-hidden="true" className="h-4 w-4" />
-                      </a>
+                      <Github aria-hidden="true" className="h-4 w-4" />
                     </Button>
                     <Button
                       aria-label="Close menu"
@@ -383,34 +391,34 @@ export function LandingNavbar() {
               <div className="space-y-4 border-t p-6">
                 <div className="space-y-3">
                   <Button
-                    asChild
                     className="w-full cursor-pointer"
                     size="lg"
                     variant="brand"
+                    render={
+                      <a
+                        href={SIGN_UP_URL}
+                        onClick={() => {
+                          trackEvent("cta_click", {
+                            location: "navbar_mobile",
+                            cta_text: "Start free",
+                          });
+                          setIsOpen(false);
+                        }}
+                      />
+                    }
                   >
-                    <a
-                      href={SIGN_UP_URL}
-                      onClick={() => {
-                        trackEvent("cta_click", {
-                          location: "navbar_mobile",
-                          cta_text: "Start free",
-                        });
-                        setIsOpen(false);
-                      }}
-                    >
-                      Start free
-                    </a>
+                    Start free
                   </Button>
 
                   <Button
-                    asChild
                     className="w-full cursor-pointer"
                     size="lg"
                     variant="outline"
+                    render={
+                      <a href={SIGN_IN_URL} onClick={() => setIsOpen(false)} />
+                    }
                   >
-                    <a href={SIGN_IN_URL} onClick={() => setIsOpen(false)}>
-                      Log in
-                    </a>
+                    Log in
                   </Button>
                 </div>
               </div>

@@ -971,16 +971,16 @@ export default function SesBounceHandlingHandRolledVsWrapsPage() {
               run it from there.
             </p>
             <div className="flex flex-col justify-center gap-4 sm:flex-row">
-              <Button asChild size="lg">
-                <Link href="/docs/quickstart/email">
-                  Get Started
-                  <ArrowRight className="ml-2 size-4" />
-                </Link>
+              <Button size="lg" render={<Link href="/docs/quickstart/email" />}>
+                Get Started
+                <ArrowRight className="ml-2 size-4" />
               </Button>
-              <Button asChild size="lg" variant="outline">
-                <Link href="/docs/guides/bounce-handling">
-                  Read the Bounce Guide
-                </Link>
+              <Button
+                size="lg"
+                variant="outline"
+                render={<Link href="/docs/guides/bounce-handling" />}
+              >
+                Read the Bounce Guide
               </Button>
             </div>
           </section>

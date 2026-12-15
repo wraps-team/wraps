@@ -117,11 +117,13 @@ export default function SelfHostedPageContent() {
     <DocsLayout>
       {/* Back Link */}
       <div className="mb-8">
-        <Button asChild className="gap-2" variant="ghost">
-          <Link href="/docs/guides">
-            <ArrowLeft className="h-4 w-4" />
-            Back to Guides
-          </Link>
+        <Button
+          className="gap-2"
+          variant="ghost"
+          render={<Link href="/docs/guides" />}
+        >
+          <ArrowLeft className="h-4 w-4" />
+          Back to Guides
         </Button>
       </div>
 
@@ -2418,10 +2420,12 @@ pnpm install`,
                 Add DKIM, SPF, and DMARC records to start sending from your own
                 domain.
               </p>
-              <Button asChild size="sm" variant="outline">
-                <Link href="/docs/guides/domain-verification">
-                  Domain verification →
-                </Link>
+              <Button
+                size="sm"
+                variant="outline"
+                render={<Link href="/docs/guides/domain-verification" />}
+              >
+                Domain verification →
               </Button>
             </CardContent>
           </Card>
@@ -2433,10 +2437,12 @@ pnpm install`,
                 SES starts in sandbox mode. Request production access to send to
                 any recipient.
               </p>
-              <Button asChild size="sm" variant="outline">
-                <Link href="/docs/guides/production-access">
-                  Production access →
-                </Link>
+              <Button
+                size="sm"
+                variant="outline"
+                render={<Link href="/docs/guides/production-access" />}
+              >
+                Production access →
               </Button>
             </CardContent>
           </Card>
@@ -2452,8 +2458,12 @@ pnpm install`,
                 </code>{" "}
                 to enable AI-powered email template and workflow generation.
               </p>
-              <Button asChild size="sm" variant="outline">
-                <a href="#configuring-ai">Configuring AI →</a>
+              <Button
+                size="sm"
+                variant="outline"
+                render={<a href="#configuring-ai" />}
+              >
+                Configuring AI →
               </Button>
             </CardContent>
           </Card>

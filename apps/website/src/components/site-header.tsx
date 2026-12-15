@@ -37,49 +37,49 @@ export function SiteHeader() {
           </div>
           <div className="ml-auto flex items-center gap-2">
             <Button
-              asChild
               className="hidden sm:flex"
               size="sm"
               variant="ghost"
+              render={
+                <a
+                  className="dark:text-foreground"
+                  href="https://wraps.dev"
+                  rel="noopener noreferrer"
+                  target="_blank"
+                />
+              }
             >
-              <a
-                className="dark:text-foreground"
-                href="https://wraps.dev"
-                rel="noopener noreferrer"
-                target="_blank"
-              >
-                Wraps
-              </a>
+              Wraps
             </Button>
             <Button
-              asChild
               className="hidden sm:flex"
               size="sm"
               variant="ghost"
+              render={
+                <a
+                  className="dark:text-foreground"
+                  href={getAppUrl("/landing")}
+                  rel="noopener noreferrer"
+                  target="_blank"
+                />
+              }
             >
-              <a
-                className="dark:text-foreground"
-                href={getAppUrl("/landing")}
-                rel="noopener noreferrer"
-                target="_blank"
-              >
-                Landing Page
-              </a>
+              Landing Page
             </Button>
             <Button
-              asChild
               className="hidden sm:flex"
               size="sm"
               variant="ghost"
+              render={
+                <a
+                  className="dark:text-foreground"
+                  href="https://github.com/wraps-team/wraps"
+                  rel="noopener noreferrer"
+                  target="_blank"
+                />
+              }
             >
-              <a
-                className="dark:text-foreground"
-                href="https://github.com/wraps-team/wraps"
-                rel="noopener noreferrer"
-                target="_blank"
-              >
-                GitHub
-              </a>
+              GitHub
             </Button>
             <ModeToggle />
           </div>

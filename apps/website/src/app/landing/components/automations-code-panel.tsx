@@ -258,11 +258,13 @@ export function AutomationsCodePanel() {
 
       {/* CTA */}
       <FadeIn className="text-center" delay={0.3}>
-        <Button asChild size="lg" variant="brand">
-          <a href="https://app.wraps.dev/auth?mode=signup">
-            Start building automations
-            <MousePointerClick className="ml-2 size-4" />
-          </a>
+        <Button
+          size="lg"
+          variant="brand"
+          render={<a href="https://app.wraps.dev/auth?mode=signup" />}
+        >
+          Start building automations
+          <MousePointerClick className="ml-2 size-4" />
         </Button>
         <p className="mt-3 text-muted-foreground text-sm">
           {TIER_LIMITS.free.workflows} workflows included free. Unlimited

@@ -864,11 +864,12 @@ export default function PermissionsPageContent() {
               <p className="mb-4 text-muted-foreground text-sm">
                 Now that permissions are set up, deploy your first service.
               </p>
-              <Button asChild variant="outline">
-                <Link href="/docs/quickstart/email">
-                  Deploy Email
-                  <ArrowRight className="ml-2 h-4 w-4" />
-                </Link>
+              <Button
+                variant="outline"
+                render={<Link href="/docs/quickstart/email" />}
+              >
+                Deploy Email
+                <ArrowRight className="ml-2 h-4 w-4" />
               </Button>
             </CardContent>
           </Card>
@@ -881,11 +882,12 @@ export default function PermissionsPageContent() {
               <p className="mb-4 text-muted-foreground text-sm">
                 Having issues? Check common problems and solutions.
               </p>
-              <Button asChild variant="outline">
-                <Link href="/docs/guides/aws-setup/troubleshooting">
-                  Troubleshooting
-                  <ArrowRight className="ml-2 h-4 w-4" />
-                </Link>
+              <Button
+                variant="outline"
+                render={<Link href="/docs/guides/aws-setup/troubleshooting" />}
+              >
+                Troubleshooting
+                <ArrowRight className="ml-2 h-4 w-4" />
               </Button>
             </CardContent>
           </Card>

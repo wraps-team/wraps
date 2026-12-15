@@ -54,11 +54,13 @@ export default function VercelSetupPageContent() {
     <DocsLayout>
       {/* Back Link */}
       <div className="mb-8">
-        <Button asChild className="gap-2" variant="ghost">
-          <Link href="/docs/guides">
-            <ArrowLeft className="h-4 w-4" />
-            Back to Guides
-          </Link>
+        <Button
+          className="gap-2"
+          variant="ghost"
+          render={<Link href="/docs/guides" />}
+        >
+          <ArrowLeft className="h-4 w-4" />
+          Back to Guides
         </Button>
       </div>
 
@@ -657,11 +659,12 @@ export default function VercelSetupPageContent() {
                 Set up DKIM, SPF, and DMARC for better deliverability and sender
                 reputation.
               </p>
-              <Button asChild variant="outline">
-                <Link href="/docs/guides/domain-verification">
-                  Domain Verification
-                  <ArrowRight className="ml-2 h-4 w-4" />
-                </Link>
+              <Button
+                variant="outline"
+                render={<Link href="/docs/guides/domain-verification" />}
+              >
+                Domain Verification
+                <ArrowRight className="ml-2 h-4 w-4" />
               </Button>
             </CardContent>
           </Card>
@@ -676,11 +679,12 @@ export default function VercelSetupPageContent() {
               <p className="mb-4 text-muted-foreground text-sm">
                 Move out of the SES sandbox to send emails to any address.
               </p>
-              <Button asChild variant="outline">
-                <Link href="/docs/guides/production-access">
-                  Production Access
-                  <ArrowRight className="ml-2 h-4 w-4" />
-                </Link>
+              <Button
+                variant="outline"
+                render={<Link href="/docs/guides/production-access" />}
+              >
+                Production Access
+                <ArrowRight className="ml-2 h-4 w-4" />
               </Button>
             </CardContent>
           </Card>

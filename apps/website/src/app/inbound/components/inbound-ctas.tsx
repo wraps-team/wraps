@@ -11,21 +11,31 @@ function track(location: string, ctaText: string) {
 export function InboundHeroCTA() {
   return (
     <div className="flex flex-wrap items-center gap-3">
-      <Button asChild className="cursor-pointer" size="lg" variant="brand">
-        <a
-          href="/docs/quickstart/email/inbound"
-          onClick={() => track("inbound_hero", "Get started")}
-        >
-          Get started
-        </a>
+      <Button
+        className="cursor-pointer"
+        size="lg"
+        variant="brand"
+        render={
+          <a
+            href="/docs/quickstart/email/inbound"
+            onClick={() => track("inbound_hero", "Get started")}
+          />
+        }
+      >
+        Get started
       </Button>
-      <Button asChild className="cursor-pointer" size="lg" variant="outline">
-        <a
-          href="#developers"
-          onClick={() => track("inbound_hero", "See how it works")}
-        >
-          See how it works
-        </a>
+      <Button
+        className="cursor-pointer"
+        size="lg"
+        variant="outline"
+        render={
+          <a
+            href="#developers"
+            onClick={() => track("inbound_hero", "See how it works")}
+          />
+        }
+      >
+        See how it works
       </Button>
     </div>
   );
@@ -34,22 +44,32 @@ export function InboundHeroCTA() {
 export function InboundClosingActions() {
   return (
     <div className="flex flex-wrap gap-3">
-      <Button asChild className="cursor-pointer" size="lg" variant="brand">
-        <a
-          href="/docs/quickstart/email/inbound"
-          onClick={() => track("inbound_closing", "Get started")}
-        >
-          Get started
-          <ArrowRight aria-hidden="true" className="ms-2 size-4" />
-        </a>
+      <Button
+        className="cursor-pointer"
+        size="lg"
+        variant="brand"
+        render={
+          <a
+            href="/docs/quickstart/email/inbound"
+            onClick={() => track("inbound_closing", "Get started")}
+          />
+        }
+      >
+        Get started
+        <ArrowRight aria-hidden="true" className="ms-2 size-4" />
       </Button>
-      <Button asChild className="cursor-pointer" size="lg" variant="outline">
-        <a
-          href="/docs/cli-reference/email"
-          onClick={() => track("inbound_closing", "CLI reference")}
-        >
-          CLI reference
-        </a>
+      <Button
+        className="cursor-pointer"
+        size="lg"
+        variant="outline"
+        render={
+          <a
+            href="/docs/cli-reference/email"
+            onClick={() => track("inbound_closing", "CLI reference")}
+          />
+        }
+      >
+        CLI reference
       </Button>
     </div>
   );

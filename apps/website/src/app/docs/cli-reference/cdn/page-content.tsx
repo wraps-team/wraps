@@ -28,11 +28,14 @@ export default function CLIReferenceCdnPageContent() {
     <DocsLayout>
       {/* Breadcrumb */}
       <div className="mb-6">
-        <Button asChild className="gap-2" size="sm" variant="ghost">
-          <Link href="/docs/cli-reference">
-            <ArrowLeft className="h-4 w-4" />
-            CLI Reference
-          </Link>
+        <Button
+          className="gap-2"
+          size="sm"
+          variant="ghost"
+          render={<Link href="/docs/cli-reference" />}
+        >
+          <ArrowLeft className="h-4 w-4" />
+          CLI Reference
         </Button>
       </div>
 
@@ -459,17 +462,16 @@ await s3.send(new PutObjectCommand({
 
       {/* Navigation */}
       <div className="flex justify-between">
-        <Button asChild variant="outline">
-          <Link href="/docs/cli-reference/email">
-            <ArrowLeft className="mr-2 h-4 w-4" />
-            Email Commands
-          </Link>
+        <Button
+          variant="outline"
+          render={<Link href="/docs/cli-reference/email" />}
+        >
+          <ArrowLeft className="mr-2 h-4 w-4" />
+          Email Commands
         </Button>
-        <Button asChild variant="outline">
-          <Link href="/docs/cli-reference">
-            Back to CLI Reference
-            <ArrowRight className="ml-2 h-4 w-4" />
-          </Link>
+        <Button variant="outline" render={<Link href="/docs/cli-reference" />}>
+          Back to CLI Reference
+          <ArrowRight className="ml-2 h-4 w-4" />
         </Button>
       </div>
     </DocsLayout>

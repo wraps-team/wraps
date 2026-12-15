@@ -93,21 +93,27 @@ export function McpHeroSection() {
             </p>
 
             <div className="flex flex-col gap-3 sm:flex-row">
-              <Button asChild size="lg" variant="brand">
-                <Link href="/docs/mcp-reference">
-                  Read the MCP docs
-                  <ArrowRight className="ml-2 size-4" />
-                </Link>
+              <Button
+                size="lg"
+                variant="brand"
+                render={<Link href="/docs/mcp-reference" />}
+              >
+                Read the MCP docs
+                <ArrowRight className="ml-2 size-4" />
               </Button>
-              <Button asChild size="lg" variant="outline">
-                <a
-                  href="https://www.npmjs.com/package/@wraps.dev/mcp"
-                  rel="noopener noreferrer"
-                  target="_blank"
-                >
-                  <BookOpen className="size-4" />
-                  View on npm
-                </a>
+              <Button
+                size="lg"
+                variant="outline"
+                render={
+                  <a
+                    href="https://www.npmjs.com/package/@wraps.dev/mcp"
+                    rel="noopener noreferrer"
+                    target="_blank"
+                  />
+                }
+              >
+                <BookOpen className="size-4" />
+                View on npm
               </Button>
             </div>
           </div>

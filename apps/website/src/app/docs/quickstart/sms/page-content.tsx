@@ -263,11 +263,12 @@ export default function SmsQuickstartPageContent() {
                 Learn about batch sending, opt-out management, and advanced
                 features.
               </p>
-              <Button asChild variant="outline">
-                <Link href="/docs/sms-sdk-reference">
-                  View SDK Docs
-                  <ArrowRight className="ml-2 h-4 w-4" />
-                </Link>
+              <Button
+                variant="outline"
+                render={<Link href="/docs/sms-sdk-reference" />}
+              >
+                View SDK Docs
+                <ArrowRight className="ml-2 h-4 w-4" />
               </Button>
             </CardContent>
           </Card>
@@ -280,11 +281,12 @@ export default function SmsQuickstartPageContent() {
               <p className="mb-4 text-muted-foreground text-sm">
                 Explore all CLI commands for managing your SMS infrastructure.
               </p>
-              <Button asChild variant="outline">
-                <Link href="/docs/cli-reference">
-                  View CLI Docs
-                  <ArrowRight className="ml-2 h-4 w-4" />
-                </Link>
+              <Button
+                variant="outline"
+                render={<Link href="/docs/cli-reference" />}
+              >
+                View CLI Docs
+                <ArrowRight className="ml-2 h-4 w-4" />
               </Button>
             </CardContent>
           </Card>
@@ -297,11 +299,12 @@ export default function SmsQuickstartPageContent() {
               <p className="mb-4 text-muted-foreground text-sm">
                 See exactly what AWS resources get deployed to your account.
               </p>
-              <Button asChild variant="outline">
-                <Link href="/docs/infrastructure/sms">
-                  View Infrastructure
-                  <ArrowRight className="ml-2 h-4 w-4" />
-                </Link>
+              <Button
+                variant="outline"
+                render={<Link href="/docs/infrastructure/sms" />}
+              >
+                View Infrastructure
+                <ArrowRight className="ml-2 h-4 w-4" />
               </Button>
             </CardContent>
           </Card>
@@ -328,11 +331,12 @@ export default function SmsQuickstartPageContent() {
                 </Link>{" "}
                 instead of the CLI.
               </p>
-              <Button asChild variant="outline">
-                <Link href="/docs/cdk-reference">
-                  View CDK Docs
-                  <ArrowRight className="ml-2 h-4 w-4" />
-                </Link>
+              <Button
+                variant="outline"
+                render={<Link href="/docs/cdk-reference" />}
+              >
+                View CDK Docs
+                <ArrowRight className="ml-2 h-4 w-4" />
               </Button>
             </CardContent>
           </Card>
@@ -347,15 +351,17 @@ export default function SmsQuickstartPageContent() {
             If you run into any issues, check our GitHub discussions or open an
             issue.
           </p>
-          <Button asChild>
-            <a
-              href="https://github.com/wraps-team/wraps/discussions"
-              rel="noopener noreferrer"
-              target="_blank"
-            >
-              Get Help
-              <ArrowRight className="ml-2 h-4 w-4" />
-            </a>
+          <Button
+            render={
+              <a
+                href="https://github.com/wraps-team/wraps/discussions"
+                rel="noopener noreferrer"
+                target="_blank"
+              />
+            }
+          >
+            Get Help
+            <ArrowRight className="ml-2 h-4 w-4" />
           </Button>
         </CardContent>
       </Card>

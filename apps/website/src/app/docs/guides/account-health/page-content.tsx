@@ -399,17 +399,21 @@ export default function AccountHealthPageContent() {
           deploys per preset.
         </p>
         <div className="flex flex-wrap gap-3">
-          <Button asChild>
-            <Link href="/docs/guides/bounce-handling">
-              Bounce &amp; complaint handling
-              <ArrowRight className="ml-2 size-4" />
-            </Link>
+          <Button render={<Link href="/docs/guides/bounce-handling" />}>
+            Bounce &amp; complaint handling
+            <ArrowRight className="ml-2 size-4" />
           </Button>
-          <Button asChild variant="outline">
-            <Link href="/docs/guides/production-access">Production access</Link>
+          <Button
+            variant="outline"
+            render={<Link href="/docs/guides/production-access" />}
+          >
+            Production access
           </Button>
-          <Button asChild variant="outline">
-            <Link href="/docs/reference/api">API Reference</Link>
+          <Button
+            variant="outline"
+            render={<Link href="/docs/reference/api" />}
+          >
+            API Reference
           </Button>
         </div>
       </section>

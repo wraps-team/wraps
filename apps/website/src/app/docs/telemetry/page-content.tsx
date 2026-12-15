@@ -284,11 +284,12 @@ export default function TelemetryPageContent() {
               <p className="mb-4 text-muted-foreground text-sm">
                 Complete reference for all Wraps CLI commands.
               </p>
-              <Button asChild variant="outline">
-                <Link href="/docs/cli-reference">
-                  View CLI Docs
-                  <ArrowRight className="ml-2 h-4 w-4" />
-                </Link>
+              <Button
+                variant="outline"
+                render={<Link href="/docs/cli-reference" />}
+              >
+                View CLI Docs
+                <ArrowRight className="ml-2 h-4 w-4" />
               </Button>
             </CardContent>
           </Card>
@@ -301,11 +302,12 @@ export default function TelemetryPageContent() {
               <p className="mb-4 text-muted-foreground text-sm">
                 New to Wraps? Start with our quickstart guide.
               </p>
-              <Button asChild variant="outline">
-                <Link href="/docs/quickstart">
-                  Get Started
-                  <ArrowRight className="ml-2 h-4 w-4" />
-                </Link>
+              <Button
+                variant="outline"
+                render={<Link href="/docs/quickstart" />}
+              >
+                Get Started
+                <ArrowRight className="ml-2 h-4 w-4" />
               </Button>
             </CardContent>
           </Card>
@@ -320,11 +322,9 @@ export default function TelemetryPageContent() {
             If you have concerns about telemetry or data privacy, we'd love to
             hear from you.
           </p>
-          <Button asChild>
-            <a href="mailto:hey@wraps.dev">
-              Contact Us
-              <ArrowRight className="ml-2 h-4 w-4" />
-            </a>
+          <Button render={<a href="mailto:hey@wraps.dev" />}>
+            Contact Us
+            <ArrowRight className="ml-2 h-4 w-4" />
           </Button>
         </CardContent>
       </Card>

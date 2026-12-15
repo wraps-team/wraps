@@ -1982,11 +1982,12 @@ export default function PageContent() {
               <p className="mb-4 text-muted-foreground text-sm">
                 Full API reference for the @wraps.dev/email TypeScript SDK.
               </p>
-              <Button asChild variant="outline">
-                <Link href="/docs/sdk-reference">
-                  View Reference
-                  <ArrowRight className="ml-2 h-4 w-4" />
-                </Link>
+              <Button
+                variant="outline"
+                render={<Link href="/docs/sdk-reference" />}
+              >
+                View Reference
+                <ArrowRight className="ml-2 h-4 w-4" />
               </Button>
             </CardContent>
           </Card>
@@ -1999,11 +2000,12 @@ export default function PageContent() {
               <p className="mb-4 text-muted-foreground text-sm">
                 Full API reference for the @wraps.dev/sms TypeScript SDK.
               </p>
-              <Button asChild variant="outline">
-                <Link href="/docs/sms-sdk-reference">
-                  View Reference
-                  <ArrowRight className="ml-2 h-4 w-4" />
-                </Link>
+              <Button
+                variant="outline"
+                render={<Link href="/docs/sms-sdk-reference" />}
+              >
+                View Reference
+                <ArrowRight className="ml-2 h-4 w-4" />
               </Button>
             </CardContent>
           </Card>
@@ -2016,11 +2018,12 @@ export default function PageContent() {
               <p className="mb-4 text-muted-foreground text-sm">
                 Configure AWS credentials and permissions for Wraps.
               </p>
-              <Button asChild variant="outline">
-                <Link href="/docs/guides/aws-setup">
-                  View Guide
-                  <ArrowRight className="ml-2 h-4 w-4" />
-                </Link>
+              <Button
+                variant="outline"
+                render={<Link href="/docs/guides/aws-setup" />}
+              >
+                View Guide
+                <ArrowRight className="ml-2 h-4 w-4" />
               </Button>
             </CardContent>
           </Card>

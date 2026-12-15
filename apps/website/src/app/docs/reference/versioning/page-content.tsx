@@ -445,20 +445,23 @@ export default function PageContent() {
 
       <section>
         <div className="flex flex-wrap gap-3">
-          <Button asChild variant="outline">
-            <Link href="/docs/reference/errors">
-              Error codes <ArrowRight className="ml-2 size-4" />
-            </Link>
+          <Button
+            variant="outline"
+            render={<Link href="/docs/reference/errors" />}
+          >
+            Error codes <ArrowRight className="ml-2 size-4" />
           </Button>
-          <Button asChild variant="outline">
-            <Link href="/docs/reference/rate-limits">
-              Rate limits <ArrowRight className="ml-2 size-4" />
-            </Link>
+          <Button
+            variant="outline"
+            render={<Link href="/docs/reference/rate-limits" />}
+          >
+            Rate limits <ArrowRight className="ml-2 size-4" />
           </Button>
-          <Button asChild variant="outline">
-            <Link href="/docs/reference/api">
-              API reference <ArrowRight className="ml-2 size-4" />
-            </Link>
+          <Button
+            variant="outline"
+            render={<Link href="/docs/reference/api" />}
+          >
+            API reference <ArrowRight className="ml-2 size-4" />
           </Button>
         </div>
       </section>

@@ -323,16 +323,15 @@ export default function Page() {
               more detail.
             </p>
             <div className="flex flex-wrap gap-3">
-              <Button asChild>
-                <Link href="/tools/ses-calculator">
-                  SES cost calculator
-                  <ArrowRight className="ml-2 h-4 w-4" />
-                </Link>
+              <Button render={<Link href="/tools/ses-calculator" />}>
+                SES cost calculator
+                <ArrowRight className="ml-2 h-4 w-4" />
               </Button>
-              <Button asChild variant="outline">
-                <Link href="/compare/amazon-ses-vs-wraps">
-                  Amazon SES vs Wraps
-                </Link>
+              <Button
+                variant="outline"
+                render={<Link href="/compare/amazon-ses-vs-wraps" />}
+              >
+                Amazon SES vs Wraps
               </Button>
             </div>
           </section>

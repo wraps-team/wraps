@@ -436,14 +436,15 @@ export default function IdempotencyPageContent() {
           covers the queue and dead letter queue the CLI deploys.
         </p>
         <div className="flex flex-wrap gap-3">
-          <Button asChild>
-            <Link href="/docs/guides/workflows">
-              Building workflows
-              <ArrowRight className="ml-2 size-4" />
-            </Link>
+          <Button render={<Link href="/docs/guides/workflows" />}>
+            Building workflows
+            <ArrowRight className="ml-2 size-4" />
           </Button>
-          <Button asChild variant="outline">
-            <Link href="/docs/infrastructure/events">Event infrastructure</Link>
+          <Button
+            variant="outline"
+            render={<Link href="/docs/infrastructure/events" />}
+          >
+            Event infrastructure
           </Button>
         </div>
       </section>

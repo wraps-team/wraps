@@ -178,17 +178,15 @@ export default function MigrateHubPage() {
                       </p>
                     </div>
                     <Button
-                      asChild
                       className="shrink-0 cursor-pointer"
                       variant="outline"
+                      render={<Link href={guide.href} />}
                     >
-                      <Link href={guide.href}>
-                        Read the guide
-                        <ArrowRight
-                          aria-hidden="true"
-                          className="ml-1.5 size-4"
-                        />
-                      </Link>
+                      Read the guide
+                      <ArrowRight
+                        aria-hidden="true"
+                        className="ml-1.5 size-4"
+                      />
                     </Button>
                   </div>
                 </Card>
@@ -228,14 +226,26 @@ export default function MigrateHubPage() {
               starting point.
             </p>
             <div className="flex flex-wrap gap-3">
-              <Button asChild className="cursor-pointer" variant="outline">
-                <Link href="/alternatives">Alternatives, ranked</Link>
+              <Button
+                className="cursor-pointer"
+                variant="outline"
+                render={<Link href="/alternatives" />}
+              >
+                Alternatives, ranked
               </Button>
-              <Button asChild className="cursor-pointer" variant="outline">
-                <Link href="/compare">Head-to-head comparisons</Link>
+              <Button
+                className="cursor-pointer"
+                variant="outline"
+                render={<Link href="/compare" />}
+              >
+                Head-to-head comparisons
               </Button>
-              <Button asChild className="cursor-pointer" variant="outline">
-                <Link href="/tools/ses-calculator">SES cost calculator</Link>
+              <Button
+                className="cursor-pointer"
+                variant="outline"
+                render={<Link href="/tools/ses-calculator" />}
+              >
+                SES cost calculator
               </Button>
             </div>
           </section>
@@ -243,16 +253,20 @@ export default function MigrateHubPage() {
         <ClosingPanel
           actions={
             <div className="flex flex-wrap gap-3">
-              <Button asChild size="lg" variant="brand">
-                <Link href="/docs/quickstart/email">
-                  Deploy SES
-                  <ArrowRight aria-hidden="true" className="ml-1.5 size-4" />
-                </Link>
+              <Button
+                size="lg"
+                variant="brand"
+                render={<Link href="/docs/quickstart/email" />}
+              >
+                Deploy SES
+                <ArrowRight aria-hidden="true" className="ml-1.5 size-4" />
               </Button>
-              <Button asChild size="lg" variant="outline">
-                <Link href="/docs/guides/migration">
-                  General migration guide
-                </Link>
+              <Button
+                size="lg"
+                variant="outline"
+                render={<Link href="/docs/guides/migration" />}
+              >
+                General migration guide
               </Button>
             </div>
           }

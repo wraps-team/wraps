@@ -86,11 +86,9 @@ export default function InfrastructurePageContent() {
               </CardHeader>
               <CardContent className="space-y-4">
                 <p className="text-muted-foreground">{service.description}</p>
-                <Button asChild variant="outline">
-                  <Link href={service.href}>
-                    View Resources
-                    <ArrowRight className="ml-2 h-4 w-4" />
-                  </Link>
+                <Button variant="outline" render={<Link href={service.href} />}>
+                  View Resources
+                  <ArrowRight className="ml-2 h-4 w-4" />
                 </Button>
               </CardContent>
             </Card>
@@ -122,11 +120,12 @@ export default function InfrastructurePageContent() {
                 </code>{" "}
                 package.
               </p>
-              <Button asChild variant="outline">
-                <Link href="/docs/cdk-reference">
-                  CDK Reference
-                  <ArrowRight className="ml-2 h-4 w-4" />
-                </Link>
+              <Button
+                variant="outline"
+                render={<Link href="/docs/cdk-reference" />}
+              >
+                CDK Reference
+                <ArrowRight className="ml-2 h-4 w-4" />
               </Button>
             </CardContent>
           </Card>
@@ -146,11 +145,12 @@ export default function InfrastructurePageContent() {
                 </code>{" "}
                 package.
               </p>
-              <Button asChild variant="outline">
-                <Link href="/docs/pulumi-reference">
-                  Pulumi Reference
-                  <ArrowRight className="ml-2 h-4 w-4" />
-                </Link>
+              <Button
+                variant="outline"
+                render={<Link href="/docs/pulumi-reference" />}
+              >
+                Pulumi Reference
+                <ArrowRight className="ml-2 h-4 w-4" />
               </Button>
             </CardContent>
           </Card>

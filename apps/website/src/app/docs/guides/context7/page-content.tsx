@@ -657,11 +657,12 @@ export default function Context7PageContent() {
                 Deploy email infrastructure and send your first email in under 5
                 minutes.
               </p>
-              <Button asChild variant="outline">
-                <Link href="/docs/quickstart/email">
-                  Get Started
-                  <ArrowRight className="ml-2 h-4 w-4" />
-                </Link>
+              <Button
+                variant="outline"
+                render={<Link href="/docs/quickstart/email" />}
+              >
+                Get Started
+                <ArrowRight className="ml-2 h-4 w-4" />
               </Button>
             </CardContent>
           </Card>
@@ -675,11 +676,12 @@ export default function Context7PageContent() {
                 Full API reference for @wraps.dev/email including React Email
                 support, attachments, and batch sending.
               </p>
-              <Button asChild variant="outline">
-                <Link href="/docs/sdk-reference">
-                  View SDK Docs
-                  <ArrowRight className="ml-2 h-4 w-4" />
-                </Link>
+              <Button
+                variant="outline"
+                render={<Link href="/docs/sdk-reference" />}
+              >
+                View SDK Docs
+                <ArrowRight className="ml-2 h-4 w-4" />
               </Button>
             </CardContent>
           </Card>

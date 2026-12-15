@@ -70,8 +70,12 @@ export function UsageBanner({ usage, upgradeHref }: UsageBannerProps) {
       </div>
       <div className="flex items-center gap-2">
         {usage.action === "upgrade" && (
-          <Button asChild size="sm" variant="outline">
-            <Link href={upgradeHref}>Upgrade Plan</Link>
+          <Button
+            size="sm"
+            variant="outline"
+            render={<Link href={upgradeHref} />}
+          >
+            Upgrade Plan
           </Button>
         )}
         {usage.threshold === "warning" && (

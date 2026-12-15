@@ -1067,14 +1067,16 @@ export default function SandboxGuideContent() {
               </p>
             </div>
             <div className="flex flex-col gap-3 sm:flex-row md:flex-col lg:flex-row">
-              <Button asChild size="lg">
-                <Link href="/docs/quickstart/email">
-                  Deploy in one command
-                  <ArrowRight className="ml-2 h-4 w-4" />
-                </Link>
+              <Button size="lg" render={<Link href="/docs/quickstart/email" />}>
+                Deploy in one command
+                <ArrowRight className="ml-2 h-4 w-4" />
               </Button>
-              <Button asChild size="lg" variant="outline">
-                <Link href="/tools/ses-calculator">See your cost</Link>
+              <Button
+                size="lg"
+                variant="outline"
+                render={<Link href="/tools/ses-calculator" />}
+              >
+                See your cost
               </Button>
             </div>
           </div>
@@ -1368,14 +1370,12 @@ export default function SandboxGuideContent() {
             monitoring — all handled.
           </p>
           <div className="flex flex-col items-center justify-center gap-4 sm:flex-row">
-            <Button asChild size="lg">
-              <Link href="/docs/quickstart/email">
-                Get Started Free
-                <ArrowRight className="ml-2 h-4 w-4" />
-              </Link>
+            <Button size="lg" render={<Link href="/docs/quickstart/email" />}>
+              Get Started Free
+              <ArrowRight className="ml-2 h-4 w-4" />
             </Button>
-            <Button asChild size="lg" variant="outline">
-              <Link href="/cli">Learn About Wraps CLI</Link>
+            <Button size="lg" variant="outline" render={<Link href="/cli" />}>
+              Learn About Wraps CLI
             </Button>
           </div>
         </section>

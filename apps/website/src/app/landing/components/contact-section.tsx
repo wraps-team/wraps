@@ -53,18 +53,18 @@ const ContactSection = memo(function ContactSection() {
                   other developers.
                 </p>
                 <Button
-                  asChild
                   className="cursor-pointer"
                   size="sm"
                   variant="outline"
+                  render={
+                    <a
+                      href="https://discord.gg/pdgAa6xAWF"
+                      rel="noopener noreferrer"
+                      target="_blank"
+                    />
+                  }
                 >
-                  <a
-                    href="https://discord.gg/pdgAa6xAWF"
-                    rel="noopener noreferrer"
-                    target="_blank"
-                  >
-                    Join Discord
-                  </a>
+                  Join Discord
                 </Button>
               </CardContent>
             </Card>
@@ -82,18 +82,18 @@ const ContactSection = memo(function ContactSection() {
                   source repository.
                 </p>
                 <Button
-                  asChild
                   className="cursor-pointer"
                   size="sm"
                   variant="outline"
+                  render={
+                    <a
+                      href="https://github.com/wraps-team/wraps/issues"
+                      rel="noopener noreferrer"
+                      target="_blank"
+                    />
+                  }
                 >
-                  <a
-                    href="https://github.com/wraps-team/wraps/issues"
-                    rel="noopener noreferrer"
-                    target="_blank"
-                  >
-                    View on GitHub
-                  </a>
+                  View on GitHub
                 </Button>
               </CardContent>
             </Card>
@@ -114,12 +114,12 @@ const ContactSection = memo(function ContactSection() {
                   documentation.
                 </p>
                 <Button
-                  asChild
                   className="cursor-pointer"
                   size="sm"
                   variant="outline"
+                  render={<Link href="/docs" />}
                 >
-                  <Link href="/docs">View Docs</Link>
+                  View Docs
                 </Button>
               </CardContent>
             </Card>

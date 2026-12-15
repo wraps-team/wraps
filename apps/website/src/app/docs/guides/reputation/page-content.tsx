@@ -348,14 +348,15 @@ export default function ReputationPageContent() {
           live in the suppression guide.
         </p>
         <div className="flex flex-wrap gap-3">
-          <Button asChild>
-            <Link href="/docs/guides/bounce-handling">
-              Bounce &amp; complaint handling
-              <ArrowRight className="ml-2 size-4" />
-            </Link>
+          <Button render={<Link href="/docs/guides/bounce-handling" />}>
+            Bounce &amp; complaint handling
+            <ArrowRight className="ml-2 size-4" />
           </Button>
-          <Button asChild variant="outline">
-            <Link href="/docs/guides/suppression-lists">Suppression lists</Link>
+          <Button
+            variant="outline"
+            render={<Link href="/docs/guides/suppression-lists" />}
+          >
+            Suppression lists
           </Button>
         </div>
       </section>

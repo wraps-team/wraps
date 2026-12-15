@@ -4195,15 +4195,18 @@ export default function SDKReferencePageContent() {
                 Check out the package on npm for the latest version and
                 changelog.
               </p>
-              <Button asChild variant="outline">
-                <a
-                  href="https://www.npmjs.com/package/@wraps.dev/email"
-                  rel="noopener noreferrer"
-                  target="_blank"
-                >
-                  View Package
-                  <ArrowRight className="ml-2 h-4 w-4" />
-                </a>
+              <Button
+                variant="outline"
+                render={
+                  <a
+                    href="https://www.npmjs.com/package/@wraps.dev/email"
+                    rel="noopener noreferrer"
+                    target="_blank"
+                  />
+                }
+              >
+                View Package
+                <ArrowRight className="ml-2 h-4 w-4" />
               </Button>
             </CardContent>
           </Card>
@@ -4216,15 +4219,18 @@ export default function SDKReferencePageContent() {
               <p className="mb-4 text-muted-foreground text-sm">
                 Explore the source code, report issues, or contribute.
               </p>
-              <Button asChild variant="outline">
-                <a
-                  href="https://github.com/wraps-team/wraps-js"
-                  rel="noopener noreferrer"
-                  target="_blank"
-                >
-                  View Source
-                  <ArrowRight className="ml-2 h-4 w-4" />
-                </a>
+              <Button
+                variant="outline"
+                render={
+                  <a
+                    href="https://github.com/wraps-team/wraps-js"
+                    rel="noopener noreferrer"
+                    target="_blank"
+                  />
+                }
+              >
+                View Source
+                <ArrowRight className="ml-2 h-4 w-4" />
               </Button>
             </CardContent>
           </Card>
@@ -4237,15 +4243,18 @@ export default function SDKReferencePageContent() {
               <p className="mb-4 text-muted-foreground text-sm">
                 Learn how to build beautiful email templates with React.
               </p>
-              <Button asChild variant="outline">
-                <a
-                  href="https://react.email"
-                  rel="noopener noreferrer"
-                  target="_blank"
-                >
-                  Learn More
-                  <ArrowRight className="ml-2 h-4 w-4" />
-                </a>
+              <Button
+                variant="outline"
+                render={
+                  <a
+                    href="https://react.email"
+                    rel="noopener noreferrer"
+                    target="_blank"
+                  />
+                }
+              >
+                Learn More
+                <ArrowRight className="ml-2 h-4 w-4" />
               </Button>
             </CardContent>
           </Card>

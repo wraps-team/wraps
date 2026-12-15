@@ -28,11 +28,19 @@ export function ByocHeroSection() {
           </p>
 
           <div className="flex flex-wrap items-center gap-3">
-            <Button asChild size="lg" variant="brand">
-              <a href="https://app.wraps.dev/auth?mode=signup">Start sending</a>
+            <Button
+              size="lg"
+              variant="brand"
+              render={<a href="https://app.wraps.dev/auth?mode=signup" />}
+            >
+              Start sending
             </Button>
-            <Button asChild size="lg" variant="outline">
-              <Link href="/docs/quickstart/email">Read the docs</Link>
+            <Button
+              size="lg"
+              variant="outline"
+              render={<Link href="/docs/quickstart/email" />}
+            >
+              Read the docs
             </Button>
           </div>
         </div>

@@ -469,20 +469,25 @@ await wraps.track("user.signed_up", {
               platform.
             </p>
             <div className="flex flex-col items-center justify-center gap-4 sm:flex-row">
-              <Button asChild size="lg">
-                <Link href="/docs/guides/custom-events">
-                  Custom Events Guide
-                  <ArrowRight className="ml-2 h-4 w-4" />
-                </Link>
+              <Button
+                size="lg"
+                render={<Link href="/docs/guides/custom-events" />}
+              >
+                Custom Events Guide
+                <ArrowRight className="ml-2 h-4 w-4" />
               </Button>
-              <Button asChild size="lg" variant="outline">
-                <Link
-                  href="https://app.wraps.dev"
-                  rel="noreferrer"
-                  target="_blank"
-                >
-                  Open Wraps Dashboard
-                </Link>
+              <Button
+                size="lg"
+                variant="outline"
+                render={
+                  <Link
+                    href="https://app.wraps.dev"
+                    rel="noreferrer"
+                    target="_blank"
+                  />
+                }
+              >
+                Open Wraps Dashboard
               </Button>
             </div>
           </section>

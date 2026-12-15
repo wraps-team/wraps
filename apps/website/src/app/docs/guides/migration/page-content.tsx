@@ -72,11 +72,9 @@ export default function MigrationGuidePageContent() {
     <DocsLayout>
       {/* Back link */}
       <div className="mb-8">
-        <Button asChild size="sm" variant="ghost">
-          <Link href="/docs/guides">
-            <ArrowLeft className="mr-2 h-4 w-4" />
-            Back to Guides
-          </Link>
+        <Button size="sm" variant="ghost" render={<Link href="/docs/guides" />}>
+          <ArrowLeft className="mr-2 h-4 w-4" />
+          Back to Guides
         </Button>
       </div>
 
@@ -469,11 +467,12 @@ export default function MigrationGuidePageContent() {
                 Follow the step-by-step quickstart to deploy infrastructure and
                 send your first email.
               </p>
-              <Button asChild variant="outline">
-                <Link href="/docs/quickstart/email">
-                  Get Started
-                  <ArrowRight className="ml-2 h-4 w-4" />
-                </Link>
+              <Button
+                variant="outline"
+                render={<Link href="/docs/quickstart/email" />}
+              >
+                Get Started
+                <ArrowRight className="ml-2 h-4 w-4" />
               </Button>
             </CardContent>
           </Card>
@@ -487,11 +486,12 @@ export default function MigrationGuidePageContent() {
                 Set up DKIM, SPF, and DMARC to ensure reliable email delivery
                 from your domain.
               </p>
-              <Button asChild variant="outline">
-                <Link href="/docs/guides/domain-verification">
-                  Verify Domain
-                  <ArrowRight className="ml-2 h-4 w-4" />
-                </Link>
+              <Button
+                variant="outline"
+                render={<Link href="/docs/guides/domain-verification" />}
+              >
+                Verify Domain
+                <ArrowRight className="ml-2 h-4 w-4" />
               </Button>
             </CardContent>
           </Card>

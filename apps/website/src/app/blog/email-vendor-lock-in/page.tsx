@@ -309,14 +309,12 @@ export default function Page() {
               you leave.
             </p>
             <div className="flex flex-wrap gap-3">
-              <Button asChild>
-                <Link href="/docs/guides/migration">
-                  Migration guide
-                  <ArrowRight className="ml-2 h-4 w-4" />
-                </Link>
+              <Button render={<Link href="/docs/guides/migration" />}>
+                Migration guide
+                <ArrowRight className="ml-2 h-4 w-4" />
               </Button>
-              <Button asChild variant="outline">
-                <Link href="/byoc">How BYOC works here</Link>
+              <Button variant="outline" render={<Link href="/byoc" />}>
+                How BYOC works here
               </Button>
             </div>
           </section>

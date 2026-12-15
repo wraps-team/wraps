@@ -673,11 +673,13 @@ export default function CLIReferencePageContent() {
                 Deploy and manage AWS SES email infrastructure with event
                 tracking, analytics, and domain management.
               </p>
-              <Button asChild className="w-full" variant="outline">
-                <Link href="/docs/cli-reference/email">
-                  View Email Commands
-                  <ArrowRight className="ml-2 h-4 w-4" />
-                </Link>
+              <Button
+                className="w-full"
+                variant="outline"
+                render={<Link href="/docs/cli-reference/email" />}
+              >
+                View Email Commands
+                <ArrowRight className="ml-2 h-4 w-4" />
               </Button>
             </CardContent>
           </Card>
@@ -694,11 +696,13 @@ export default function CLIReferencePageContent() {
                 Deploy S3 + CloudFront CDN infrastructure with browser-based
                 image optimization.
               </p>
-              <Button asChild className="w-full" variant="outline">
-                <Link href="/docs/cli-reference/cdn">
-                  View CDN Commands
-                  <ArrowRight className="ml-2 h-4 w-4" />
-                </Link>
+              <Button
+                className="w-full"
+                variant="outline"
+                render={<Link href="/docs/cli-reference/cdn" />}
+              >
+                View CDN Commands
+                <ArrowRight className="ml-2 h-4 w-4" />
               </Button>
             </CardContent>
           </Card>
@@ -715,11 +719,13 @@ export default function CLIReferencePageContent() {
                 Deploy AWS End User Messaging infrastructure for transactional
                 and marketing SMS.
               </p>
-              <Button asChild className="w-full" variant="outline">
-                <Link href="/docs/cli-reference/sms">
-                  View SMS Commands
-                  <ArrowRight className="ml-2 h-4 w-4" />
-                </Link>
+              <Button
+                className="w-full"
+                variant="outline"
+                render={<Link href="/docs/cli-reference/sms" />}
+              >
+                View SMS Commands
+                <ArrowRight className="ml-2 h-4 w-4" />
               </Button>
             </CardContent>
           </Card>
@@ -736,11 +742,13 @@ export default function CLIReferencePageContent() {
                 Authenticate with the Wraps Platform for dashboard access,
                 templates, and workflows.
               </p>
-              <Button asChild className="w-full" variant="outline">
-                <Link href="/docs/cli-reference/auth">
-                  View Auth Commands
-                  <ArrowRight className="ml-2 h-4 w-4" />
-                </Link>
+              <Button
+                className="w-full"
+                variant="outline"
+                render={<Link href="/docs/cli-reference/auth" />}
+              >
+                View Auth Commands
+                <ArrowRight className="ml-2 h-4 w-4" />
               </Button>
             </CardContent>
           </Card>
@@ -756,11 +764,13 @@ export default function CLIReferencePageContent() {
               <p className="mb-4 text-muted-foreground text-sm">
                 Set up and diagnose your AWS credentials and permissions.
               </p>
-              <Button asChild className="w-full" variant="outline">
-                <Link href="/docs/cli-reference/aws">
-                  View AWS Commands
-                  <ArrowRight className="ml-2 h-4 w-4" />
-                </Link>
+              <Button
+                className="w-full"
+                variant="outline"
+                render={<Link href="/docs/cli-reference/aws" />}
+              >
+                View AWS Commands
+                <ArrowRight className="ml-2 h-4 w-4" />
               </Button>
             </CardContent>
           </Card>
@@ -776,11 +786,13 @@ export default function CLIReferencePageContent() {
               <p className="mb-4 text-muted-foreground text-sm">
                 Connect your AWS infrastructure to the Wraps Platform.
               </p>
-              <Button asChild className="w-full" variant="outline">
-                <Link href="/docs/cli-reference/platform">
-                  View Platform Commands
-                  <ArrowRight className="ml-2 h-4 w-4" />
-                </Link>
+              <Button
+                className="w-full"
+                variant="outline"
+                render={<Link href="/docs/cli-reference/platform" />}
+              >
+                View Platform Commands
+                <ArrowRight className="ml-2 h-4 w-4" />
               </Button>
             </CardContent>
           </Card>
@@ -1386,15 +1398,17 @@ export default function CLIReferencePageContent() {
             If you run into any issues, check our GitHub discussions or open an
             issue.
           </p>
-          <Button asChild>
-            <a
-              href="https://github.com/wraps-team/wraps/discussions"
-              rel="noopener noreferrer"
-              target="_blank"
-            >
-              Get Help
-              <ArrowRight className="ml-2 h-4 w-4" />
-            </a>
+          <Button
+            render={
+              <a
+                href="https://github.com/wraps-team/wraps/discussions"
+                rel="noopener noreferrer"
+                target="_blank"
+              />
+            }
+          >
+            Get Help
+            <ArrowRight className="ml-2 h-4 w-4" />
           </Button>
         </CardContent>
       </Card>

@@ -53,11 +53,9 @@ export function FeatureGate({
           </span>
         </p>
       </div>
-      <Button asChild>
-        <Link href={`/${orgSlug}/settings/billing`}>
-          Upgrade to {requiredPlan.name}
-          <ArrowRight className="ml-2 h-4 w-4" />
-        </Link>
+      <Button render={<Link href={`/${orgSlug}/settings/billing`} />}>
+        Upgrade to {requiredPlan.name}
+        <ArrowRight className="ml-2 h-4 w-4" />
       </Button>
     </div>
   );

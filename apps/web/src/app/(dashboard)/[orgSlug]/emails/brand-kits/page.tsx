@@ -102,11 +102,9 @@ export default function BrandKitsPage() {
             Manage your brand colors, fonts, and styling for emails
           </p>
         </div>
-        <Button asChild>
-          <Link href={`/${orgSlug}/emails/brand-kits/new`}>
-            <Plus className="mr-2 h-4 w-4" />
-            New Brand Kit
-          </Link>
+        <Button render={<Link href={`/${orgSlug}/emails/brand-kits/new`} />}>
+          <Plus className="mr-2 h-4 w-4" />
+          New Brand Kit
         </Button>
       </div>
 
@@ -119,11 +117,11 @@ export default function BrandKitsPage() {
               Create your first brand kit to maintain consistent styling across
               your emails.
             </p>
-            <Button asChild>
-              <Link href={`/${orgSlug}/emails/brand-kits/new`}>
-                <Plus className="mr-2 h-4 w-4" />
-                Create Brand Kit
-              </Link>
+            <Button
+              render={<Link href={`/${orgSlug}/emails/brand-kits/new`} />}
+            >
+              <Plus className="mr-2 h-4 w-4" />
+              Create Brand Kit
             </Button>
           </div>
         </Panel>

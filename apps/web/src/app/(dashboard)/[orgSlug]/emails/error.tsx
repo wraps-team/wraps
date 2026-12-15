@@ -67,8 +67,12 @@ export default function EmailsError({
               Try again
             </Button>
             {orgSlug ? (
-              <Button asChild size="sm" variant="ghost">
-                <Link href={`/${orgSlug}`}>Back to dashboard</Link>
+              <Button
+                size="sm"
+                variant="ghost"
+                render={<Link href={`/${orgSlug}`} />}
+              >
+                Back to dashboard
               </Button>
             ) : null}
           </div>

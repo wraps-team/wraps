@@ -812,11 +812,12 @@ export default function WebhooksPageContent() {
                 Full payload reference for every SES event type including
                 bounces, complaints, and delivery delays.
               </p>
-              <Button asChild variant="outline">
-                <Link href="/docs/infrastructure/events">
-                  Event Reference
-                  <ArrowRight className="ml-2 h-4 w-4" />
-                </Link>
+              <Button
+                variant="outline"
+                render={<Link href="/docs/infrastructure/events" />}
+              >
+                Event Reference
+                <ArrowRight className="ml-2 h-4 w-4" />
               </Button>
             </CardContent>
           </Card>
@@ -830,11 +831,12 @@ export default function WebhooksPageContent() {
                 Learn about the Starter, Production, and Enterprise presets and
                 how to enable event tracking.
               </p>
-              <Button asChild variant="outline">
-                <Link href="/docs/guides/configuration-presets">
-                  View Presets
-                  <ArrowRight className="ml-2 h-4 w-4" />
-                </Link>
+              <Button
+                variant="outline"
+                render={<Link href="/docs/guides/configuration-presets" />}
+              >
+                View Presets
+                <ArrowRight className="ml-2 h-4 w-4" />
               </Button>
             </CardContent>
           </Card>

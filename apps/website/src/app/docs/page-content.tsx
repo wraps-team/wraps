@@ -157,14 +157,16 @@ export default function DocsPageContent() {
           </div>
 
           <div className="mt-6 flex gap-3">
-            <Button asChild size="lg">
-              <Link href="/docs/quickstart">
-                Quickstart
-                <ArrowRight className="ml-2 h-4 w-4" />
-              </Link>
+            <Button size="lg" render={<Link href="/docs/quickstart" />}>
+              Quickstart
+              <ArrowRight className="ml-2 h-4 w-4" />
             </Button>
-            <Button asChild size="lg" variant="outline">
-              <Link href="/docs/quickstart/email">Email in 2 minutes</Link>
+            <Button
+              size="lg"
+              variant="outline"
+              render={<Link href="/docs/quickstart/email" />}
+            >
+              Email in 2 minutes
             </Button>
           </div>
 

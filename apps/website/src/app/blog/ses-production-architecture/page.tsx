@@ -807,14 +807,19 @@ resource "aws_cloudwatch_metric_alarm" "ses_complaint_rate" {
                   removes everything cleanly.
                 </p>
                 <div className="flex items-center justify-center gap-4 flex-wrap">
-                  <Button asChild size="lg">
-                    <Link href="/docs/quickstart/email">
-                      Get Started
-                      <ArrowRight className="ml-2 h-4 w-4" />
-                    </Link>
+                  <Button
+                    size="lg"
+                    render={<Link href="/docs/quickstart/email" />}
+                  >
+                    Get Started
+                    <ArrowRight className="ml-2 h-4 w-4" />
                   </Button>
-                  <Button asChild size="lg" variant="outline">
-                    <Link href="/cli">View All Resources Deployed</Link>
+                  <Button
+                    size="lg"
+                    variant="outline"
+                    render={<Link href="/cli" />}
+                  >
+                    View All Resources Deployed
                   </Button>
                 </div>
                 <p className="text-xs text-muted-foreground mt-4">

@@ -401,11 +401,12 @@ export default function WorkflowsQuickstartPageContent() {
                 Full guide covering all step helpers, trigger types, conditions,
                 and advanced patterns.
               </p>
-              <Button asChild variant="outline">
-                <Link href="/docs/guides/workflows">
-                  Workflow Guide
-                  <ArrowRight className="ml-2 h-4 w-4" />
-                </Link>
+              <Button
+                variant="outline"
+                render={<Link href="/docs/guides/workflows" />}
+              >
+                Workflow Guide
+                <ArrowRight className="ml-2 h-4 w-4" />
               </Button>
             </CardContent>
           </Card>
@@ -419,11 +420,12 @@ export default function WorkflowsQuickstartPageContent() {
                 Trigger workflows from your own application events like
                 purchases, signups, or cart abandonment.
               </p>
-              <Button asChild variant="outline">
-                <Link href="/docs/guides/custom-events">
-                  Custom Events Guide
-                  <ArrowRight className="ml-2 h-4 w-4" />
-                </Link>
+              <Button
+                variant="outline"
+                render={<Link href="/docs/guides/custom-events" />}
+              >
+                Custom Events Guide
+                <ArrowRight className="ml-2 h-4 w-4" />
               </Button>
             </CardContent>
           </Card>
@@ -439,11 +441,12 @@ export default function WorkflowsQuickstartPageContent() {
                 Use cascade steps to coordinate email and SMS in a single
                 workflow.
               </p>
-              <Button asChild variant="outline">
-                <Link href="/docs/guides/orchestration">
-                  Orchestration Guide
-                  <ArrowRight className="ml-2 h-4 w-4" />
-                </Link>
+              <Button
+                variant="outline"
+                render={<Link href="/docs/guides/orchestration" />}
+              >
+                Orchestration Guide
+                <ArrowRight className="ml-2 h-4 w-4" />
               </Button>
             </CardContent>
           </Card>
@@ -457,11 +460,12 @@ export default function WorkflowsQuickstartPageContent() {
                 Write the email templates your workflows reference as React
                 components.
               </p>
-              <Button asChild variant="outline">
-                <Link href="/docs/guides/templates">
-                  Template Guide
-                  <ArrowRight className="ml-2 h-4 w-4" />
-                </Link>
+              <Button
+                variant="outline"
+                render={<Link href="/docs/guides/templates" />}
+              >
+                Template Guide
+                <ArrowRight className="ml-2 h-4 w-4" />
               </Button>
             </CardContent>
           </Card>
@@ -476,15 +480,17 @@ export default function WorkflowsQuickstartPageContent() {
             If you run into any issues, check our GitHub discussions or open an
             issue.
           </p>
-          <Button asChild>
-            <a
-              href="https://github.com/wraps-team/wraps/discussions"
-              rel="noopener noreferrer"
-              target="_blank"
-            >
-              Get Help
-              <ArrowRight className="ml-2 h-4 w-4" />
-            </a>
+          <Button
+            render={
+              <a
+                href="https://github.com/wraps-team/wraps/discussions"
+                rel="noopener noreferrer"
+                target="_blank"
+              />
+            }
+          >
+            Get Help
+            <ArrowRight className="ml-2 h-4 w-4" />
           </Button>
         </CardContent>
       </Card>

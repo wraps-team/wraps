@@ -153,8 +153,12 @@ export function EmailUnavailable({
           <div className="flex flex-wrap items-center justify-center gap-2">
             {copy.canRetry ? <RetryButton /> : null}
             {copy.action ? (
-              <Button asChild size="sm" variant="outline">
-                <Link href={copy.action.href}>{copy.action.label}</Link>
+              <Button
+                size="sm"
+                variant="outline"
+                render={<Link href={copy.action.href} />}
+              >
+                {copy.action.label}
               </Button>
             ) : null}
           </div>

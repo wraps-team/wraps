@@ -11,8 +11,8 @@ export default function NotFound() {
         <p className="mb-8 text-lg text-muted-foreground">
           The page you're looking for doesn't exist or has been moved.
         </p>
-        <Button asChild size="lg">
-          <Link href="/">Go Home</Link>
+        <Button size="lg" render={<Link href="/" />}>
+          Go Home
         </Button>
 
         <div className="mt-12 text-left">

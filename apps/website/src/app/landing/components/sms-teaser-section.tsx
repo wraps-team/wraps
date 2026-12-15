@@ -166,18 +166,22 @@ export function SmsTeaserSection() {
 
                   {/* CTA */}
                   {isAvailable ? (
-                    <Button asChild className="w-full" variant="brand">
-                      <a href={service.href}>
-                        {service.cta}
-                        <ArrowRight className="ml-1.5 size-4" />
-                      </a>
+                    <Button
+                      className="w-full"
+                      variant="brand"
+                      render={<a href={service.href} />}
+                    >
+                      {service.cta}
+                      <ArrowRight className="ml-1.5 size-4" />
                     </Button>
                   ) : (
-                    <Button asChild className="w-full" variant="outline">
-                      <a href={service.href}>
-                        {service.cta}
-                        <ArrowRight className="ml-1.5 size-4" />
-                      </a>
+                    <Button
+                      className="w-full"
+                      variant="outline"
+                      render={<a href={service.href} />}
+                    >
+                      {service.cta}
+                      <ArrowRight className="ml-1.5 size-4" />
                     </Button>
                   )}
                 </div>

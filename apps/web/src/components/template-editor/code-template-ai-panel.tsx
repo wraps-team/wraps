@@ -621,8 +621,12 @@ export function CodeTemplateAIPanel({
                 You've used all {aiUsage.limit} AI messages this month. Upgrade
                 your plan for more AI assistance.
               </p>
-              <Button asChild className="h-8" size="sm">
-                <a href={`/${orgSlug}/settings/billing`}>Upgrade Plan</a>
+              <Button
+                className="h-8"
+                size="sm"
+                render={<a href={`/${orgSlug}/settings/billing`} />}
+              >
+                Upgrade Plan
               </Button>
             </div>
           ) : (

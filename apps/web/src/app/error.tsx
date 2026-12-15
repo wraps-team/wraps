@@ -35,8 +35,8 @@ export default function ErrorPage({
         )}
         <div className="mt-4 flex justify-center gap-2">
           <Button onClick={reset}>Try again</Button>
-          <Button asChild variant="outline">
-            <Link href="/">Go Home</Link>
+          <Button variant="outline" render={<Link href="/" />}>
+            Go Home
           </Button>
         </div>
       </div>

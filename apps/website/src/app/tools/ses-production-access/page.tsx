@@ -225,16 +225,22 @@ export default function SESProductionAccessPage() {
                       </p>
                     </div>
                     <div className="flex w-full flex-col gap-3 sm:flex-row md:w-auto md:flex-col lg:flex-row">
-                      <Button asChild size="lg" variant="brand">
-                        <a href="https://app.wraps.dev/auth?mode=signup">
-                          Start free
-                          <ArrowRight className="ml-2 h-4 w-4" />
-                        </a>
+                      <Button
+                        size="lg"
+                        variant="brand"
+                        render={
+                          <a href="https://app.wraps.dev/auth?mode=signup" />
+                        }
+                      >
+                        Start free
+                        <ArrowRight className="ml-2 h-4 w-4" />
                       </Button>
-                      <Button asChild size="lg" variant="outline">
-                        <Link href="/docs/guides/bounce-handling">
-                          Bounce handling
-                        </Link>
+                      <Button
+                        size="lg"
+                        variant="outline"
+                        render={<Link href="/docs/guides/bounce-handling" />}
+                      >
+                        Bounce handling
                       </Button>
                     </div>
                   </div>

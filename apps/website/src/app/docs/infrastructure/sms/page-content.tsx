@@ -486,11 +486,12 @@ export default function InfrastructureSmsPageContent() {
               <p className="mb-4 text-muted-foreground text-sm">
                 All available SMS CLI commands and options.
               </p>
-              <Button asChild variant="outline">
-                <Link href="/docs/cli-reference/sms">
-                  View CLI Docs
-                  <ArrowRight className="ml-2 h-4 w-4" />
-                </Link>
+              <Button
+                variant="outline"
+                render={<Link href="/docs/cli-reference/sms" />}
+              >
+                View CLI Docs
+                <ArrowRight className="ml-2 h-4 w-4" />
               </Button>
             </CardContent>
           </Card>
@@ -503,11 +504,12 @@ export default function InfrastructureSmsPageContent() {
               <p className="mb-4 text-muted-foreground text-sm">
                 Send text messages with the TypeScript SDK after deploying.
               </p>
-              <Button asChild variant="outline">
-                <Link href="/docs/sms-sdk-reference">
-                  View SDK Docs
-                  <ArrowRight className="ml-2 h-4 w-4" />
-                </Link>
+              <Button
+                variant="outline"
+                render={<Link href="/docs/sms-sdk-reference" />}
+              >
+                View SDK Docs
+                <ArrowRight className="ml-2 h-4 w-4" />
               </Button>
             </CardContent>
           </Card>
@@ -534,11 +536,12 @@ export default function InfrastructureSmsPageContent() {
                 </Link>{" "}
                 instead of the CLI.
               </p>
-              <Button asChild variant="outline">
-                <Link href="/docs/cdk-reference">
-                  View CDK Docs
-                  <ArrowRight className="ml-2 h-4 w-4" />
-                </Link>
+              <Button
+                variant="outline"
+                render={<Link href="/docs/cdk-reference" />}
+              >
+                View CDK Docs
+                <ArrowRight className="ml-2 h-4 w-4" />
               </Button>
             </CardContent>
           </Card>
@@ -553,15 +556,17 @@ export default function InfrastructureSmsPageContent() {
             If you run into any issues, check our GitHub discussions or open an
             issue.
           </p>
-          <Button asChild>
-            <a
-              href="https://github.com/wraps-team/wraps/discussions"
-              rel="noopener noreferrer"
-              target="_blank"
-            >
-              Get Help
-              <ArrowRight className="ml-2 h-4 w-4" />
-            </a>
+          <Button
+            render={
+              <a
+                href="https://github.com/wraps-team/wraps/discussions"
+                rel="noopener noreferrer"
+                target="_blank"
+              />
+            }
+          >
+            Get Help
+            <ArrowRight className="ml-2 h-4 w-4" />
           </Button>
         </CardContent>
       </Card>

@@ -289,10 +289,12 @@ export function SenderDefaultsForm({
                   <p className="mb-2 text-muted-foreground">
                     No AWS accounts connected
                   </p>
-                  <Button asChild size="sm" variant="outline">
-                    <Link href={`/${orgSlug}/settings/aws-accounts`}>
-                      Connect AWS Account
-                    </Link>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    render={<Link href={`/${orgSlug}/settings/aws-accounts`} />}
+                  >
+                    Connect AWS Account
                   </Button>
                 </div>
               )}

@@ -147,11 +147,14 @@ export default function CloudflareQuickstartPageContent() {
     <DocsLayout>
       {/* Breadcrumb */}
       <div className="mb-6">
-        <Button asChild className="gap-2" size="sm" variant="ghost">
-          <Link href="/docs/quickstart/email">
-            <ArrowLeft className="h-4 w-4" />
-            Email Quickstart
-          </Link>
+        <Button
+          className="gap-2"
+          size="sm"
+          variant="ghost"
+          render={<Link href="/docs/quickstart/email" />}
+        >
+          <ArrowLeft className="h-4 w-4" />
+          Email Quickstart
         </Button>
       </div>
 
@@ -402,11 +405,12 @@ export default function CloudflareQuickstartPageContent() {
                 Learn about all available methods, options, and advanced
                 features.
               </p>
-              <Button asChild variant="outline">
-                <Link href="/docs/sdk-reference">
-                  View SDK Docs
-                  <ArrowRight className="ml-2 h-4 w-4" />
-                </Link>
+              <Button
+                variant="outline"
+                render={<Link href="/docs/sdk-reference" />}
+              >
+                View SDK Docs
+                <ArrowRight className="ml-2 h-4 w-4" />
               </Button>
             </CardContent>
           </Card>
@@ -419,11 +423,12 @@ export default function CloudflareQuickstartPageContent() {
               <p className="mb-4 text-muted-foreground text-sm">
                 Reference for all error codes and troubleshooting steps.
               </p>
-              <Button asChild variant="outline">
-                <Link href="/docs/reference/errors">
-                  View Errors
-                  <ArrowRight className="ml-2 h-4 w-4" />
-                </Link>
+              <Button
+                variant="outline"
+                render={<Link href="/docs/reference/errors" />}
+              >
+                View Errors
+                <ArrowRight className="ml-2 h-4 w-4" />
               </Button>
             </CardContent>
           </Card>
@@ -438,15 +443,17 @@ export default function CloudflareQuickstartPageContent() {
             If you run into any issues, check our GitHub discussions or open an
             issue.
           </p>
-          <Button asChild>
-            <a
-              href="https://github.com/wraps-team/wraps/discussions"
-              rel="noopener noreferrer"
-              target="_blank"
-            >
-              Get Help
-              <ArrowRight className="ml-2 h-4 w-4" />
-            </a>
+          <Button
+            render={
+              <a
+                href="https://github.com/wraps-team/wraps/discussions"
+                rel="noopener noreferrer"
+                target="_blank"
+              />
+            }
+          >
+            Get Help
+            <ArrowRight className="ml-2 h-4 w-4" />
           </Button>
         </CardContent>
       </Card>

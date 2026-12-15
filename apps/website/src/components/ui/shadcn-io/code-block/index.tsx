@@ -435,6 +435,7 @@ export const CodeBlockSelectItem = ({
 );
 
 export type CodeBlockCopyButtonProps = ComponentProps<typeof Button> & {
+  asChild?: boolean;
   onCopy?: () => void;
   onError?: (error: Error) => void;
   timeout?: number;

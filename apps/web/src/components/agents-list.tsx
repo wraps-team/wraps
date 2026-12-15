@@ -125,10 +125,11 @@ export function AgentsList({
     <div className="space-y-6">
       <Panel
         actions={
-          <Button asChild variant="outline">
-            <Link href={`/${orgSlug}/automations/agents/approvals`}>
-              Approval queue
-            </Link>
+          <Button
+            variant="outline"
+            render={<Link href={`/${orgSlug}/automations/agents/approvals`} />}
+          >
+            Approval queue
           </Button>
         }
         description="Each agent sends through a customer-side enforcer that checks its policy and kill switch on every send."

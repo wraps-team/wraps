@@ -60,8 +60,12 @@ function ActivityCard({
       description={description}
       label={<PanelTitle level={3}>{title}</PanelTitle>}
     >
-      <Button asChild size="sm" variant={isComplete ? "outline" : "default"}>
-        <Link href={ctaHref}>{isComplete ? "View" : ctaLabel}</Link>
+      <Button
+        size="sm"
+        variant={isComplete ? "outline" : "default"}
+        render={<Link href={ctaHref} />}
+      >
+        {isComplete ? "View" : ctaLabel}
       </Button>
     </Panel>
   );
@@ -145,17 +149,24 @@ export function ExploreFirstDashboard({
           label={<PanelTitle>Connect AWS to start sending</PanelTitle>}
         >
           <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-            <Button asChild className="w-full sm:w-auto">
-              <Link href={`/${orgSlug}/setup`}>Connect AWS</Link>
+            <Button
+              className="w-full sm:w-auto"
+              render={<Link href={`/${orgSlug}/setup`} />}
+            >
+              Connect AWS
             </Button>
-            <Button asChild size="sm" variant="ghost">
-              <a
-                href="https://wraps.dev/docs"
-                rel="noopener noreferrer"
-                target="_blank"
-              >
-                Learn more
-              </a>
+            <Button
+              size="sm"
+              variant="ghost"
+              render={
+                <a
+                  href="https://wraps.dev/docs"
+                  rel="noopener noreferrer"
+                  target="_blank"
+                />
+              }
+            >
+              Learn more
             </Button>
           </div>
         </Panel>

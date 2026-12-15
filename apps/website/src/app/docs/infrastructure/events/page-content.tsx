@@ -2232,11 +2232,12 @@ export default function InfrastructureEventsPageContent() {
               <p className="mb-4 text-muted-foreground text-sm">
                 See every AWS resource Wraps creates, organized by preset.
               </p>
-              <Button asChild variant="outline">
-                <Link href="/docs/infrastructure/email">
-                  View Resources
-                  <ArrowRight className="ml-2 h-4 w-4" />
-                </Link>
+              <Button
+                variant="outline"
+                render={<Link href="/docs/infrastructure/email" />}
+              >
+                View Resources
+                <ArrowRight className="ml-2 h-4 w-4" />
               </Button>
             </CardContent>
           </Card>
@@ -2249,11 +2250,12 @@ export default function InfrastructureEventsPageContent() {
               <p className="mb-4 text-muted-foreground text-sm">
                 Send emails with the TypeScript SDK after deploying.
               </p>
-              <Button asChild variant="outline">
-                <Link href="/docs/sdk-reference">
-                  View SDK Docs
-                  <ArrowRight className="ml-2 h-4 w-4" />
-                </Link>
+              <Button
+                variant="outline"
+                render={<Link href="/docs/sdk-reference" />}
+              >
+                View SDK Docs
+                <ArrowRight className="ml-2 h-4 w-4" />
               </Button>
             </CardContent>
           </Card>
@@ -2266,11 +2268,12 @@ export default function InfrastructureEventsPageContent() {
               <p className="mb-4 text-muted-foreground text-sm">
                 Compare presets and customize your configuration.
               </p>
-              <Button asChild variant="outline">
-                <Link href="/docs/guides/configuration-presets">
-                  View Guide
-                  <ArrowRight className="ml-2 h-4 w-4" />
-                </Link>
+              <Button
+                variant="outline"
+                render={<Link href="/docs/guides/configuration-presets" />}
+              >
+                View Guide
+                <ArrowRight className="ml-2 h-4 w-4" />
               </Button>
             </CardContent>
           </Card>
@@ -2285,15 +2288,17 @@ export default function InfrastructureEventsPageContent() {
             If you run into any issues, check our GitHub discussions or open an
             issue.
           </p>
-          <Button asChild>
-            <a
-              href="https://github.com/wraps-team/wraps/discussions"
-              rel="noopener noreferrer"
-              target="_blank"
-            >
-              Get Help
-              <ArrowRight className="ml-2 h-4 w-4" />
-            </a>
+          <Button
+            render={
+              <a
+                href="https://github.com/wraps-team/wraps/discussions"
+                rel="noopener noreferrer"
+                target="_blank"
+              />
+            }
+          >
+            Get Help
+            <ArrowRight className="ml-2 h-4 w-4" />
           </Button>
         </CardContent>
       </Card>

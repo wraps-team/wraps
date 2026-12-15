@@ -15,25 +15,27 @@ export function McpCtaSection() {
         </p>
 
         <div className="flex flex-col justify-center gap-4 sm:flex-row">
-          <Button asChild size="lg" variant="brand">
-            <Link
-              href="/docs/mcp-reference"
-              onClick={() =>
-                trackEvent("cta_click", {
-                  location: "mcp_cta",
-                  cta_text: "Read the MCP reference",
-                })
-              }
-            >
-              Read the MCP reference
-              <ArrowRight className="ml-2 size-4" />
-            </Link>
+          <Button
+            size="lg"
+            variant="brand"
+            render={
+              <Link
+                href="/docs/mcp-reference"
+                onClick={() =>
+                  trackEvent("cta_click", {
+                    location: "mcp_cta",
+                    cta_text: "Read the MCP reference",
+                  })
+                }
+              />
+            }
+          >
+            Read the MCP reference
+            <ArrowRight className="ml-2 size-4" />
           </Button>
-          <Button asChild size="lg" variant="outline">
-            <Link href="/agents">
-              <Bot className="size-4" />
-              Wraps for agents
-            </Link>
+          <Button size="lg" variant="outline" render={<Link href="/agents" />}>
+            <Bot className="size-4" />
+            Wraps for agents
           </Button>
         </div>
       </div>

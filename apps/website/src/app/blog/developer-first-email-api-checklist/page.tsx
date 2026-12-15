@@ -238,14 +238,15 @@ export default function Page() {
               two. The events guide covers items four and five.
             </p>
             <div className="flex flex-wrap gap-3">
-              <Button asChild>
-                <Link href="/docs/quickstart/email">
-                  Email quickstart
-                  <ArrowRight className="ml-2 h-4 w-4" />
-                </Link>
+              <Button render={<Link href="/docs/quickstart/email" />}>
+                Email quickstart
+                <ArrowRight className="ml-2 h-4 w-4" />
               </Button>
-              <Button asChild variant="outline">
-                <Link href="/docs/guides/webhooks">Events and webhooks</Link>
+              <Button
+                variant="outline"
+                render={<Link href="/docs/guides/webhooks" />}
+              >
+                Events and webhooks
               </Button>
             </div>
           </section>

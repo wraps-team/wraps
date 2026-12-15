@@ -163,11 +163,14 @@ export default function InboundEmailQuickstartPageContent() {
     <DocsLayout>
       {/* Breadcrumb */}
       <div className="mb-6">
-        <Button asChild className="gap-2" size="sm" variant="ghost">
-          <Link href="/docs/quickstart/email">
-            <ArrowLeft className="h-4 w-4" />
-            Email Quickstart
-          </Link>
+        <Button
+          className="gap-2"
+          size="sm"
+          variant="ghost"
+          render={<Link href="/docs/quickstart/email" />}
+        >
+          <ArrowLeft className="h-4 w-4" />
+          Email Quickstart
         </Button>
       </div>
 
@@ -804,11 +807,12 @@ TTL: 300`,
                 Full API reference for inbox methods, attachments, and email
                 parsing.
               </p>
-              <Button asChild variant="outline">
-                <Link href="/docs/sdk-reference">
-                  View SDK Docs
-                  <ArrowRight className="ml-2 h-4 w-4" />
-                </Link>
+              <Button
+                variant="outline"
+                render={<Link href="/docs/sdk-reference" />}
+              >
+                View SDK Docs
+                <ArrowRight className="ml-2 h-4 w-4" />
               </Button>
             </CardContent>
           </Card>
@@ -824,11 +828,12 @@ TTL: 300`,
               <p className="mb-4 text-muted-foreground text-sm">
                 Manage inbound infrastructure with CLI commands.
               </p>
-              <Button asChild variant="outline">
-                <Link href="/docs/cli-reference/email">
-                  View CLI Docs
-                  <ArrowRight className="ml-2 h-4 w-4" />
-                </Link>
+              <Button
+                variant="outline"
+                render={<Link href="/docs/cli-reference/email" />}
+              >
+                View CLI Docs
+                <ArrowRight className="ml-2 h-4 w-4" />
               </Button>
             </CardContent>
           </Card>
@@ -843,15 +848,17 @@ TTL: 300`,
             If you run into any issues, check our GitHub discussions or open an
             issue.
           </p>
-          <Button asChild>
-            <a
-              href="https://github.com/wraps-team/wraps/discussions"
-              rel="noopener noreferrer"
-              target="_blank"
-            >
-              Get Help
-              <ArrowRight className="ml-2 h-4 w-4" />
-            </a>
+          <Button
+            render={
+              <a
+                href="https://github.com/wraps-team/wraps/discussions"
+                rel="noopener noreferrer"
+                target="_blank"
+              />
+            }
+          >
+            Get Help
+            <ArrowRight className="ml-2 h-4 w-4" />
           </Button>
         </CardContent>
       </Card>

@@ -816,11 +816,12 @@ export function BatchTable({
             <TooltipContent>Export as CSV</TooltipContent>
           </Tooltip>
           {canManage && (
-            <Button asChild size="default">
-              <Link href={`/${orgSlug}/emails/broadcasts/new`}>
-                <Plus className="mr-2 h-4 w-4" />
-                New Broadcast
-              </Link>
+            <Button
+              size="default"
+              render={<Link href={`/${orgSlug}/emails/broadcasts/new`} />}
+            >
+              <Plus className="mr-2 h-4 w-4" />
+              New Broadcast
             </Button>
           )}
         </ButtonGroup>
@@ -903,11 +904,15 @@ export function BatchTable({
                       </Button>
                     ) : (
                       canManage && (
-                        <Button asChild size="sm" variant="outline">
-                          <Link href={`/${orgSlug}/emails/broadcasts/new`}>
-                            <Plus className="mr-2 h-4 w-4" />
-                            Create your first broadcast
-                          </Link>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          render={
+                            <Link href={`/${orgSlug}/emails/broadcasts/new`} />
+                          }
+                        >
+                          <Plus className="mr-2 h-4 w-4" />
+                          Create your first broadcast
                         </Button>
                       )
                     )}

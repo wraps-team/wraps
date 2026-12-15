@@ -419,11 +419,12 @@ npx @wraps.dev/cli cdn upgrade`,
                 Learn about all CDN commands: init, status, verify, upgrade,
                 sync, and destroy.
               </p>
-              <Button asChild variant="outline">
-                <Link href="/docs/cli-reference/cdn">
-                  View CLI Docs
-                  <ArrowRight className="ml-2 h-4 w-4" />
-                </Link>
+              <Button
+                variant="outline"
+                render={<Link href="/docs/cli-reference/cdn" />}
+              >
+                View CLI Docs
+                <ArrowRight className="ml-2 h-4 w-4" />
               </Button>
             </CardContent>
           </Card>
@@ -436,11 +437,12 @@ npx @wraps.dev/cli cdn upgrade`,
               <p className="mb-4 text-muted-foreground text-sm">
                 Need help setting up AWS credentials? Check our setup guide.
               </p>
-              <Button asChild variant="outline">
-                <Link href="/docs/guides/aws-setup">
-                  View Guide
-                  <ArrowRight className="ml-2 h-4 w-4" />
-                </Link>
+              <Button
+                variant="outline"
+                render={<Link href="/docs/guides/aws-setup" />}
+              >
+                View Guide
+                <ArrowRight className="ml-2 h-4 w-4" />
               </Button>
             </CardContent>
           </Card>
@@ -455,15 +457,17 @@ npx @wraps.dev/cli cdn upgrade`,
             If you run into any issues, check our GitHub discussions or open an
             issue.
           </p>
-          <Button asChild>
-            <a
-              href="https://github.com/wraps-team/wraps/discussions"
-              rel="noopener noreferrer"
-              target="_blank"
-            >
-              Get Help
-              <ArrowRight className="ml-2 h-4 w-4" />
-            </a>
+          <Button
+            render={
+              <a
+                href="https://github.com/wraps-team/wraps/discussions"
+                rel="noopener noreferrer"
+                target="_blank"
+              />
+            }
+          >
+            Get Help
+            <ArrowRight className="ml-2 h-4 w-4" />
           </Button>
         </CardContent>
       </Card>

@@ -554,11 +554,9 @@ function DomainVerification({
   if (verifiedDomains.length === 0) {
     return (
       <div className="space-y-3">
-        <Button asChild>
-          <Link href={`/${orgSlug}/emails/domains`}>
-            Add a sending domain
-            <ArrowRightIcon className="ml-1 h-4 w-4" />
-          </Link>
+        <Button render={<Link href={`/${orgSlug}/emails/domains`} />}>
+          Add a sending domain
+          <ArrowRightIcon className="ml-1 h-4 w-4" />
         </Button>
         <CliCommandGuide
           command="wraps email domains add -d yourdomain.com"
@@ -820,19 +818,25 @@ function SendFirstEmailGuide({
             "Send a test email"
           )}
         </Button>
-        <Button asChild size="sm" variant="outline">
-          <Link href={`/${orgSlug}/settings/sender-defaults`}>
-            Configure Sender Defaults
-          </Link>
+        <Button
+          size="sm"
+          variant="outline"
+          render={<Link href={`/${orgSlug}/settings/sender-defaults`} />}
+        >
+          Configure Sender Defaults
         </Button>
-        <Button asChild size="sm" variant="outline">
-          <a
-            href="https://wraps.dev/docs/quickstart/email"
-            rel="noopener noreferrer"
-            target="_blank"
-          >
-            View SDK Guide
-          </a>
+        <Button
+          size="sm"
+          variant="outline"
+          render={
+            <a
+              href="https://wraps.dev/docs/quickstart/email"
+              rel="noopener noreferrer"
+              target="_blank"
+            />
+          }
+        >
+          View SDK Guide
         </Button>
       </div>
 
@@ -1301,14 +1305,19 @@ function DeployConnectGuide({ organizationId }: { organizationId: string }) {
             <p className="text-muted-foreground text-xs">
               Need help? Free 15-minute walkthrough.
             </p>
-            <Button asChild className="mt-1.5" size="sm" variant="outline">
-              <a
-                href={CAL_BOOKING_URL}
-                rel="noopener noreferrer"
-                target="_blank"
-              >
-                Book a Setup Call
-              </a>
+            <Button
+              className="mt-1.5"
+              size="sm"
+              variant="outline"
+              render={
+                <a
+                  href={CAL_BOOKING_URL}
+                  rel="noopener noreferrer"
+                  target="_blank"
+                />
+              }
+            >
+              Book a Setup Call
             </Button>
           </div>
         </div>
@@ -1659,15 +1668,19 @@ export function GettingStartedDashboard({
                   </pre>
                 </div>
 
-                <Button asChild className="w-full" variant="outline">
-                  <a
-                    href="https://wraps.dev/docs/quickstart/email"
-                    rel="noopener noreferrer"
-                    target="_blank"
-                  >
-                    <BookOpenIcon className="mr-2 h-4 w-4" />
-                    View Full Documentation
-                  </a>
+                <Button
+                  className="w-full"
+                  variant="outline"
+                  render={
+                    <a
+                      href="https://wraps.dev/docs/quickstart/email"
+                      rel="noopener noreferrer"
+                      target="_blank"
+                    />
+                  }
+                >
+                  <BookOpenIcon className="mr-2 h-4 w-4" />
+                  View Full Documentation
                 </Button>
               </div>
             </Panel>

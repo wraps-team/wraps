@@ -120,13 +120,13 @@ export default async function ExecutionDetailPage({
       <div className="flex items-center gap-4">
         <Button
           aria-label="Back to executions"
-          asChild
           size="icon"
           variant="ghost"
+          render={
+            <Link href={`/${orgSlug}/automations/${workflowId}/executions`} />
+          }
         >
-          <Link href={`/${orgSlug}/automations/${workflowId}/executions`}>
-            <ArrowLeft className="h-4 w-4" />
-          </Link>
+          <ArrowLeft className="h-4 w-4" />
         </Button>
         <div className="flex-1">
           <div className="flex items-center gap-3">

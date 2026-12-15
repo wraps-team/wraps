@@ -185,14 +185,20 @@ export function AlternativesPageLayout({ page }: { page: AlternativesPage }) {
         <ClosingPanel
           actions={
             <div className="flex flex-wrap gap-3">
-              <Button asChild size="lg" variant="brand">
-                <Link href="/docs/quickstart/email">
-                  Read the quickstart
-                  <ArrowRight className="ml-2 size-4" />
-                </Link>
+              <Button
+                size="lg"
+                variant="brand"
+                render={<Link href="/docs/quickstart/email" />}
+              >
+                Read the quickstart
+                <ArrowRight className="ml-2 size-4" />
               </Button>
-              <Button asChild size="lg" variant="outline">
-                <Link href="/tools/ses-calculator">Price your volume</Link>
+              <Button
+                size="lg"
+                variant="outline"
+                render={<Link href="/tools/ses-calculator" />}
+              >
+                Price your volume
               </Button>
             </div>
           }

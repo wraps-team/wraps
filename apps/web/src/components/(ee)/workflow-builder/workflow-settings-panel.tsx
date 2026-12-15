@@ -311,10 +311,13 @@ export function WorkflowSettingsPanel({
                 <p className="text-muted-foreground text-sm">
                   No AWS accounts connected
                 </p>
-                <Button asChild className="mt-2" size="sm" variant="outline">
-                  <Link href={`/${orgSlug}/settings/aws-accounts`}>
-                    Connect AWS Account
-                  </Link>
+                <Button
+                  className="mt-2"
+                  size="sm"
+                  variant="outline"
+                  render={<Link href={`/${orgSlug}/settings/aws-accounts`} />}
+                >
+                  Connect AWS Account
                 </Button>
               </div>
             )}

@@ -65,10 +65,11 @@ export default async function SMSAnalyticsPage({
             </EmptyDescription>
           </EmptyHeader>
           <EmptyContent>
-            <Button asChild variant="outline">
-              <Link href={`/${orgSlug}/setup`}>
-                Connect AWS to see analytics
-              </Link>
+            <Button
+              variant="outline"
+              render={<Link href={`/${orgSlug}/setup`} />}
+            >
+              Connect AWS to see analytics
             </Button>
           </EmptyContent>
         </Empty>

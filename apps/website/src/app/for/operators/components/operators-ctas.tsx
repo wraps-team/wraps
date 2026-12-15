@@ -13,23 +13,33 @@ function track(location: string, ctaText: string) {
 export function OperatorsHeroCTA() {
   return (
     <div className="flex flex-wrap items-center gap-3">
-      <Button asChild className="cursor-pointer" size="lg" variant="brand">
-        <a
-          href={SIGNUP_URL}
-          onClick={() => track("for_operators_hero", "Start free")}
-        >
-          Start free
-        </a>
+      <Button
+        className="cursor-pointer"
+        size="lg"
+        variant="brand"
+        render={
+          <a
+            href={SIGNUP_URL}
+            onClick={() => track("for_operators_hero", "Start free")}
+          />
+        }
+      >
+        Start free
       </Button>
-      <Button asChild className="cursor-pointer" size="lg" variant="outline">
-        <a
-          href="/tools"
-          onClick={() =>
-            track("for_operators_hero", "Check your sending setup")
-          }
-        >
-          Check your sending setup
-        </a>
+      <Button
+        className="cursor-pointer"
+        size="lg"
+        variant="outline"
+        render={
+          <a
+            href="/tools"
+            onClick={() =>
+              track("for_operators_hero", "Check your sending setup")
+            }
+          />
+        }
+      >
+        Check your sending setup
       </Button>
     </div>
   );
@@ -38,22 +48,32 @@ export function OperatorsHeroCTA() {
 export function OperatorsClosingActions() {
   return (
     <div className="flex flex-wrap gap-3">
-      <Button asChild className="cursor-pointer" size="lg" variant="brand">
-        <a
-          href={SIGNUP_URL}
-          onClick={() => track("for_operators_cta", "Start free")}
-        >
-          Start free
-          <ArrowRight aria-hidden="true" className="ms-2 size-4" />
-        </a>
+      <Button
+        className="cursor-pointer"
+        size="lg"
+        variant="brand"
+        render={
+          <a
+            href={SIGNUP_URL}
+            onClick={() => track("for_operators_cta", "Start free")}
+          />
+        }
+      >
+        Start free
+        <ArrowRight aria-hidden="true" className="ms-2 size-4" />
       </Button>
-      <Button asChild className="cursor-pointer" size="lg" variant="outline">
-        <a
-          href="/tools"
-          onClick={() => track("for_operators_cta", "Audit a sending domain")}
-        >
-          Audit a sending domain
-        </a>
+      <Button
+        className="cursor-pointer"
+        size="lg"
+        variant="outline"
+        render={
+          <a
+            href="/tools"
+            onClick={() => track("for_operators_cta", "Audit a sending domain")}
+          />
+        }
+      >
+        Audit a sending domain
       </Button>
     </div>
   );

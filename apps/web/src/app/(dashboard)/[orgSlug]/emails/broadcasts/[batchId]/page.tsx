@@ -89,10 +89,13 @@ export default async function BatchDetailPage({
             </EmptyDescription>
           </EmptyHeader>
           <EmptyContent>
-            <Button asChild variant="outline">
-              <Link href={`/${orgSlug}/emails/broadcasts/${batchId}`}>
-                Try again
-              </Link>
+            <Button
+              variant="outline"
+              render={
+                <Link href={`/${orgSlug}/emails/broadcasts/${batchId}`} />
+              }
+            >
+              Try again
             </Button>
           </EmptyContent>
         </Empty>
@@ -157,13 +160,11 @@ export default async function BatchDetailPage({
         <div className="flex items-center gap-4">
           <Button
             aria-label="Back to broadcasts"
-            asChild
             size="icon"
             variant="ghost"
+            render={<Link href={`/${orgSlug}/emails/broadcasts`} />}
           >
-            <Link href={`/${orgSlug}/emails/broadcasts`}>
-              <ArrowLeft className="h-4 w-4" />
-            </Link>
+            <ArrowLeft className="h-4 w-4" />
           </Button>
           <div>
             <h1 className="font-bold text-2xl tracking-tight">
@@ -191,11 +192,14 @@ export default async function BatchDetailPage({
             />
           )}
           {canEdit && (
-            <Button asChild variant="outline">
-              <Link href={`/${orgSlug}/emails/broadcasts/${batch.id}/edit`}>
-                <Pencil className="mr-2 h-4 w-4" />
-                Edit
-              </Link>
+            <Button
+              variant="outline"
+              render={
+                <Link href={`/${orgSlug}/emails/broadcasts/${batch.id}/edit`} />
+              }
+            >
+              <Pencil className="mr-2 h-4 w-4" />
+              Edit
             </Button>
           )}
           {canCancel && (

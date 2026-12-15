@@ -308,23 +308,18 @@ function HealthStat({
 
   return (
     <Button
-      asChild
       size="touch"
-      // `outline`, not `secondary`: the filled secondary surface measures 1.09:1
-      // against the card, so on an ordinary screen the applied filter was
-      // indistinguishable from the four that were not. `outline` keeps
-      // bg-background and carries a border at --border — a non-colour affordance
-      // that clears 3:1 and reads at a glance in both themes.
       variant={isCurrent ? "outline" : "ghost"}
+      render={
+        <Link
+          aria-current={isCurrent ? "true" : undefined}
+          href={href}
+          onClick={onNavigate}
+          scroll={false}
+        />
+      }
     >
-      <Link
-        aria-current={isCurrent ? "true" : undefined}
-        href={href}
-        onClick={onNavigate}
-        scroll={false}
-      >
-        {body}
-      </Link>
+      {body}
     </Button>
   );
 }

@@ -67,8 +67,12 @@ export default function EmailDetailError({
             <Button onClick={reset} size="sm">
               Try again
             </Button>
-            <Button asChild size="sm" variant="ghost">
-              <Link href={emailsHref}>Back to emails</Link>
+            <Button
+              size="sm"
+              variant="ghost"
+              render={<Link href={emailsHref} />}
+            >
+              Back to emails
             </Button>
           </div>
         </EmptyContent>

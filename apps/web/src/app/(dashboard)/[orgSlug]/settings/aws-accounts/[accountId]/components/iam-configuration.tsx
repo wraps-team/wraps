@@ -108,25 +108,30 @@ export function IAMConfiguration({
                 </div>
 
                 <div className="flex flex-wrap gap-2">
-                  <Button asChild>
-                    <a
-                      href="https://wraps.dev/byoc#what-syncs"
-                      rel="noopener noreferrer"
-                      target="_blank"
-                    >
-                      <ExternalLink className="mr-2 h-4 w-4" />
-                      View the current policy document
-                    </a>
+                  <Button
+                    render={
+                      <a
+                        href="https://wraps.dev/byoc#what-syncs"
+                        rel="noopener noreferrer"
+                        target="_blank"
+                      />
+                    }
+                  >
+                    <ExternalLink className="mr-2 h-4 w-4" />
+                    View the current policy document
                   </Button>
-                  <Button asChild variant="outline">
-                    <a
-                      href="https://console.aws.amazon.com/iam/home#/roles/wraps-console-access-role"
-                      rel="noopener noreferrer"
-                      target="_blank"
-                    >
-                      <ExternalLink className="mr-2 h-4 w-4" />
-                      Open the role in the IAM console
-                    </a>
+                  <Button
+                    variant="outline"
+                    render={
+                      <a
+                        href="https://console.aws.amazon.com/iam/home#/roles/wraps-console-access-role"
+                        rel="noopener noreferrer"
+                        target="_blank"
+                      />
+                    }
+                  >
+                    <ExternalLink className="mr-2 h-4 w-4" />
+                    Open the role in the IAM console
                   </Button>
                 </div>
 
@@ -180,17 +185,19 @@ export function IAMConfiguration({
                   </div>
                 </div>
 
-                <Button asChild>
-                  <a
-                    href={repair.stacksConsoleUrl}
-                    rel="noopener noreferrer"
-                    target="_blank"
-                  >
-                    <ExternalLink className="mr-2 h-4 w-4" />
-                    {repair.identified
-                      ? `Open the ${repair.stackName} stack`
-                      : "Open CloudFormation stacks"}
-                  </a>
+                <Button
+                  render={
+                    <a
+                      href={repair.stacksConsoleUrl}
+                      rel="noopener noreferrer"
+                      target="_blank"
+                    />
+                  }
+                >
+                  <ExternalLink className="mr-2 h-4 w-4" />
+                  {repair.identified
+                    ? `Open the ${repair.stackName} stack`
+                    : "Open CloudFormation stacks"}
                 </Button>
 
                 {repair.identified ? null : (

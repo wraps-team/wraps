@@ -207,18 +207,18 @@ export function PricingComparisonSection() {
                   Sends, contacts, and templates are always free
                 </p>
                 <Button
-                  asChild
                   className="shrink-0"
                   size="sm"
                   variant="outline"
+                  render={
+                    <a
+                      className="flex items-center gap-2"
+                      href="/tools/ses-calculator"
+                    />
+                  }
                 >
-                  <a
-                    className="flex items-center gap-2"
-                    href="/tools/ses-calculator"
-                  >
-                    Calculate exact costs
-                    <ArrowRight className="size-3.5" />
-                  </a>
+                  Calculate exact costs
+                  <ArrowRight className="size-3.5" />
                 </Button>
               </div>
             </div>

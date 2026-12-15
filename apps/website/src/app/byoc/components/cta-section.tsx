@@ -20,16 +20,20 @@ export function ByocCtaSection() {
           </p>
 
           <div className="flex flex-wrap items-center gap-3">
-            <Button asChild size="lg" variant="brand">
-              <a href="https://app.wraps.dev/auth?mode=signup">Start sending</a>
+            <Button
+              size="lg"
+              variant="brand"
+              render={<a href="https://app.wraps.dev/auth?mode=signup" />}
+            >
+              Start sending
             </Button>
             <Button
-              asChild
               className="border-background/30 bg-transparent text-background hover:bg-background/10 hover:text-background"
               size="lg"
               variant="outline"
+              render={<Link href="/docs/quickstart" />}
             >
-              <Link href="/docs/quickstart">Read the docs</Link>
+              Read the docs
             </Button>
           </div>
         </div>

@@ -8,19 +8,25 @@ import { CLOSING_CTA_LABELS, trackClosingCtaClick } from "@/lib/closing-cta";
 export function CTAButtons() {
   return (
     <div className="flex flex-wrap gap-3">
-      <Button asChild size="lg" variant="brand">
-        <a
-          href="https://app.wraps.dev/auth?mode=signup"
-          onClick={() => trackClosingCtaClick("primary")}
-        >
-          {CLOSING_CTA_LABELS.primary}
-          <ArrowRight aria-hidden="true" className="ms-2 size-4" />
-        </a>
+      <Button
+        size="lg"
+        variant="brand"
+        render={
+          <a
+            href="https://app.wraps.dev/auth?mode=signup"
+            onClick={() => trackClosingCtaClick("primary")}
+          />
+        }
+      >
+        {CLOSING_CTA_LABELS.primary}
+        <ArrowRight aria-hidden="true" className="ms-2 size-4" />
       </Button>
-      <Button asChild size="lg" variant="outline">
-        <a href="#how" onClick={() => trackClosingCtaClick("how")}>
-          {CLOSING_CTA_LABELS.how}
-        </a>
+      <Button
+        size="lg"
+        variant="outline"
+        render={<a href="#how" onClick={() => trackClosingCtaClick("how")} />}
+      >
+        {CLOSING_CTA_LABELS.how}
       </Button>
     </div>
   );

@@ -77,11 +77,13 @@ export default async function ExecutionsPage({
             View execution history and step-by-step traces
           </p>
         </div>
-        <Button asChild size="sm" variant="outline">
-          <Link href={`/${orgSlug}/automations/${workflowId}`}>
-            <Pencil className="mr-2 h-4 w-4" />
-            Edit workflow
-          </Link>
+        <Button
+          size="sm"
+          variant="outline"
+          render={<Link href={`/${orgSlug}/automations/${workflowId}`} />}
+        >
+          <Pencil className="mr-2 h-4 w-4" />
+          Edit workflow
         </Button>
       </div>
 

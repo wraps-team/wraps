@@ -55,13 +55,21 @@ export function ClosingPanel({
           {actions ?? (
             <div className="flex flex-wrap gap-3">
               {primary && (
-                <Button asChild size="lg" variant="brand">
-                  <a href={primary.href}>{primary.label}</a>
+                <Button
+                  size="lg"
+                  variant="brand"
+                  render={<a href={primary.href} />}
+                >
+                  {primary.label}
                 </Button>
               )}
               {secondary && (
-                <Button asChild size="lg" variant="outline">
-                  <a href={secondary.href}>{secondary.label}</a>
+                <Button
+                  size="lg"
+                  variant="outline"
+                  render={<a href={secondary.href} />}
+                >
+                  {secondary.label}
                 </Button>
               )}
             </div>
