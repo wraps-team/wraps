@@ -414,7 +414,7 @@ function createSession(queryClient: QueryClient, initial: Options) {
   const pendingTargets = new Set<Target>();
   let structural = 0;
   let text: TextSession | null = null;
-  // Held while a text session is pending or open, run when it ends.
+  // Held while a text session is pending, open, saving or refused; run when it ends.
   let renderDue = false;
   let visibleDue = false;
   let channel: FrameChannel | null = null;

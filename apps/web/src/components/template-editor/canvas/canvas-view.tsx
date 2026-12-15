@@ -14,6 +14,7 @@ import {
   useState,
 } from "react";
 import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
 import {
   type CanvasTree,
   isVisualEditable,
@@ -22,7 +23,11 @@ import {
 } from "./canvas-api";
 import { CanvasFrame } from "./canvas-frame";
 import { CanvasInspector } from "./canvas-inspector";
-import { type FlushResult, useCanvasEditor } from "./use-canvas-editor";
+import {
+  type CanvasNotice,
+  type FlushResult,
+  useCanvasEditor,
+} from "./use-canvas-editor";
 
 const WIDTHS = { desktop: 600, mobile: 375 } as const;
 type Device = keyof typeof WIDTHS;
@@ -89,7 +94,7 @@ export function CanvasView({
   if (!canvas.tree) {
     return canvas.treeError ? (
       <Unavailable
-        notice={canvas.notice?.message ?? null}
+        notice={canvas.notice}
         onOpenCode={onOpenCode}
         reasons={[canvas.treeError]}
         title="This template can't be loaded in the visual editor"
@@ -104,7 +109,7 @@ export function CanvasView({
   if (!isVisualEditable(canvas.tree)) {
     return (
       <Unavailable
-        notice={canvas.notice?.message ?? null}
+        notice={canvas.notice}
         onOpenCode={onOpenCode}
         reasons={reasonsOf(canvas.tree)}
         title="This template can only be edited as code"
@@ -261,14 +266,23 @@ function Unavailable({
   title: string;
   reasons: string[];
   /** The canvas's notice, such as a text edit lost when the frame went away. */
-  notice: string | null;
+  notice: CanvasNotice | null;
   onOpenCode: () => void;
 }) {
   return (
     <div className="flex flex-1 items-center justify-center p-8">
       <div className="max-w-md space-y-3">
         <h2 className="font-medium text-base">{title}</h2>
-        <output className="block text-sm">{notice}</output>
+        {notice ? (
+          <output
+            className={cn(
+              "block text-sm",
+              notice.tone === "error" && "text-destructive"
+            )}
+          >
+            {notice.message}
+          </output>
+        ) : null}
         {reasons.length > 0 ? (
           <ul className="list-inside list-disc space-y-1 text-muted-foreground text-sm">
             {reasons.map((reason) => (

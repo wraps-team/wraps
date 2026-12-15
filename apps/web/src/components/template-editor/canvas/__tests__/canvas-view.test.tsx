@@ -6,9 +6,12 @@ import { act, cleanup, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { CanvasTree } from "../canvas-api";
 import { CanvasView } from "../canvas-view";
+import type { CanvasNotice } from "../use-canvas-editor";
 
 const select = vi.fn();
 let hookState: { shifted: boolean; stale: boolean };
+let codeOnly = false;
+let notice: CanvasNotice | null = null;
 
 const tree: CanvasTree = {
   bundleHash: "h",
@@ -26,12 +29,12 @@ const tree: CanvasTree = {
 
 vi.mock("../use-canvas-editor", () => ({
   useCanvasEditor: () => ({
-    tree,
+    tree: { ...tree, codeOnly },
     treeError: null,
     selectedId: null,
     structuralPending: false,
     opError: null,
-    notice: null,
+    notice,
     saving: false,
     canUndo: false,
     frame: {
@@ -53,6 +56,8 @@ vi.mock("../use-canvas-editor", () => ({
 afterEach(() => {
   cleanup();
   select.mockClear();
+  codeOnly = false;
+  notice = null;
 });
 
 async function clickFrame(id: string) {
@@ -97,5 +102,29 @@ describe("CanvasView", () => {
     view();
     await clickFrame("0.0#h");
     expect(select).not.toHaveBeenCalled();
+  });
+
+  it("the code-only screen shows no status line without a notice, and a notice in its tone", () => {
+    hookState = { shifted: false, stale: false };
+    codeOnly = true;
+    view();
+    expect(
+      screen.getByText("This template can only be edited as code")
+    ).toBeTruthy();
+    expect(screen.queryByRole("status")).toBeNull();
+
+    cleanup();
+    notice = { tone: "error", message: "Your last text edit wasn't saved" };
+    view();
+    const line = screen.getByRole("status");
+    expect(line.textContent).toBe("Your last text edit wasn't saved");
+    expect(line.className).toContain("text-destructive");
+
+    cleanup();
+    notice = { tone: "info", message: "Finish the text edit first" };
+    view();
+    expect(screen.getByRole("status").className).not.toContain(
+      "text-destructive"
+    );
   });
 });

@@ -735,10 +735,10 @@ describe("CodeTemplateEditor: the Visual view", () => {
       });
       return {
         api,
-        /** Nothing told the island to drop the text, and the frame kept its document. */
         /** Escape in the island: it tells the dashboard the edit was discarded. */
         escape: () =>
           fromFrame(frame, { type: "wraps-canvas:cancelled", id: "0.0#h" }),
+        /** Nothing told the island to drop the text, and the frame kept its document. */
         expectTextKept: () => {
           expect(commands("wraps-canvas:cancel")).toHaveLength(0);
           expect(commands("wraps-canvas:saved")).toHaveLength(0);
