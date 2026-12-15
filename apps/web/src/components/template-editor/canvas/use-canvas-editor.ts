@@ -850,7 +850,8 @@ function createSession(queryClient: QueryClient, initial: Options) {
       if (!quiet) {
         set({ notice: { tone: "error", message: NOTICES.blockChanged } });
       }
-      return failed(BLOCK_CHANGED);
+      // Dropped because a changed tree was taken in (see `adoptTree`).
+      return failed(BLOCK_CHANGED, "unchanged");
     }
     const tree = state.tree;
     if (!tree || tree.rootId === null || bundleHash === null) {

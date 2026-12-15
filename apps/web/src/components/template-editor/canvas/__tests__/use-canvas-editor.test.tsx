@@ -2456,6 +2456,73 @@ describe("useCanvasEditor text edits", () => {
     expect(h.result.current.tree?.bundleHash).toBe("hash-elsewhere");
   });
 
+  /**
+   * A commit queued behind a keep that 409s: the keep drops the draft and
+   * takes in the template as another editor left it (the block still there,
+   * with `runs`), which drops the commit's target before any `/ops` is sent.
+   * The keep is the retry of one that got a 429 after the session started.
+   */
+  async function commitBehindAKeepConflict(h: Hook, runs: unknown[]) {
+    const frame = bindFrame(h);
+    await selectHeading(h);
+    await styleSelected(h, "padding", "8px");
+    await tick(RENDER_DEBOUNCE_MS);
+    let answerKeep: (reply: Reply) => void = () => undefined;
+    api.s.override = (c) =>
+      c.path.endsWith("/keep")
+        ? new Promise<Reply>((resolve) => {
+            answerKeep = resolve;
+          })
+        : undefined;
+    await tick(IDLE_KEEP_MS);
+    expect(api.keeps()).toHaveLength(1);
+    await act(async () => {
+      h.result.current.requestEdit(block());
+    });
+    await act(async () => {
+      answerKeep({ status: 429, body: { error: "rate_limited" } });
+    });
+    await tick();
+    expect(h.result.current.textEdit?.phase).toBe("open");
+    const id = block();
+    await tick(KEEP_RETRY_MS);
+    expect(api.keeps()).toHaveLength(2);
+    frame.enter(RUNS);
+    await tick();
+    expect(h.result.current.textEdit?.phase).toBe("saving");
+    api.s.override = refreshedTo(id, elsewhere(id), runs);
+    await act(async () => {
+      answerKeep(CONFLICT);
+    });
+    await tick();
+    // The target was dropped: the commit never reached the API.
+    expect(setInlines()).toHaveLength(0);
+    return { frame, id };
+  }
+
+  it("a commit whose target a keep's conflict dropped, with the block's text changed elsewhere: refused without retry", async () => {
+    const h = await mount();
+    const { frame, id } = await commitBehindAKeepConflict(h, [
+      { type: "text", text: "Hello from elsewhere", marks: [] },
+    ]);
+    expect(frame.answers()).toEqual([
+      expect.objectContaining({ type: "wraps-canvas:refused", id, retry: false }),
+    ]);
+    expect(h.result.current.textEdit).toEqual({ phase: "refused", id });
+  });
+
+  it("a commit whose target a keep's conflict dropped, with the block's text unchanged: refused with retry, and Enter saves it", async () => {
+    const h = await mount();
+    const { frame, id } = await commitBehindAKeepConflict(h, HELLO);
+    expect(frame.answers()).toEqual([
+      expect.objectContaining({ type: "wraps-canvas:refused", id, retry: true }),
+    ]);
+    frame.enter(RUNS);
+    await tick();
+    expect(setInlines()).toHaveLength(1);
+    expect(frame.answers().at(-1)).toEqual({ type: "wraps-canvas:saved", id });
+  });
+
   it("refused, Enter, refused again, then Escape: each refusal keeps the island open, and Escape ends the session so exits go ahead", async () => {
     const h = await mount();
     const frame = bindFrame(h);
