@@ -24,6 +24,7 @@ import * as React from "react";
 
 function Menubar({
   className,
+  modal = false,
   ...props
 }: Omit<React.ComponentProps<typeof MenubarRoot>, "className"> & {
   className?: string;
@@ -35,6 +36,7 @@ function Menubar({
         className
       )}
       data-slot="menubar"
+      modal={modal}
       {...props}
     />
   );
@@ -114,7 +116,7 @@ function MenubarItem({
   variant = "default",
   render,
   ...props
-}: Omit<React.ComponentProps<typeof MenuItem>, "className"> & {
+}: Omit<React.ComponentProps<typeof MenuItem>, "className" | "onClick"> & {
   className?: string;
   inset?: boolean;
   variant?: "default" | "destructive";
@@ -142,7 +144,7 @@ function MenubarCheckboxItem({
   ...props
 }: Omit<
   React.ComponentProps<typeof MenuCheckboxItem>,
-  "className" | "value" | "children"
+  "className" | "value" | "children" | "onClick"
 > & {
   children?: React.ReactNode;
   className?: string;
@@ -195,7 +197,7 @@ function MenubarRadioItem({
   ...props
 }: Omit<
   React.ComponentProps<typeof MenuRadioItem>,
-  "className" | "children"
+  "className" | "children" | "onClick"
 > & {
   children?: React.ReactNode;
   className?: string;

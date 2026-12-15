@@ -21,9 +21,12 @@ import { cn } from "@wraps/ui/lib/utils";
 import { CheckIcon, ChevronRightIcon, CircleIcon } from "lucide-react";
 import * as React from "react";
 
-function DropdownMenu({ ...props }: React.ComponentProps<typeof Menu>) {
+function DropdownMenu({
+  modal = true,
+  ...props
+}: React.ComponentProps<typeof Menu>) {
   const container = usePopupContainer();
-  return <Menu container={container} {...props} />;
+  return <Menu container={container} modal={modal} {...props} />;
 }
 
 function DropdownMenuTrigger({
@@ -86,7 +89,7 @@ function DropdownMenuItem({
   variant = "default",
   render,
   ...props
-}: Omit<React.ComponentProps<typeof MenuItem>, "className"> & {
+}: Omit<React.ComponentProps<typeof MenuItem>, "className" | "onClick"> & {
   className?: string;
   inset?: boolean;
   variant?: "default" | "destructive";
@@ -114,7 +117,7 @@ function DropdownMenuCheckboxItem({
   ...props
 }: Omit<
   React.ComponentProps<typeof MenuCheckboxItem>,
-  "className" | "value" | "children"
+  "className" | "value" | "children" | "onClick"
 > & {
   children?: React.ReactNode;
   className?: string;
@@ -171,7 +174,7 @@ function DropdownMenuRadioItem({
   ...props
 }: Omit<
   React.ComponentProps<typeof MenuRadioItem>,
-  "className" | "children"
+  "className" | "children" | "onClick"
 > & {
   children?: React.ReactNode;
   className?: string;

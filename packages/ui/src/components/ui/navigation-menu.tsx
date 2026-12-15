@@ -2,6 +2,7 @@
 
 import * as NavigationMenuPrimitive from "@ui-sdk/react/navigation-menu";
 import { usePopupContainer } from "@wraps/ui/lib/popup-container";
+import { partRender } from "@wraps/ui/lib/render";
 import { cn } from "@wraps/ui/lib/utils";
 import { cva } from "class-variance-authority";
 import { ChevronDownIcon } from "lucide-react";
@@ -76,6 +77,7 @@ const navigationMenuTriggerStyle = cva(
 function NavigationMenuTrigger({
   className,
   children,
+  render,
   ...props
 }: Omit<
   React.ComponentProps<typeof NavigationMenuPrimitive.NavigationMenuTrigger>,
@@ -86,7 +88,12 @@ function NavigationMenuTrigger({
   return (
     <NavigationMenuPrimitive.NavigationMenuTrigger
       className={cn(navigationMenuTriggerStyle(), "group", className)}
-      data-slot="navigation-menu-trigger"
+      render={partRender({
+        slot: "navigation-menu-trigger",
+        tag: "button",
+        render,
+        button: true,
+      })}
       {...props}
     >
       {children}{" "}
