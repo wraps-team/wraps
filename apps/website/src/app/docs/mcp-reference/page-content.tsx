@@ -900,8 +900,9 @@ export default function McpReferencePageContent() {
             </code>
             . A key with{" "}
             <code className="rounded bg-muted px-1.5 py-0.5">agents:write</code>{" "}
-            could approve its own held send or loosen its own policy, so a held send is approved in the Wraps dashboard,
-            not by the agent that sent it.
+            could approve its own held send or loosen its own policy, so a held
+            send is approved in the Wraps dashboard, not by the agent that sent
+            it.
           </li>
         </ul>
 
