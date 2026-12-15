@@ -15,16 +15,17 @@ function ScrollArea({
   className,
   children,
   ...props
-}: React.ComponentProps<typeof ScrollAreaRoot>) {
+}: Omit<React.ComponentProps<typeof ScrollAreaRoot>, "className"> & {
+  className?: string;
+}) {
   return (
     <ScrollAreaRoot
-      className={cn("relative", className as string)}
+      className={cn("relative", className)}
       data-slot="scroll-area"
-      type="hover"
       {...props}
     >
       <ScrollAreaViewport
-        className="size-full rounded-[inherit] outline-none transition-[color,box-shadow] focus-visible:outline-1 focus-visible:ring-[3px] focus-visible:ring-ring"
+        className="size-full overflow-x-hidden! rounded-[inherit] outline-none transition-[color,box-shadow] focus-visible:outline-1 focus-visible:ring-[3px] focus-visible:ring-ring"
         data-slot="scroll-area-viewport"
       >
         {/* Radix wrapped the content in a table so wide content sized the
@@ -43,16 +44,18 @@ function ScrollBar({
   className,
   orientation = "vertical",
   ...props
-}: React.ComponentProps<typeof ScrollAreaScrollbar>) {
+}: Omit<React.ComponentProps<typeof ScrollAreaScrollbar>, "className"> & {
+  className?: string;
+}) {
   return (
     <ScrollAreaScrollbar
       className={cn(
-        "flex touch-none select-none p-px transition-colors",
+        "flex touch-none select-none p-px opacity-0 transition-[color,opacity] data-visible:opacity-100",
         orientation === "vertical" &&
           "h-full w-2.5 border-l border-l-transparent",
         orientation === "horizontal" &&
           "h-2.5 flex-col border-t border-t-transparent",
-        className as string
+        className
       )}
       data-slot="scroll-area-scrollbar"
       orientation={orientation}

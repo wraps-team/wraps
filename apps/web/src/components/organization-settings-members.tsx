@@ -447,7 +447,7 @@ export function OrganizationSettingsMembers({
                       <Avatar className="h-10 w-10">
                         <AvatarImage
                           alt={member.user.name}
-                          src={member.user.image || ""}
+                          src={member.user.image || undefined}
                         />
                         <AvatarFallback>
                           {getInitials(member.user.name)}

@@ -9,12 +9,14 @@ function Separator({
   orientation = "horizontal",
   decorative = true,
   ...props
-}: React.ComponentProps<typeof SdkSeparator>) {
+}: Omit<React.ComponentProps<typeof SdkSeparator>, "className"> & {
+  className?: string;
+}) {
   return (
     <SdkSeparator
       className={cn(
         "shrink-0 bg-border data-[orientation=horizontal]:h-px data-[orientation=vertical]:h-full data-[orientation=horizontal]:w-full data-[orientation=vertical]:w-px",
-        className as string
+        className
       )}
       data-slot="separator"
       decorative={decorative}

@@ -21,8 +21,9 @@ const progressVariants = cva("h-full w-full flex-1 transition-all", {
 });
 
 export interface ProgressProps
-  extends React.ComponentProps<typeof ProgressRoot>,
+  extends Omit<React.ComponentProps<typeof ProgressRoot>, "className">,
     VariantProps<typeof progressVariants> {
+  className?: string;
   indicatorClassName?: string;
 }
 
@@ -36,7 +37,7 @@ function Progress({
     <ProgressRoot
       className={cn(
         "relative h-2 w-full overflow-hidden bg-primary/20",
-        className as string
+        className
       )}
       data-slot="progress"
       {...props}

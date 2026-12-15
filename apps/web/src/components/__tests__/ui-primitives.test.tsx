@@ -21,6 +21,7 @@ import {
 import { Checkbox } from "@wraps/ui/components/ui/checkbox";
 import { Label } from "@wraps/ui/components/ui/label";
 import { Progress } from "@wraps/ui/components/ui/progress";
+import { ScrollArea } from "@wraps/ui/components/ui/scroll-area";
 import { Separator } from "@wraps/ui/components/ui/separator";
 import { Slider } from "@wraps/ui/components/ui/slider";
 import { Switch } from "@wraps/ui/components/ui/switch";
@@ -41,11 +42,11 @@ describe("Checkbox", () => {
     expect(box).not.toBeChecked();
 
     await userEvent.click(box);
-    expect(onCheckedChange).toHaveBeenLastCalledWith(true, expect.anything());
+    expect(onCheckedChange.mock.calls.at(-1)?.[0]).toBe(true);
     expect(box).toBeChecked();
 
     await userEvent.click(box);
-    expect(onCheckedChange).toHaveBeenLastCalledWith(false, expect.anything());
+    expect(onCheckedChange.mock.calls.at(-1)?.[0]).toBe(false);
     expect(box).not.toBeChecked();
   });
 
@@ -157,7 +158,7 @@ describe("Slider", () => {
         <Slider
           max={100}
           min={50}
-          onValueChange={(next) => setValue([next].flat())}
+          onValueChange={setValue}
           onValueCommit={onValueCommit}
           step={5}
           value={value}
@@ -212,14 +213,20 @@ describe("Avatar", () => {
     expect(screen.getByText("AB")).toBeVisible();
   });
 
-  it("keeps the fallback while an image has not loaded", () => {
+  it("shows the fallback until the image loads, then the image replaces it", () => {
     render(
       <Avatar>
         <AvatarImage alt="Ada" src="/ada.png" />
         <AvatarFallback>AL</AvatarFallback>
       </Avatar>
     );
+    const image = document.querySelector("img") as HTMLImageElement;
     expect(screen.getByText("AL")).toBeVisible();
+    expect(image).toHaveAttribute("aria-hidden", "true");
+
+    fireEvent.load(image);
+    expect(screen.queryByText("AL")).not.toBeInTheDocument();
+    expect(image).not.toHaveAttribute("aria-hidden");
   });
 });
 
@@ -241,9 +248,9 @@ describe("Separator", () => {
 });
 
 describe("AspectRatio", () => {
-  it("sizes its box to a common ratio with a static class", () => {
+  it("sizes its box to the ratio with a static class", () => {
     const { container } = render(
-      <AspectRatio ratio={16 / 9}>
+      <AspectRatio ratio="16/9">
         <span>x</span>
       </AspectRatio>
     );
@@ -252,10 +259,43 @@ describe("AspectRatio", () => {
     );
   });
 
-  it("applies any other ratio to the element", () => {
-    const { container } = render(<AspectRatio ratio={2} />);
-    expect(container.querySelector('[data-slot="aspect-ratio"]')).toHaveStyle({
-      aspectRatio: "2",
-    });
+  it("defaults to a square", () => {
+    const { container } = render(<AspectRatio />);
+    expect(container.querySelector('[data-slot="aspect-ratio"]')).toHaveClass(
+      "aspect-square"
+    );
+  });
+});
+
+describe("ScrollArea", () => {
+  // jsdom computes no Tailwind and has no layout, so this pins the class
+  // strings that hide the scrollbar until the SDK marks it visible and that
+  // clip sideways overflow. Real rendering is checked in the browser.
+  it("hides the scrollbar until it is marked visible, and clips sideways overflow", () => {
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        observe() {
+          // jsdom has no layout
+        }
+        unobserve() {
+          // jsdom has no layout
+        }
+        disconnect() {
+          // jsdom has no layout
+        }
+      }
+    );
+    const { container } = render(
+      <ScrollArea>
+        <p>content</p>
+      </ScrollArea>
+    );
+    const bar = container.querySelector('[data-slot="scroll-area-scrollbar"]');
+    expect(bar).toHaveClass("opacity-0", "data-visible:opacity-100");
+    expect(
+      container.querySelector('[data-slot="scroll-area-viewport"]')
+    ).toHaveClass("overflow-x-hidden!");
+    vi.unstubAllGlobals();
   });
 });

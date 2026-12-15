@@ -28,7 +28,9 @@ function Slider({
   min = 0,
   max = 100,
   ...props
-}: React.ComponentProps<typeof SliderRoot>) {
+}: Omit<React.ComponentProps<typeof SliderRoot<number[]>>, "className"> & {
+  className?: string;
+}) {
   const _values = React.useMemo(
     () =>
       Array.isArray(value)
@@ -43,7 +45,7 @@ function Slider({
     <SliderRoot
       className={cn(
         "relative flex w-full touch-none select-none items-center data-[orientation=vertical]:h-full data-[orientation=vertical]:min-h-44 data-[orientation=vertical]:w-auto data-[orientation=vertical]:flex-col data-[disabled]:opacity-50",
-        className as string
+        className
       )}
       data-slot="slider"
       defaultValue={defaultValue}

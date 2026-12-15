@@ -11,12 +11,14 @@ import type * as React from "react";
 function Avatar({
   className,
   ...props
-}: React.ComponentProps<typeof AvatarRoot>) {
+}: Omit<React.ComponentProps<typeof AvatarRoot>, "className"> & {
+  className?: string;
+}) {
   return (
     <AvatarRoot
       className={cn(
         "relative flex size-8 shrink-0 overflow-hidden rounded-full",
-        className as string
+        className
       )}
       data-slot="avatar"
       {...props}
@@ -27,10 +29,12 @@ function Avatar({
 function AvatarImage({
   className,
   ...props
-}: React.ComponentProps<typeof AvatarImagePart>) {
+}: Omit<React.ComponentProps<typeof AvatarImagePart>, "className"> & {
+  className?: string;
+}) {
   return (
     <AvatarImagePart
-      className={cn("aspect-square size-full", className as string)}
+      className={cn("aspect-square size-full", className)}
       data-slot="avatar-image"
       {...props}
     />
@@ -40,12 +44,14 @@ function AvatarImage({
 function AvatarFallback({
   className,
   ...props
-}: React.ComponentProps<typeof AvatarFallbackPart>) {
+}: Omit<React.ComponentProps<typeof AvatarFallbackPart>, "className"> & {
+  className?: string;
+}) {
   return (
     <AvatarFallbackPart
       className={cn(
         "flex size-full items-center justify-center rounded-full bg-muted",
-        className as string
+        className
       )}
       data-slot="avatar-fallback"
       {...props}
