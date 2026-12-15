@@ -1313,6 +1313,8 @@ These tools call the Wraps API for your organization. Each one is a read (R), a 
 - Write: `create_broadcast`, `update_broadcast`, `duplicate_broadcast`
 - Destructive: `send_broadcast`, `resume_broadcast`, `cancel_broadcast`
 
+`get_broadcast_content` returns at most 50,000 characters of `htmlContent`; when `htmlTruncated` is `true`, `htmlLength` gives the full length. A broadcast made from a template (`templateId` set) keeps its body in the template, so read it with `get_template`.
+
 #### Events
 - Read: `list_events`, `get_event`, `get_event_analytics`, `list_event_names`
 - Destructive: `track_event`, `track_events`
@@ -1363,7 +1365,7 @@ These tools call the Wraps API for your organization. Each one is a read (R), a 
 #### AWS accounts, domains and account suppressions
 - Read: `list_aws_accounts`, `list_domains`, `get_domain`, `list_account_suppressions`
 
-`list_aws_accounts` returns the Wraps id (`awsAccountId`) the other tools take. `list_domains` and `get_domain` read the SES sending identities live and show verification and DKIM detail. `list_account_suppressions` lists the SES account-level suppression list, with the reason (BOUNCE or COMPLAINT); add and remove addresses with `add_suppression` and `remove_suppression`.
+`list_aws_accounts` returns the Wraps id, in its `id` field, that the other tools take as `awsAccountId`. `list_domains` reads the SES sending identities live and shows each one's verification status and whether sending is enabled. It returns at most 200 identities; when `truncated` is `true`, narrow by `awsAccountId`, `identityType` or `search`. `get_domain` reads one identity live and shows its DKIM, custom MAIL FROM and feedback forwarding detail. `list_account_suppressions` lists the SES account-level suppression list, with the reason (BOUNCE or COMPLAINT); add and remove addresses with `add_suppression` and `remove_suppression`.
 
 #### Account health
 - Read: `get_account_health`
