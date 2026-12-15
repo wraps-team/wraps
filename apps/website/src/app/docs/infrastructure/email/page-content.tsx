@@ -798,8 +798,8 @@ export default function InfrastructureEmailPageContent() {
                 All available email CLI commands and options.
               </p>
               <Button
-                variant="outline"
                 render={<Link href="/docs/cli-reference/email" />}
+                variant="outline"
               >
                 View CLI Docs
                 <ArrowRight className="ml-2 h-4 w-4" />
@@ -816,8 +816,8 @@ export default function InfrastructureEmailPageContent() {
                 Send emails with the TypeScript SDK after deploying.
               </p>
               <Button
-                variant="outline"
                 render={<Link href="/docs/sdk-reference" />}
+                variant="outline"
               >
                 View SDK Docs
                 <ArrowRight className="ml-2 h-4 w-4" />
@@ -834,8 +834,8 @@ export default function InfrastructureEmailPageContent() {
                 Compare presets and customize your configuration.
               </p>
               <Button
-                variant="outline"
                 render={<Link href="/docs/guides/configuration-presets" />}
+                variant="outline"
               >
                 View Guide
                 <ArrowRight className="ml-2 h-4 w-4" />
@@ -866,8 +866,8 @@ export default function InfrastructureEmailPageContent() {
                 instead of the CLI.
               </p>
               <Button
-                variant="outline"
                 render={<Link href="/docs/cdk-reference" />}
+                variant="outline"
               >
                 View CDK Docs
                 <ArrowRight className="ml-2 h-4 w-4" />

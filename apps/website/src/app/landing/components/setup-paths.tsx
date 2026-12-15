@@ -185,8 +185,6 @@ export function SetupPaths({ links }: { links: SetupAgentLinks }) {
               ))}
             </ol>
             <Button
-              size="lg"
-              variant="brand"
               render={
                 <a
                   href="https://app.wraps.dev/auth?mode=signup"
@@ -195,6 +193,8 @@ export function SetupPaths({ links }: { links: SetupAgentLinks }) {
                   }
                 />
               }
+              size="lg"
+              variant="brand"
             >
               Start free and connect
             </Button>

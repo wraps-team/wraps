@@ -758,9 +758,9 @@ export default function CustomEventsPageContent() {
                   events.
                 </p>
                 <Button
+                  render={<Link href="/docs/guides/workflows" />}
                   size="sm"
                   variant="outline"
-                  render={<Link href="/docs/guides/workflows" />}
                 >
                   Workflow guide
                   <ArrowRight className="ml-1 h-3 w-3" />
@@ -779,9 +779,9 @@ export default function CustomEventsPageContent() {
                   Receive real-time delivery events at your HTTPS endpoint.
                 </p>
                 <Button
+                  render={<Link href="/docs/guides/webhooks" />}
                   size="sm"
                   variant="outline"
-                  render={<Link href="/docs/guides/webhooks" />}
                 >
                   Webhooks guide
                   <ArrowRight className="ml-1 h-3 w-3" />

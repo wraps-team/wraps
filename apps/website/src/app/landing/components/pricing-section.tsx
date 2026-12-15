@@ -106,8 +106,8 @@ export function PricingSection() {
                 </ul>
                 <div className="mt-auto grid">
                   <Button
-                    variant={plan.id === "pro" ? "brand" : "outline"}
                     render={<a href={tier.ctaLink} />}
+                    variant={plan.id === "pro" ? "brand" : "outline"}
                   >
                     {plan.cta}
                   </Button>

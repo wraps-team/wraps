@@ -420,8 +420,8 @@ npx @wraps.dev/cli cdn upgrade`,
                 sync, and destroy.
               </p>
               <Button
-                variant="outline"
                 render={<Link href="/docs/cli-reference/cdn" />}
+                variant="outline"
               >
                 View CLI Docs
                 <ArrowRight className="ml-2 h-4 w-4" />
@@ -438,8 +438,8 @@ npx @wraps.dev/cli cdn upgrade`,
                 Need help setting up AWS credentials? Check our setup guide.
               </p>
               <Button
-                variant="outline"
                 render={<Link href="/docs/guides/aws-setup" />}
+                variant="outline"
               >
                 View Guide
                 <ArrowRight className="ml-2 h-4 w-4" />

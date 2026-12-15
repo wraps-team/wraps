@@ -143,7 +143,6 @@ export default function AboutPage() {
           <div className="mt-6 flex flex-wrap gap-3">
             <Button
               className="cursor-pointer"
-              variant="brand"
               render={
                 <a
                   href="https://github.com/wraps-team/wraps"
@@ -151,14 +150,15 @@ export default function AboutPage() {
                   target="_blank"
                 />
               }
+              variant="brand"
             >
               <Github aria-hidden className="size-4" />
               View on GitHub
             </Button>
             <Button
               className="cursor-pointer"
-              variant="outline"
               render={<Link href="/docs" />}
+              variant="outline"
             >
               Read the docs
             </Button>
@@ -177,15 +177,15 @@ export default function AboutPage() {
           <div className="mt-6 flex flex-wrap gap-3">
             <Button
               className="cursor-pointer"
-              variant="outline"
               render={<Link href="/contact" />}
+              variant="outline"
             >
               Contact us
             </Button>
             <Button
               className="cursor-pointer"
-              variant="outline"
               render={<Link href="/privacy" />}
+              variant="outline"
             >
               Privacy policy
             </Button>

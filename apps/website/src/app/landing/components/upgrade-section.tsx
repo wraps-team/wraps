@@ -343,18 +343,18 @@ export function UpgradeSection() {
           <div className="flex flex-col items-center gap-4 sm:flex-row sm:justify-center">
             <Button
               className="border-success/50 bg-background text-success hover:bg-success/10 dark:text-success"
-              size="lg"
-              variant="outline"
               render={
                 <a href="https://app.wraps.dev/auth?mode=signup&plan=free" />
               }
+              size="lg"
+              variant="outline"
             >
               Start Free
             </Button>
             <Button
+              render={<Link href="/platform" />}
               size="lg"
               variant="brand"
-              render={<Link href="/platform" />}
             >
               See Platform Details
               <ArrowRight aria-hidden="true" className="ml-2 h-4 w-4" />

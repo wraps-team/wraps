@@ -95,7 +95,7 @@ export default function ReferencePageContent() {
                 </div>
               </CardHeader>
               <CardContent className="pt-0">
-                <Button variant="outline" render={<Link href={ref.href} />}>
+                <Button render={<Link href={ref.href} />} variant="outline">
                   View Reference
                   <ArrowRight className="ml-2 h-4 w-4" />
                 </Button>

@@ -1395,8 +1395,8 @@ export default function McpReferencePageContent() {
                 framework.
               </p>
               <Button
-                variant="outline"
                 render={<Link href="/docs/quickstart/email/agents" />}
+                variant="outline"
               >
                 View Quickstart
                 <ArrowRight className="ml-2 h-4 w-4" />
@@ -1413,8 +1413,8 @@ export default function McpReferencePageContent() {
                 Every method, option, and response shape in @wraps.dev/email.
               </p>
               <Button
-                variant="outline"
                 render={<Link href="/docs/sdk-reference" />}
+                variant="outline"
               >
                 View SDK Docs
                 <ArrowRight className="ml-2 h-4 w-4" />

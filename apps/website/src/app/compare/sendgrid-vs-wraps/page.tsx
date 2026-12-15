@@ -972,14 +972,14 @@ export default function SendGridVsWrapsPage() {
               days of dashboard history.
             </p>
             <div className="flex flex-col justify-center gap-4 sm:flex-row">
-              <Button size="lg" render={<Link href="/docs/quickstart" />}>
+              <Button render={<Link href="/docs/quickstart" />} size="lg">
                 Get Started
                 <ArrowRight className="ml-2 size-4" />
               </Button>
               <Button
+                render={<Link href="/tools/ses-calculator" />}
                 size="lg"
                 variant="outline"
-                render={<Link href="/tools/ses-calculator" />}
               >
                 Calculate Your Costs
               </Button>

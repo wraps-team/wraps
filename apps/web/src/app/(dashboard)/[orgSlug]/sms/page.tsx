@@ -209,13 +209,12 @@ export default async function SMSPage({ params, searchParams }: SMSPageProps) {
           <EmptyContent>
             <div className="flex gap-2">
               <Button
-                variant="outline"
                 render={<Link href={`/${orgSlug}/setup`} />}
+                variant="outline"
               >
                 Connect AWS to start sending
               </Button>
               <Button
-                variant="ghost"
                 render={
                   <a
                     href="https://wraps.dev/docs/quickstart/sms"
@@ -223,6 +222,7 @@ export default async function SMSPage({ params, searchParams }: SMSPageProps) {
                     target="_blank"
                   />
                 }
+                variant="ghost"
               >
                 View documentation
               </Button>

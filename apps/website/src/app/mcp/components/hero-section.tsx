@@ -94,16 +94,14 @@ export function McpHeroSection() {
 
             <div className="flex flex-col gap-3 sm:flex-row">
               <Button
+                render={<Link href="/docs/mcp-reference" />}
                 size="lg"
                 variant="brand"
-                render={<Link href="/docs/mcp-reference" />}
               >
                 Read the MCP docs
                 <ArrowRight className="ml-2 size-4" />
               </Button>
               <Button
-                size="lg"
-                variant="outline"
                 render={
                   <a
                     href="https://www.npmjs.com/package/@wraps.dev/mcp"
@@ -111,6 +109,8 @@ export function McpHeroSection() {
                     target="_blank"
                   />
                 }
+                size="lg"
+                variant="outline"
               >
                 <BookOpen className="size-4" />
                 View on npm

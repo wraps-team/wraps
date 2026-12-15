@@ -121,7 +121,6 @@ export function IAMConfiguration({
                     View the current policy document
                   </Button>
                   <Button
-                    variant="outline"
                     render={
                       <a
                         href="https://console.aws.amazon.com/iam/home#/roles/wraps-console-access-role"
@@ -129,6 +128,7 @@ export function IAMConfiguration({
                         target="_blank"
                       />
                     }
+                    variant="outline"
                   >
                     <ExternalLink className="mr-2 h-4 w-4" />
                     Open the role in the IAM console

@@ -328,8 +328,8 @@ export default function Page() {
                 <ArrowRight className="ml-2 h-4 w-4" />
               </Button>
               <Button
-                variant="outline"
                 render={<Link href="/compare/amazon-ses-vs-wraps" />}
+                variant="outline"
               >
                 Amazon SES vs Wraps
               </Button>

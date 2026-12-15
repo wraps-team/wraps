@@ -1694,7 +1694,6 @@ export default function SMSSDKReferencePageContent() {
                 changelog.
               </p>
               <Button
-                variant="outline"
                 render={
                   <a
                     href="https://www.npmjs.com/package/@wraps.dev/sms"
@@ -1702,6 +1701,7 @@ export default function SMSSDKReferencePageContent() {
                     target="_blank"
                   />
                 }
+                variant="outline"
               >
                 View Package
                 <ArrowRight className="ml-2 h-4 w-4" />
@@ -1718,7 +1718,6 @@ export default function SMSSDKReferencePageContent() {
                 Explore the source code, report issues, or contribute.
               </p>
               <Button
-                variant="outline"
                 render={
                   <a
                     href="https://github.com/wraps-team/wraps-js"
@@ -1726,6 +1725,7 @@ export default function SMSSDKReferencePageContent() {
                     target="_blank"
                   />
                 }
+                variant="outline"
               >
                 View Source
                 <ArrowRight className="ml-2 h-4 w-4" />

@@ -14,8 +14,6 @@ export function HomeHeroCtas() {
   return (
     <div className="flex flex-wrap items-center gap-3">
       <Button
-        size="lg"
-        variant="brand"
         render={
           <a
             href="https://app.wraps.dev/auth?mode=signup"
@@ -30,12 +28,12 @@ export function HomeHeroCtas() {
             }
           />
         }
+        size="lg"
+        variant="brand"
       >
         Start free
       </Button>
       <Button
-        size="lg"
-        variant="outline"
         render={
           <a
             href="#how"
@@ -48,6 +46,8 @@ export function HomeHeroCtas() {
             }
           />
         }
+        size="lg"
+        variant="outline"
       >
         See how it works
       </Button>

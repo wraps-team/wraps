@@ -13,7 +13,6 @@ export function HelpCard() {
       <div className="space-y-2">
         <Button
           className="w-full justify-start"
-          size="sm"
           render={
             <a
               href={CAL_BOOKING_URL}
@@ -21,14 +20,13 @@ export function HelpCard() {
               target="_blank"
             />
           }
+          size="sm"
         >
           <CalendarIcon className="mr-2 h-4 w-4" />
           Book a Setup Call
         </Button>
         <Button
           className="w-full justify-start"
-          size="sm"
-          variant="outline"
           render={
             <a
               href="https://wraps.dev/docs"
@@ -36,14 +34,14 @@ export function HelpCard() {
               target="_blank"
             />
           }
+          size="sm"
+          variant="outline"
         >
           <BookOpenIcon className="mr-2 h-4 w-4" />
           Documentation
         </Button>
         <Button
           className="w-full justify-start"
-          size="sm"
-          variant="outline"
           render={
             <a
               href="https://discord.gg/pdgAa6xAWF"
@@ -51,6 +49,8 @@ export function HelpCard() {
               target="_blank"
             />
           }
+          size="sm"
+          variant="outline"
         >
           <svg
             aria-label="Discord"

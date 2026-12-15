@@ -603,7 +603,7 @@ export default function SESCalculatorPage() {
                         DKIM, DMARC, and domain reputation before you send.
                       </p>
                     </div>
-                    <Button size="lg" render={<Link href="/tools" />}>
+                    <Button render={<Link href="/tools" />} size="lg">
                       Check Your Domain
                       <ArrowRight className="ml-2 h-4 w-4" />
                     </Button>

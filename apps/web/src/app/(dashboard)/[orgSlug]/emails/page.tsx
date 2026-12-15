@@ -94,13 +94,12 @@ export default async function EmailsPage({
           <EmptyContent>
             <div className="flex gap-2">
               <Button
-                variant="outline"
                 render={<Link href={`/${orgSlug}/setup`} />}
+                variant="outline"
               >
                 Connect AWS to start sending
               </Button>
               <Button
-                variant="ghost"
                 render={
                   <a
                     href="https://wraps.dev/docs/quickstart/email"
@@ -108,6 +107,7 @@ export default async function EmailsPage({
                     target="_blank"
                   />
                 }
+                variant="ghost"
               >
                 View documentation
               </Button>

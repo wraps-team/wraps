@@ -459,8 +459,8 @@ export default function PlatformQuickstartPageContent() {
                 Explore all available endpoints, parameters, and response types.
               </p>
               <Button
-                variant="outline"
                 render={<Link href="/docs/client-sdk-reference" />}
+                variant="outline"
               >
                 View SDK Docs
                 <ArrowRight className="ml-2 h-4 w-4" />
@@ -477,8 +477,8 @@ export default function PlatformQuickstartPageContent() {
                 Send emails directly through AWS SES with the Email SDK.
               </p>
               <Button
-                variant="outline"
                 render={<Link href="/docs/sdk-reference" />}
+                variant="outline"
               >
                 View Email SDK
                 <ArrowRight className="ml-2 h-4 w-4" />

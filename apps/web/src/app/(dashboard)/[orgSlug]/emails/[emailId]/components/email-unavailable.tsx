@@ -154,9 +154,9 @@ export function EmailUnavailable({
             {copy.canRetry ? <RetryButton /> : null}
             {copy.action ? (
               <Button
+                render={<Link href={copy.action.href} />}
                 size="sm"
                 variant="outline"
-                render={<Link href={copy.action.href} />}
               >
                 {copy.action.label}
               </Button>

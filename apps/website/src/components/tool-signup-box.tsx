@@ -113,27 +113,27 @@ export function ToolSignupBox({
               }
             >
               <Button
-                size="lg"
-                variant="brand"
                 render={
                   <a
                     href={cta.primary.href}
                     onClick={() => trackToolCtaClick(context, "primary")}
                   />
                 }
+                size="lg"
+                variant="brand"
               >
                 {cta.primary.label}
                 <ArrowRight aria-hidden="true" className="ml-2 size-4" />
               </Button>
               <Button
-                size="lg"
-                variant="outline"
                 render={
                   <Link
                     href={cta.secondary.href}
                     onClick={() => trackToolCtaClick(context, "secondary")}
                   />
                 }
+                size="lg"
+                variant="outline"
               >
                 {cta.secondary.label}
               </Button>

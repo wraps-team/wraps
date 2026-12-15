@@ -183,8 +183,6 @@ export function LandingNavbar() {
         <div className="hidden items-center space-x-2 xl:flex">
           <Button
             className="cursor-pointer"
-            size="icon"
-            variant="ghost"
             render={
               <a
                 aria-label="GitHub Repository"
@@ -193,19 +191,20 @@ export function LandingNavbar() {
                 target="_blank"
               />
             }
+            size="icon"
+            variant="ghost"
           >
             <Github aria-hidden="true" className="h-5 w-5" />
           </Button>
           <Button
             className="cursor-pointer"
-            variant="ghost"
             render={<a href={SIGN_IN_URL} />}
+            variant="ghost"
           >
             Log in
           </Button>
           <Button
             className="cursor-pointer"
-            variant="brand"
             render={
               <a
                 href={SIGN_UP_URL}
@@ -217,6 +216,7 @@ export function LandingNavbar() {
                 }
               />
             }
+            variant="brand"
           >
             Start free
           </Button>
@@ -265,8 +265,6 @@ export function LandingNavbar() {
                     </Button>
                     <Button
                       className="h-8 w-8 cursor-pointer"
-                      size="icon"
-                      variant="ghost"
                       render={
                         <a
                           aria-label="GitHub Repository"
@@ -275,6 +273,8 @@ export function LandingNavbar() {
                           target="_blank"
                         />
                       }
+                      size="icon"
+                      variant="ghost"
                     >
                       <Github aria-hidden="true" className="h-4 w-4" />
                     </Button>
@@ -392,8 +392,6 @@ export function LandingNavbar() {
                 <div className="space-y-3">
                   <Button
                     className="w-full cursor-pointer"
-                    size="lg"
-                    variant="brand"
                     render={
                       <a
                         href={SIGN_UP_URL}
@@ -406,17 +404,19 @@ export function LandingNavbar() {
                         }}
                       />
                     }
+                    size="lg"
+                    variant="brand"
                   >
                     Start free
                   </Button>
 
                   <Button
                     className="w-full cursor-pointer"
-                    size="lg"
-                    variant="outline"
                     render={
                       <a href={SIGN_IN_URL} onClick={() => setIsOpen(false)} />
                     }
+                    size="lg"
+                    variant="outline"
                   >
                     Log in
                   </Button>

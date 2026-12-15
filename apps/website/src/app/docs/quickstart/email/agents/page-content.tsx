@@ -504,8 +504,8 @@ export default function AgentEmailQuickstartPageContent() {
                 Every method, option, and response shape your agent can call.
               </p>
               <Button
-                variant="outline"
                 render={<Link href="/docs/sdk-reference" />}
+                variant="outline"
               >
                 View SDK Docs
                 <ArrowRight className="ml-2 h-4 w-4" />
@@ -522,8 +522,8 @@ export default function AgentEmailQuickstartPageContent() {
                 Manage, inspect, and destroy the infrastructure your agent uses.
               </p>
               <Button
-                variant="outline"
                 render={<Link href="/docs/cli-reference/email" />}
+                variant="outline"
               >
                 View CLI Docs
                 <ArrowRight className="ml-2 h-4 w-4" />

@@ -69,9 +69,9 @@ export default function SegmentsError({
             </Button>
             {orgSlug ? (
               <Button
+                render={<Link href={`/${orgSlug}`} />}
                 size="sm"
                 variant="ghost"
-                render={<Link href={`/${orgSlug}`} />}
               >
                 Back to dashboard
               </Button>

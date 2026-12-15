@@ -264,8 +264,8 @@ export default function SmsQuickstartPageContent() {
                 features.
               </p>
               <Button
-                variant="outline"
                 render={<Link href="/docs/sms-sdk-reference" />}
+                variant="outline"
               >
                 View SDK Docs
                 <ArrowRight className="ml-2 h-4 w-4" />
@@ -282,8 +282,8 @@ export default function SmsQuickstartPageContent() {
                 Explore all CLI commands for managing your SMS infrastructure.
               </p>
               <Button
-                variant="outline"
                 render={<Link href="/docs/cli-reference" />}
+                variant="outline"
               >
                 View CLI Docs
                 <ArrowRight className="ml-2 h-4 w-4" />
@@ -300,8 +300,8 @@ export default function SmsQuickstartPageContent() {
                 See exactly what AWS resources get deployed to your account.
               </p>
               <Button
-                variant="outline"
                 render={<Link href="/docs/infrastructure/sms" />}
+                variant="outline"
               >
                 View Infrastructure
                 <ArrowRight className="ml-2 h-4 w-4" />
@@ -332,8 +332,8 @@ export default function SmsQuickstartPageContent() {
                 instead of the CLI.
               </p>
               <Button
-                variant="outline"
                 render={<Link href="/docs/cdk-reference" />}
+                variant="outline"
               >
                 View CDK Docs
                 <ArrowRight className="ml-2 h-4 w-4" />

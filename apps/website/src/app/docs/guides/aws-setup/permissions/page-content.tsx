@@ -865,8 +865,8 @@ export default function PermissionsPageContent() {
                 Now that permissions are set up, deploy your first service.
               </p>
               <Button
-                variant="outline"
                 render={<Link href="/docs/quickstart/email" />}
+                variant="outline"
               >
                 Deploy Email
                 <ArrowRight className="ml-2 h-4 w-4" />
@@ -883,8 +883,8 @@ export default function PermissionsPageContent() {
                 Having issues? Check common problems and solutions.
               </p>
               <Button
-                variant="outline"
                 render={<Link href="/docs/guides/aws-setup/troubleshooting" />}
+                variant="outline"
               >
                 Troubleshooting
                 <ArrowRight className="ml-2 h-4 w-4" />

@@ -20,8 +20,6 @@ export function TrackedClosingActions({
     <div className="flex flex-wrap gap-3">
       <Button
         className="cursor-pointer"
-        size="lg"
-        variant="brand"
         render={
           <a
             href={primary.href}
@@ -30,6 +28,8 @@ export function TrackedClosingActions({
             }
           />
         }
+        size="lg"
+        variant="brand"
       >
         {primary.label}
         <ArrowRight aria-hidden="true" className="ms-2 size-4" />
@@ -37,8 +37,6 @@ export function TrackedClosingActions({
       {secondary && (
         <Button
           className="cursor-pointer"
-          size="lg"
-          variant="outline"
           render={
             <a
               href={secondary.href}
@@ -50,6 +48,8 @@ export function TrackedClosingActions({
               }
             />
           }
+          size="lg"
+          variant="outline"
         >
           {secondary.label}
         </Button>

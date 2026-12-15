@@ -402,8 +402,8 @@ export default function WorkflowsQuickstartPageContent() {
                 and advanced patterns.
               </p>
               <Button
-                variant="outline"
                 render={<Link href="/docs/guides/workflows" />}
+                variant="outline"
               >
                 Workflow Guide
                 <ArrowRight className="ml-2 h-4 w-4" />
@@ -421,8 +421,8 @@ export default function WorkflowsQuickstartPageContent() {
                 purchases, signups, or cart abandonment.
               </p>
               <Button
-                variant="outline"
                 render={<Link href="/docs/guides/custom-events" />}
+                variant="outline"
               >
                 Custom Events Guide
                 <ArrowRight className="ml-2 h-4 w-4" />
@@ -442,8 +442,8 @@ export default function WorkflowsQuickstartPageContent() {
                 workflow.
               </p>
               <Button
-                variant="outline"
                 render={<Link href="/docs/guides/orchestration" />}
+                variant="outline"
               >
                 Orchestration Guide
                 <ArrowRight className="ml-2 h-4 w-4" />
@@ -461,8 +461,8 @@ export default function WorkflowsQuickstartPageContent() {
                 components.
               </p>
               <Button
-                variant="outline"
                 render={<Link href="/docs/guides/templates" />}
+                variant="outline"
               >
                 Template Guide
                 <ArrowRight className="ml-2 h-4 w-4" />

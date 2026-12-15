@@ -126,8 +126,8 @@ export function AgentsList({
       <Panel
         actions={
           <Button
-            variant="outline"
             render={<Link href={`/${orgSlug}/automations/agents/approvals`} />}
+            variant="outline"
           >
             Approval queue
           </Button>

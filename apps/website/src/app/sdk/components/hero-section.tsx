@@ -46,16 +46,16 @@ export function SdkHeroSection() {
 
             <div className="flex flex-wrap items-center gap-3">
               <Button
+                render={<Link href="/docs/quickstart/email" />}
                 size="lg"
                 variant="brand"
-                render={<Link href="/docs/quickstart/email" />}
               >
                 Get Started
               </Button>
               <Button
+                render={<Link href="/docs/sdk-reference" />}
                 size="lg"
                 variant="outline"
-                render={<Link href="/docs/sdk-reference" />}
               >
                 SDK Reference
               </Button>

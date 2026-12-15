@@ -56,8 +56,8 @@ export default function VercelSetupPageContent() {
       <div className="mb-8">
         <Button
           className="gap-2"
-          variant="ghost"
           render={<Link href="/docs/guides" />}
+          variant="ghost"
         >
           <ArrowLeft className="h-4 w-4" />
           Back to Guides
@@ -660,8 +660,8 @@ export default function VercelSetupPageContent() {
                 reputation.
               </p>
               <Button
-                variant="outline"
                 render={<Link href="/docs/guides/domain-verification" />}
+                variant="outline"
               >
                 Domain Verification
                 <ArrowRight className="ml-2 h-4 w-4" />
@@ -680,8 +680,8 @@ export default function VercelSetupPageContent() {
                 Move out of the SES sandbox to send emails to any address.
               </p>
               <Button
-                variant="outline"
                 render={<Link href="/docs/guides/production-access" />}
+                variant="outline"
               >
                 Production Access
                 <ArrowRight className="ml-2 h-4 w-4" />

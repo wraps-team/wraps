@@ -424,8 +424,8 @@ export default function TemplatesPageContent() {
                 Create automated email sequences using the Wraps workflow DSL.
               </p>
               <Button
-                variant="outline"
                 render={<Link href="/docs/guides/workflows" />}
+                variant="outline"
               >
                 Workflow Guide
                 <ArrowRight className="ml-2 h-4 w-4" />
@@ -444,8 +444,8 @@ export default function TemplatesPageContent() {
                 after you pushed it, and how to split copy from structure.
               </p>
               <Button
-                variant="outline"
                 render={<Link href="/docs/guides/template-handoff" />}
+                variant="outline"
               >
                 Handoff Guide
                 <ArrowRight className="ml-2 h-4 w-4" />
@@ -462,8 +462,8 @@ export default function TemplatesPageContent() {
                 Full SDK reference for sending emails programmatically.
               </p>
               <Button
-                variant="outline"
                 render={<Link href="/docs/sdk-reference" />}
+                variant="outline"
               >
                 SDK Reference
                 <ArrowRight className="ml-2 h-4 w-4" />

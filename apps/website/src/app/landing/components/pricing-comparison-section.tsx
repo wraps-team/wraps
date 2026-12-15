@@ -208,14 +208,14 @@ export function PricingComparisonSection() {
                 </p>
                 <Button
                   className="shrink-0"
-                  size="sm"
-                  variant="outline"
                   render={
                     <a
                       className="flex items-center gap-2"
                       href="/tools/ses-calculator"
                     />
                   }
+                  size="sm"
+                  variant="outline"
                 >
                   Calculate exact costs
                   <ArrowRight className="size-3.5" />

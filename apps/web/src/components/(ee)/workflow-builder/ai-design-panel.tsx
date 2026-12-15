@@ -313,8 +313,8 @@ export function AIDesignPanel({ orgSlug, workflowId }: AIDesignPanelProps) {
               </p>
               <Button
                 className="h-8"
-                size="sm"
                 render={<a href={`/${orgSlug}/settings/billing`} />}
+                size="sm"
               >
                 Upgrade Plan
               </Button>

@@ -475,8 +475,8 @@ export default function WorkflowsPageContent() {
                 Write email templates as React components for use in workflows.
               </p>
               <Button
-                variant="outline"
                 render={<Link href="/docs/guides/templates" />}
+                variant="outline"
               >
                 Template Guide
                 <ArrowRight className="ml-2 h-4 w-4" />
@@ -495,8 +495,8 @@ export default function WorkflowsPageContent() {
                 background workers do not — here is how to make them.
               </p>
               <Button
-                variant="outline"
                 render={<Link href="/docs/guides/idempotency" />}
+                variant="outline"
               >
                 Idempotency Guide
                 <ArrowRight className="ml-2 h-4 w-4" />
@@ -513,8 +513,8 @@ export default function WorkflowsPageContent() {
                 Full reference for the Wraps client SDK and workflow API.
               </p>
               <Button
-                variant="outline"
                 render={<Link href="/docs/client-sdk-reference" />}
+                variant="outline"
               >
                 SDK Reference
                 <ArrowRight className="ml-2 h-4 w-4" />

@@ -265,9 +265,9 @@ export default function ToolsPage() {
                     </p>
                   </div>
                   <Button
+                    render={<Link href="/tools/ses-production-access" />}
                     size="lg"
                     variant="brand"
-                    render={<Link href="/tools/ses-production-access" />}
                   >
                     Open Request Builder
                   </Button>
@@ -300,9 +300,9 @@ export default function ToolsPage() {
                     </p>
                   </div>
                   <Button
+                    render={<Link href="/tools/ses-calculator" />}
                     size="lg"
                     variant="brand"
-                    render={<Link href="/tools/ses-calculator" />}
                   >
                     Open Calculator
                   </Button>
@@ -316,8 +316,8 @@ export default function ToolsPage() {
                 Want to learn more about email authentication?
               </p>
               <Button
-                variant="outline"
                 render={<Link href="/blog/your-dmarc-policy-is-useless" />}
+                variant="outline"
               >
                 Read: Why DMARC Is Broken
                 <ArrowRight className="ml-2 h-4 w-4" />

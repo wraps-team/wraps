@@ -86,7 +86,7 @@ export default function InfrastructurePageContent() {
               </CardHeader>
               <CardContent className="space-y-4">
                 <p className="text-muted-foreground">{service.description}</p>
-                <Button variant="outline" render={<Link href={service.href} />}>
+                <Button render={<Link href={service.href} />} variant="outline">
                   View Resources
                   <ArrowRight className="ml-2 h-4 w-4" />
                 </Button>
@@ -121,8 +121,8 @@ export default function InfrastructurePageContent() {
                 package.
               </p>
               <Button
-                variant="outline"
                 render={<Link href="/docs/cdk-reference" />}
+                variant="outline"
               >
                 CDK Reference
                 <ArrowRight className="ml-2 h-4 w-4" />
@@ -146,8 +146,8 @@ export default function InfrastructurePageContent() {
                 package.
               </p>
               <Button
-                variant="outline"
                 render={<Link href="/docs/pulumi-reference" />}
+                variant="outline"
               >
                 Pulumi Reference
                 <ArrowRight className="ml-2 h-4 w-4" />

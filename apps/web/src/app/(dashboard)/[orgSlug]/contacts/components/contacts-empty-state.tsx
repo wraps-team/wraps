@@ -122,7 +122,6 @@ export function ContactsEmptyState({
 
         <div className="flex flex-col gap-2 sm:flex-row">
           <Button
-            variant="outline"
             render={
               <Link
                 href="https://wraps.dev/docs/quickstart/platform"
@@ -130,6 +129,7 @@ export function ContactsEmptyState({
                 target="_blank"
               />
             }
+            variant="outline"
           >
             <BookOpen className="mr-2 h-4 w-4" />
             Read the docs

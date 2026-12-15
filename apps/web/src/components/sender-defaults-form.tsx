@@ -290,9 +290,9 @@ export function SenderDefaultsForm({
                     No AWS accounts connected
                   </p>
                   <Button
+                    render={<Link href={`/${orgSlug}/settings/aws-accounts`} />}
                     size="sm"
                     variant="outline"
-                    render={<Link href={`/${orgSlug}/settings/aws-accounts`} />}
                   >
                     Connect AWS Account
                   </Button>

@@ -470,8 +470,8 @@ export default function OrchestrationPageContent() {
                 all step helpers.
               </p>
               <Button
-                variant="outline"
                 render={<Link href="/docs/guides/workflows" />}
+                variant="outline"
               >
                 Workflow Guide
                 <ArrowRight className="ml-2 h-4 w-4" />
@@ -488,8 +488,8 @@ export default function OrchestrationPageContent() {
                 Full reference for the Wraps client SDK and workflow API.
               </p>
               <Button
-                variant="outline"
                 render={<Link href="/docs/client-sdk-reference" />}
+                variant="outline"
               >
                 SDK Reference
                 <ArrowRight className="ml-2 h-4 w-4" />

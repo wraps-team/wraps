@@ -119,8 +119,8 @@ export default function SelfHostedPageContent() {
       <div className="mb-8">
         <Button
           className="gap-2"
-          variant="ghost"
           render={<Link href="/docs/guides" />}
+          variant="ghost"
         >
           <ArrowLeft className="h-4 w-4" />
           Back to Guides
@@ -2421,9 +2421,9 @@ pnpm install`,
                 domain.
               </p>
               <Button
+                render={<Link href="/docs/guides/domain-verification" />}
                 size="sm"
                 variant="outline"
-                render={<Link href="/docs/guides/domain-verification" />}
               >
                 Domain verification →
               </Button>
@@ -2438,9 +2438,9 @@ pnpm install`,
                 any recipient.
               </p>
               <Button
+                render={<Link href="/docs/guides/production-access" />}
                 size="sm"
                 variant="outline"
-                render={<Link href="/docs/guides/production-access" />}
               >
                 Production access →
               </Button>
@@ -2459,9 +2459,9 @@ pnpm install`,
                 to enable AI-powered email template and workflow generation.
               </p>
               <Button
+                render={<a href="#configuring-ai" />}
                 size="sm"
                 variant="outline"
-                render={<a href="#configuring-ai" />}
               >
                 Configuring AI →
               </Button>

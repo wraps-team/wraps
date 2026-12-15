@@ -89,9 +89,9 @@ export function AgentPromptOption({
         {targets.map(({ target, label, href }) => (
           <Button
             key={target}
+            render={<a href={href} onClick={() => onDeepLinkClick?.(target)} />}
             size="sm"
             variant="outline"
-            render={<a href={href} onClick={() => onDeepLinkClick?.(target)} />}
           >
             <ExternalLinkIcon aria-hidden="true" className="h-3.5 w-3.5" />
             Open in {label}

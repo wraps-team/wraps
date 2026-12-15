@@ -76,8 +76,8 @@ export default async function DomainsPage({ params }: DomainsPageProps) {
           </EmptyHeader>
           <EmptyContent>
             <Button
-              variant="outline"
               render={<Link href={`/${orgSlug}/setup`} />}
+              variant="outline"
             >
               Connect AWS to see domains
             </Button>

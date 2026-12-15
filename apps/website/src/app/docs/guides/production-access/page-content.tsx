@@ -548,8 +548,8 @@ export default function ProductionAccessPageContent() {
                 Set up DKIM, SPF, and DMARC for better deliverability.
               </p>
               <Button
-                variant="outline"
                 render={<Link href="/docs/guides/domain-verification" />}
+                variant="outline"
               >
                 Domain Verification
                 <ArrowRight className="ml-2 h-4 w-4" />
@@ -566,8 +566,8 @@ export default function ProductionAccessPageContent() {
                 Once approved, start sending with the Wraps SDK.
               </p>
               <Button
-                variant="outline"
                 render={<Link href="/docs/quickstart/email" />}
+                variant="outline"
               >
                 Email Quickstart
                 <ArrowRight className="ml-2 h-4 w-4" />

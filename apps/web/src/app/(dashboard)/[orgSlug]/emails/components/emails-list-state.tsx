@@ -136,7 +136,6 @@ function SandboxState({ orgSlug }: Pick<EmailsListStateProps, "orgSlug">) {
       <EmptyContent>
         <div className="flex flex-wrap items-center justify-center gap-2">
           <Button
-            size="sm"
             render={
               <a
                 href={PRODUCTION_ACCESS_DOCS}
@@ -144,13 +143,14 @@ function SandboxState({ orgSlug }: Pick<EmailsListStateProps, "orgSlug">) {
                 target="_blank"
               />
             }
+            size="sm"
           >
             Request production access
           </Button>
           <Button
+            render={<Link href={`/${orgSlug}`} />}
             size="sm"
             variant="outline"
-            render={<Link href={`/${orgSlug}`} />}
           >
             Send a test to a verified address
           </Button>
@@ -179,12 +179,10 @@ function NeverSentState({
       </EmptyHeader>
       <EmptyContent>
         <div className="flex flex-wrap items-center justify-center gap-2">
-          <Button size="sm" render={<Link href={`/${orgSlug}`} />}>
+          <Button render={<Link href={`/${orgSlug}`} />} size="sm">
             Send your first email
           </Button>
           <Button
-            size="sm"
-            variant="ghost"
             render={
               <a
                 href="https://wraps.dev/docs/quickstart/email"
@@ -192,6 +190,8 @@ function NeverSentState({
                 target="_blank"
               />
             }
+            size="sm"
+            variant="ghost"
           >
             View documentation
           </Button>

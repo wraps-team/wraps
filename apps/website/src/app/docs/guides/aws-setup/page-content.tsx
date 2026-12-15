@@ -174,7 +174,7 @@ export default function AWSSetupPageContent() {
                   </div>
                 </CardHeader>
                 <CardContent className="pt-0">
-                  <Button variant="outline" render={<a href={path.href} />}>
+                  <Button render={<a href={path.href} />} variant="outline">
                     Read Guide
                     <ArrowRight className="ml-2 h-4 w-4" />
                   </Button>

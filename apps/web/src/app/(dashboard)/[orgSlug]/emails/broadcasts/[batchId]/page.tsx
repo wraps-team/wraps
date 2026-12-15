@@ -90,10 +90,10 @@ export default async function BatchDetailPage({
           </EmptyHeader>
           <EmptyContent>
             <Button
-              variant="outline"
               render={
                 <Link href={`/${orgSlug}/emails/broadcasts/${batchId}`} />
               }
+              variant="outline"
             >
               Try again
             </Button>
@@ -160,9 +160,9 @@ export default async function BatchDetailPage({
         <div className="flex items-center gap-4">
           <Button
             aria-label="Back to broadcasts"
+            render={<Link href={`/${orgSlug}/emails/broadcasts`} />}
             size="icon"
             variant="ghost"
-            render={<Link href={`/${orgSlug}/emails/broadcasts`} />}
           >
             <ArrowLeft className="h-4 w-4" />
           </Button>
@@ -193,10 +193,10 @@ export default async function BatchDetailPage({
           )}
           {canEdit && (
             <Button
-              variant="outline"
               render={
                 <Link href={`/${orgSlug}/emails/broadcasts/${batch.id}/edit`} />
               }
+              variant="outline"
             >
               <Pencil className="mr-2 h-4 w-4" />
               Edit

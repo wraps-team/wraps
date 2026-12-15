@@ -586,8 +586,8 @@ export default function BounceHandlingPageContent() {
                 how it interacts with yours.
               </p>
               <Button
-                variant="outline"
                 render={<Link href="/docs/guides/suppression-lists" />}
+                variant="outline"
               >
                 Suppression Lists
                 <ArrowRight className="ml-2 h-4 w-4" />
@@ -605,8 +605,8 @@ export default function BounceHandlingPageContent() {
                 signatures.
               </p>
               <Button
-                variant="outline"
                 render={<Link href="/docs/guides/webhooks" />}
+                variant="outline"
               >
                 Webhooks Guide
                 <ArrowRight className="ml-2 h-4 w-4" />
@@ -623,8 +623,8 @@ export default function BounceHandlingPageContent() {
                 runbook for when one starts climbing.
               </p>
               <Button
-                variant="outline"
                 render={<Link href="/docs/guides/reputation" />}
+                variant="outline"
               >
                 Reputation Guide
                 <ArrowRight className="ml-2 h-4 w-4" />

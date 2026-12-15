@@ -211,9 +211,9 @@ export function ExecutionsTable({
       {/* Back link + status filter tabs */}
       <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
         <Button
+          render={<Link href={`/${orgSlug}/automations`} />}
           size="sm"
           variant="ghost"
-          render={<Link href={`/${orgSlug}/automations`} />}
         >
           <ArrowLeft className="mr-2 h-4 w-4" />
           Back to automations

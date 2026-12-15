@@ -146,16 +146,14 @@ export function GoLiveBanner({ orgSlug }: GoLiveBannerProps) {
       <div className="flex items-center gap-2">
         {step === "connect" ? (
           <Button
+            render={<Link href={`/${orgSlug}/setup`} />}
             size="sm"
             variant="outline"
-            render={<Link href={`/${orgSlug}/setup`} />}
           >
             Get Started
           </Button>
         ) : productionAccessRequest?.status === "PENDING" ? (
           <Button
-            size="sm"
-            variant="outline"
             render={
               <a
                 href={PRODUCTION_ACCESS_DOCS}
@@ -163,6 +161,8 @@ export function GoLiveBanner({ orgSlug }: GoLiveBannerProps) {
                 target="_blank"
               />
             }
+            size="sm"
+            variant="outline"
           >
             {sandboxCopy.ctaLabel}
           </Button>

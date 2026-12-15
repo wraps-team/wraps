@@ -813,8 +813,8 @@ export default function WebhooksPageContent() {
                 bounces, complaints, and delivery delays.
               </p>
               <Button
-                variant="outline"
                 render={<Link href="/docs/infrastructure/events" />}
+                variant="outline"
               >
                 Event Reference
                 <ArrowRight className="ml-2 h-4 w-4" />
@@ -832,8 +832,8 @@ export default function WebhooksPageContent() {
                 how to enable event tracking.
               </p>
               <Button
-                variant="outline"
                 render={<Link href="/docs/guides/configuration-presets" />}
+                variant="outline"
               >
                 View Presets
                 <ArrowRight className="ml-2 h-4 w-4" />

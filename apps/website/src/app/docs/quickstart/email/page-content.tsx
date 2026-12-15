@@ -336,8 +336,8 @@ export default function EmailQuickstartPageContent() {
                 features.
               </p>
               <Button
-                variant="outline"
                 render={<Link href="/docs/sdk-reference" />}
+                variant="outline"
               >
                 View SDK Docs
                 <ArrowRight className="ml-2 h-4 w-4" />
@@ -354,8 +354,8 @@ export default function EmailQuickstartPageContent() {
                 Explore all CLI commands for managing your infrastructure.
               </p>
               <Button
-                variant="outline"
                 render={<Link href="/docs/cli-reference" />}
+                variant="outline"
               >
                 View CLI Docs
                 <ArrowRight className="ml-2 h-4 w-4" />

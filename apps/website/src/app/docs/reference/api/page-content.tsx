@@ -2895,8 +2895,6 @@ export default function PageContent() {
                 Browse and test endpoints in the Swagger UI.
               </p>
               <Button
-                size="sm"
-                variant="outline"
                 render={
                   <a
                     href="https://api.wraps.dev/swagger"
@@ -2904,6 +2902,8 @@ export default function PageContent() {
                     target="_blank"
                   />
                 }
+                size="sm"
+                variant="outline"
               >
                 Open Swagger UI
                 <ExternalLink className="ml-1.5 h-3.5 w-3.5" />
@@ -2919,8 +2919,6 @@ export default function PageContent() {
                 Import into Postman, Insomnia, Scalar, or any OpenAPI tool.
               </p>
               <Button
-                size="sm"
-                variant="outline"
                 render={
                   <a
                     href="https://api.wraps.dev/swagger/json"
@@ -2928,6 +2926,8 @@ export default function PageContent() {
                     target="_blank"
                   />
                 }
+                size="sm"
+                variant="outline"
               >
                 Download OpenAPI JSON
                 <ExternalLink className="ml-1.5 h-3.5 w-3.5" />
@@ -2952,9 +2952,9 @@ export default function PageContent() {
                 Per-minute and daily limits by plan.
               </p>
               <Button
+                render={<Link href="/docs/reference/rate-limits" />}
                 size="sm"
                 variant="outline"
-                render={<Link href="/docs/reference/rate-limits" />}
               >
                 View Rate Limits <ArrowRight className="ml-2 h-4 w-4" />
               </Button>
@@ -2969,9 +2969,9 @@ export default function PageContent() {
                 Complete reference for CLI and SDK error codes.
               </p>
               <Button
+                render={<Link href="/docs/reference/errors" />}
                 size="sm"
                 variant="outline"
-                render={<Link href="/docs/reference/errors" />}
               >
                 View Error Codes <ArrowRight className="ml-2 h-4 w-4" />
               </Button>
@@ -2986,9 +2986,9 @@ export default function PageContent() {
                 Typed TypeScript wrapper for the API.
               </p>
               <Button
+                render={<Link href="/docs/client-sdk-reference" />}
                 size="sm"
                 variant="outline"
-                render={<Link href="/docs/client-sdk-reference" />}
               >
                 View SDK Reference <ArrowRight className="ml-2 h-4 w-4" />
               </Button>
@@ -3003,9 +3003,9 @@ export default function PageContent() {
                 All env vars for CLI, SDKs, and CI/CD.
               </p>
               <Button
+                render={<Link href="/docs/reference/environment-variables" />}
                 size="sm"
                 variant="outline"
-                render={<Link href="/docs/reference/environment-variables" />}
               >
                 View Env Vars <ArrowRight className="ml-2 h-4 w-4" />
               </Button>

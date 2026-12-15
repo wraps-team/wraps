@@ -817,8 +817,8 @@ export function BatchTable({
           </Tooltip>
           {canManage && (
             <Button
-              size="default"
               render={<Link href={`/${orgSlug}/emails/broadcasts/new`} />}
+              size="default"
             >
               <Plus className="mr-2 h-4 w-4" />
               New Broadcast
@@ -905,11 +905,11 @@ export function BatchTable({
                     ) : (
                       canManage && (
                         <Button
-                          size="sm"
-                          variant="outline"
                           render={
                             <Link href={`/${orgSlug}/emails/broadcasts/new`} />
                           }
+                          size="sm"
+                          variant="outline"
                         >
                           <Plus className="mr-2 h-4 w-4" />
                           Create your first broadcast

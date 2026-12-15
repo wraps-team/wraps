@@ -281,9 +281,9 @@ export default function BrandKitEditPage() {
       <div className="mb-6">
         <Button
           className="mb-4"
+          render={<Link href={`/${orgSlug}/emails/brand-kits`} />}
           size="sm"
           variant="ghost"
-          render={<Link href={`/${orgSlug}/emails/brand-kits`} />}
         >
           <ArrowLeft className="mr-2 h-4 w-4" />
           Back to Brand Kits

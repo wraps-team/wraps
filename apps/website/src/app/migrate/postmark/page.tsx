@@ -300,8 +300,8 @@ export default function MigrateFromPostmarkPage() {
               </Button>
               <Button
                 className="cursor-pointer"
-                variant="outline"
                 render={<Link href="/compare/postmark-vs-wraps" />}
+                variant="outline"
               >
                 Postmark vs Wraps, side by side
               </Button>
@@ -555,17 +555,17 @@ export default function MigrateFromPostmarkPage() {
           actions={
             <div className="flex flex-wrap gap-3">
               <Button
+                render={<Link href="/tools/ses-calculator" />}
                 size="lg"
                 variant="brand"
-                render={<Link href="/tools/ses-calculator" />}
               >
                 Run the numbers
                 <ArrowRight aria-hidden="true" className="ml-1.5 size-4" />
               </Button>
               <Button
+                render={<Link href="/alternatives/postmark" />}
                 size="lg"
                 variant="outline"
-                render={<Link href="/alternatives/postmark" />}
               >
                 Other Postmark alternatives
               </Button>

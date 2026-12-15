@@ -4196,7 +4196,6 @@ export default function SDKReferencePageContent() {
                 changelog.
               </p>
               <Button
-                variant="outline"
                 render={
                   <a
                     href="https://www.npmjs.com/package/@wraps.dev/email"
@@ -4204,6 +4203,7 @@ export default function SDKReferencePageContent() {
                     target="_blank"
                   />
                 }
+                variant="outline"
               >
                 View Package
                 <ArrowRight className="ml-2 h-4 w-4" />
@@ -4220,7 +4220,6 @@ export default function SDKReferencePageContent() {
                 Explore the source code, report issues, or contribute.
               </p>
               <Button
-                variant="outline"
                 render={
                   <a
                     href="https://github.com/wraps-team/wraps-js"
@@ -4228,6 +4227,7 @@ export default function SDKReferencePageContent() {
                     target="_blank"
                   />
                 }
+                variant="outline"
               >
                 View Source
                 <ArrowRight className="ml-2 h-4 w-4" />
@@ -4244,7 +4244,6 @@ export default function SDKReferencePageContent() {
                 Learn how to build beautiful email templates with React.
               </p>
               <Button
-                variant="outline"
                 render={
                   <a
                     href="https://react.email"
@@ -4252,6 +4251,7 @@ export default function SDKReferencePageContent() {
                     target="_blank"
                   />
                 }
+                variant="outline"
               >
                 Learn More
                 <ArrowRight className="ml-2 h-4 w-4" />

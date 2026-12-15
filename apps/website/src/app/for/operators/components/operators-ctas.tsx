@@ -15,21 +15,19 @@ export function OperatorsHeroCTA() {
     <div className="flex flex-wrap items-center gap-3">
       <Button
         className="cursor-pointer"
-        size="lg"
-        variant="brand"
         render={
           <a
             href={SIGNUP_URL}
             onClick={() => track("for_operators_hero", "Start free")}
           />
         }
+        size="lg"
+        variant="brand"
       >
         Start free
       </Button>
       <Button
         className="cursor-pointer"
-        size="lg"
-        variant="outline"
         render={
           <a
             href="/tools"
@@ -38,6 +36,8 @@ export function OperatorsHeroCTA() {
             }
           />
         }
+        size="lg"
+        variant="outline"
       >
         Check your sending setup
       </Button>
@@ -50,28 +50,28 @@ export function OperatorsClosingActions() {
     <div className="flex flex-wrap gap-3">
       <Button
         className="cursor-pointer"
-        size="lg"
-        variant="brand"
         render={
           <a
             href={SIGNUP_URL}
             onClick={() => track("for_operators_cta", "Start free")}
           />
         }
+        size="lg"
+        variant="brand"
       >
         Start free
         <ArrowRight aria-hidden="true" className="ms-2 size-4" />
       </Button>
       <Button
         className="cursor-pointer"
-        size="lg"
-        variant="outline"
         render={
           <a
             href="/tools"
             onClick={() => track("for_operators_cta", "Audit a sending domain")}
           />
         }
+        size="lg"
+        variant="outline"
       >
         Audit a sending domain
       </Button>

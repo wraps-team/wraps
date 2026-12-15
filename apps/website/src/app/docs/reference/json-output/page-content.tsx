@@ -999,15 +999,15 @@ export default function PageContent() {
       {/* Navigation */}
       <div className="flex justify-between">
         <Button
-          variant="outline"
           render={<Link href="/docs/reference/errors" />}
+          variant="outline"
         >
           <ArrowLeft className="mr-2 h-4 w-4" />
           Error Codes
         </Button>
         <Button
-          variant="outline"
           render={<Link href="/docs/reference/environment-variables" />}
+          variant="outline"
         >
           Environment Variables
           <ArrowRight className="ml-2 h-4 w-4" />

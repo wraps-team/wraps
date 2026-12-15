@@ -34,7 +34,7 @@ export default async function InvitationErrorPage({
 
           <div className="flex flex-col gap-2">
             <Button render={<Link href="/" />}>Go to Dashboard</Button>
-            <Button variant="outline" render={<Link href="/auth" />}>
+            <Button render={<Link href="/auth" />} variant="outline">
               Sign In
             </Button>
           </div>

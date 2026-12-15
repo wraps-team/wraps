@@ -202,7 +202,7 @@ export default function Page() {
                 Wraps for marketing teams
                 <ArrowRight className="ml-2 h-4 w-4" />
               </Button>
-              <Button variant="outline" render={<Link href="/byoc" />}>
+              <Button render={<Link href="/byoc" />} variant="outline">
                 How the architecture works
               </Button>
             </div>

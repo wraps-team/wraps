@@ -489,8 +489,8 @@ export default function PageContent() {
                 permissions for Wraps.
               </p>
               <Button
-                variant="outline"
                 render={<Link href="/docs/guides/aws-setup" />}
+                variant="outline"
               >
                 View Guide
                 <ArrowRight className="ml-2 h-4 w-4" />
@@ -508,8 +508,8 @@ export default function PageContent() {
                 with solutions.
               </p>
               <Button
-                variant="outline"
                 render={<Link href="/docs/reference/errors" />}
+                variant="outline"
               >
                 View Reference
                 <ArrowRight className="ml-2 h-4 w-4" />

@@ -611,15 +611,13 @@ await onSignup({ email: user.email, name: user.name });`}
             </p>
             <div className="flex flex-col items-center justify-center gap-4 sm:flex-row">
               <Button
-                size="lg"
                 render={<Link href="/docs/guides/custom-events" />}
+                size="lg"
               >
                 Custom Events Guide
                 <ArrowRight className="ml-2 h-4 w-4" />
               </Button>
               <Button
-                size="lg"
-                variant="outline"
                 render={
                   <a
                     href="https://app.wraps.dev"
@@ -627,6 +625,8 @@ await onSignup({ email: user.email, name: user.name });`}
                     target="_blank"
                   />
                 }
+                size="lg"
+                variant="outline"
               >
                 Open Wraps Dashboard
               </Button>

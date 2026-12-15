@@ -8,8 +8,6 @@ export function HeroAnimatedCTA() {
     <div className="flex flex-wrap items-center justify-center gap-3 lg:justify-start">
       <Button
         className="w-full cursor-pointer sm:w-auto"
-        size="lg"
-        variant="brand"
         render={
           <a
             href="https://app.wraps.dev/auth?mode=signup"
@@ -22,13 +20,13 @@ export function HeroAnimatedCTA() {
             }
           />
         }
+        size="lg"
+        variant="brand"
       >
         Start free
       </Button>
       <Button
         className="hidden cursor-pointer sm:inline-flex"
-        size="lg"
-        variant="outline"
         render={
           <a
             href="/docs/quickstart"
@@ -40,6 +38,8 @@ export function HeroAnimatedCTA() {
             }
           />
         }
+        size="lg"
+        variant="outline"
       >
         Read the docs
       </Button>

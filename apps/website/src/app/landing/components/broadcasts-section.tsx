@@ -235,18 +235,18 @@ export function BroadcastsSection() {
       <div className="flex flex-col items-center justify-center gap-4 sm:flex-row">
         <Button
           className="cursor-pointer"
+          render={<a href="https://app.wraps.dev/auth?mode=signup&plan=pro" />}
           size="lg"
           variant="brand"
-          render={<a href="https://app.wraps.dev/auth?mode=signup&plan=pro" />}
         >
           Start with Pro
           <ArrowRight className="ml-2 h-4 w-4" />
         </Button>
         <Button
           className="cursor-pointer"
+          render={<a href="#pricing" />}
           size="lg"
           variant="outline"
-          render={<a href="#pricing" />}
         >
           View Pricing
         </Button>

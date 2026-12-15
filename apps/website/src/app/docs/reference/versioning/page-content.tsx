@@ -446,20 +446,20 @@ export default function PageContent() {
       <section>
         <div className="flex flex-wrap gap-3">
           <Button
-            variant="outline"
             render={<Link href="/docs/reference/errors" />}
+            variant="outline"
           >
             Error codes <ArrowRight className="ml-2 size-4" />
           </Button>
           <Button
-            variant="outline"
             render={<Link href="/docs/reference/rate-limits" />}
+            variant="outline"
           >
             Rate limits <ArrowRight className="ml-2 size-4" />
           </Button>
           <Button
-            variant="outline"
             render={<Link href="/docs/reference/api" />}
+            variant="outline"
           >
             API reference <ArrowRight className="ml-2 size-4" />
           </Button>

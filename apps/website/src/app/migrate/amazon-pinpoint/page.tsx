@@ -433,8 +433,8 @@ export default function MigrateFromAmazonPinpointPage() {
               </Button>
               <Button
                 className="cursor-pointer"
-                variant="outline"
                 render={<Link href="/contact" />}
+                variant="outline"
               >
                 Talk through your migration
               </Button>
@@ -683,16 +683,16 @@ export default function MigrateFromAmazonPinpointPage() {
             <div className="flex flex-wrap gap-3">
               <Button
                 className="cursor-pointer"
-                variant="outline"
                 render={<Link href="/tools/ses-calculator" />}
+                variant="outline"
               >
                 Estimate your SES cost
                 <ArrowRight aria-hidden="true" className="ml-1.5 size-4" />
               </Button>
               <Button
                 className="cursor-pointer"
-                variant="outline"
                 render={<Link href="/#pricing" />}
+                variant="outline"
               >
                 See Wraps pricing
               </Button>
@@ -724,17 +724,17 @@ export default function MigrateFromAmazonPinpointPage() {
           actions={
             <div className="flex flex-wrap gap-3">
               <Button
+                render={<Link href="/docs/quickstart/email" />}
                 size="lg"
                 variant="brand"
-                render={<Link href="/docs/quickstart/email" />}
               >
                 Deploy SES with one command
                 <ArrowRight aria-hidden="true" className="ml-1.5 size-4" />
               </Button>
               <Button
+                render={<Link href="/compare/amazon-ses-vs-wraps" />}
                 size="lg"
                 variant="outline"
-                render={<Link href="/compare/amazon-ses-vs-wraps" />}
               >
                 Amazon SES vs Wraps
               </Button>

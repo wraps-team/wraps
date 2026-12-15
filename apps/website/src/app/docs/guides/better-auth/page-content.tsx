@@ -766,8 +766,8 @@ npx @wraps.dev/cli email domains verify -d acme.com`}
                 Do this before launch, not after the first spam complaint.
               </p>
               <Button
-                variant="outline"
                 render={<Link href="/docs/guides/domain-verification" />}
+                variant="outline"
               >
                 Verify a domain
                 <ArrowRight className="ml-2 h-4 w-4" />
@@ -785,8 +785,8 @@ npx @wraps.dev/cli email domains verify -d acme.com`}
                 done.
               </p>
               <Button
-                variant="outline"
                 render={<Link href="/docs/guides/production-access" />}
+                variant="outline"
               >
                 Request access
                 <ArrowRight className="ml-2 h-4 w-4" />

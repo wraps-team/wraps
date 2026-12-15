@@ -194,7 +194,7 @@ function TopicsLoadError({
       </EmptyHeader>
       {isUnauthorized ? null : (
         <EmptyContent>
-          <Button size="sm" render={<a href={`/${orgSlug}/topics`} />}>
+          <Button render={<a href={`/${orgSlug}/topics`} />} size="sm">
             Try again
           </Button>
         </EmptyContent>

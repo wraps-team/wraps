@@ -34,8 +34,6 @@ export function LandingFooter() {
             </p>
             <div className="flex items-center gap-2">
               <Button
-                size="icon"
-                variant="ghost"
                 render={
                   <a
                     aria-label="GitHub"
@@ -45,12 +43,12 @@ export function LandingFooter() {
                     target="_blank"
                   />
                 }
+                size="icon"
+                variant="ghost"
               >
                 <Github aria-hidden="true" className="h-4 w-4" />
               </Button>
               <Button
-                size="icon"
-                variant="ghost"
                 render={
                   <a
                     aria-label="X"
@@ -60,6 +58,8 @@ export function LandingFooter() {
                     target="_blank"
                   />
                 }
+                size="icon"
+                variant="ghost"
               >
                 <XLogo aria-hidden="true" className="h-4 w-4" />
               </Button>

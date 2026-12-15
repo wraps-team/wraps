@@ -493,8 +493,8 @@ export default function InfrastructureCdnPageContent() {
                 All available CDN CLI commands and options.
               </p>
               <Button
-                variant="outline"
                 render={<Link href="/docs/cli-reference/cdn" />}
+                variant="outline"
               >
                 View CLI Docs
                 <ArrowRight className="ml-2 h-4 w-4" />
@@ -511,8 +511,8 @@ export default function InfrastructureCdnPageContent() {
                 Deploy CDN infrastructure and upload your first asset.
               </p>
               <Button
-                variant="outline"
                 render={<Link href="/docs/quickstart/cdn" />}
+                variant="outline"
               >
                 Get Started
                 <ArrowRight className="ml-2 h-4 w-4" />
@@ -543,8 +543,8 @@ export default function InfrastructureCdnPageContent() {
                 instead of the CLI.
               </p>
               <Button
-                variant="outline"
                 render={<Link href="/docs/cdk-reference" />}
+                variant="outline"
               >
                 View CDK Docs
                 <ArrowRight className="ml-2 h-4 w-4" />

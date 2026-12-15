@@ -38,8 +38,6 @@ export function SiteHeader() {
           <div className="ml-auto flex items-center gap-2">
             <Button
               className="hidden sm:flex"
-              size="sm"
-              variant="ghost"
               render={
                 <a
                   className="dark:text-foreground"
@@ -48,13 +46,13 @@ export function SiteHeader() {
                   target="_blank"
                 />
               }
+              size="sm"
+              variant="ghost"
             >
               Wraps
             </Button>
             <Button
               className="hidden sm:flex"
-              size="sm"
-              variant="ghost"
               render={
                 <a
                   className="dark:text-foreground"
@@ -63,13 +61,13 @@ export function SiteHeader() {
                   target="_blank"
                 />
               }
+              size="sm"
+              variant="ghost"
             >
               Landing Page
             </Button>
             <Button
               className="hidden sm:flex"
-              size="sm"
-              variant="ghost"
               render={
                 <a
                   className="dark:text-foreground"
@@ -78,6 +76,8 @@ export function SiteHeader() {
                   target="_blank"
                 />
               }
+              size="sm"
+              variant="ghost"
             >
               GitHub
             </Button>

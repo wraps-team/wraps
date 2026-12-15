@@ -487,8 +487,8 @@ export default function InfrastructureSmsPageContent() {
                 All available SMS CLI commands and options.
               </p>
               <Button
-                variant="outline"
                 render={<Link href="/docs/cli-reference/sms" />}
+                variant="outline"
               >
                 View CLI Docs
                 <ArrowRight className="ml-2 h-4 w-4" />
@@ -505,8 +505,8 @@ export default function InfrastructureSmsPageContent() {
                 Send text messages with the TypeScript SDK after deploying.
               </p>
               <Button
-                variant="outline"
                 render={<Link href="/docs/sms-sdk-reference" />}
+                variant="outline"
               >
                 View SDK Docs
                 <ArrowRight className="ml-2 h-4 w-4" />
@@ -537,8 +537,8 @@ export default function InfrastructureSmsPageContent() {
                 instead of the CLI.
               </p>
               <Button
-                variant="outline"
                 render={<Link href="/docs/cdk-reference" />}
+                variant="outline"
               >
                 View CDK Docs
                 <ArrowRight className="ml-2 h-4 w-4" />

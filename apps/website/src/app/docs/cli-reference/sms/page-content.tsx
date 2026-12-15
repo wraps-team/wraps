@@ -30,9 +30,9 @@ export default function CLIReferenceSMSPageContent() {
       <div className="mb-6">
         <Button
           className="gap-2"
+          render={<Link href="/docs/cli-reference" />}
           size="sm"
           variant="ghost"
-          render={<Link href="/docs/cli-reference" />}
         >
           <ArrowLeft className="h-4 w-4" />
           CLI Reference
@@ -714,13 +714,13 @@ console.log('SMS sent:', result.messageId);`,
       {/* Navigation */}
       <div className="flex justify-between">
         <Button
-          variant="outline"
           render={<Link href="/docs/cli-reference/cdn" />}
+          variant="outline"
         >
           <ArrowLeft className="mr-2 h-4 w-4" />
           CDN Commands
         </Button>
-        <Button variant="outline" render={<Link href="/docs/cli-reference" />}>
+        <Button render={<Link href="/docs/cli-reference" />} variant="outline">
           Back to CLI Reference
           <ArrowRight className="ml-2 h-4 w-4" />
         </Button>

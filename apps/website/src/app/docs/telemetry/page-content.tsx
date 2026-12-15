@@ -285,8 +285,8 @@ export default function TelemetryPageContent() {
                 Complete reference for all Wraps CLI commands.
               </p>
               <Button
-                variant="outline"
                 render={<Link href="/docs/cli-reference" />}
+                variant="outline"
               >
                 View CLI Docs
                 <ArrowRight className="ml-2 h-4 w-4" />
@@ -303,8 +303,8 @@ export default function TelemetryPageContent() {
                 New to Wraps? Start with our quickstart guide.
               </p>
               <Button
-                variant="outline"
                 render={<Link href="/docs/quickstart" />}
+                variant="outline"
               >
                 Get Started
                 <ArrowRight className="ml-2 h-4 w-4" />

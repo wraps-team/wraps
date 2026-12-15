@@ -13,17 +13,17 @@ export function CliCtaSection() {
 
         <div className="flex flex-col justify-center gap-4 sm:flex-row">
           <Button
+            render={<Link href="/docs/quickstart" />}
             size="lg"
             variant="brand"
-            render={<Link href="/docs/quickstart" />}
           >
             Read the Quickstart
             <ArrowRight className="ml-2 size-4" />
           </Button>
           <Button
+            render={<Link href="/platform" />}
             size="lg"
             variant="outline"
-            render={<Link href="/platform" />}
           >
             Explore the Platform
           </Button>

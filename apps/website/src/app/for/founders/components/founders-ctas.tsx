@@ -15,27 +15,27 @@ export function FoundersHeroCTA() {
     <div className="flex flex-wrap items-center gap-3">
       <Button
         className="cursor-pointer"
-        size="lg"
-        variant="brand"
         render={
           <a
             href={SIGNUP_URL}
             onClick={() => track("for_founders_hero", "Start free")}
           />
         }
+        size="lg"
+        variant="brand"
       >
         Start free
       </Button>
       <Button
         className="cursor-pointer"
-        size="lg"
-        variant="outline"
         render={
           <a
             href="#how"
             onClick={() => track("for_founders_hero", "See how it works")}
           />
         }
+        size="lg"
+        variant="outline"
       >
         See how it works
       </Button>
@@ -48,22 +48,20 @@ export function FoundersClosingActions() {
     <div className="flex flex-wrap gap-3">
       <Button
         className="cursor-pointer"
-        size="lg"
-        variant="brand"
         render={
           <a
             href={SIGNUP_URL}
             onClick={() => track("for_founders_closing", "Start free")}
           />
         }
+        size="lg"
+        variant="brand"
       >
         Start free
         <ArrowRight aria-hidden="true" className="ms-2 size-4" />
       </Button>
       <Button
         className="cursor-pointer"
-        size="lg"
-        variant="outline"
         render={
           <a
             href="/tools/ses-calculator"
@@ -72,6 +70,8 @@ export function FoundersClosingActions() {
             }
           />
         }
+        size="lg"
+        variant="outline"
       >
         Estimate your sending cost
       </Button>

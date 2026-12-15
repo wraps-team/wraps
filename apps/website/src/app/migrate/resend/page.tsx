@@ -267,8 +267,8 @@ export default function MigrateFromResendPage() {
               </Button>
               <Button
                 className="cursor-pointer"
-                variant="outline"
                 render={<Link href="/compare/resend-vs-wraps" />}
+                variant="outline"
               >
                 Resend vs Wraps, side by side
               </Button>
@@ -492,17 +492,17 @@ export default function MigrateFromResendPage() {
           actions={
             <div className="flex flex-wrap gap-3">
               <Button
+                render={<Link href="/docs/quickstart/email" />}
                 size="lg"
                 variant="brand"
-                render={<Link href="/docs/quickstart/email" />}
               >
                 Deploy SES with one command
                 <ArrowRight aria-hidden="true" className="ml-1.5 size-4" />
               </Button>
               <Button
+                render={<Link href="/alternatives/resend" />}
                 size="lg"
                 variant="outline"
-                render={<Link href="/alternatives/resend" />}
               >
                 Other Resend alternatives
               </Button>

@@ -2233,8 +2233,8 @@ export default function InfrastructureEventsPageContent() {
                 See every AWS resource Wraps creates, organized by preset.
               </p>
               <Button
-                variant="outline"
                 render={<Link href="/docs/infrastructure/email" />}
+                variant="outline"
               >
                 View Resources
                 <ArrowRight className="ml-2 h-4 w-4" />
@@ -2251,8 +2251,8 @@ export default function InfrastructureEventsPageContent() {
                 Send emails with the TypeScript SDK after deploying.
               </p>
               <Button
-                variant="outline"
                 render={<Link href="/docs/sdk-reference" />}
+                variant="outline"
               >
                 View SDK Docs
                 <ArrowRight className="ml-2 h-4 w-4" />
@@ -2269,8 +2269,8 @@ export default function InfrastructureEventsPageContent() {
                 Compare presets and customize your configuration.
               </p>
               <Button
-                variant="outline"
                 render={<Link href="/docs/guides/configuration-presets" />}
+                variant="outline"
               >
                 View Guide
                 <ArrowRight className="ml-2 h-4 w-4" />

@@ -306,13 +306,13 @@ export function OrganizationSettingsAwsAccounts({
                         </div>
                         {account.status.label === "Role unreachable" && (
                           <Button
-                            size="sm"
-                            variant="outline"
                             render={
                               <Link
                                 href={`${detailHref}/connection#iam-role`}
                               />
                             }
+                            size="sm"
+                            variant="outline"
                           >
                             Fix
                           </Button>

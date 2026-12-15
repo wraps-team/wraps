@@ -658,8 +658,8 @@ export default function Context7PageContent() {
                 minutes.
               </p>
               <Button
-                variant="outline"
                 render={<Link href="/docs/quickstart/email" />}
+                variant="outline"
               >
                 Get Started
                 <ArrowRight className="ml-2 h-4 w-4" />
@@ -677,8 +677,8 @@ export default function Context7PageContent() {
                 support, attachments, and batch sending.
               </p>
               <Button
-                variant="outline"
                 render={<Link href="/docs/sdk-reference" />}
+                variant="outline"
               >
                 View SDK Docs
                 <ArrowRight className="ml-2 h-4 w-4" />

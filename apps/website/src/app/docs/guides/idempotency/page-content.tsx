@@ -441,8 +441,8 @@ export default function IdempotencyPageContent() {
             <ArrowRight className="ml-2 size-4" />
           </Button>
           <Button
-            variant="outline"
             render={<Link href="/docs/infrastructure/events" />}
+            variant="outline"
           >
             Event infrastructure
           </Button>

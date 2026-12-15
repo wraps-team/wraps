@@ -1983,8 +1983,8 @@ export default function PageContent() {
                 Full API reference for the @wraps.dev/email TypeScript SDK.
               </p>
               <Button
-                variant="outline"
                 render={<Link href="/docs/sdk-reference" />}
+                variant="outline"
               >
                 View Reference
                 <ArrowRight className="ml-2 h-4 w-4" />
@@ -2001,8 +2001,8 @@ export default function PageContent() {
                 Full API reference for the @wraps.dev/sms TypeScript SDK.
               </p>
               <Button
-                variant="outline"
                 render={<Link href="/docs/sms-sdk-reference" />}
+                variant="outline"
               >
                 View Reference
                 <ArrowRight className="ml-2 h-4 w-4" />
@@ -2019,8 +2019,8 @@ export default function PageContent() {
                 Configure AWS credentials and permissions for Wraps.
               </p>
               <Button
-                variant="outline"
                 render={<Link href="/docs/guides/aws-setup" />}
+                variant="outline"
               >
                 View Guide
                 <ArrowRight className="ml-2 h-4 w-4" />

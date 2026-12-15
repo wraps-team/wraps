@@ -30,9 +30,9 @@ export default function CLIReferenceAWSPageContent() {
       <div className="mb-6">
         <Button
           className="gap-2"
+          render={<Link href="/docs/cli-reference" />}
           size="sm"
           variant="ghost"
-          render={<Link href="/docs/cli-reference" />}
         >
           <ArrowLeft className="h-4 w-4" />
           CLI Reference
@@ -286,13 +286,13 @@ All checks passed. Your AWS configuration is ready for Wraps.`,
 
       {/* Navigation */}
       <div className="flex justify-between">
-        <Button variant="outline" render={<Link href="/docs/cli-reference" />}>
+        <Button render={<Link href="/docs/cli-reference" />} variant="outline">
           <ArrowLeft className="mr-2 h-4 w-4" />
           Back to CLI Reference
         </Button>
         <Button
-          variant="outline"
           render={<Link href="/docs/cli-reference/email" />}
+          variant="outline"
         >
           Email Commands
           <ArrowRight className="ml-2 h-4 w-4" />

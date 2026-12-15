@@ -54,8 +54,6 @@ const ContactSection = memo(function ContactSection() {
                 </p>
                 <Button
                   className="cursor-pointer"
-                  size="sm"
-                  variant="outline"
                   render={
                     <a
                       href="https://discord.gg/pdgAa6xAWF"
@@ -63,6 +61,8 @@ const ContactSection = memo(function ContactSection() {
                       target="_blank"
                     />
                   }
+                  size="sm"
+                  variant="outline"
                 >
                   Join Discord
                 </Button>
@@ -83,8 +83,6 @@ const ContactSection = memo(function ContactSection() {
                 </p>
                 <Button
                   className="cursor-pointer"
-                  size="sm"
-                  variant="outline"
                   render={
                     <a
                       href="https://github.com/wraps-team/wraps/issues"
@@ -92,6 +90,8 @@ const ContactSection = memo(function ContactSection() {
                       target="_blank"
                     />
                   }
+                  size="sm"
+                  variant="outline"
                 >
                   View on GitHub
                 </Button>
@@ -115,9 +115,9 @@ const ContactSection = memo(function ContactSection() {
                 </p>
                 <Button
                   className="cursor-pointer"
+                  render={<Link href="/docs" />}
                   size="sm"
                   variant="outline"
-                  render={<Link href="/docs" />}
                 >
                   View Docs
                 </Button>

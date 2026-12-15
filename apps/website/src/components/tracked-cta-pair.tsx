@@ -26,16 +26,14 @@ export function TrackedCtaPair({
     <div className="flex flex-wrap items-center gap-3">
       <Button
         className="cursor-pointer"
+        render={<a href={SIGNUP_URL} onClick={() => track("Start free")} />}
         size="lg"
         variant="brand"
-        render={<a href={SIGNUP_URL} onClick={() => track("Start free")} />}
       >
         Start free
       </Button>
       <Button
         className="cursor-pointer"
-        size="lg"
-        variant="outline"
         render={
           internal ? (
             <Link
@@ -46,6 +44,8 @@ export function TrackedCtaPair({
             <a href={secondary.href} onClick={() => track(secondary.label)} />
           )
         }
+        size="lg"
+        variant="outline"
       >
         {secondary.label}
       </Button>

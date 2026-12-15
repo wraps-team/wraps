@@ -410,13 +410,13 @@ export function WorkflowToolbar({
             <TooltipTrigger asChild>
               <Button
                 aria-label="View executions"
-                size="icon"
-                variant="outline"
                 render={
                   <Link
                     href={`/${orgSlug}/automations/${workflow.id}/executions`}
                   />
                 }
+                size="icon"
+                variant="outline"
               >
                 <ListChecks className="h-4 w-4" />
               </Button>

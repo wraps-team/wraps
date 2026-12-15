@@ -79,8 +79,8 @@ export function DeniedState({
 
         <div className="mt-4 flex gap-2">
           <Button
-            variant="outline"
             render={<Link href={`/${orgSlug}/settings/aws-accounts`} />}
+            variant="outline"
           >
             View AWS Accounts settings
           </Button>

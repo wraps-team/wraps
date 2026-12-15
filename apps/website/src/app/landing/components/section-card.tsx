@@ -44,8 +44,8 @@ export function SectionCard({
           </div>
           <Button
             className="w-full shrink-0 bg-background text-foreground hover:bg-background/90 md:w-auto"
-            size="lg"
             render={<a href={footer.ctaLink} />}
+            size="lg"
           >
             {footer.ctaText}
             <ArrowRight className="ml-2 h-4 w-4" />

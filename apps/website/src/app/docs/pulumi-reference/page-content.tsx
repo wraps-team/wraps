@@ -1516,7 +1516,6 @@ export default function PulumiReferencePageContent() {
                 changelog.
               </p>
               <Button
-                variant="outline"
                 render={
                   <a
                     href="https://www.npmjs.com/package/@wraps.dev/pulumi"
@@ -1524,6 +1523,7 @@ export default function PulumiReferencePageContent() {
                     target="_blank"
                   />
                 }
+                variant="outline"
               >
                 View Package
                 <ArrowRight className="ml-2 h-4 w-4" />
@@ -1540,8 +1540,8 @@ export default function PulumiReferencePageContent() {
                 Learn how to send emails with the @wraps.dev/email SDK.
               </p>
               <Button
-                variant="outline"
                 render={<Link href="/docs/sdk-reference" />}
+                variant="outline"
               >
                 SDK Reference
                 <ArrowRight className="ml-2 h-4 w-4" />
@@ -1558,7 +1558,6 @@ export default function PulumiReferencePageContent() {
                 Learn more about Pulumi and infrastructure as code.
               </p>
               <Button
-                variant="outline"
                 render={
                   <a
                     href="https://www.pulumi.com/docs/"
@@ -1566,6 +1565,7 @@ export default function PulumiReferencePageContent() {
                     target="_blank"
                   />
                 }
+                variant="outline"
               >
                 Pulumi Docs
                 <ArrowRight className="ml-2 h-4 w-4" />

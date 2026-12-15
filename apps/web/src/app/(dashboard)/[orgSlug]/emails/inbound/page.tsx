@@ -179,7 +179,6 @@ export default async function InboundEmailsPage({ params }: InboundPageProps) {
 
             <div className="mt-4 flex gap-2">
               <Button
-                variant="outline"
                 render={
                   <a
                     href="https://wraps.dev/docs/quickstart/email/inbound"
@@ -187,6 +186,7 @@ export default async function InboundEmailsPage({ params }: InboundPageProps) {
                     target="_blank"
                   />
                 }
+                variant="outline"
               >
                 View Documentation
                 <ArrowRight className="ml-2 size-4" />

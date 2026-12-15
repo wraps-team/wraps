@@ -226,19 +226,19 @@ export default function SESProductionAccessPage() {
                     </div>
                     <div className="flex w-full flex-col gap-3 sm:flex-row md:w-auto md:flex-col lg:flex-row">
                       <Button
-                        size="lg"
-                        variant="brand"
                         render={
                           <a href="https://app.wraps.dev/auth?mode=signup" />
                         }
+                        size="lg"
+                        variant="brand"
                       >
                         Start free
                         <ArrowRight className="ml-2 h-4 w-4" />
                       </Button>
                       <Button
+                        render={<Link href="/docs/guides/bounce-handling" />}
                         size="lg"
                         variant="outline"
-                        render={<Link href="/docs/guides/bounce-handling" />}
                       >
                         Bounce handling
                       </Button>

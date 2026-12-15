@@ -186,7 +186,6 @@ export default function QuickstartPageContent() {
           </ul>
           <Button
             className="w-full md:w-auto"
-            variant="brand"
             render={
               <a
                 href="https://app.wraps.dev/auth?mode=signup&plan=starter"
@@ -194,6 +193,7 @@ export default function QuickstartPageContent() {
                 target="_blank"
               />
             }
+            variant="brand"
           >
             Subscribe to Platform
             <Sparkles className="ml-2 h-4 w-4" />
@@ -238,8 +238,8 @@ export default function QuickstartPageContent() {
             takes about 2 minutes to set up.
           </p>
           <Button
-            variant="outline"
             render={<Link href="/docs/quickstart/email" />}
+            variant="outline"
           >
             Start with Email
             <ArrowRight className="ml-2 h-4 w-4" />

@@ -313,9 +313,9 @@ export function WorkflowSettingsPanel({
                 </p>
                 <Button
                   className="mt-2"
+                  render={<Link href={`/${orgSlug}/settings/aws-accounts`} />}
                   size="sm"
                   variant="outline"
-                  render={<Link href={`/${orgSlug}/settings/aws-accounts`} />}
                 >
                   Connect AWS Account
                 </Button>

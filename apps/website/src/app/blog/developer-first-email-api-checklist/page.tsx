@@ -243,8 +243,8 @@ export default function Page() {
                 <ArrowRight className="ml-2 h-4 w-4" />
               </Button>
               <Button
-                variant="outline"
                 render={<Link href="/docs/guides/webhooks" />}
+                variant="outline"
               >
                 Events and webhooks
               </Button>

@@ -629,9 +629,9 @@ export default function PageContent() {
                 Complete reference for CLI and SDK error codes.
               </p>
               <Button
+                render={<Link href="/docs/reference/errors" />}
                 size="sm"
                 variant="outline"
-                render={<Link href="/docs/reference/errors" />}
               >
                 View Error Codes <ArrowRight className="ml-2 h-4 w-4" />
               </Button>
@@ -646,9 +646,9 @@ export default function PageContent() {
                 Full API reference for the Email SDK.
               </p>
               <Button
+                render={<Link href="/docs/sdk-reference" />}
                 size="sm"
                 variant="outline"
-                render={<Link href="/docs/sdk-reference" />}
               >
                 View SDK Reference <ArrowRight className="ml-2 h-4 w-4" />
               </Button>

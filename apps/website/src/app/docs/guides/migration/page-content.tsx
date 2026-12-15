@@ -72,7 +72,7 @@ export default function MigrationGuidePageContent() {
     <DocsLayout>
       {/* Back link */}
       <div className="mb-8">
-        <Button size="sm" variant="ghost" render={<Link href="/docs/guides" />}>
+        <Button render={<Link href="/docs/guides" />} size="sm" variant="ghost">
           <ArrowLeft className="mr-2 h-4 w-4" />
           Back to Guides
         </Button>
@@ -468,8 +468,8 @@ export default function MigrationGuidePageContent() {
                 send your first email.
               </p>
               <Button
-                variant="outline"
                 render={<Link href="/docs/quickstart/email" />}
+                variant="outline"
               >
                 Get Started
                 <ArrowRight className="ml-2 h-4 w-4" />
@@ -487,8 +487,8 @@ export default function MigrationGuidePageContent() {
                 from your domain.
               </p>
               <Button
-                variant="outline"
                 render={<Link href="/docs/guides/domain-verification" />}
+                variant="outline"
               >
                 Verify Domain
                 <ArrowRight className="ml-2 h-4 w-4" />

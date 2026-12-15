@@ -71,9 +71,9 @@ export function UsageBanner({ usage, upgradeHref }: UsageBannerProps) {
       <div className="flex items-center gap-2">
         {usage.action === "upgrade" && (
           <Button
+            render={<Link href={upgradeHref} />}
             size="sm"
             variant="outline"
-            render={<Link href={upgradeHref} />}
           >
             Upgrade Plan
           </Button>

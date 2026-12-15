@@ -676,8 +676,8 @@ export default function FullGuidePageContent() {
                 Set up DKIM, SPF, and DMARC for better deliverability.
               </p>
               <Button
-                variant="outline"
                 render={<Link href="/docs/guides/domain-verification" />}
+                variant="outline"
               >
                 Domain Setup
                 <ArrowRight className="ml-2 h-4 w-4" />
@@ -694,8 +694,8 @@ export default function FullGuidePageContent() {
                 Move out of sandbox mode to send to any recipient.
               </p>
               <Button
-                variant="outline"
                 render={<Link href="/docs/guides/production-access" />}
+                variant="outline"
               >
                 Get Production Access
                 <ArrowRight className="ml-2 h-4 w-4" />

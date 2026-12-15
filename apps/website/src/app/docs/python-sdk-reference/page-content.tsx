@@ -575,8 +575,8 @@ export default function PythonSDKReferencePageContent() {
                 event tracking.
               </p>
               <Button
-                variant="outline"
                 render={<Link href="/docs/sdk-reference" />}
+                variant="outline"
               >
                 Email SDK Reference
                 <ArrowRight className="ml-2 h-4 w-4" />
@@ -593,8 +593,8 @@ export default function PythonSDKReferencePageContent() {
                 Gmail and Yahoo.
               </p>
               <Button
-                variant="outline"
                 render={<Link href="/docs/guides/domain-verification" />}
+                variant="outline"
               >
                 Verify a Domain
                 <ArrowRight className="ml-2 h-4 w-4" />

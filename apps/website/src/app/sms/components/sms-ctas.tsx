@@ -13,27 +13,27 @@ export function SmsHeroCTA() {
     <div className="flex flex-wrap items-center gap-3">
       <Button
         className="cursor-pointer"
-        size="lg"
-        variant="brand"
         render={
           <a
             href="/docs/quickstart/sms"
             onClick={() => track("sms_hero", "Get started")}
           />
         }
+        size="lg"
+        variant="brand"
       >
         Get started
       </Button>
       <Button
         className="cursor-pointer"
-        size="lg"
-        variant="outline"
         render={
           <a
             href="/docs/cli-reference/sms"
             onClick={() => track("sms_hero", "CLI reference")}
           />
         }
+        size="lg"
+        variant="outline"
       >
         CLI reference
       </Button>
@@ -46,28 +46,28 @@ export function SmsClosingActions() {
     <div className="flex flex-wrap gap-3">
       <Button
         className="cursor-pointer"
-        size="lg"
-        variant="brand"
         render={
           <a
             href="/docs/quickstart/sms"
             onClick={() => track("sms_closing", "Get started")}
           />
         }
+        size="lg"
+        variant="brand"
       >
         Get started
         <ArrowRight aria-hidden="true" className="ms-2 size-4" />
       </Button>
       <Button
         className="cursor-pointer"
-        size="lg"
-        variant="outline"
         render={
           <a
             href="/docs/sms-sdk-reference"
             onClick={() => track("sms_closing", "SMS SDK reference")}
           />
         }
+        size="lg"
+        variant="outline"
       >
         SMS SDK reference
       </Button>

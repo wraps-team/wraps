@@ -437,8 +437,6 @@ export function ProductTabs() {
 
       <div className="mt-8 flex flex-col items-center justify-center gap-4 sm:flex-row">
         <Button
-          size="lg"
-          variant="brand"
           render={
             <a
               href="https://app.wraps.dev/auth?mode=signup"
@@ -450,11 +448,13 @@ export function ProductTabs() {
               }
             />
           }
+          size="lg"
+          variant="brand"
         >
           Start for free
           <ArrowRight className="ml-2 size-4" />
         </Button>
-        <Button size="lg" variant="outline" render={<Link href="/platform" />}>
+        <Button render={<Link href="/platform" />} size="lg" variant="outline">
           Learn More
         </Button>
       </div>

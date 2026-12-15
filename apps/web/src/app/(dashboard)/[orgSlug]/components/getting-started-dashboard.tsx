@@ -819,15 +819,13 @@ function SendFirstEmailGuide({
           )}
         </Button>
         <Button
+          render={<Link href={`/${orgSlug}/settings/sender-defaults`} />}
           size="sm"
           variant="outline"
-          render={<Link href={`/${orgSlug}/settings/sender-defaults`} />}
         >
           Configure Sender Defaults
         </Button>
         <Button
-          size="sm"
-          variant="outline"
           render={
             <a
               href="https://wraps.dev/docs/quickstart/email"
@@ -835,6 +833,8 @@ function SendFirstEmailGuide({
               target="_blank"
             />
           }
+          size="sm"
+          variant="outline"
         >
           View SDK Guide
         </Button>
@@ -1307,8 +1307,6 @@ function DeployConnectGuide({ organizationId }: { organizationId: string }) {
             </p>
             <Button
               className="mt-1.5"
-              size="sm"
-              variant="outline"
               render={
                 <a
                   href={CAL_BOOKING_URL}
@@ -1316,6 +1314,8 @@ function DeployConnectGuide({ organizationId }: { organizationId: string }) {
                   target="_blank"
                 />
               }
+              size="sm"
+              variant="outline"
             >
               Book a Setup Call
             </Button>
@@ -1670,7 +1670,6 @@ export function GettingStartedDashboard({
 
                 <Button
                   className="w-full"
-                  variant="outline"
                   render={
                     <a
                       href="https://wraps.dev/docs/quickstart/email"
@@ -1678,6 +1677,7 @@ export function GettingStartedDashboard({
                       target="_blank"
                     />
                   }
+                  variant="outline"
                 >
                   <BookOpenIcon className="mr-2 h-4 w-4" />
                   View Full Documentation

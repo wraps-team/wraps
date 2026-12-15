@@ -179,8 +179,8 @@ export default function MigrateHubPage() {
                     </div>
                     <Button
                       className="shrink-0 cursor-pointer"
-                      variant="outline"
                       render={<Link href={guide.href} />}
+                      variant="outline"
                     >
                       Read the guide
                       <ArrowRight
@@ -228,22 +228,22 @@ export default function MigrateHubPage() {
             <div className="flex flex-wrap gap-3">
               <Button
                 className="cursor-pointer"
-                variant="outline"
                 render={<Link href="/alternatives" />}
+                variant="outline"
               >
                 Alternatives, ranked
               </Button>
               <Button
                 className="cursor-pointer"
-                variant="outline"
                 render={<Link href="/compare" />}
+                variant="outline"
               >
                 Head-to-head comparisons
               </Button>
               <Button
                 className="cursor-pointer"
-                variant="outline"
                 render={<Link href="/tools/ses-calculator" />}
+                variant="outline"
               >
                 SES cost calculator
               </Button>
@@ -254,17 +254,17 @@ export default function MigrateHubPage() {
           actions={
             <div className="flex flex-wrap gap-3">
               <Button
+                render={<Link href="/docs/quickstart/email" />}
                 size="lg"
                 variant="brand"
-                render={<Link href="/docs/quickstart/email" />}
               >
                 Deploy SES
                 <ArrowRight aria-hidden="true" className="ml-1.5 size-4" />
               </Button>
               <Button
+                render={<Link href="/docs/guides/migration" />}
                 size="lg"
                 variant="outline"
-                render={<Link href="/docs/guides/migration" />}
               >
                 General migration guide
               </Button>

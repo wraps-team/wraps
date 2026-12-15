@@ -224,8 +224,8 @@ export default function Page() {
                 <ArrowRight className="ml-2 h-4 w-4" />
               </Button>
               <Button
-                variant="outline"
                 render={<Link href="/blog/ses-pricing-plans-2026" />}
+                variant="outline"
               >
                 AWS SES pricing plans
               </Button>

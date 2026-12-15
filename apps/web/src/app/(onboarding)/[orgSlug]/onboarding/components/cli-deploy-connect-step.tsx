@@ -958,8 +958,6 @@ export function CliDeployConnectStep({
               </p>
               <Button
                 className="mt-2"
-                size="sm"
-                variant="outline"
                 render={
                   <a
                     href={CAL_BOOKING_URL}
@@ -967,6 +965,8 @@ export function CliDeployConnectStep({
                     target="_blank"
                   />
                 }
+                size="sm"
+                variant="outline"
               >
                 Book a Setup Call
               </Button>

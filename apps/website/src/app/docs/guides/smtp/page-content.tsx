@@ -530,8 +530,8 @@ export default function SMTPPageContent() {
                 recipient.
               </p>
               <Button
-                variant="outline"
                 render={<Link href="/docs/guides/production-access" />}
+                variant="outline"
               >
                 Request production access
                 <ArrowRight className="ml-2 h-4 w-4" />
@@ -550,8 +550,8 @@ export default function SMTPPageContent() {
                 Add and verify additional sending domains for your SMTP setup.
               </p>
               <Button
-                variant="outline"
                 render={<Link href="/docs/guides/domain-verification" />}
+                variant="outline"
               >
                 Verify a domain
                 <ArrowRight className="ml-2 h-4 w-4" />

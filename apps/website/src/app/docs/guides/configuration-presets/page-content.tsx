@@ -507,8 +507,8 @@ export default function ConfigurationPresetsPageContent() {
                 See every AWS resource Wraps creates for each preset.
               </p>
               <Button
-                variant="outline"
                 render={<Link href="/docs/infrastructure/email" />}
+                variant="outline"
               >
                 Infrastructure Details
                 <ArrowRight className="ml-2 h-4 w-4" />
@@ -525,8 +525,8 @@ export default function ConfigurationPresetsPageContent() {
                 Full CLI reference for all email commands.
               </p>
               <Button
-                variant="outline"
                 render={<Link href="/docs/cli-reference/email" />}
+                variant="outline"
               >
                 CLI Reference
                 <ArrowRight className="ml-2 h-4 w-4" />

@@ -711,8 +711,8 @@ export function TemplatesList({ organizationId, orgSlug }: TemplatesListProps) {
               />
             </Button>
             <Button
-              size="sm"
               render={<Link href={`/${orgSlug}/emails/templates/new`} />}
+              size="sm"
             >
               <Plus className="mr-2 h-4 w-4" />
               Create Template

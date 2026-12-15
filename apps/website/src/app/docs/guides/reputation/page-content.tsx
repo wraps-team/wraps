@@ -353,8 +353,8 @@ export default function ReputationPageContent() {
             <ArrowRight className="ml-2 size-4" />
           </Button>
           <Button
-            variant="outline"
             render={<Link href="/docs/guides/suppression-lists" />}
+            variant="outline"
           >
             Suppression lists
           </Button>

@@ -186,17 +186,17 @@ export function AlternativesPageLayout({ page }: { page: AlternativesPage }) {
           actions={
             <div className="flex flex-wrap gap-3">
               <Button
+                render={<Link href="/docs/quickstart/email" />}
                 size="lg"
                 variant="brand"
-                render={<Link href="/docs/quickstart/email" />}
               >
                 Read the quickstart
                 <ArrowRight className="ml-2 size-4" />
               </Button>
               <Button
+                render={<Link href="/tools/ses-calculator" />}
                 size="lg"
                 variant="outline"
-                render={<Link href="/tools/ses-calculator" />}
               >
                 Price your volume
               </Button>

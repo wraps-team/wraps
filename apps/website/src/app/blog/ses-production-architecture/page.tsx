@@ -808,16 +808,16 @@ resource "aws_cloudwatch_metric_alarm" "ses_complaint_rate" {
                 </p>
                 <div className="flex items-center justify-center gap-4 flex-wrap">
                   <Button
-                    size="lg"
                     render={<Link href="/docs/quickstart/email" />}
+                    size="lg"
                   >
                     Get Started
                     <ArrowRight className="ml-2 h-4 w-4" />
                   </Button>
                   <Button
+                    render={<Link href="/cli" />}
                     size="lg"
                     variant="outline"
-                    render={<Link href="/cli" />}
                   >
                     View All Resources Deployed
                   </Button>

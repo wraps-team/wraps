@@ -68,9 +68,9 @@ export default function EmailDetailError({
               Try again
             </Button>
             <Button
+              render={<Link href={emailsHref} />}
               size="sm"
               variant="ghost"
-              render={<Link href={emailsHref} />}
             >
               Back to emails
             </Button>

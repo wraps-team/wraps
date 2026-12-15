@@ -269,11 +269,11 @@ function BookingPanel() {
         </p>
         <Button
           className="cursor-pointer"
-          size="sm"
-          variant={degraded ? "brand" : "outline"}
           render={
             <a href={CAL_PAGE_URL} rel="noopener noreferrer" target="_blank" />
           }
+          size="sm"
+          variant={degraded ? "brand" : "outline"}
         >
           Open booking page
           <ArrowUpRight aria-hidden="true" className="size-3.5" />

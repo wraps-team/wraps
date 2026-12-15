@@ -555,9 +555,9 @@ export function InsightsSection({
             </div>
             <Button
               className="shrink-0"
+              render={<Link href={insight.href} />}
               size="sm"
               variant="ghost"
-              render={<Link href={insight.href} />}
             >
               {insight.label}
               <ArrowRightIcon className="ml-1 h-3 w-3" />

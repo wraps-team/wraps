@@ -404,14 +404,14 @@ export default function AccountHealthPageContent() {
             <ArrowRight className="ml-2 size-4" />
           </Button>
           <Button
-            variant="outline"
             render={<Link href="/docs/guides/production-access" />}
+            variant="outline"
           >
             Production access
           </Button>
           <Button
-            variant="outline"
             render={<Link href="/docs/reference/api" />}
+            variant="outline"
           >
             API Reference
           </Button>

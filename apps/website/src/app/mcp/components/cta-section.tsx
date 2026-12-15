@@ -16,8 +16,6 @@ export function McpCtaSection() {
 
         <div className="flex flex-col justify-center gap-4 sm:flex-row">
           <Button
-            size="lg"
-            variant="brand"
             render={
               <Link
                 href="/docs/mcp-reference"
@@ -29,11 +27,13 @@ export function McpCtaSection() {
                 }
               />
             }
+            size="lg"
+            variant="brand"
           >
             Read the MCP reference
             <ArrowRight className="ml-2 size-4" />
           </Button>
-          <Button size="lg" variant="outline" render={<Link href="/agents" />}>
+          <Button render={<Link href="/agents" />} size="lg" variant="outline">
             <Bot className="size-4" />
             Wraps for agents
           </Button>

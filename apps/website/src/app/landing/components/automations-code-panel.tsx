@@ -259,9 +259,9 @@ export function AutomationsCodePanel() {
       {/* CTA */}
       <FadeIn className="text-center" delay={0.3}>
         <Button
+          render={<a href="https://app.wraps.dev/auth?mode=signup" />}
           size="lg"
           variant="brand"
-          render={<a href="https://app.wraps.dev/auth?mode=signup" />}
         >
           Start building automations
           <MousePointerClick className="ml-2 size-4" />

@@ -61,9 +61,9 @@ function ActivityCard({
       label={<PanelTitle level={3}>{title}</PanelTitle>}
     >
       <Button
+        render={<Link href={ctaHref} />}
         size="sm"
         variant={isComplete ? "outline" : "default"}
-        render={<Link href={ctaHref} />}
       >
         {isComplete ? "View" : ctaLabel}
       </Button>
@@ -156,8 +156,6 @@ export function ExploreFirstDashboard({
               Connect AWS
             </Button>
             <Button
-              size="sm"
-              variant="ghost"
               render={
                 <a
                   href="https://wraps.dev/docs"
@@ -165,6 +163,8 @@ export function ExploreFirstDashboard({
                   target="_blank"
                 />
               }
+              size="sm"
+              variant="ghost"
             >
               Learn more
             </Button>

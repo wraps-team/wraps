@@ -1189,8 +1189,8 @@ export CLOUDFLARE_ZONE_ID=your_zone_id`,
                 faster approval.
               </p>
               <Button
-                variant="outline"
                 render={<Link href="/docs/guides/production-access" />}
+                variant="outline"
               >
                 Production Access
                 <ArrowRight className="ml-2 h-4 w-4" />
@@ -1207,8 +1207,8 @@ export CLOUDFLARE_ZONE_ID=your_zone_id`,
                 Start sending authenticated emails with the Wraps SDK.
               </p>
               <Button
-                variant="outline"
                 render={<Link href="/docs/quickstart/email" />}
+                variant="outline"
               >
                 Email Quickstart
                 <ArrowRight className="ml-2 h-4 w-4" />

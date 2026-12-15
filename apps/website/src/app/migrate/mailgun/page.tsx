@@ -322,8 +322,8 @@ export default function MigrateFromMailgunPage() {
               </Button>
               <Button
                 className="cursor-pointer"
-                variant="outline"
                 render={<Link href="/compare/mailgun-vs-wraps" />}
+                variant="outline"
               >
                 Mailgun vs Wraps, side by side
               </Button>
@@ -578,17 +578,17 @@ export default function MigrateFromMailgunPage() {
           actions={
             <div className="flex flex-wrap gap-3">
               <Button
+                render={<Link href="/docs/quickstart/email" />}
                 size="lg"
                 variant="brand"
-                render={<Link href="/docs/quickstart/email" />}
               >
                 Deploy SES with one command
                 <ArrowRight aria-hidden="true" className="ml-1.5 size-4" />
               </Button>
               <Button
+                render={<Link href="/alternatives/mailgun" />}
                 size="lg"
                 variant="outline"
-                render={<Link href="/alternatives/mailgun" />}
               >
                 Other Mailgun alternatives
               </Button>

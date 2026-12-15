@@ -29,9 +29,9 @@ export function FreeHero() {
 
         <Button
           className="relative z-10 cursor-pointer after:absolute after:-inset-[2000px] after:z-[-1]"
+          render={<a href={freeTier.ctaLink} />}
           size="lg"
           variant="brand"
-          render={<a href={freeTier.ctaLink} />}
         >
           {freeTier.cta}
         </Button>

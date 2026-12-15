@@ -832,8 +832,8 @@ export default function ReplyThreadingPageContent() {
                 events.
               </p>
               <Button
-                variant="outline"
                 render={<Link href="/docs/quickstart/email/inbound" />}
+                variant="outline"
               >
                 Inbound Quickstart
                 <ArrowRight className="ml-2 h-4 w-4" />
@@ -854,8 +854,8 @@ export default function ReplyThreadingPageContent() {
                 and every outbound SES event type.
               </p>
               <Button
-                variant="outline"
                 render={<Link href="/docs/infrastructure/events" />}
+                variant="outline"
               >
                 Event Reference
                 <ArrowRight className="ml-2 h-4 w-4" />

@@ -78,9 +78,9 @@ export default async function ExecutionsPage({
           </p>
         </div>
         <Button
+          render={<Link href={`/${orgSlug}/automations/${workflowId}`} />}
           size="sm"
           variant="outline"
-          render={<Link href={`/${orgSlug}/automations/${workflowId}`} />}
         >
           <Pencil className="mr-2 h-4 w-4" />
           Edit workflow

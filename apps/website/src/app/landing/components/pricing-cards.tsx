@@ -58,9 +58,9 @@ function PricingCard({
         {plan.ctaLink ? (
           <Button
             className="w-full cursor-pointer"
+            render={<a href={getCtaLink(plan, billingInterval)} />}
             size="default"
             variant={isFree ? "brand" : "outline"}
-            render={<a href={getCtaLink(plan, billingInterval)} />}
           >
             {isFree ? "Get Started Free" : plan.cta}
           </Button>

@@ -21,17 +21,17 @@ export function SdkCtaSection() {
 
           <div className="flex flex-wrap items-center gap-3">
             <Button
+              render={<Link href="/docs/quickstart/email" />}
               size="lg"
               variant="brand"
-              render={<Link href="/docs/quickstart/email" />}
             >
               Get Started
             </Button>
             <Button
               className="border-background/30 bg-transparent text-background hover:bg-background/10 hover:text-background"
+              render={<Link href="/docs/sdk-reference" />}
               size="lg"
               variant="outline"
-              render={<Link href="/docs/sdk-reference" />}
             >
               SDK Reference
             </Button>

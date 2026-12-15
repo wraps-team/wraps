@@ -675,8 +675,8 @@ export default function CLIReferencePageContent() {
               </p>
               <Button
                 className="w-full"
-                variant="outline"
                 render={<Link href="/docs/cli-reference/email" />}
+                variant="outline"
               >
                 View Email Commands
                 <ArrowRight className="ml-2 h-4 w-4" />
@@ -698,8 +698,8 @@ export default function CLIReferencePageContent() {
               </p>
               <Button
                 className="w-full"
-                variant="outline"
                 render={<Link href="/docs/cli-reference/cdn" />}
+                variant="outline"
               >
                 View CDN Commands
                 <ArrowRight className="ml-2 h-4 w-4" />
@@ -721,8 +721,8 @@ export default function CLIReferencePageContent() {
               </p>
               <Button
                 className="w-full"
-                variant="outline"
                 render={<Link href="/docs/cli-reference/sms" />}
+                variant="outline"
               >
                 View SMS Commands
                 <ArrowRight className="ml-2 h-4 w-4" />
@@ -744,8 +744,8 @@ export default function CLIReferencePageContent() {
               </p>
               <Button
                 className="w-full"
-                variant="outline"
                 render={<Link href="/docs/cli-reference/auth" />}
+                variant="outline"
               >
                 View Auth Commands
                 <ArrowRight className="ml-2 h-4 w-4" />
@@ -766,8 +766,8 @@ export default function CLIReferencePageContent() {
               </p>
               <Button
                 className="w-full"
-                variant="outline"
                 render={<Link href="/docs/cli-reference/aws" />}
+                variant="outline"
               >
                 View AWS Commands
                 <ArrowRight className="ml-2 h-4 w-4" />
@@ -788,8 +788,8 @@ export default function CLIReferencePageContent() {
               </p>
               <Button
                 className="w-full"
-                variant="outline"
                 render={<Link href="/docs/cli-reference/platform" />}
+                variant="outline"
               >
                 View Platform Commands
                 <ArrowRight className="ml-2 h-4 w-4" />

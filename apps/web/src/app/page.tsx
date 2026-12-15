@@ -60,13 +60,13 @@ export default async function HomePage() {
           </div>
 
           <div className="flex flex-col items-center justify-center gap-4 sm:flex-row">
-            <Button size="lg" render={<Link href="/auth?mode=signup" />}>
+            <Button render={<Link href="/auth?mode=signup" />} size="lg">
               Get Started
             </Button>
             <Button
+              render={<Link href="/auth?mode=signin" />}
               size="lg"
               variant="outline"
-              render={<Link href="/auth?mode=signin" />}
             >
               Sign In
             </Button>
@@ -208,7 +208,7 @@ export default async function HomePage() {
         </div>
 
         <div className="flex justify-center">
-          <Button variant="outline" render={<Link href="/onboarding" />}>
+          <Button render={<Link href="/onboarding" />} variant="outline">
             Create New Organization
           </Button>
         </div>

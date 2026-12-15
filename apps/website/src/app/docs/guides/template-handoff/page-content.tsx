@@ -347,7 +347,7 @@ export default function TemplateHandoffPageContent() {
             Templates as code
             <ArrowRight className="ml-2 size-4" />
           </Button>
-          <Button variant="outline" render={<Link href="/for/marketing" />}>
+          <Button render={<Link href="/for/marketing" />} variant="outline">
             Wraps for marketing teams
           </Button>
         </div>

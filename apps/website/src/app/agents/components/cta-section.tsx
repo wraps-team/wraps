@@ -16,8 +16,6 @@ export function AgentsCtaSection() {
 
         <div className="flex flex-col justify-center gap-4 sm:flex-row">
           <Button
-            size="lg"
-            variant="brand"
             render={
               <Link
                 href="/docs/quickstart/email/agents"
@@ -29,13 +27,13 @@ export function AgentsCtaSection() {
                 }
               />
             }
+            size="lg"
+            variant="brand"
           >
             Read the agent quickstart
             <ArrowRight className="ml-2 size-4" />
           </Button>
           <Button
-            size="lg"
-            variant="outline"
             render={
               <Link
                 href="/mcp"
@@ -47,6 +45,8 @@ export function AgentsCtaSection() {
                 }
               />
             }
+            size="lg"
+            variant="outline"
           >
             <Bot className="size-4" />
             Meet the MCP server

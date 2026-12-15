@@ -168,8 +168,8 @@ export function SmsTeaserSection() {
                   {isAvailable ? (
                     <Button
                       className="w-full"
-                      variant="brand"
                       render={<a href={service.href} />}
+                      variant="brand"
                     >
                       {service.cta}
                       <ArrowRight className="ml-1.5 size-4" />
@@ -177,8 +177,8 @@ export function SmsTeaserSection() {
                   ) : (
                     <Button
                       className="w-full"
-                      variant="outline"
                       render={<a href={service.href} />}
+                      variant="outline"
                     >
                       {service.cta}
                       <ArrowRight className="ml-1.5 size-4" />

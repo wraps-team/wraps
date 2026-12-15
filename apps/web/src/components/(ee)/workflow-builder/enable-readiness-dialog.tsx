@@ -270,11 +270,11 @@ export function EnableReadinessDialog({
                 )}
               {check.status === "fail" && check.id === "templates_exist" && (
                 <Button
-                  size="sm"
-                  variant="ghost"
                   render={
                     <Link href={`/${orgSlug}/templates`} target="_blank" />
                   }
+                  size="sm"
+                  variant="ghost"
                 >
                   <ExternalLink className="mr-1 h-3 w-3" />
                   Templates

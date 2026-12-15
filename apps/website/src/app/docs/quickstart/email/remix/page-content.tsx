@@ -121,9 +121,9 @@ export default function RemixQuickstartPageContent() {
       <div className="mb-6">
         <Button
           className="gap-2"
+          render={<Link href="/docs/quickstart/email" />}
           size="sm"
           variant="ghost"
-          render={<Link href="/docs/quickstart/email" />}
         >
           <ArrowLeft className="h-4 w-4" />
           Email Quickstart
@@ -309,8 +309,8 @@ export default function RemixQuickstartPageContent() {
                 features.
               </p>
               <Button
-                variant="outline"
                 render={<Link href="/docs/sdk-reference" />}
+                variant="outline"
               >
                 View SDK Docs
                 <ArrowRight className="ml-2 h-4 w-4" />
@@ -327,8 +327,8 @@ export default function RemixQuickstartPageContent() {
                 Reference for all error codes and troubleshooting steps.
               </p>
               <Button
-                variant="outline"
                 render={<Link href="/docs/reference/errors" />}
+                variant="outline"
               >
                 View Errors
                 <ArrowRight className="ml-2 h-4 w-4" />

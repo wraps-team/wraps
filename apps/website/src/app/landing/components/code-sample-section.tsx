@@ -59,14 +59,13 @@ export function CodeSampleSection() {
           <div className="mt-7 flex flex-wrap gap-3">
             <Button
               className="cursor-pointer"
-              variant="brand"
               render={<Link href="/docs/sdk-reference" />}
+              variant="brand"
             >
               Read the docs
             </Button>
             <Button
               className="cursor-pointer"
-              variant="outline"
               render={
                 <a
                   href="https://github.com/wraps-team/wraps"
@@ -74,6 +73,7 @@ export function CodeSampleSection() {
                   target="_blank"
                 />
               }
+              variant="outline"
             >
               <Github aria-hidden="true" className="size-4" />
               View on GitHub

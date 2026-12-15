@@ -86,7 +86,6 @@ export function AboutSection() {
           <div className="flex flex-col justify-center gap-4 sm:flex-row">
             <Button
               className="cursor-pointer"
-              size="lg"
               render={
                 <a
                   href="https://github.com/wraps-team/wraps"
@@ -94,15 +93,16 @@ export function AboutSection() {
                   target="_blank"
                 />
               }
+              size="lg"
             >
               <Github className="mr-2 h-4 w-4" />
               Star on GitHub
             </Button>
             <Button
               className="cursor-pointer"
+              render={<a href="#pricing" />}
               size="lg"
               variant="outline"
-              render={<a href="#pricing" />}
             >
               View Pricing
             </Button>

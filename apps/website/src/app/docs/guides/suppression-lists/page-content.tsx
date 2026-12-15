@@ -401,8 +401,8 @@ export default function SuppressionListsPageContent() {
                 react to each event type.
               </p>
               <Button
-                variant="outline"
                 render={<Link href="/docs/guides/bounce-handling" />}
+                variant="outline"
               >
                 Bounce Handling
                 <ArrowRight className="ml-2 h-4 w-4" />
@@ -423,8 +423,8 @@ export default function SuppressionListsPageContent() {
                 and the rest of the SDK.
               </p>
               <Button
-                variant="outline"
                 render={<Link href="/docs/sdk-reference" />}
+                variant="outline"
               >
                 SDK Reference
                 <ArrowRight className="ml-2 h-4 w-4" />

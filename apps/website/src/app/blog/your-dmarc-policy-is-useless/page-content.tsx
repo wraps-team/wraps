@@ -1082,8 +1082,6 @@ export const DomainChecker = () => {
             <div className="flex gap-3">
               <Button
                 className="cursor-pointer"
-                size="sm"
-                variant="brand"
                 render={
                   <a
                     href="/docs/quickstart"
@@ -1095,13 +1093,13 @@ export const DomainChecker = () => {
                     }
                   />
                 }
+                size="sm"
+                variant="brand"
               >
                 Get Started Free
               </Button>
               <Button
                 className="cursor-pointer"
-                size="sm"
-                variant="outline"
                 render={
                   <a
                     href="/tools"
@@ -1113,6 +1111,8 @@ export const DomainChecker = () => {
                     }
                   />
                 }
+                size="sm"
+                variant="outline"
               >
                 Full Domain Report
               </Button>

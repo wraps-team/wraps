@@ -1104,7 +1104,6 @@ export default function CDKReferencePageContent() {
                 changelog.
               </p>
               <Button
-                variant="outline"
                 render={
                   <a
                     href="https://www.npmjs.com/package/@wraps.dev/cdk"
@@ -1112,6 +1111,7 @@ export default function CDKReferencePageContent() {
                     target="_blank"
                   />
                 }
+                variant="outline"
               >
                 View Package
                 <ArrowRight className="ml-2 h-4 w-4" />
@@ -1128,8 +1128,8 @@ export default function CDKReferencePageContent() {
                 Learn how to send emails with the @wraps.dev/email SDK.
               </p>
               <Button
-                variant="outline"
                 render={<Link href="/docs/sdk-reference" />}
+                variant="outline"
               >
                 SDK Reference
                 <ArrowRight className="ml-2 h-4 w-4" />
@@ -1146,7 +1146,6 @@ export default function CDKReferencePageContent() {
                 Learn more about AWS CDK and infrastructure as code.
               </p>
               <Button
-                variant="outline"
                 render={
                   <a
                     href="https://docs.aws.amazon.com/cdk/"
@@ -1154,6 +1153,7 @@ export default function CDKReferencePageContent() {
                     target="_blank"
                   />
                 }
+                variant="outline"
               >
                 CDK Docs
                 <ArrowRight className="ml-2 h-4 w-4" />

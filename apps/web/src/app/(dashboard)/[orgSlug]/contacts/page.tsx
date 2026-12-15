@@ -208,7 +208,7 @@ function ContactsLoadError({
       </EmptyHeader>
       {isUnauthorized ? null : (
         <EmptyContent>
-          <Button size="sm" render={<a href={`/${orgSlug}/contacts`} />}>
+          <Button render={<a href={`/${orgSlug}/contacts`} />} size="sm">
             Try again
           </Button>
         </EmptyContent>

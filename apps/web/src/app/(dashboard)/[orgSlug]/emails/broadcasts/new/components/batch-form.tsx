@@ -823,9 +823,9 @@ export function BatchForm({
       <div className="flex items-center gap-4 pb-6">
         <Button
           aria-label="Back to broadcasts"
+          render={<Link href={`/${orgSlug}/emails/broadcasts`} />}
           size="icon"
           variant="ghost"
-          render={<Link href={`/${orgSlug}/emails/broadcasts`} />}
         >
           <ArrowLeft className="h-4 w-4" />
         </Button>
@@ -1200,9 +1200,9 @@ function SetupStep({
             <p>No AWS accounts connected.</p>
             <Button
               className="mt-2"
+              render={<Link href={`/${orgSlug}/settings/aws-accounts`} />}
               size="sm"
               variant="outline"
-              render={<Link href={`/${orgSlug}/settings/aws-accounts`} />}
             >
               Connect AWS Account
             </Button>

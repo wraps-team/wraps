@@ -144,10 +144,10 @@ export function ProductionAccessDialog({
             <Button variant="outline">Close</Button>
           </DialogClose>
           <Button
-            variant="brand"
             render={
               <a href={openHref} rel="noopener noreferrer" target="_blank" />
             }
+            variant="brand"
           >
             {openLabel}
           </Button>

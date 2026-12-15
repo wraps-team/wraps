@@ -82,7 +82,6 @@ export default async function SMSSetupPage({ params }: SMSSetupPageProps) {
 
           <div className="mt-4 flex gap-2">
             <Button
-              variant="outline"
               render={
                 <a
                   href="https://wraps.dev/docs/quickstart/sms"
@@ -90,6 +89,7 @@ export default async function SMSSetupPage({ params }: SMSSetupPageProps) {
                   target="_blank"
                 />
               }
+              variant="outline"
             >
               View Documentation
               <ArrowRight className="ml-2 size-4" />

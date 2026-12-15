@@ -81,8 +81,8 @@ export default async function SendPage({
           </EmptyHeader>
           <EmptyContent>
             <Button
-              variant="outline"
               render={<Link href={`/${orgSlug}/emails/broadcasts`} />}
+              variant="outline"
             >
               Try again
             </Button>

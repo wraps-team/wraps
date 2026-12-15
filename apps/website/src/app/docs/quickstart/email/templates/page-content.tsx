@@ -556,8 +556,8 @@ export default function TemplatesQuickstartPageContent() {
                 template patterns.
               </p>
               <Button
-                variant="outline"
                 render={<Link href="/docs/guides/templates" />}
+                variant="outline"
               >
                 Full Guide
                 <ArrowRight className="ml-2 h-4 w-4" />
@@ -575,8 +575,8 @@ export default function TemplatesQuickstartPageContent() {
                 programmatically.
               </p>
               <Button
-                variant="outline"
                 render={<Link href="/docs/sdk-reference" />}
+                variant="outline"
               >
                 View SDK Docs
                 <ArrowRight className="ml-2 h-4 w-4" />

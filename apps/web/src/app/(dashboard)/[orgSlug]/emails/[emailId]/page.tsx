@@ -427,7 +427,7 @@ export default async function EmailDetailPage({
     return (
       <>
         <div className="px-4 lg:px-6">
-          <Button size="sm" variant="ghost" render={<Link href={listHref} />}>
+          <Button render={<Link href={listHref} />} size="sm" variant="ghost">
             <ArrowLeft className="mr-2 h-4 w-4" />
             Back to emails
           </Button>
@@ -453,7 +453,7 @@ export default async function EmailDetailPage({
     <>
       {/* Back Button */}
       <div className="px-4 lg:px-6">
-        <Button size="sm" variant="ghost" render={<Link href={listHref} />}>
+        <Button render={<Link href={listHref} />} size="sm" variant="ghost">
           <ArrowLeft className="mr-2 h-4 w-4" />
           Back to emails
         </Button>

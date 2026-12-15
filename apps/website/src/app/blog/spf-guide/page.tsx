@@ -643,14 +643,14 @@ export default function Page() {
               while tracking your lookup count in real time.
             </p>
             <div className="flex flex-col items-center justify-center gap-4 sm:flex-row">
-              <Button size="lg" render={<Link href="/tools/spf-builder" />}>
+              <Button render={<Link href="/tools/spf-builder" />} size="lg">
                 Open SPF Builder
                 <ArrowRight className="ml-2 h-4 w-4" />
               </Button>
               <Button
+                render={<Link href="/tools" />}
                 size="lg"
                 variant="outline"
-                render={<Link href="/tools" />}
               >
                 Check Your Domain
               </Button>

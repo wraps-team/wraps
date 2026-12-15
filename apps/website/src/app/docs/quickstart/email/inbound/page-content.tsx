@@ -165,9 +165,9 @@ export default function InboundEmailQuickstartPageContent() {
       <div className="mb-6">
         <Button
           className="gap-2"
+          render={<Link href="/docs/quickstart/email" />}
           size="sm"
           variant="ghost"
-          render={<Link href="/docs/quickstart/email" />}
         >
           <ArrowLeft className="h-4 w-4" />
           Email Quickstart
@@ -808,8 +808,8 @@ TTL: 300`,
                 parsing.
               </p>
               <Button
-                variant="outline"
                 render={<Link href="/docs/sdk-reference" />}
+                variant="outline"
               >
                 View SDK Docs
                 <ArrowRight className="ml-2 h-4 w-4" />
@@ -829,8 +829,8 @@ TTL: 300`,
                 Manage inbound infrastructure with CLI commands.
               </p>
               <Button
-                variant="outline"
                 render={<Link href="/docs/cli-reference/email" />}
+                variant="outline"
               >
                 View CLI Docs
                 <ArrowRight className="ml-2 h-4 w-4" />
