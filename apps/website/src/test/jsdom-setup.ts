@@ -7,10 +7,9 @@ if (typeof document !== "undefined") {
   if (!Element.prototype.getAnimations) {
     Element.prototype.getAnimations = () => [];
   }
-  const css = ((globalThis as { CSS?: object }).CSS ??= {}) as {
-    supports?: () => boolean;
-  };
-  css.supports ??= () => false;
+  const holder = globalThis as { CSS?: { supports?: () => boolean } };
+  holder.CSS ??= {};
+  holder.CSS.supports ??= () => false;
   Object.defineProperty(HTMLElement.prototype, "popover", {
     get: () => null,
     set(this: HTMLElement, value: string) {

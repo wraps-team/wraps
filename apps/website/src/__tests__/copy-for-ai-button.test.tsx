@@ -67,7 +67,9 @@ describe("CopyForAIButton", () => {
     await screen.findByRole("menu");
 
     await user.keyboard("{ArrowDown}{ArrowDown}");
-    expect(screen.getByRole("menuitem", { name: /Copy as Skill/ })).toHaveFocus();
+    expect(
+      screen.getByRole("menuitem", { name: /Copy as Skill/ })
+    ).toHaveFocus();
     await user.keyboard(key);
 
     expect(writeText).toHaveBeenCalledWith("/page");
