@@ -2456,6 +2456,72 @@ describe("useCanvasEditor text edits", () => {
     expect(h.result.current.tree?.bundleHash).toBe("hash-elsewhere");
   });
 
+  describe("a 409 compares the block's runs with their marks' keys", () => {
+    /** A link kept from the block's source: its key is where its element starts. */
+    const linked = (key: string) => [
+      { type: "text", text: "Read ", marks: [] },
+      {
+        type: "text",
+        text: "the guide",
+        marks: [{ type: "link", href: "https://example.com", key }],
+      },
+    ];
+
+    /** The session opens on `linked("e12")`, then its commit 409s and the block reads `after`. */
+    async function conflictOverLink(h: Hook, after: unknown[]) {
+      const frame = bindFrame(h);
+      api.s.override = (c) => {
+        if (!c.path.startsWith("/inline")) {
+          return undefined;
+        }
+        api.s.override = undefined;
+        return {
+          status: 200,
+          body: {
+            ok: true,
+            bundleHash: `hash-${api.s.version}`,
+            blockId: block(),
+            runs: linked("e12"),
+            stringOnly: false,
+            plainOnly: false,
+            stringOnlyKeys: [],
+            newStringOnlyMarks: [],
+            keyNodeIds: { e12: `0.1.0#l${api.s.version}` },
+            variables: [],
+          },
+        };
+      };
+      const id = await conflictedCommit(h, (blockId) => elsewhere(blockId), after);
+      return { frame, id };
+    }
+
+    it("only the mark's key moved (its element starts elsewhere now): refused without retry", async () => {
+      const h = await mount();
+      const { frame, id } = await conflictOverLink(h, linked("e14"));
+      expect(frame.answers()).toEqual([
+        {
+          type: "wraps-canvas:refused",
+          id,
+          reason: CHANGED_ELSEWHERE,
+          retry: false,
+        },
+      ]);
+    });
+
+    it("the same runs and key: refused with retry", async () => {
+      const h = await mount();
+      const { frame, id } = await conflictOverLink(h, linked("e12"));
+      expect(frame.answers()).toEqual([
+        {
+          type: "wraps-canvas:refused",
+          id,
+          reason: CHANGED_ELSEWHERE,
+          retry: true,
+        },
+      ]);
+    });
+  });
+
   /**
    * A commit queued behind a keep that 409s: the keep drops the draft and
    * takes in the template as another editor left it (the block still there,
