@@ -17,7 +17,17 @@ import type { Case, CaseResult } from "./review2-cases";
 // tree builder.
 const DOCTYPE = "<!DOCTYPE html>";
 // Generous for CI (087 review 4, finding 5); the regressions ran 50 s and past 120 s.
+// CPU time (user + system), not the wall clock: a machine running other suites
+// gives the process a fraction of a core, so a 15 MB verifyHtml that costs
+// ~5 s of CPU took 16-32 s of wall at load 85 and failed a wall bound of 20 s.
+// CPU time stays about the same at any load; see the note in in-process.test.ts.
 const BOUND_MS = 20_000;
+
+/** CPU time (user + system) this process has used, in ms. */
+function cpuNow(): number {
+  const used = process.cpuUsage();
+  return (used.user + used.system) / 1000;
+}
 
 function entry(body: string): ModuleSet {
   return {
@@ -49,14 +59,15 @@ async function compileRefuses(ms: ModuleSet): Promise<CaseResult> {
   };
 }
 
+/** Runs `fn` and reports the CPU time it took, in ms (`fn` is synchronous). */
 function timed<T>(fn: () => T): { ms: number; value?: T; error?: string } {
-  const t = performance.now();
+  const t = cpuNow();
   try {
     const value = fn();
-    return { ms: Math.round(performance.now() - t), value };
+    return { ms: Math.round(cpuNow() - t), value };
   } catch (err) {
     return {
-      ms: Math.round(performance.now() - t),
+      ms: Math.round(cpuNow() - t),
       error: `${(err as Error).name}: ${String((err as Error).message).slice(0, 100)}`,
     };
   }

@@ -19,11 +19,27 @@ import { VERIFY_CAPS } from "../src/verify";
 
 // Four files at the per-file cap would pass the closure cap; a quarter each.
 const PER_FILE = Math.min(LIMITS.sourceBytes, LIMITS.closureBytes / 4) - 4096;
-// Timing (087 review 4, finding 5): CI runs many suites at once on slower
-// cores, so the wall-clock bound is generous, and the cases that do real
-// work at a cap also assert how their time grows (`scales`), which catches
-// a quadratic step on any machine.
+// Timing (087 review 4, finding 5; 139b): every bound here is CPU time (user +
+// system, from `process.cpuUsage`), never the wall clock. A machine running
+// other suites gives this process a fraction of a core, which stretches wall
+// time several times over (a 15 MB verifyHtml measured 4.6 s of CPU and
+// 16-32 s of wall at load 85) and leaves CPU time about the same. So the
+// bound reads "this work costs under 20 s of CPU", which is what a regression
+// to the 50 s+ of 087's reds would break, and holds at any load. The cases that
+// do real work at a cap also assert how their CPU time grows (`scales`), which
+// catches a quadratic step on any machine.
 const BOUND_MS = 20_000;
+// Vitest's test timeout cannot interrupt synchronous work: it only reports
+// after the call returns. Here it is not a bound on anything; it just has to
+// outlast the wall time a loaded machine needs for the CPU the case costs
+// (up to ~30 s of CPU for the 3M cases, at a tenth of a core).
+const WALL_ALLOWANCE_MS = 600_000;
+
+/** CPU time (user + system) this process has used, in ms. */
+function cpuNow(): number {
+  const used = process.cpuUsage();
+  return (used.user + used.system) / 1000;
+}
 
 function component(name: string, body: string): string {
   return `import { Section, Text } from "@react-email/components";\nexport function ${name}() {\n  return (\n    <Section>\n${body}\n    </Section>\n  );\n}\n`;
@@ -68,58 +84,56 @@ const SAMPLES = 9;
  * (eighth, full, eighth, ...), with a collection before each sample, and
  * keeps the fastest of each: load only adds time, so the minimum is the best
  * estimate on a busy CI runner, and interleaving keeps a burst of load from
- * landing on one size only. Requires the full run's wall-clock time under
- * BOUND_MS, and its CPU time (user + system: it counts GC and helper threads
- * but not the time a busy machine spends on other processes) under `ratio` x
- * the eighth's, plus 100 ms of noise. On 8x the input, linear work grows about
+ * landing on one size only. Both checks are on CPU time (user + system: it
+ * counts GC and helper threads but not the time a busy machine spends on other
+ * processes): the full run's under `bound` ms, and under `ratio` x the
+ * eighth's, plus 100 ms of noise. On 8x the input, linear work grows about
  * 8x and a quadratic step about 64x; the limit of 24 sits between them with
  * room for the cache bump of big inputs. Returns the last full run's result.
  */
 function scales<I, R>(
   prepare: (scale: number) => I,
   run: (input: I) => R,
-  ratio = 24
+  ratio = 24,
+  bound = BOUND_MS
 ): R {
   const small = prepare(0.125);
   const big = prepare(1);
   let eighth = Number.POSITIVE_INFINITY;
   let full = Number.POSITIVE_INFINITY;
-  let wallFull = Number.POSITIVE_INFINITY;
   let result: R | undefined;
   for (let k = 0; k < SAMPLES; k++) {
     const isFull = k % 2 === 1;
     // A collection between samples keeps the previous sample's garbage (the
     // full-size runs leave tens of MB) from being collected inside the next.
     globalThis.gc?.();
-    const wall = performance.now();
     const cpu = process.cpuUsage();
     const r = run(isFull ? big : small);
     const used = process.cpuUsage(cpu);
     const cpuMs = (used.user + used.system) / 1000;
-    const wallMs = performance.now() - wall;
     if (isFull) {
       full = Math.min(full, cpuMs);
-      wallFull = Math.min(wallFull, wallMs);
       result = r;
     } else {
       eighth = Math.min(eighth, cpuMs);
     }
   }
   // biome-ignore lint/suspicious/noMisplacedAssertion: only called inside tests
-  expect(wallFull, "scales: wall bound").toBeLessThan(BOUND_MS);
+  expect(full, "scales: cpu bound").toBeLessThan(bound);
   // biome-ignore lint/suspicious/noMisplacedAssertion: only called inside tests
   expect(full, "scales: cpu ratio").toBeLessThan(ratio * eighth + 100);
   return result as R;
 }
 
+/** The CPU time `fn` takes, in ms. */
 function timed(fn: () => unknown): number {
-  const t = performance.now();
+  const t = cpuNow();
   try {
     fn();
   } catch {
     // Failing fast is bounded too; only the time matters here.
   }
-  return performance.now() - t;
+  return cpuNow() - t;
 }
 
 // Without --expose-gc (vitest.config.ts) `scales` skips its collections and
@@ -128,7 +142,7 @@ it("runs with --expose-gc, which scales() needs", () => {
   expect(typeof globalThis.gc).toBe("function");
 });
 
-// The ratio failure only: the wall-bound failure has a different message.
+// The ratio failure only: the CPU-bound failure has a different message.
 const CPU_RATIO_FAILURE = /scales: cpu ratio/;
 
 // `scales` is the guarantee's detector, so it is tested: a quadratic step must
@@ -155,13 +169,39 @@ describe("scales tells quadratic work from linear", () => {
     expect(() => scales((f) => Math.round(45_000 * f), quadratic)).toThrow(
       CPU_RATIO_FAILURE
     );
-  }, 90_000);
+  }, WALL_ALLOWANCE_MS);
 
   it("passes a single loop over the input length", () => {
     expect(scales((f) => Math.round(800_000_000 * f), linear)).toBe(
       400_000_000
     );
-  }, 90_000);
+  }, WALL_ALLOWANCE_MS);
+
+  // The absolute bound is CPU time: linear work that costs more CPU than the
+  // bound fails it ...
+  it("fails linear work whose CPU time passes the bound", () => {
+    expect(() =>
+      scales((f) => Math.round(200_000_000 * f), linear, 24, 5)
+    ).toThrow(/scales: cpu bound/);
+  }, WALL_ALLOWANCE_MS);
+
+  // ... and time spent waiting for a core is not CPU time, so a machine that
+  // gives the process a sliver of a core (simulated here by blocking, with
+  // the CPU idle, for 150 ms a call) does not fail it.
+  it("passes work that is slow on the wall clock but cheap in CPU", () => {
+    const stall = new Int32Array(new SharedArrayBuffer(4));
+    const t = performance.now();
+    scales(
+      (f) => f,
+      (f) => {
+        Atomics.wait(stall, 0, 0, 150);
+        return f;
+      },
+      24,
+      50
+    );
+    expect(performance.now() - t).toBeGreaterThan(9 * 150 - 1);
+  }, WALL_ALLOWANCE_MS);
 });
 
 describe("in-process calls are bounded at the size caps (guarantee (c))", () => {
@@ -185,7 +225,7 @@ describe("in-process calls are bounded at the size caps (guarantee (c))", () => 
     (_name, fn) => {
       expect(timed(fn)).toBeLessThan(BOUND_MS);
     },
-    30_000
+    WALL_ALLOWANCE_MS
   );
 
   // parse walks only the entry's tree (library files are read for their
@@ -203,7 +243,7 @@ describe("in-process calls are bounded at the size caps (guarantee (c))", () => 
       };
       expect(source.length).toBeLessThanOrEqual(LIMITS.sourceBytes);
       let nodes = -1;
-      const t = performance.now();
+      const t = cpuNow();
       try {
         nodes = parse(one).nodes.size;
       } catch (err) {
@@ -212,13 +252,13 @@ describe("in-process calls are bounded at the size caps (guarantee (c))", () => 
         expect(path).toMatch(/deep|nodes/);
         expect(String(err)).toMatch(/TemplateParseError|call stack/);
       }
-      expect(performance.now() - t).toBeLessThan(BOUND_MS);
+      expect(cpuNow() - t).toBeLessThan(BOUND_MS);
       if (path.includes("nodes")) {
         // 33k nodes: past LIMITS.jsxNodes, refused before any id is built.
         expect(nodes).toBe(-1);
       }
     },
-    30_000
+    WALL_ALLOWANCE_MS
   );
 
   // ids are as long as a node's depth (087 review 3, finding 3).
@@ -244,7 +284,7 @@ describe("in-process calls are bounded at the size caps (guarantee (c))", () => 
     expect(count).toBeGreaterThan(19_000);
     // About 19.8k ids of about 2 x 127 characters.
     expect(chars).toBeLessThan(LIMITS.jsxNodes * (2 * LIMITS.jsxDepth + 8));
-  }, 30_000);
+  }, WALL_ALLOWANCE_MS);
 
   it.each([
     [
@@ -269,11 +309,11 @@ describe("in-process calls are bounded at the size caps (guarantee (c))", () => 
         entry: "templates/t.tsx",
         files: { "templates/t.tsx": source },
       };
-      const t = performance.now();
+      const t = cpuNow();
       expect(() => parse(one)).toThrow(message);
-      expect(performance.now() - t).toBeLessThan(BOUND_MS);
+      expect(cpuNow() - t).toBeLessThan(BOUND_MS);
     },
-    30_000
+    WALL_ALLOWANCE_MS
   );
 
   // The file count (087 review 3, finding 4).
@@ -305,10 +345,10 @@ describe("in-process calls are bounded at the size caps (guarantee (c))", () => 
   });
 
   it("refuses 20k empty files fast", () => {
-    const t = performance.now();
+    const t = cpuNow();
     expect(() => parse(manyFiles(20_000))).toThrow(/past 256 files/);
-    expect(performance.now() - t).toBeLessThan(BOUND_MS);
-  }, 30_000);
+    expect(cpuNow() - t).toBeLessThan(BOUND_MS);
+  }, WALL_ALLOWANCE_MS);
 
   it("refuses a closure one character past the cap before parsing", () => {
     const over: ModuleSet = {
@@ -318,9 +358,9 @@ describe("in-process calls are bounded at the size caps (guarantee (c))", () => 
         "templates/_components/nodes.tsx": `${ms.files["templates/_components/nodes.tsx"]}${" ".repeat(LIMITS.closureBytes)}`,
       },
     };
-    const t = performance.now();
+    const t = cpuNow();
     expect(() => parse(over)).toThrow(/limit is|reaches past/);
-    expect(performance.now() - t).toBeLessThan(BOUND_MS);
+    expect(cpuNow() - t).toBeLessThan(BOUND_MS);
   });
 
   // Every input passes verifyHtml's early exits (a doctype, allowed tags
@@ -507,7 +547,7 @@ describe("in-process calls are bounded at the size caps (guarantee (c))", () => 
         expect(issues[0]?.message).toMatch(refusal);
       }
     },
-    90_000
+    WALL_ALLOWANCE_MS
   );
 
   it("stops past VERIFY_CAPS.formattingEntries active formatting elements (review 4 finding 3)", () => {
@@ -549,14 +589,14 @@ describe("in-process calls are bounded at the size caps (guarantee (c))", () => 
 
     it("diffs a whole-file replaceSource fast (falls back to a whole-file patch)", () => {
       const text = `${base}${lines((i) => String((i * 3) % 7))}\n`;
-      const t = performance.now();
+      const t = cpuNow();
       const r = apply(big, [{ op: "replaceSource", path: big.entry, text }], {
         bundleHash: bundleHash(big),
       });
-      expect(performance.now() - t).toBeLessThan(BOUND_MS);
+      expect(cpuNow() - t).toBeLessThan(BOUND_MS);
       expect(r.moduleSet.files[big.entry]).toBe(text);
       expect(r.diffs[0]?.patch).toContain("@@ -1,");
-    }, 30_000);
+    }, WALL_ALLOWANCE_MS);
 
     // At LIMITS.applyParseBytes on the densest tree at the jsxNodes cap
     // (`{0}`, 3 characters a node): each batch runs until the budget refuses
@@ -620,19 +660,19 @@ describe("in-process calls are bounded at the size caps (guarantee (c))", () => 
           LIMITS.applyParseBytes = budget;
         }
       },
-      90_000
+      WALL_ALLOWANCE_MS
     );
 
     it("refuses an edit that grows the entry past LIMITS.sourceBytes before parsing it", () => {
       const ops = [
         { op: "setText", id: hi?.id, text: "x".repeat(LIMITS.sourceBytes) },
       ];
-      const t = performance.now();
+      const t = cpuNow();
       expect(() =>
         apply(denseSet, ops, { bundleHash: bundleHash(denseSet) })
       ).toThrow(/over 512000 characters/);
-      expect(performance.now() - t).toBeLessThan(BOUND_MS);
-    }, 30_000);
+      expect(cpuNow() - t).toBeLessThan(BOUND_MS);
+    }, WALL_ALLOWANCE_MS);
 
     it("refuses a batch that would re-parse more than LIMITS.applyParseBytes", () => {
       const text = [...parse(big).nodes.values()].find(
@@ -643,12 +683,12 @@ describe("in-process calls are bounded at the size caps (guarantee (c))", () => 
         id: text?.id,
         text: `x${k}`, // a no-op edit parses nothing, so it costs nothing
       }));
-      const t = performance.now();
+      const t = cpuNow();
       expect(() => apply(big, ops, { bundleHash: bundleHash(big) })).toThrow(
         /re-parses more than/
       );
-      expect(performance.now() - t).toBeLessThan(BOUND_MS * 2);
-    }, 30_000);
+      expect(cpuNow() - t).toBeLessThan(BOUND_MS * 2);
+    }, WALL_ALLOWANCE_MS);
   });
 });
 
@@ -684,7 +724,7 @@ describe("setStyle's Tailwind rewrite is linear in the className (plan 091c)", (
       };
       expect(scales((f) => Math.round(400_000 * f), run).diffs).toHaveLength(1);
     },
-    90_000
+    WALL_ALLOWANCE_MS
   );
 });
 
@@ -728,7 +768,7 @@ describe("setStyle's Tailwind rows run on a className at MAX_CLASS_LENGTH (plan 
       expect(out).toContain(`${full.cls.slice(0, -last.length)}${token}"`);
       expect(out).not.toContain("style=");
     },
-    90_000
+    WALL_ALLOWANCE_MS
   );
 });
 
@@ -759,7 +799,7 @@ describe("setColumns' Column emptiness check is linear (plan 091c)", () => {
       }
     });
     expect(error).toMatch(/move or remove its blocks first/);
-  }, 90_000);
+  }, WALL_ALLOWANCE_MS);
 });
 
 // The variable schema's guard scan (plan 099a) also reads the transformed
@@ -776,7 +816,7 @@ describe("bareUnguardedNames is linear", () => {
     expect(worst(1).split("{{").length - 1).toBeGreaterThanOrEqual(20_000);
     const names = scales(worst, bareUnguardedNames);
     expect([...names].sort()).toEqual(["b", "c"]);
-  }, 30_000);
+  }, WALL_ALLOWANCE_MS);
 });
 
 // setInline and parseInline run in-process too (inline rich text). Each case below is a worst case a review found for
