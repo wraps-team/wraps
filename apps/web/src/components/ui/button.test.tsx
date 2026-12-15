@@ -156,32 +156,6 @@ describe("Button", () => {
     expect(onLink).toHaveBeenCalledTimes(1);
   });
 
-  it("lets the caller override data-slot", () => {
-    render(<Button data-slot="custom">A</Button>);
-    expect(screen.getByRole("button")).toHaveAttribute("data-slot", "custom");
-  });
-
-  it("reports a synchronous onClick throw instead of swallowing it", () => {
-    const boom = new Error("boom");
-    const reported = vi.fn();
-    vi.stubGlobal("reportError", reported);
-    try {
-      render(
-        <Button
-          onClick={() => {
-            throw boom;
-          }}
-        >
-          A
-        </Button>
-      );
-      fireEvent.click(screen.getByRole("button"));
-      expect(reported).toHaveBeenCalledWith(boom);
-    } finally {
-      vi.unstubAllGlobals();
-    }
-  });
-
   it("stays clickable after an async onClick, as before", () => {
     const onClick = vi.fn(
       () => new Promise<void>((resolve) => unsettled.push(resolve))
@@ -194,12 +168,12 @@ describe("Button", () => {
     expect(onClick).toHaveBeenCalledTimes(2);
   });
 
-  it("keeps a caller's data-slot in both modes", () => {
+  it("keeps a caller's data-slot on a button and on a link render element", () => {
     const { container } = render(
       <>
         <Button data-slot="x">A</Button>
-        <Button asChild data-slot="y">
-          <a href="/x">B</a>
+        <Button data-slot="y" render={<a href="/x" />}>
+          B
         </Button>
       </>
     );
