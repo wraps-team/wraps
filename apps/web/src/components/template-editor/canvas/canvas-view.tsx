@@ -11,7 +11,6 @@ import {
   type RefObject,
   useCallback,
   useEffect,
-  useRef,
   useState,
 } from "react";
 import { Button } from "@/components/ui/button";
@@ -23,7 +22,7 @@ import {
 } from "./canvas-api";
 import { CanvasFrame } from "./canvas-frame";
 import { CanvasInspector } from "./canvas-inspector";
-import { useCanvasEditor } from "./use-canvas-editor";
+import { type FlushResult, useCanvasEditor } from "./use-canvas-editor";
 
 const WIDTHS = { desktop: 600, mobile: 375 } as const;
 type Device = keyof typeof WIDTHS;
@@ -34,9 +33,12 @@ type CanvasViewProps = {
   /** After each keep: the editor reloads the template so Code and AI see it. */
   onKept: (result: KeepResult) => Promise<boolean> | boolean;
   /** Set to the canvas's flush while mounted; a view switch awaits it. */
-  flushRef: RefObject<(() => Promise<boolean>) | null>;
-  /** A text edit the engine refused has ended (Escape, or a retry that saved): nothing is left unsaved. */
-  onRefusedTextEnded: () => void;
+  flushRef: RefObject<(() => Promise<FlushResult>) | null>;
+  /**
+   * A text edit that was refused has ended: saved or discarded (Escape), so
+   * nothing it held is left unsaved, or `lost` with its frame.
+   */
+  onRefusedTextEnded: (lost: boolean) => void;
   onOpenCode: () => void;
 };
 
@@ -53,19 +55,14 @@ export function CanvasView({
   onRefusedTextEnded,
   onOpenCode,
 }: CanvasViewProps) {
-  const canvas = useCanvasEditor({ orgSlug, templateId, onKept });
+  const canvas = useCanvasEditor({
+    orgSlug,
+    templateId,
+    onKept,
+    onRefusedTextEnded,
+  });
   const [device, setDevice] = useState<Device>("desktop");
-  const { flush, textEdit } = canvas;
-
-  const wasRefused = useRef(false);
-  useEffect(() => {
-    if (textEdit?.phase === "refused") {
-      wasRefused.current = true;
-    } else if (textEdit === null && wasRefused.current) {
-      wasRefused.current = false;
-      onRefusedTextEnded();
-    }
-  }, [textEdit, onRefusedTextEnded]);
+  const { flush } = canvas;
 
   useEffect(() => {
     flushRef.current = flush;

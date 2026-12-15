@@ -13,6 +13,7 @@ import {
   CHANGED_ELSEWHERE,
   COULDNT_SAVE,
   FINISH_TIMEOUT_MS,
+  type FlushResult,
   IDLE_KEEP_MS,
   KEEP_RETRY_MS,
   NOTICES,
@@ -715,23 +716,23 @@ describe("useCanvasEditor", () => {
     expect(h.onKept).toHaveBeenCalledTimes(1);
   });
 
-  it("flush resolves false while the keep didn't land, and true once it did", async () => {
+  it("flush resolves keep while the keep didn't land, and saved once it did", async () => {
     const h = await mount();
     await selectHeading(h);
     await styleSelected(h, "textAlign", "center");
     await tick();
     api.s.override = (c) =>
       c.path.endsWith("/keep") ? { status: 429, body: {} } : undefined;
-    let closed: boolean | undefined;
+    let closed: FlushResult | undefined;
     await act(async () => {
       closed = await h.result.current.flush();
     });
-    expect(closed).toBe(false);
+    expect(closed).toBe("keep");
     api.s.override = undefined;
     await act(async () => {
       closed = await h.result.current.flush();
     });
-    expect(closed).toBe(true);
+    expect(closed).toBe("saved");
     expect(api.keeps()).toHaveLength(2);
   });
 
@@ -766,24 +767,24 @@ describe("useCanvasEditor", () => {
     expect(api.keeps()).toHaveLength(2);
   });
 
-  it("flush resolves false when a keep 409 drops the edits", async () => {
+  it("flush resolves keep when a keep 409 drops the edits", async () => {
     const h = await mount();
     await selectHeading(h);
     await styleSelected(h, "textAlign", "center");
     await tick();
     api.s.override = (c) =>
       c.path.endsWith("/keep") ? { status: 409, body: {} } : undefined;
-    let closed: boolean | undefined;
+    let closed: FlushResult | undefined;
     await act(async () => {
       closed = await h.result.current.flush();
     });
-    expect(closed).toBe(false);
+    expect(closed).toBe("keep");
     expect(h.result.current.notice?.message).toBe(NOTICES.droppedElsewhere);
     // Nothing is left open now, so the next flush has nothing to lose.
     await act(async () => {
       closed = await h.result.current.flush();
     });
-    expect(closed).toBe(true);
+    expect(closed).toBe("saved");
   });
 
   it("an unmount keep that gets a 429 arms no retry on the unmounted canvas", async () => {
@@ -1077,7 +1078,7 @@ describe("useCanvasEditor", () => {
         return undefined;
       };
       // The edit is made while the keep is out, so it queues behind it.
-      let flushed: Promise<boolean> = Promise.resolve(true);
+      let flushed: Promise<FlushResult> = Promise.resolve("keep");
       let queued: Promise<boolean> = Promise.resolve(true);
       await act(async () => {
         flushed = h.result.current.flush();
@@ -1086,7 +1087,7 @@ describe("useCanvasEditor", () => {
         );
       });
       await tick();
-      await expect(flushed).resolves.toBe(false);
+      await expect(flushed).resolves.toBe("keep");
       await expect(queued).resolves.toBe(false);
       expect(api.ops()).toHaveLength(1);
       expect(h.result.current.notice?.message).toBe(NOTICES.blockChanged);
@@ -1105,7 +1106,7 @@ describe("useCanvasEditor", () => {
         return undefined;
       };
       // The edit is made while the keep is out, so it queues behind it.
-      let flushed: Promise<boolean> = Promise.resolve(false);
+      let flushed: Promise<FlushResult> = Promise.resolve("keep");
       let queued: Promise<boolean> = Promise.resolve(true);
       await act(async () => {
         flushed = h.result.current.flush();
@@ -1114,7 +1115,7 @@ describe("useCanvasEditor", () => {
         );
       });
       await tick();
-      await expect(flushed).resolves.toBe(true);
+      await expect(flushed).resolves.toBe("saved");
       await expect(queued).resolves.toBe(false);
       expect(api.ops()).toHaveLength(1);
     });
@@ -1454,7 +1455,7 @@ describe("useCanvasEditor", () => {
     await expect(applied).resolves.toBe(false);
   });
 
-  it("a keep that never answers times out: flush resolves false", async () => {
+  it("a keep that never answers times out: flush resolves keep", async () => {
     const h = await mount();
     await selectHeading(h);
     await styleSelected(h, "textAlign", "center");
@@ -1463,7 +1464,7 @@ describe("useCanvasEditor", () => {
       c.path.endsWith("/keep")
         ? new Promise<Reply>(() => undefined)
         : undefined;
-    let settled: boolean | null = null;
+    let settled: FlushResult | null = null;
     await act(async () => {
       h.result.current.flush().then((ok) => {
         settled = ok;
@@ -1472,7 +1473,7 @@ describe("useCanvasEditor", () => {
     await tick(SLOW_TIMEOUT_MS - 1);
     expect(settled).toBeNull();
     await tick(1);
-    expect(settled).toBe(false);
+    expect(settled).toBe("keep");
   });
   describe("a failed render or tree read never leaves the canvas stuck or pointing at another block", () => {
     /** Undo after one edit: blocks move, so the frame is shifted until a render lands. */
@@ -2050,12 +2051,12 @@ describe("useCanvasEditor text edits", () => {
     const h = await mount();
     bindFrame(h, "commit");
     await openEdit(h);
-    let kept: Promise<boolean> = Promise.resolve(false);
+    let kept: Promise<FlushResult> = Promise.resolve("keep");
     await act(async () => {
       kept = h.result.current.flush();
     });
     await tick();
-    await expect(kept).resolves.toBe(true);
+    await expect(kept).resolves.toBe("saved");
     expect(setInlines()).toHaveLength(1);
     const order = api.s.calls
       .filter((c) => c.path === "/ops" || c.path.endsWith("/keep"))
@@ -2158,7 +2159,7 @@ describe("useCanvasEditor text edits", () => {
     expect(h.result.current.selectedId).toBe(block());
   });
 
-  it("a commit the engine refuses keeps the island open with the reason: no render, no reload, and flush resolves false without keeping", async () => {
+  it("a commit the engine refuses keeps the island open with the reason: no render, no reload, and flush resolves text without keeping", async () => {
     const h = await mount();
     await selectHeading(h);
     await styleSelected(h, "padding", "8px");
@@ -2177,12 +2178,12 @@ describe("useCanvasEditor text edits", () => {
     expect(h.result.current.textEdit).toEqual({ phase: "refused", id });
     expect(h.result.current.opError).toBeNull();
     expect(api.renders()).toHaveLength(renders);
-    let flushed: Promise<boolean> = Promise.resolve(true);
+    let flushed: Promise<FlushResult> = Promise.resolve("keep");
     await act(async () => {
       flushed = h.result.current.flush();
     });
     await tick();
-    await expect(flushed).resolves.toBe(false);
+    await expect(flushed).resolves.toBe("text");
     expect(h.result.current.notice?.message).toBe(NOTICES.fixText);
     // The unchanged runs aren't sent again, and the draft isn't kept without them.
     expect(setInlines()).toHaveLength(1);
@@ -2207,12 +2208,12 @@ describe("useCanvasEditor text edits", () => {
     expect(setInlines()).toHaveLength(2);
     expect(frame.answers().at(-1)).toEqual({ type: "wraps-canvas:saved", id });
     expect(h.result.current.textEdit).toBeNull();
-    let flushed: Promise<boolean> = Promise.resolve(false);
+    let flushed: Promise<FlushResult> = Promise.resolve("keep");
     await act(async () => {
       flushed = h.result.current.flush();
     });
     await tick();
-    await expect(flushed).resolves.toBe(true);
+    await expect(flushed).resolves.toBe("saved");
     expect(api.keeps()).toHaveLength(1);
   });
 
@@ -2338,7 +2339,7 @@ describe("useCanvasEditor text edits", () => {
     expect(api.renders().length).toBeGreaterThan(renders);
   });
 
-  it("a 409 whose tree no longer has the block: refused without retry, flush resolves false, and Escape closes and renders", async () => {
+  it("a 409 whose tree no longer has the block: refused without retry, flush resolves text, and Escape closes and renders", async () => {
     const h = await mount();
     const frame = bindFrame(h);
     const id = await conflictedCommit(h, () => elsewhere("0.1#gone"));
@@ -2350,12 +2351,12 @@ describe("useCanvasEditor text edits", () => {
         retry: false,
       },
     ]);
-    let flushed: Promise<boolean> = Promise.resolve(true);
+    let flushed: Promise<FlushResult> = Promise.resolve("keep");
     await act(async () => {
       flushed = h.result.current.flush();
     });
     await tick();
-    await expect(flushed).resolves.toBe(false);
+    await expect(flushed).resolves.toBe("text");
     expect(setInlines()).toHaveLength(1);
     const renders = api.renders().length;
     frame.escape();
@@ -2615,12 +2616,12 @@ describe("useCanvasEditor text edits", () => {
     expect(h.result.current.textEdit).toEqual({ phase: "refused", id });
     frame.escape();
     expect(h.result.current.textEdit).toBeNull();
-    let flushed: Promise<boolean> = Promise.resolve(false);
+    let flushed: Promise<FlushResult> = Promise.resolve("keep");
     await act(async () => {
       flushed = h.result.current.flush();
     });
     await tick();
-    await expect(flushed).resolves.toBe(true);
+    await expect(flushed).resolves.toBe("saved");
     expect(setInlines()).toHaveLength(2);
   });
 
@@ -2768,7 +2769,7 @@ describe("useCanvasEditor text edits", () => {
     expect(h.result.current.textEdit).toEqual({ phase: "refused", id });
   });
 
-  it("a finish the frame never answers refuses with Couldn't save: no cancel, no keep, flush resolves false", async () => {
+  it("a finish the frame never answers refuses with Couldn't save: no cancel, no keep, flush resolves text", async () => {
     const h = await mount();
     const frame = bindFrame(h, "silent");
     await selectHeading(h);
@@ -2776,14 +2777,14 @@ describe("useCanvasEditor text edits", () => {
     await tick(RENDER_DEBOUNCE_MS);
     await openEdit(h);
     const id = block();
-    let kept: Promise<boolean> = Promise.resolve(true);
+    let kept: Promise<FlushResult> = Promise.resolve("keep");
     await act(async () => {
       kept = h.result.current.flush();
     });
     await tick(FINISH_TIMEOUT_MS - 1);
     expect(frame.answers()).toEqual([]);
     await tick(1);
-    await expect(kept).resolves.toBe(false);
+    await expect(kept).resolves.toBe("text");
     expect(frame.answers()).toEqual([
       { type: "wraps-canvas:refused", id, reason: COULDNT_SAVE, retry: true },
     ]);
@@ -2799,13 +2800,13 @@ describe("useCanvasEditor text edits", () => {
     const h = await mount();
     const frame = bindFrame(h, "silent");
     await openEdit(h);
-    let kept: Promise<boolean> = Promise.resolve(true);
+    let kept: Promise<FlushResult> = Promise.resolve("keep");
     await act(async () => {
       window.dispatchEvent(new Event("pointerdown"));
       kept = h.result.current.flush();
     });
     await tick(FINISH_TIMEOUT_MS);
-    await expect(kept).resolves.toBe(false);
+    await expect(kept).resolves.toBe("text");
     expect(
       frame.posted.filter((c) => c.type === "wraps-canvas:finish")
     ).toHaveLength(1);
@@ -2950,25 +2951,25 @@ describe("useCanvasEditor text edits", () => {
     expect(setInlines()).toHaveLength(0);
   });
 
-  it("a frame that unmounts ends the session as lost: the flush waiting on it resolves false, the next one true", async () => {
+  it("a frame that unmounts ends the session as lost: the flush waiting on it resolves lost, the next one saved", async () => {
     const h = await mount();
     const frame = bindFrame(h, "silent");
     await openEdit(h);
-    let waiting: Promise<boolean> = Promise.resolve(true);
+    let waiting: Promise<FlushResult> = Promise.resolve("keep");
     await act(async () => {
       waiting = h.result.current.flush();
     });
     frame.unbind();
     await tick();
-    await expect(waiting).resolves.toBe(false);
+    await expect(waiting).resolves.toBe("lost");
     expect(h.result.current.textEdit).toBeNull();
     expect(h.result.current.notice?.message).toBe(NOTICES.editLost);
-    let next: Promise<boolean> = Promise.resolve(false);
+    let next: Promise<FlushResult> = Promise.resolve("keep");
     await act(async () => {
       next = h.result.current.flush();
     });
     await tick();
-    await expect(next).resolves.toBe(true);
+    await expect(next).resolves.toBe("saved");
   });
 
   it("a 409 that leaves the template code-only unmounts the frame: the refused session ends as lost and edits unlock", async () => {
@@ -2983,12 +2984,12 @@ describe("useCanvasEditor text edits", () => {
     frame.unbind();
     expect(h.result.current.textEdit).toBeNull();
     expect(h.result.current.notice?.message).toBe(NOTICES.editLost);
-    let flushed: Promise<boolean> = Promise.resolve(false);
+    let flushed: Promise<FlushResult> = Promise.resolve("keep");
     await act(async () => {
       flushed = h.result.current.flush();
     });
     await tick();
-    await expect(flushed).resolves.toBe(true);
+    await expect(flushed).resolves.toBe("saved");
   });
 
   it("a save the frame unmounts during shows the loss only if the save fails", async () => {
@@ -3007,18 +3008,18 @@ describe("useCanvasEditor text edits", () => {
     expect(h.result.current.notice).toBeNull();
   });
 
-  it("an editor unmounting with a flush waiting on its session resolves that flush false and sends nothing more", async () => {
+  it("an editor unmounting with a flush waiting on its session resolves that flush lost and sends nothing more", async () => {
     const h = await mount();
     bindFrame(h, "silent");
     await openEdit(h);
-    let waiting: Promise<boolean> = Promise.resolve(true);
+    let waiting: Promise<FlushResult> = Promise.resolve("keep");
     await act(async () => {
       waiting = h.result.current.flush();
     });
     const calls = api.s.calls.length;
     h.unmount();
     await tick(FINISH_TIMEOUT_MS + EDITOR_TIMEOUT_MS);
-    await expect(waiting).resolves.toBe(false);
+    await expect(waiting).resolves.toBe("lost");
     expect(api.s.calls.slice(calls).filter((c) => !c.keepalive)).toEqual([]);
   });
 
@@ -3123,7 +3124,7 @@ describe("useCanvasEditor text edits", () => {
 
     /** Starts a flush; `done` is its outcome. */
     const flush = async (s: Session) => {
-      let done: Promise<boolean> = Promise.resolve(false);
+      let done: Promise<FlushResult> = Promise.resolve("keep");
       await act(async () => {
         done = s.h.result.current.flush();
       });
@@ -3239,7 +3240,7 @@ describe("useCanvasEditor text edits", () => {
       const { done } = await flush(s);
       // A text read still out for a pending session gives up first.
       await tick(EDITOR_TIMEOUT_MS);
-      await expect(done).resolves.toBe(true);
+      await expect(done).resolves.toBe("saved");
       expect(s.h.result.current.textEdit).toBeNull();
     }
 

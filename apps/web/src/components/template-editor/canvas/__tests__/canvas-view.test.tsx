@@ -45,7 +45,7 @@ vi.mock("../use-canvas-editor", () => ({
     select,
     edit: vi.fn(),
     undo: vi.fn(),
-    flush: async () => true,
+    flush: async () => "saved" as const,
     retryRender: vi.fn(),
   }),
 }));

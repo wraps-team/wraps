@@ -266,7 +266,22 @@ type Options = {
    * (the editor couldn't reload the kept template) makes the flush fail.
    */
   onKept?: (result: KeepResult) => Promise<boolean> | boolean;
+  /**
+   * A text edit that was refused at least once has ended: saved or
+   * discarded (Escape), or `lost` with its frame or document.
+   */
+  onRefusedTextEnded?: (lost: boolean) => void;
 };
+
+/**
+ * What a flush left unsaved:
+ * - `saved`: nothing;
+ * - `text`: a refused text edit, still open in the island with the person's
+ *   text (it ends when they fix it or press Escape);
+ * - `lost`: the text edit it waited on was lost with its frame;
+ * - `keep`: the draft's keep didn't land (or its template didn't reload).
+ */
+export type FlushResult = "saved" | "text" | "lost" | "keep";
 
 const newTurnId = () => crypto.randomUUID();
 
@@ -330,6 +345,8 @@ type TextSession = {
   waiters: Array<(saved: boolean) => void>;
   /** The wait for the frame's answer to `finish`, while one is out. */
   finishTimer?: ReturnType<typeof setTimeout>;
+  /** A commit was refused at least once. */
+  refused?: boolean;
 };
 
 function isTextField(target: EventTarget | null): boolean {
@@ -1045,6 +1062,9 @@ function createSession(queryClient: QueryClient, initial: Options) {
     set({ textEdit: null });
     if (session) {
       settle(session, !lost);
+      if (session.refused) {
+        opts.onRefusedTextEnded?.(lost);
+      }
     }
     if (renderDue) {
       renderDue = false;
@@ -1066,6 +1086,7 @@ function createSession(queryClient: QueryClient, initial: Options) {
    */
   function refuseText(session: TextSession, reason: string, retry: boolean) {
     session.phase = "refused";
+    session.refused = true;
     set({ textEdit: { phase: "refused", id: session.id } });
     if (session.id !== null) {
       channel?.post({
@@ -1401,24 +1422,29 @@ function createSession(queryClient: QueryClient, initial: Options) {
     keep,
     /**
      * Saves an open text edit (see `finishText`), then keeps the open draft;
-     * resolves whether the edits landed (see `keepTask`). A text edit that
-     * isn't saved makes it resolve false without keeping: the island stays
-     * open with the text, and the caller stops.
+     * resolves what is left unsaved (see `FlushResult`, and `keepTask`). A
+     * text edit that isn't saved makes it resolve without keeping: the island
+     * stays open with the text, and the caller stops.
      */
-    flush(): Promise<boolean> {
+    flush(): Promise<FlushResult> {
+      const keepDraft = () =>
+        enqueue(() => keepTask(false)).then(
+          (kept): FlushResult => (kept ? "saved" : "keep")
+        );
       if (!text) {
         // Queued now, so an edit made after it queues behind it.
-        return enqueue(() => keepTask(false));
+        return keepDraft();
       }
       return finishText().then((saved) => {
-        if (!saved) {
-          // A session that ended as lost already said so.
-          if (text) {
-            set({ notice: { tone: "error", message: NOTICES.fixText } });
-          }
-          return false;
+        if (saved) {
+          return keepDraft();
         }
-        return enqueue(() => keepTask(false));
+        // A session that ended as lost already said so.
+        if (!text) {
+          return "lost";
+        }
+        set({ notice: { tone: "error", message: NOTICES.fixText } });
+        return "text";
       });
     },
     /** Re-read the tree when the page comes back; re-render if it moved. */

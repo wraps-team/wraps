@@ -821,6 +821,92 @@ describe("CodeTemplateEditor: the Visual view", () => {
       await waitFor(() => expect(saveStatus()).toBe("saved"));
     });
 
+    it("the Save failed an exit showed stays when the refused text is lost with its frame", async () => {
+      await refusedSession();
+      fireEvent.click(screen.getByText("publish"));
+      await settled();
+      expect(saveStatus()).toBe("error");
+      // A new document in the frame: the island and the text in it are gone.
+      act(() => {
+        screen.getByTitle("Template canvas").dispatchEvent(new Event("load"));
+      });
+      expect(await screen.findByText(NOTICES.editLost)).toBeTruthy();
+      expect(saveStatus()).toBe("error");
+    });
+
+    it("the Save failed an exit showed stays through a keep made while the island still holds the refused text", async () => {
+      let opCalls = 0;
+      const api = stubApi(editableTree, undefined, () => {
+        opCalls += 1;
+        return opCalls === 1
+          ? Promise.resolve(
+              json(200, { seq: 1, turnId: "t", bundleHash: "bh-1" })
+            )
+          : REFUSAL();
+      });
+      renderEditor();
+      const frame = (await screen.findByTitle(
+        "Template canvas"
+      )) as HTMLIFrameElement;
+      await waitFor(() => expect(frameNonce(frame)).toBeTruthy());
+      const first = frameNonce(frame);
+      // An op lands first, so a draft is open for the keep.
+      await centreHeading(api);
+      await waitFor(() => expect(frameNonce(frame)).not.toBe(first));
+      act(() => {
+        frame.dispatchEvent(new Event("load"));
+      });
+      const posted = vi.spyOn(frame.contentWindow as Window, "postMessage");
+      posted.mockImplementation((m) => {
+        if ((m as { type?: string }).type === "wraps-canvas:finish") {
+          queueMicrotask(() =>
+            fromFrame(frame, { type: "wraps-canvas:held", id: "0.0#h" })
+          );
+        }
+      });
+      fromFrame(frame, { type: "wraps-canvas:edit-request", id: "0.0#h" });
+      await waitFor(() =>
+        expect(
+          posted.mock.calls.filter(
+            ([m]) => (m as { type?: string }).type === "wraps-canvas:edit"
+          )
+        ).toHaveLength(1)
+      );
+      fromFrame(frame, { type: "wraps-canvas:editing", id: "0.0#h" });
+      fromFrame(frame, {
+        type: "wraps-canvas:commit",
+        id: "0.0#h",
+        runs: [{ type: "text", text: "Welcome {{x}}", marks: [] }],
+      });
+      await waitFor(() => expect(opCalls).toBe(2));
+      fireEvent.click(screen.getByText("tab code"));
+      await settled();
+      expect(saveStatus()).toBe("error");
+      expect(currentView()).toBe("visual");
+
+      // The tab is hidden: the draft is kept (keepalive), and the editor reloads the kept template.
+      const reloads = () =>
+        api.of((c) => c.url === "/api/acme/emails/templates/t1");
+      Object.defineProperty(document, "visibilityState", {
+        configurable: true,
+        get: () => "hidden",
+      });
+      try {
+        act(() => {
+          document.dispatchEvent(new Event("visibilitychange"));
+        });
+        await waitFor(() => expect(keepsOf(api)).toHaveLength(1));
+        await waitFor(() => expect(reloads()).toHaveLength(1));
+        await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+        expect(saveStatus()).toBe("error");
+      } finally {
+        Object.defineProperty(document, "visibilityState", {
+          configurable: true,
+          get: () => "visible",
+        });
+      }
+    });
+
     it("Send test doesn't open the modal", async () => {
       const s = await refusedSession();
       fireEvent.click(screen.getByText("send test"));
