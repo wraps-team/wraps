@@ -3,10 +3,10 @@ import { bindPersistentLayer } from "@ui-sdk/core";
 let topLayerRoot: HTMLElement | null = null;
 
 /**
- * A persistent top-layer node for Radix portals (Select, DropdownMenu) that
+ * A persistent top-layer node for the Radix Select portal that
  * open from inside a UI SDK dialog. Without it their content renders in the
  * page, under the dialog's top layer, and is inert.
- * TODO(ui-sdk): remove with the last Radix overlay.
+ * TODO(ui-sdk): remove once Select moves to UI SDK.
  */
 function getTopLayerRoot(): HTMLElement | undefined {
   if (typeof document === "undefined") {
