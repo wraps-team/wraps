@@ -387,11 +387,27 @@ describe("the island's runs and the engine", () => {
     expect(count).toBeGreaterThan(500);
   }, 120_000);
 
-  it("on every corpus block, string-only and plain ones too, each toolbar mark, two marks on one range, a mark over a kept mark's extent, a stretched kept mark and a variable are runs setInline accepts", () => {
-    const tried = new Map<string, number>();
-    const refused: string[] = [];
-    let stringOnlyBlocks = 0;
-    for (const { entry, ms } of corpus()) {
+  // Every edit kind on every block of a template: about 1.6 s of CPU a template
+  // on average, 72 s for the corpus (46 templates), too much for every local run.
+  // A local run walks every 4th template; CI (`CI` is set) and `pnpm test:corpus-full`
+  // walk them all. One test per template, so a failure names its template and
+  // the work is not one test of minutes. The timeout only has to outlast the
+  // wall time a loaded machine needs for the CPU a template costs: this is
+  // synchronous work, which Vitest cannot interrupt, and the test asserts
+  // correctness, not speed.
+  const FULL = Boolean(process.env.CI || process.env.CORPUS_FULL);
+  const SAMPLE_EVERY = 4;
+  const allEntries = corpus();
+  const entries = allEntries.filter((_, i) => FULL || i % SAMPLE_EVERY === 0);
+  const TEMPLATE_WALL_ALLOWANCE_MS = 300_000;
+  const tried = new Map<string, number>();
+  let stringOnlyBlocks = 0;
+  let walked = 0;
+
+  it.each(entries)(
+    "on every block of $entry, string-only and plain ones too, each toolbar mark, two marks on one range, a mark over a kept mark's extent, a stretched kept mark and a variable are runs setInline accepts",
+    ({ entry, ms }) => {
+      const refused: string[] = [];
       const hash = bundleHash(ms);
       for (const b of blocks(ms)) {
         if (b.stringOnly) {
@@ -428,16 +444,36 @@ describe("the island's runs and the engine", () => {
           }
         }
       }
+      walked++;
+      expect(refused).toEqual([]);
+    },
+    TEMPLATE_WALL_ALLOWANCE_MS
+  );
+
+  it("the walk above tried every kind of edit, and the island turned down what it must", (ctx) => {
+    // Run alone with -t, the walk did not happen and there is nothing to count.
+    if (walked !== entries.length) {
+      ctx.skip();
     }
-    expect(refused).toEqual([]);
+    // The floors were set for the whole corpus. A sample holds no floor but "it
+    // happened at all", and none for what exists only where a string-only mark
+    // or block does: the sample may hold no such block (the corpus has 9).
+    const floor = (whole: number, needsStringOnly = false) => {
+      if (FULL) {
+        return whole;
+      }
+      return needsStringOnly ? -1 : 0;
+    };
     // Where a new link is an <A>, the island turns down bold on it, and a link on bold of the same reach.
-    expect(turnedDown.get("link+bold") ?? 0).toBeGreaterThan(50);
-    expect(turnedDown.get("bold+link") ?? 0).toBeGreaterThan(50);
+    expect(turnedDown.get("link+bold") ?? 0).toBeGreaterThan(floor(50));
+    expect(turnedDown.get("bold+link") ?? 0).toBeGreaterThan(floor(50));
     // No variable goes inside a string-only mark, kept or new.
-    expect(turnedDown.get("var-in-string-only") ?? 0).toBeGreaterThan(20);
-    expect(turnedDown.get("link+var") ?? 0).toBeGreaterThan(50);
-    // Nor in a string-only block (the corpus has 9), which takes no marks either.
-    expect(stringOnlyBlocks).toBeGreaterThan(5);
+    expect(turnedDown.get("var-in-string-only") ?? 0).toBeGreaterThan(
+      floor(20, true)
+    );
+    expect(turnedDown.get("link+var") ?? 0).toBeGreaterThan(floor(50));
+    // Nor in a string-only block, which takes no marks either.
+    expect(stringOnlyBlocks).toBeGreaterThan(floor(5, true));
     expect(turnedDown.get("bold") ?? 0).toBeGreaterThanOrEqual(
       stringOnlyBlocks
     );
@@ -445,9 +481,9 @@ describe("the island's runs and the engine", () => {
       stringOnlyBlocks
     );
     for (const name of EDITS) {
-      expect(tried.get(name) ?? 0, name).toBeGreaterThan(50);
+      expect(tried.get(name) ?? 0, name).toBeGreaterThan(floor(50));
     }
-  }, 300_000);
+  });
 
   it("a link inside a bold span, and bold over a variable and a line break, are runs setInline accepts", () => {
     const ms = one(`import { Html, Text } from "@react-email/components";

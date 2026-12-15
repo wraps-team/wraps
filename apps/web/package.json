@@ -9,6 +9,7 @@
     "lint": "next lint",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
+    "test:corpus-full": "CORPUS_FULL=1 vitest run src/components/template-editor/canvas/__tests__/island-engine.test.ts",
     "test:ee": "vitest run --testNamePattern='.*' src/components/\\(ee\\) src/app/\\(dashboard\\)/\\[orgSlug\\]/\\(ee\\)",
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage"
