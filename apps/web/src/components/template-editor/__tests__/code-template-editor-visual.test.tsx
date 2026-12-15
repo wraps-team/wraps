@@ -894,6 +894,70 @@ describe("CodeTemplateEditor: the Visual view", () => {
     }
   });
 
+  it("a text save whose draft_limit keep can't load the saved version ends refused with retry, not stuck saving", async () => {
+    let opCalls = 0;
+    const api = stubApi(editableTree, undefined, () => {
+      opCalls += 1;
+      return Promise.resolve(
+        opCalls === 1
+          ? json(200, { seq: 1, turnId: "t", bundleHash: "bh-1" })
+          : json(422, { error: "draft_limit", message: "Too many drafts" })
+      );
+    });
+    const inner = globalThis.fetch;
+    vi.stubGlobal("fetch", (url: string, init?: RequestInit) =>
+      url === "/api/acme/emails/templates/t1"
+        ? new Promise<Response>(() => undefined)
+        : inner(url, init)
+    );
+    renderEditor();
+    const frame = (await screen.findByTitle(
+      "Template canvas"
+    )) as HTMLIFrameElement;
+    await waitFor(() => expect(frameNonce(frame)).toBeTruthy());
+    const first = frameNonce(frame);
+    // An op lands first, so a draft is open when the text save hits the limit.
+    await centreHeading(api);
+    await waitFor(() => expect(frameNonce(frame)).not.toBe(first));
+    act(() => {
+      frame.dispatchEvent(new Event("load"));
+    });
+    const posted = vi.spyOn(frame.contentWindow as Window, "postMessage");
+    const refused = () =>
+      posted.mock.calls.filter(
+        ([m]) => (m as { type?: string }).type === "wraps-canvas:refused"
+      );
+    fromFrame(frame, { type: "wraps-canvas:edit-request", id: "0.0#h" });
+    await waitFor(() =>
+      expect(
+        posted.mock.calls.filter(
+          ([m]) => (m as { type?: string }).type === "wraps-canvas:edit"
+        )
+      ).toHaveLength(1)
+    );
+    fromFrame(frame, { type: "wraps-canvas:editing", id: "0.0#h" });
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      fromFrame(frame, {
+        type: "wraps-canvas:commit",
+        id: "0.0#h",
+        runs: [{ type: "text", text: "Welcome back", marks: [] }],
+      });
+      await waitFor(() => expect(keepsOf(api)).toHaveLength(1));
+      expect(refused()).toHaveLength(0);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(EDITOR_TIMEOUT_MS);
+      });
+      await waitFor(() =>
+        expect(refused()).toEqual([
+          [expect.objectContaining({ id: "0.0#h", retry: true }), "*"],
+        ])
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("while the kept source isn't loaded, every Code click stays on Visual; once the reload works the next click switches with it", async () => {
     const api = stubApi(editableTree);
     const inner = globalThis.fetch;
