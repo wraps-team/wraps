@@ -19,17 +19,19 @@ const LOCKED_TYPES = ["Bounce", "Complaint", "Suppressed"];
  */
 function LockedTypePill({ label }: { label: string }) {
   return (
-    <HoverCard openDelay={200}>
-      <HoverCardTrigger asChild>
-        <button
-          className="inline-flex items-center gap-1 rounded-none border border-border bg-muted px-2.5 py-1 font-medium text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-offset-2"
-          type="button"
-        >
-          <Lock aria-hidden="true" className="size-3" />
-          {label}
-          <Info aria-hidden="true" className="size-3 text-muted-foreground" />
-        </button>
-      </HoverCardTrigger>
+    <HoverCard delay={200}>
+      <HoverCardTrigger
+        render={
+          <button
+            className="inline-flex items-center gap-1 rounded-none border border-border bg-muted px-2.5 py-1 font-medium text-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-offset-2"
+            type="button"
+          >
+            <Lock aria-hidden="true" className="size-3" />
+            {label}
+            <Info aria-hidden="true" className="size-3 text-muted-foreground" />
+          </button>
+        }
+      />
       <HoverCardContent align="center" className="w-80" side="top">
         <div className="space-y-3">
           <div>

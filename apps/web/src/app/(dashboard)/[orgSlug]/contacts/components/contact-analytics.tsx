@@ -129,16 +129,18 @@ function UpdatedAgo({ generatedAt }: { generatedAt: number }) {
 function AllTimeScope() {
   return (
     <Popover>
-      <PopoverTrigger asChild>
-        <Button
-          aria-label="What these figures cover"
-          className="-my-2"
-          size="icon-sm"
-          variant="ghost"
-        >
-          <Info className="size-3.5" />
-        </Button>
-      </PopoverTrigger>
+      <PopoverTrigger
+        render={
+          <Button
+            aria-label="What these figures cover"
+            className="-my-2"
+            size="icon-sm"
+            variant="ghost"
+          >
+            <Info className="size-3.5" />
+          </Button>
+        }
+      />
       {/* Opens upward, into the header's whitespace: anchored below, the panel
           covered the figures it exists to explain. */}
       <PopoverContent align="start" className="w-72" side="top">

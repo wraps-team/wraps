@@ -177,11 +177,13 @@ function TimestampCell({ date }: { date: Date | string }) {
   return (
     <TooltipProvider>
       <Tooltip>
-        <TooltipTrigger asChild>
-          <span className="cursor-default text-sm text-muted-foreground">
-            {relative}
-          </span>
-        </TooltipTrigger>
+        <TooltipTrigger
+          render={
+            <span className="cursor-default text-sm text-muted-foreground">
+              {relative}
+            </span>
+          }
+        />
         <TooltipContent>
           <p>{absolute}</p>
         </TooltipContent>

@@ -103,9 +103,11 @@ export function SubjectEditDialog({
               <Label className="flex items-center gap-1.5">
                 Email Type
                 <Tooltip>
-                  <TooltipTrigger asChild>
-                    <Info className="h-3.5 w-3.5 text-muted-foreground" />
-                  </TooltipTrigger>
+                  <TooltipTrigger
+                    render={
+                      <Info className="h-3.5 w-3.5 text-muted-foreground" />
+                    }
+                  />
                   <TooltipContent className="max-w-[280px]">
                     <p>
                       Marketing emails include unsubscribe links and headers for

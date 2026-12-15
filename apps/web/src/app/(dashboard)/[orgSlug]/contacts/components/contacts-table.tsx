@@ -233,7 +233,7 @@ export function ContactsTable({
         return;
       }
       // Any open dialog or sheet owns the keyboard until it closes.
-      if (document.querySelector('[role="dialog"][data-state="open"]')) {
+      if (document.querySelector('[role="dialog"][data-open]')) {
         return;
       }
       e.preventDefault();
@@ -1002,40 +1002,44 @@ export function ContactsTable({
           <ButtonGroup className="w-full sm:w-auto">
             {canEdit && (
               <Tooltip>
-                <TooltipTrigger asChild>
-                  <Button
-                    onClick={() => {
-                      captureContactsImportStarted();
-                      setImportDialogOpen(true);
-                    }}
-                    size="touch"
-                    variant="outline"
-                  >
-                    <Upload className="h-4 w-4" />
-                    <span className="sr-only">Import</span>
-                  </Button>
-                </TooltipTrigger>
+                <TooltipTrigger
+                  render={
+                    <Button
+                      onClick={() => {
+                        captureContactsImportStarted();
+                        setImportDialogOpen(true);
+                      }}
+                      size="touch"
+                      variant="outline"
+                    >
+                      <Upload className="h-4 w-4" />
+                      <span className="sr-only">Import</span>
+                    </Button>
+                  }
+                />
                 <TooltipContent>Import contacts</TooltipContent>
               </Tooltip>
             )}
             <DropdownMenu>
               <Tooltip>
-                <TooltipTrigger asChild>
-                  <DropdownMenuTrigger asChild>
-                    <Button
-                      disabled={isExporting}
-                      size="touch"
-                      variant="outline"
-                    >
-                      {isExporting ? (
-                        <Loader2 className="h-4 w-4 animate-spin" />
-                      ) : (
-                        <Download className="h-4 w-4" />
-                      )}
-                      <span className="sr-only">Export</span>
-                    </Button>
-                  </DropdownMenuTrigger>
-                </TooltipTrigger>
+                <TooltipTrigger
+                  render={
+                    <DropdownMenuTrigger asChild>
+                      <Button
+                        disabled={isExporting}
+                        size="touch"
+                        variant="outline"
+                      >
+                        {isExporting ? (
+                          <Loader2 className="h-4 w-4 animate-spin" />
+                        ) : (
+                          <Download className="h-4 w-4" />
+                        )}
+                        <span className="sr-only">Export</span>
+                      </Button>
+                    </DropdownMenuTrigger>
+                  }
+                />
                 <TooltipContent>Export as CSV</TooltipContent>
               </Tooltip>
               <DropdownMenuContent align="end">

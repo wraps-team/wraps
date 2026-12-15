@@ -64,12 +64,14 @@ export function RetryButton({
 
   return (
     <AlertDialog onOpenChange={setOpen} open={open}>
-      <AlertDialogTrigger asChild>
-        <Button size="sm">
-          <RotateCcw className="mr-2 h-4 w-4" />
-          Retry
-        </Button>
-      </AlertDialogTrigger>
+      <AlertDialogTrigger
+        render={
+          <Button size="sm">
+            <RotateCcw className="mr-2 h-4 w-4" />
+            Retry
+          </Button>
+        }
+      />
       <AlertDialogContent>
         <AlertDialogHeader>
           <AlertDialogTitle>Re-send this message?</AlertDialogTitle>

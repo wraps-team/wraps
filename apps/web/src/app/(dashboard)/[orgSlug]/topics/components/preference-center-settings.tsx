@@ -463,34 +463,36 @@ export function PreferenceCenterSettings({
 
       <div className="flex gap-3">
         <Tooltip>
-          <TooltipTrigger asChild>
-            {/* onClick lives here, not on the Button: a disabled button
-                fires no click event at all, but `pointer-events: none` on
-                the disabled child means clicks land on this span instead -
-                see handlePreviewButtonClick. Mouse/pointer-only by design:
-                a disabled button is never keyboard-focusable, so there is no
-                keyboard path onto this span for the blocked-click case this
-                exists to catch - a key handler here would be dead code. The
-                enabled case is a real <button> underneath, which already
-                gets native keyboard activation. */}
-            {/** biome-ignore lint/a11y/noStaticElementInteractions: see comment above - the interactive child handles keyboard, this span only catches otherwise-invisible mouse clicks on its disabled sibling */}
-            {/** biome-ignore lint/a11y/useKeyWithClickEvents: mouse/pointer-only click target, see comment above */}
-            {/** biome-ignore lint/a11y/noNoninteractiveElementInteractions: mouse/pointer-only click target, see comment above */}
-            <span onClick={handlePreviewButtonClick}>
-              <Button
-                disabled={isPreviewLoading || isDirty}
-                type="button"
-                variant="outline"
-              >
-                {isPreviewLoading ? (
-                  <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                ) : (
-                  <ExternalLink className="mr-2 h-4 w-4" />
-                )}
-                Open live preview
-              </Button>
-            </span>
-          </TooltipTrigger>
+          <TooltipTrigger
+            render={
+              // onClick lives here, not on the Button: a disabled button
+              // fires no click event at all, but `pointer-events: none` on
+              // the disabled child means clicks land on this span instead -
+              // see handlePreviewButtonClick. Mouse/pointer-only by design:
+              // a disabled button is never keyboard-focusable, so there is no
+              // keyboard path onto this span for the blocked-click case this
+              // exists to catch - a key handler here would be dead code. The
+              // enabled case is a real <button> underneath, which already
+              // gets native keyboard activation.
+              // biome-ignore lint/a11y/noStaticElementInteractions: see comment above - the interactive child handles keyboard, this span only catches otherwise-invisible mouse clicks on its disabled sibling
+              // biome-ignore lint/a11y/useKeyWithClickEvents: mouse/pointer-only click target, see comment above
+              // biome-ignore lint/a11y/noNoninteractiveElementInteractions: mouse/pointer-only click target, see comment above
+              <span onClick={handlePreviewButtonClick}>
+                <Button
+                  disabled={isPreviewLoading || isDirty}
+                  type="button"
+                  variant="outline"
+                >
+                  {isPreviewLoading ? (
+                    <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                  ) : (
+                    <ExternalLink className="mr-2 h-4 w-4" />
+                  )}
+                  Open live preview
+                </Button>
+              </span>
+            }
+          />
           {isDirty && (
             <TooltipContent>
               Save your changes to see them on the live page.

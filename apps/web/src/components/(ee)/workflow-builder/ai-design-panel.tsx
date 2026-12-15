@@ -234,15 +234,17 @@ export function AIDesignPanel({ orgSlug, workflowId }: AIDesignPanelProps) {
     return (
       <div className="flex h-full w-10 flex-col items-center border-r bg-muted/30 py-2">
         <Tooltip>
-          <TooltipTrigger asChild>
-            <Button
-              onClick={() => setIsCollapsed(false)}
-              size="icon-sm"
-              variant="ghost"
-            >
-              <ChevronRight className="h-4 w-4" />
-            </Button>
-          </TooltipTrigger>
+          <TooltipTrigger
+            render={
+              <Button
+                onClick={() => setIsCollapsed(false)}
+                size="icon-sm"
+                variant="ghost"
+              >
+                <ChevronRight className="h-4 w-4" />
+              </Button>
+            }
+          />
           <TooltipContent side="right">
             <p>Open AI Assistant</p>
           </TooltipContent>

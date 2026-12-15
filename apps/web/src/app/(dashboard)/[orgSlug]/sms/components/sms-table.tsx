@@ -186,64 +186,68 @@ export function SMSTable({ data, orgSlug, days }: SMSTableProps) {
               </SelectContent>
             </Select>
             <Tooltip>
-              <TooltipTrigger asChild>
-                <Button
-                  disabled={isExporting}
-                  onClick={() => {
-                    setIsExporting(true);
-                    try {
-                      const selectedRows = table.getSelectedRowModel().rows;
-                      const rows =
-                        selectedRows.length > 0
-                          ? selectedRows.map((r) => r.original)
-                          : table
-                              .getFilteredRowModel()
-                              .rows.map((r) => r.original);
-                      exportTableToCSV(
-                        rows,
-                        smsCSVColumns,
-                        `sms-${new Date().toISOString().slice(0, 10)}.csv`
-                      );
-                      if (rows.length > 0) {
-                        toast.success(
-                          `Exported ${rows.length} SMS messages to CSV`
+              <TooltipTrigger
+                render={
+                  <Button
+                    disabled={isExporting}
+                    onClick={() => {
+                      setIsExporting(true);
+                      try {
+                        const selectedRows = table.getSelectedRowModel().rows;
+                        const rows =
+                          selectedRows.length > 0
+                            ? selectedRows.map((r) => r.original)
+                            : table
+                                .getFilteredRowModel()
+                                .rows.map((r) => r.original);
+                        exportTableToCSV(
+                          rows,
+                          smsCSVColumns,
+                          `sms-${new Date().toISOString().slice(0, 10)}.csv`
                         );
+                        if (rows.length > 0) {
+                          toast.success(
+                            `Exported ${rows.length} SMS messages to CSV`
+                          );
+                        }
+                      } finally {
+                        setIsExporting(false);
                       }
-                    } finally {
-                      setIsExporting(false);
-                    }
-                  }}
-                  size="icon"
-                  variant="outline"
-                >
-                  {isExporting ? (
-                    <Loader2 className="h-4 w-4 animate-spin" />
-                  ) : (
-                    <Download className="h-4 w-4" />
-                  )}
-                  <span className="sr-only">Export</span>
-                </Button>
-              </TooltipTrigger>
+                    }}
+                    size="icon"
+                    variant="outline"
+                  >
+                    {isExporting ? (
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                    ) : (
+                      <Download className="h-4 w-4" />
+                    )}
+                    <span className="sr-only">Export</span>
+                  </Button>
+                }
+              />
               <TooltipContent>Export as CSV</TooltipContent>
             </Tooltip>
             <Tooltip>
-              <TooltipTrigger asChild>
-                <Button
-                  aria-label="Refresh"
-                  disabled={isPending}
-                  onClick={() =>
-                    startTransition(() => {
-                      router.refresh();
-                    })
-                  }
-                  size="icon"
-                  variant="outline"
-                >
-                  <RefreshCw
-                    className={isPending ? "h-4 w-4 animate-spin" : "h-4 w-4"}
-                  />
-                </Button>
-              </TooltipTrigger>
+              <TooltipTrigger
+                render={
+                  <Button
+                    aria-label="Refresh"
+                    disabled={isPending}
+                    onClick={() =>
+                      startTransition(() => {
+                        router.refresh();
+                      })
+                    }
+                    size="icon"
+                    variant="outline"
+                  >
+                    <RefreshCw
+                      className={isPending ? "h-4 w-4 animate-spin" : "h-4 w-4"}
+                    />
+                  </Button>
+                }
+              />
               <TooltipContent>Refresh</TooltipContent>
             </Tooltip>
           </ButtonGroup>

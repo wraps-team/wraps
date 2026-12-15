@@ -350,40 +350,42 @@ export function ImageOptimizeDialog({
             <div className="grid grid-cols-6 gap-2">
               {entries.slice(0, 11).map((entry) => (
                 <Tooltip key={entry.id}>
-                  <TooltipTrigger asChild>
-                    <div
-                      className={`relative aspect-square overflow-hidden rounded-md border bg-muted ${
-                        entry.id === currentId ? "ring-2 ring-primary" : ""
-                      }`}
-                    >
-                      {entry.thumbnailUrl ? (
-                        <img
-                          alt={entry.file.name}
-                          className="h-full w-full object-cover"
-                          src={entry.thumbnailUrl}
-                        />
-                      ) : (
-                        <div className="flex h-full items-center justify-center">
-                          <ImageIcon className="h-4 w-4 text-muted-foreground" />
-                        </div>
-                      )}
-                      {entry.status === "processing" && (
-                        <div className="absolute inset-0 flex items-center justify-center bg-background/50">
-                          <Loader2 className="h-3 w-3 animate-spin" />
-                        </div>
-                      )}
-                      {entry.status === "ready" && entry.preview && (
-                        <div className="absolute inset-0 flex items-center justify-center bg-green-500/20">
-                          <Check className="h-4 w-4 text-green-600" />
-                        </div>
-                      )}
-                      {entry.isAnimatedGif && (
-                        <Badge className="absolute right-0.5 bottom-0.5 h-4">
-                          GIF
-                        </Badge>
-                      )}
-                    </div>
-                  </TooltipTrigger>
+                  <TooltipTrigger
+                    render={
+                      <div
+                        className={`relative aspect-square overflow-hidden rounded-md border bg-muted ${
+                          entry.id === currentId ? "ring-2 ring-primary" : ""
+                        }`}
+                      >
+                        {entry.thumbnailUrl ? (
+                          <img
+                            alt={entry.file.name}
+                            className="h-full w-full object-cover"
+                            src={entry.thumbnailUrl}
+                          />
+                        ) : (
+                          <div className="flex h-full items-center justify-center">
+                            <ImageIcon className="h-4 w-4 text-muted-foreground" />
+                          </div>
+                        )}
+                        {entry.status === "processing" && (
+                          <div className="absolute inset-0 flex items-center justify-center bg-background/50">
+                            <Loader2 className="h-3 w-3 animate-spin" />
+                          </div>
+                        )}
+                        {entry.status === "ready" && entry.preview && (
+                          <div className="absolute inset-0 flex items-center justify-center bg-green-500/20">
+                            <Check className="h-4 w-4 text-green-600" />
+                          </div>
+                        )}
+                        {entry.isAnimatedGif && (
+                          <Badge className="absolute right-0.5 bottom-0.5 h-4">
+                            GIF
+                          </Badge>
+                        )}
+                      </div>
+                    }
+                  />
                   <TooltipContent side="bottom">
                     <p className="font-medium text-xs">{entry.file.name}</p>
                     <p className="text-muted-foreground text-xs">

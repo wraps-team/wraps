@@ -323,16 +323,18 @@ export function SMSLogs() {
                     </TableCell>
                     <TableCell>
                       <Tooltip>
-                        <TooltipTrigger asChild>
-                          <Badge
-                            variant={
-                              STATUS_CONFIG[log.status]?.variant ?? "default"
-                            }
-                          >
-                            {log.status.charAt(0).toUpperCase() +
-                              log.status.slice(1).replace("_", " ")}
-                          </Badge>
-                        </TooltipTrigger>
+                        <TooltipTrigger
+                          render={
+                            <Badge
+                              variant={
+                                STATUS_CONFIG[log.status]?.variant ?? "default"
+                              }
+                            >
+                              {log.status.charAt(0).toUpperCase() +
+                                log.status.slice(1).replace("_", " ")}
+                            </Badge>
+                          }
+                        />
                         <TooltipContent>
                           <p>
                             {STATUS_CONFIG[log.status]?.description ??

@@ -120,7 +120,7 @@ export function SegmentsTable({
         return;
       }
       // Any open dialog or sheet owns the keyboard until it closes.
-      if (document.querySelector('[role="dialog"][data-state="open"]')) {
+      if (document.querySelector('[role="dialog"][data-open]')) {
         return;
       }
       e.preventDefault();

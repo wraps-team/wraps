@@ -52,12 +52,14 @@ export function ResumeBatchButton({
 
   return (
     <AlertDialog onOpenChange={setOpen} open={open}>
-      <AlertDialogTrigger asChild>
-        <Button variant="outline">
-          <PlayCircle className="mr-2 h-4 w-4" />
-          Resume sending
-        </Button>
-      </AlertDialogTrigger>
+      <AlertDialogTrigger
+        render={
+          <Button variant="outline">
+            <PlayCircle className="mr-2 h-4 w-4" />
+            Resume sending
+          </Button>
+        }
+      />
       <AlertDialogContent>
         <AlertDialogHeader>
           <AlertDialogTitle>Resume this broadcast?</AlertDialogTitle>

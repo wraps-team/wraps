@@ -224,12 +224,15 @@ export function LandingNavbar() {
 
         {/* Mobile Menu */}
         <Sheet onOpenChange={setIsOpen} open={isOpen}>
-          <SheetTrigger asChild className="xl:hidden">
-            <Button className="cursor-pointer" size="icon" variant="ghost">
-              <Menu aria-hidden="true" className="h-5 w-5" />
-              <span className="sr-only">Toggle menu</span>
-            </Button>
-          </SheetTrigger>
+          <SheetTrigger
+            className="xl:hidden"
+            render={
+              <Button className="cursor-pointer" size="icon" variant="ghost">
+                <Menu aria-hidden="true" className="h-5 w-5" />
+                <span className="sr-only">Toggle menu</span>
+              </Button>
+            }
+          />
           <SheetContent
             className="flex h-dvh w-full flex-col gap-0 overflow-hidden p-0 sm:w-[400px] [&>button]:hidden"
             side="right"

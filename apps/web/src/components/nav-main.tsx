@@ -104,15 +104,17 @@ export function NavMain({
           const groupActive = isGroupActive(item);
           return isCollapsed ? (
             // Collapsed: show hover card with sub-items
-            <HoverCard closeDelay={100} key={item.title} openDelay={0}>
-              <HoverCardTrigger asChild>
-                <SidebarMenuItem>
-                  <SidebarMenuButton isActive={groupActive}>
-                    <item.icon />
-                    <span>{item.title}</span>
-                  </SidebarMenuButton>
-                </SidebarMenuItem>
-              </HoverCardTrigger>
+            <HoverCard closeDelay={100} delay={0} key={item.title}>
+              <HoverCardTrigger
+                render={
+                  <SidebarMenuItem>
+                    <SidebarMenuButton isActive={groupActive}>
+                      <item.icon />
+                      <span>{item.title}</span>
+                    </SidebarMenuButton>
+                  </SidebarMenuItem>
+                }
+              />
               <HoverCardContent
                 align="start"
                 className="w-48 p-2"

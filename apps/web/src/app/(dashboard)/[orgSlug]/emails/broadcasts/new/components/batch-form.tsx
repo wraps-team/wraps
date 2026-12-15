@@ -2591,19 +2591,21 @@ function SchedulingCard({
                   <div className="flex flex-wrap gap-3">
                     {/* Date Picker */}
                     <Popover>
-                      <PopoverTrigger asChild>
-                        <Button
-                          className="w-[180px] justify-start text-left"
-                          variant="outline"
-                        >
-                          <CalendarIcon className="mr-2 h-4 w-4" />
-                          {data.scheduledDate ? (
-                            format(data.scheduledDate, "PPP")
-                          ) : (
-                            <span>Pick a date</span>
-                          )}
-                        </Button>
-                      </PopoverTrigger>
+                      <PopoverTrigger
+                        render={
+                          <Button
+                            className="w-[180px] justify-start text-left"
+                            variant="outline"
+                          >
+                            <CalendarIcon className="mr-2 h-4 w-4" />
+                            {data.scheduledDate ? (
+                              format(data.scheduledDate, "PPP")
+                            ) : (
+                              <span>Pick a date</span>
+                            )}
+                          </Button>
+                        }
+                      />
                       <PopoverContent align="start" className="w-auto p-0">
                         <Calendar
                           disabled={(date) => date < new Date()}

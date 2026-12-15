@@ -417,12 +417,14 @@ export function BatchTable({
               </Badge>
               {stall && (
                 <Tooltip>
-                  <TooltipTrigger asChild>
-                    <Badge variant="warning">
-                      <AlertTriangle className="mr-1 h-3 w-3" />
-                      {stall.label}
-                    </Badge>
-                  </TooltipTrigger>
+                  <TooltipTrigger
+                    render={
+                      <Badge variant="warning">
+                        <AlertTriangle className="mr-1 h-3 w-3" />
+                        {stall.label}
+                      </Badge>
+                    }
+                  />
                   <TooltipContent className="max-w-xs">
                     {stall.explanation}
                   </TooltipContent>
@@ -755,64 +757,66 @@ export function BatchTable({
         {/* Button Group: Export | New Broadcast */}
         <ButtonGroup className="w-full sm:w-auto">
           <Tooltip>
-            <TooltipTrigger asChild>
-              <Button
-                disabled={isExporting}
-                onClick={async () => {
-                  setIsExporting(true);
-                  try {
-                    const selectedRows = table.getSelectedRowModel().rows;
-                    if (selectedRows.length > 0) {
-                      // Export selected rows as-is — the user picked them, so
-                      // this is honest even though it is only the loaded page.
-                      const rows = selectedRows.map((r) => r.original);
-                      exportTableToCSV(
-                        rows,
-                        broadcastCSVColumns,
-                        `broadcasts-${new Date().toISOString().slice(0, 10)}.csv`
-                      );
-                      toast.success(
-                        `Exported ${rows.length} broadcasts to CSV`
-                      );
-                      return;
-                    }
+            <TooltipTrigger
+              render={
+                <Button
+                  disabled={isExporting}
+                  onClick={async () => {
+                    setIsExporting(true);
+                    try {
+                      const selectedRows = table.getSelectedRowModel().rows;
+                      if (selectedRows.length > 0) {
+                        // Export selected rows as-is — the user picked them, so
+                        // this is honest even though it is only the loaded page.
+                        const rows = selectedRows.map((r) => r.original);
+                        exportTableToCSV(
+                          rows,
+                          broadcastCSVColumns,
+                          `broadcasts-${new Date().toISOString().slice(0, 10)}.csv`
+                        );
+                        toast.success(
+                          `Exported ${rows.length} broadcasts to CSV`
+                        );
+                        return;
+                      }
 
-                    // Nothing selected: fetch everything matching the current
-                    // filters server-side, so the export is never silently
-                    // limited to the loaded page.
-                    const result = await exportAllBroadcasts(organizationId, {
-                      search,
-                      status: status as BatchStatus | undefined,
-                    });
-                    if (result.success) {
-                      exportTableToCSV(
-                        result.batches,
-                        broadcastCSVColumns,
-                        `broadcasts-${new Date().toISOString().slice(0, 10)}.csv`
-                      );
-                      toast.success(
-                        result.truncated
-                          ? `Exported the first ${result.batches.length.toLocaleString()} of ${result.total.toLocaleString()} broadcasts`
-                          : `Exported ${result.batches.length.toLocaleString()} broadcasts to CSV`
-                      );
-                    } else {
-                      toast.error(result.error);
+                      // Nothing selected: fetch everything matching the current
+                      // filters server-side, so the export is never silently
+                      // limited to the loaded page.
+                      const result = await exportAllBroadcasts(organizationId, {
+                        search,
+                        status: status as BatchStatus | undefined,
+                      });
+                      if (result.success) {
+                        exportTableToCSV(
+                          result.batches,
+                          broadcastCSVColumns,
+                          `broadcasts-${new Date().toISOString().slice(0, 10)}.csv`
+                        );
+                        toast.success(
+                          result.truncated
+                            ? `Exported the first ${result.batches.length.toLocaleString()} of ${result.total.toLocaleString()} broadcasts`
+                            : `Exported ${result.batches.length.toLocaleString()} broadcasts to CSV`
+                        );
+                      } else {
+                        toast.error(result.error);
+                      }
+                    } finally {
+                      setIsExporting(false);
                     }
-                  } finally {
-                    setIsExporting(false);
-                  }
-                }}
-                size="icon"
-                variant="outline"
-              >
-                {isExporting ? (
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                ) : (
-                  <Download className="h-4 w-4" />
-                )}
-                <span className="sr-only">Export</span>
-              </Button>
-            </TooltipTrigger>
+                  }}
+                  size="icon"
+                  variant="outline"
+                >
+                  {isExporting ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <Download className="h-4 w-4" />
+                  )}
+                  <span className="sr-only">Export</span>
+                </Button>
+              }
+            />
             <TooltipContent>Export as CSV</TooltipContent>
           </Tooltip>
           {canManage && (

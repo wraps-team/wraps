@@ -46,12 +46,14 @@ export function CancelBatchButton({
 
   return (
     <AlertDialog onOpenChange={setOpen} open={open}>
-      <AlertDialogTrigger asChild>
-        <Button variant="destructive">
-          <XCircle className="mr-2 h-4 w-4" />
-          Cancel Broadcast
-        </Button>
-      </AlertDialogTrigger>
+      <AlertDialogTrigger
+        render={
+          <Button variant="destructive">
+            <XCircle className="mr-2 h-4 w-4" />
+            Cancel Broadcast
+          </Button>
+        }
+      />
       <AlertDialogContent>
         <AlertDialogHeader>
           <AlertDialogTitle>Cancel Broadcast?</AlertDialogTitle>

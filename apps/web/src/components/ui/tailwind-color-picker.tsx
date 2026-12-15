@@ -321,18 +321,22 @@ export function TailwindColorPicker({
     <div className="space-y-2">
       {label && <Label>{label}</Label>}
       <Popover onOpenChange={setIsOpen} open={isOpen}>
-        <PopoverTrigger asChild>
-          <button
-            className="flex h-9 w-full items-center gap-2 rounded-md border border-input bg-background px-3 py-1 text-sm shadow-sm transition-colors hover:bg-accent"
-            type="button"
-          >
-            <div
-              className="h-5 w-5 rounded border border-gray-300"
-              style={{ backgroundColor: value }}
-            />
-            <span className="flex-1 text-left font-mono text-xs">{value}</span>
-          </button>
-        </PopoverTrigger>
+        <PopoverTrigger
+          render={
+            <button
+              className="flex h-9 w-full items-center gap-2 rounded-md border border-input bg-background px-3 py-1 text-sm shadow-sm transition-colors hover:bg-accent"
+              type="button"
+            >
+              <div
+                className="h-5 w-5 rounded border border-gray-300"
+                style={{ backgroundColor: value }}
+              />
+              <span className="flex-1 text-left font-mono text-xs">
+                {value}
+              </span>
+            </button>
+          }
+        />
         <PopoverContent align="start" className="w-80 p-0">
           <Tabs className="w-full" defaultValue="palette">
             <TabsList className="w-full rounded-none border-b">

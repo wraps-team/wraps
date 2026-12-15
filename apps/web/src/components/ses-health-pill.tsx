@@ -69,11 +69,13 @@ export function SesHealthPill({
 
   return (
     <Tooltip>
-      <TooltipTrigger asChild>
-        <Link href={hubHref(orgSlug, { tab: "deliverability" })}>
-          <Badge variant={badgeVariant}>{label}</Badge>
-        </Link>
-      </TooltipTrigger>
+      <TooltipTrigger
+        render={
+          <Link href={hubHref(orgSlug, { tab: "deliverability" })}>
+            <Badge variant={badgeVariant}>{label}</Badge>
+          </Link>
+        }
+      />
       <TooltipContent>
         <div className="flex flex-col gap-1">
           {problemAccounts.map((account) => (

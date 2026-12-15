@@ -117,12 +117,14 @@ export function EditOriginBadge({
   }
   return (
     <Tooltip>
-      <TooltipTrigger asChild>
-        <Badge className="shrink-0 gap-1.5" variant={variant}>
-          {icon}
-          {label}
-        </Badge>
-      </TooltipTrigger>
+      <TooltipTrigger
+        render={
+          <Badge className="shrink-0 gap-1.5" variant={variant}>
+            {icon}
+            {label}
+          </Badge>
+        }
+      />
       <TooltipContent>{tip}</TooltipContent>
     </Tooltip>
   );
@@ -168,15 +170,17 @@ export function CodeTemplateToolbar({
         <div className="flex items-center gap-3 border-b px-3 py-2">
           {/* Back to templates */}
           <Tooltip>
-            <TooltipTrigger asChild>
-              <Button
-                render={<Link href={`/${orgSlug}/emails/templates`} />}
-                size="icon-sm"
-                variant="ghost"
-              >
-                <ArrowLeft className="h-4 w-4" />
-              </Button>
-            </TooltipTrigger>
+            <TooltipTrigger
+              render={
+                <Button
+                  render={<Link href={`/${orgSlug}/emails/templates`} />}
+                  size="icon-sm"
+                  variant="ghost"
+                >
+                  <ArrowLeft className="h-4 w-4" />
+                </Button>
+              }
+            />
             <TooltipContent>Back to templates</TooltipContent>
           </Tooltip>
 
@@ -212,16 +216,18 @@ export function CodeTemplateToolbar({
 
             {/* Edit button */}
             <Tooltip>
-              <TooltipTrigger asChild>
-                <Button
-                  className="h-7 w-7 shrink-0"
-                  onClick={() => setShowSubjectDialog(true)}
-                  size="sm"
-                  variant="ghost"
-                >
-                  <Pencil className="h-3.5 w-3.5" />
-                </Button>
-              </TooltipTrigger>
+              <TooltipTrigger
+                render={
+                  <Button
+                    className="h-7 w-7 shrink-0"
+                    onClick={() => setShowSubjectDialog(true)}
+                    size="sm"
+                    variant="ghost"
+                  >
+                    <Pencil className="h-3.5 w-3.5" />
+                  </Button>
+                }
+              />
               <TooltipContent>Edit subject & preview</TooltipContent>
             </Tooltip>
           </div>
@@ -278,16 +284,18 @@ export function CodeTemplateToolbar({
 
           {/* Version History Toggle */}
           <Tooltip>
-            <TooltipTrigger asChild>
-              <Button
-                aria-pressed={showVersionHistory}
-                onClick={onToggleVersionHistory}
-                size="icon-sm"
-                variant="ghost"
-              >
-                <History className="h-4 w-4" />
-              </Button>
-            </TooltipTrigger>
+            <TooltipTrigger
+              render={
+                <Button
+                  aria-pressed={showVersionHistory}
+                  onClick={onToggleVersionHistory}
+                  size="icon-sm"
+                  variant="ghost"
+                >
+                  <History className="h-4 w-4" />
+                </Button>
+              }
+            />
             <TooltipContent>
               {showVersionHistory ? "Hide version history" : "Version history"}
             </TooltipContent>
@@ -323,43 +331,47 @@ export function CodeTemplateToolbar({
           <div className="flex items-center gap-1">
             {/* Test button */}
             <Tooltip>
-              <TooltipTrigger asChild>
-                <Button
-                  className="h-8 gap-1.5"
-                  onClick={onSendTest}
-                  size="sm"
-                  variant="outline"
-                >
-                  <Send className="h-3.5 w-3.5" />
-                  <span className="hidden text-xs sm:inline">Test</span>
-                </Button>
-              </TooltipTrigger>
+              <TooltipTrigger
+                render={
+                  <Button
+                    className="h-8 gap-1.5"
+                    onClick={onSendTest}
+                    size="sm"
+                    variant="outline"
+                  >
+                    <Send className="h-3.5 w-3.5" />
+                    <span className="hidden text-xs sm:inline">Test</span>
+                  </Button>
+                }
+              />
               <TooltipContent>Send test email</TooltipContent>
             </Tooltip>
 
             {/* Publish/Update button */}
             <Tooltip>
-              <TooltipTrigger asChild>
-                <Button
-                  className="h-8 gap-1.5"
-                  disabled={isPublishing || !subject}
-                  onClick={onPublish}
-                  size="sm"
-                >
-                  {isPublishing ? (
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  ) : (
-                    <Cloud className="h-3.5 w-3.5" />
-                  )}
-                  <span className="hidden text-xs sm:inline">
-                    {isPublishing
-                      ? "Publishing"
-                      : status === "PUBLISHED"
-                        ? "Update"
-                        : "Publish"}
-                  </span>
-                </Button>
-              </TooltipTrigger>
+              <TooltipTrigger
+                render={
+                  <Button
+                    className="h-8 gap-1.5"
+                    disabled={isPublishing || !subject}
+                    onClick={onPublish}
+                    size="sm"
+                  >
+                    {isPublishing ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <Cloud className="h-3.5 w-3.5" />
+                    )}
+                    <span className="hidden text-xs sm:inline">
+                      {isPublishing
+                        ? "Publishing"
+                        : status === "PUBLISHED"
+                          ? "Update"
+                          : "Publish"}
+                    </span>
+                  </Button>
+                }
+              />
               <TooltipContent>
                 {subject
                   ? status === "PUBLISHED"
@@ -372,20 +384,22 @@ export function CodeTemplateToolbar({
             {/* Unpublish button */}
             {status === "PUBLISHED" && (
               <Tooltip>
-                <TooltipTrigger asChild>
-                  <Button
-                    disabled={isPublishing}
-                    onClick={onUnpublish}
-                    size="icon-sm"
-                    variant="ghost"
-                  >
-                    {isPublishing ? (
-                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                    ) : (
-                      <CloudOff className="h-3.5 w-3.5" />
-                    )}
-                  </Button>
-                </TooltipTrigger>
+                <TooltipTrigger
+                  render={
+                    <Button
+                      disabled={isPublishing}
+                      onClick={onUnpublish}
+                      size="icon-sm"
+                      variant="ghost"
+                    >
+                      {isPublishing ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <CloudOff className="h-3.5 w-3.5" />
+                      )}
+                    </Button>
+                  }
+                />
                 <TooltipContent>Unpublish</TooltipContent>
               </Tooltip>
             )}

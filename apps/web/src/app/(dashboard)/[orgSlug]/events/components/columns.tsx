@@ -104,11 +104,13 @@ export function createColumns(
         return (
           <TooltipProvider>
             <Tooltip>
-              <TooltipTrigger asChild>
-                <span className="text-muted-foreground">
-                  {formatRelativeTime(date)}
-                </span>
-              </TooltipTrigger>
+              <TooltipTrigger
+                render={
+                  <span className="text-muted-foreground">
+                    {formatRelativeTime(date)}
+                  </span>
+                }
+              />
               <TooltipContent>{date.toLocaleString()}</TooltipContent>
             </Tooltip>
           </TooltipProvider>
@@ -165,11 +167,13 @@ export function createColumns(
         return (
           <TooltipProvider>
             <Tooltip>
-              <TooltipTrigger asChild>
-                <span className="font-mono text-xs text-muted-foreground truncate max-w-[300px] block">
-                  {preview}
-                </span>
-              </TooltipTrigger>
+              <TooltipTrigger
+                render={
+                  <span className="font-mono text-xs text-muted-foreground truncate max-w-[300px] block">
+                    {preview}
+                  </span>
+                }
+              />
               <TooltipContent className="max-w-md">
                 <pre className="text-xs whitespace-pre-wrap">
                   {JSON.stringify(data, null, 2)}

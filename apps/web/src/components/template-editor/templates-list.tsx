@@ -1130,12 +1130,14 @@ function TemplateRow({
           <div className="flex items-center gap-3">
             {template.broadcastCount > 0 && (
               <Tooltip>
-                <TooltipTrigger asChild>
-                  <div className="flex items-center gap-1 text-muted-foreground text-sm">
-                    <Send className="h-3.5 w-3.5" />
-                    <span>{template.broadcastCount}</span>
-                  </div>
-                </TooltipTrigger>
+                <TooltipTrigger
+                  render={
+                    <div className="flex items-center gap-1 text-muted-foreground text-sm">
+                      <Send className="h-3.5 w-3.5" />
+                      <span>{template.broadcastCount}</span>
+                    </div>
+                  }
+                />
                 <TooltipContent>
                   {template.broadcastCount} broadcast
                   {template.broadcastCount !== 1 ? "s" : ""}
@@ -1144,12 +1146,14 @@ function TemplateRow({
             )}
             {template.automationCount > 0 && (
               <Tooltip>
-                <TooltipTrigger asChild>
-                  <div className="flex items-center gap-1 text-muted-foreground text-sm">
-                    <Workflow className="h-3.5 w-3.5" />
-                    <span>{template.automationCount}</span>
-                  </div>
-                </TooltipTrigger>
+                <TooltipTrigger
+                  render={
+                    <div className="flex items-center gap-1 text-muted-foreground text-sm">
+                      <Workflow className="h-3.5 w-3.5" />
+                      <span>{template.automationCount}</span>
+                    </div>
+                  }
+                />
                 <TooltipContent>
                   <div className="space-y-1">
                     <div>

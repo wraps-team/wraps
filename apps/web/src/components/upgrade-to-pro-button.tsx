@@ -15,21 +15,24 @@ const WRAPS_URL = "https://wraps.dev";
 export function UpgradeToProButton() {
   return (
     <div className="fixed right-4 bottom-8 z-50 flex flex-col items-end gap-2 md:right-6 lg:right-8">
-      <HoverCard closeDelay={100} openDelay={100}>
-        <HoverCardTrigger asChild>
-          <Button
-            className="cursor-pointer"
-            onClick={() =>
-              typeof window !== "undefined" && window.open(WRAPS_URL, "_blank")
-            }
-            size="lg"
-            style={{ minWidth: 180 }}
-            variant="brand"
-          >
-            Upgrade to Pro
-            <Rocket className="ml-1" size={30} />
-          </Button>
-        </HoverCardTrigger>
+      <HoverCard closeDelay={100} delay={100}>
+        <HoverCardTrigger
+          render={
+            <Button
+              className="cursor-pointer"
+              onClick={() =>
+                typeof window !== "undefined" &&
+                window.open(WRAPS_URL, "_blank")
+              }
+              size="lg"
+              style={{ minWidth: 180 }}
+              variant="brand"
+            >
+              Upgrade to Pro
+              <Rocket className="ml-1" size={30} />
+            </Button>
+          }
+        />
         <HoverCardContent className="relative mr-4 mb-3 w-90 p-3 md:mr-6 lg:mr-8">
           <div className="flex flex-col items-center gap-3 text-center">
             <a
