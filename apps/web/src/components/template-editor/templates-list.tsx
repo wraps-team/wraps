@@ -524,11 +524,9 @@ export function TemplatesList({ organizationId, orgSlug }: TemplatesListProps) {
           <p className="mb-4 text-muted-foreground">
             Create your first email template to get started.
           </p>
-          <Button asChild>
-            <Link href={`/${orgSlug}/emails/templates/new`}>
-              <Plus className="mr-2 h-4 w-4" />
-              Create Template
-            </Link>
+          <Button render={<Link href={`/${orgSlug}/emails/templates/new`} />}>
+            <Plus className="mr-2 h-4 w-4" />
+            Create Template
           </Button>
         </div>
       </Panel>
@@ -712,11 +710,12 @@ export function TemplatesList({ organizationId, orgSlug }: TemplatesListProps) {
                 className={cn("h-4 w-4", isPending && "animate-spin")}
               />
             </Button>
-            <Button asChild size="sm">
-              <Link href={`/${orgSlug}/emails/templates/new`}>
-                <Plus className="mr-2 h-4 w-4" />
-                Create Template
-              </Link>
+            <Button
+              render={<Link href={`/${orgSlug}/emails/templates/new`} />}
+              size="sm"
+            >
+              <Plus className="mr-2 h-4 w-4" />
+              Create Template
             </Button>
           </ButtonGroup>
         </div>

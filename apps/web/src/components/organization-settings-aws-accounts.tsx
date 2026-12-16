@@ -305,10 +305,16 @@ export function OrganizationSettingsAwsAccounts({
                           )}
                         </div>
                         {account.status.label === "Role unreachable" && (
-                          <Button asChild size="sm" variant="outline">
-                            <Link href={`${detailHref}/connection#iam-role`}>
-                              Fix
-                            </Link>
+                          <Button
+                            render={
+                              <Link
+                                href={`${detailHref}/connection#iam-role`}
+                              />
+                            }
+                            size="sm"
+                            variant="outline"
+                          >
+                            Fix
                           </Button>
                         )}
                       </div>

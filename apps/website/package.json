@@ -87,7 +87,7 @@
   "devDependencies": {
     "@next/bundle-analyzer": "16.4.5",
     "@types/node": "catalog:",
-    "@types/react": "19.2.4",
+    "@types/react": "19.2.18",
     "@types/react-dom": "19.2.3",
     "@types/turndown": "^5.0.6",
     "jsdom": "27.4.0",

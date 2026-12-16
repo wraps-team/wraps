@@ -400,11 +400,12 @@ export default function SuppressionListsPageContent() {
                 What puts addresses on the list in the first place, and how to
                 react to each event type.
               </p>
-              <Button asChild variant="outline">
-                <Link href="/docs/guides/bounce-handling">
-                  Bounce Handling
-                  <ArrowRight className="ml-2 h-4 w-4" />
-                </Link>
+              <Button
+                render={<Link href="/docs/guides/bounce-handling" />}
+                variant="outline"
+              >
+                Bounce Handling
+                <ArrowRight className="ml-2 h-4 w-4" />
               </Button>
             </CardContent>
           </Card>
@@ -421,11 +422,12 @@ export default function SuppressionListsPageContent() {
                 </code>{" "}
                 and the rest of the SDK.
               </p>
-              <Button asChild variant="outline">
-                <Link href="/docs/sdk-reference">
-                  SDK Reference
-                  <ArrowRight className="ml-2 h-4 w-4" />
-                </Link>
+              <Button
+                render={<Link href="/docs/sdk-reference" />}
+                variant="outline"
+              >
+                SDK Reference
+                <ArrowRight className="ml-2 h-4 w-4" />
               </Button>
             </CardContent>
           </Card>

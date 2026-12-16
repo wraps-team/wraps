@@ -11,6 +11,13 @@ import { afterAll, beforeAll, vi } from "vitest";
 if (typeof document !== "undefined") {
   const { configure } = await import("@testing-library/dom");
   configure({ asyncUtilTimeout: 10_000 });
+
+  // jsdom has no Web Animations API. UI SDK parts that animate out (a checkbox
+  // indicator, say) ask the element for its animations, so an empty list lets
+  // them finish at once, as they do for a user with reduced motion.
+  if (!Element.prototype.getAnimations) {
+    Element.prototype.getAnimations = () => [];
+  }
 }
 
 // Global mock: prevent activation-tracking from emitting real events to production.

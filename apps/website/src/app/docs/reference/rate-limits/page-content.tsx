@@ -628,10 +628,12 @@ export default function PageContent() {
               <p className="mb-3 text-muted-foreground text-sm">
                 Complete reference for CLI and SDK error codes.
               </p>
-              <Button asChild size="sm" variant="outline">
-                <Link href="/docs/reference/errors">
-                  View Error Codes <ArrowRight className="ml-2 h-4 w-4" />
-                </Link>
+              <Button
+                render={<Link href="/docs/reference/errors" />}
+                size="sm"
+                variant="outline"
+              >
+                View Error Codes <ArrowRight className="ml-2 h-4 w-4" />
               </Button>
             </CardContent>
           </Card>
@@ -643,10 +645,12 @@ export default function PageContent() {
               <p className="mb-3 text-muted-foreground text-sm">
                 Full API reference for the Email SDK.
               </p>
-              <Button asChild size="sm" variant="outline">
-                <Link href="/docs/sdk-reference">
-                  View SDK Reference <ArrowRight className="ml-2 h-4 w-4" />
-                </Link>
+              <Button
+                render={<Link href="/docs/sdk-reference" />}
+                size="sm"
+                variant="outline"
+              >
+                View SDK Reference <ArrowRight className="ml-2 h-4 w-4" />
               </Button>
             </CardContent>
           </Card>

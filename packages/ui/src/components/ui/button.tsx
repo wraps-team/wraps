@@ -1,8 +1,8 @@
-import { Slot } from "@radix-ui/react-slot";
+import { ButtonRoot } from "@wraps/ui/components/ui/button-root";
 import { Spinner } from "@wraps/ui/components/ui/spinner";
 import { cn } from "@wraps/ui/lib/utils";
 import { cva, type VariantProps } from "class-variance-authority";
-import type * as React from "react";
+import * as React from "react";
 
 const buttonVariants = cva(
   "inline-flex shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-md font-medium text-sm outline-none transition-all focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50 aria-invalid:border-destructive aria-invalid:ring-destructive/20 dark:aria-invalid:ring-destructive/40 [&_svg:not([class*='size-'])]:size-4 [&_svg]:pointer-events-none [&_svg]:shrink-0 aria-pressed:bg-accent aria-pressed:text-accent-foreground",
@@ -46,41 +46,24 @@ function Button({
   className,
   variant,
   size,
-  asChild = false,
   loading = false,
   children,
   disabled,
   ...props
-}: React.ComponentProps<"button"> &
+}: React.ComponentProps<typeof ButtonRoot> &
   VariantProps<typeof buttonVariants> & {
-    asChild?: boolean;
     loading?: boolean;
   }) {
-  const Comp = asChild ? Slot : "button";
-
-  if (asChild) {
-    return (
-      <Comp
-        className={cn(buttonVariants({ variant, size, className }))}
-        data-slot="button"
-        disabled={disabled || loading}
-        {...props}
-      >
-        {children}
-      </Comp>
-    );
-  }
-
   return (
-    <Comp
-      className={cn(buttonVariants({ variant, size, className }))}
+    <ButtonRoot
       data-slot="button"
-      disabled={disabled || loading}
       {...props}
+      className={cn(buttonVariants({ variant, size, className }))}
+      disabled={disabled || loading}
     >
       {loading && <Spinner />}
       {children}
-    </Comp>
+    </ButtonRoot>
   );
 }
 

@@ -87,11 +87,14 @@ export function AgentPromptOption({
 
       <div className="flex flex-wrap items-center gap-2 px-4 pb-3">
         {targets.map(({ target, label, href }) => (
-          <Button asChild key={target} size="sm" variant="outline">
-            <a href={href} onClick={() => onDeepLinkClick?.(target)}>
-              <ExternalLinkIcon aria-hidden="true" className="h-3.5 w-3.5" />
-              Open in {label}
-            </a>
+          <Button
+            key={target}
+            render={<a href={href} onClick={() => onDeepLinkClick?.(target)} />}
+            size="sm"
+            variant="outline"
+          >
+            <ExternalLinkIcon aria-hidden="true" className="h-3.5 w-3.5" />
+            Open in {label}
           </Button>
         ))}
         <Button

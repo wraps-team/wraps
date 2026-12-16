@@ -1081,40 +1081,40 @@ export const DomainChecker = () => {
             </p>
             <div className="flex gap-3">
               <Button
-                asChild
                 className="cursor-pointer"
+                render={
+                  <a
+                    href="/docs/quickstart"
+                    onClick={() =>
+                      trackEvent("cta_click", {
+                        location: "domain_checker_result",
+                        cta_text: "Get Started Free",
+                      })
+                    }
+                  />
+                }
                 size="sm"
                 variant="brand"
               >
-                <a
-                  href="/docs/quickstart"
-                  onClick={() =>
-                    trackEvent("cta_click", {
-                      location: "domain_checker_result",
-                      cta_text: "Get Started Free",
-                    })
-                  }
-                >
-                  Get Started Free
-                </a>
+                Get Started Free
               </Button>
               <Button
-                asChild
                 className="cursor-pointer"
+                render={
+                  <a
+                    href="/tools"
+                    onClick={() =>
+                      trackEvent("cta_click", {
+                        location: "domain_checker_result",
+                        cta_text: "Full Domain Report",
+                      })
+                    }
+                  />
+                }
                 size="sm"
                 variant="outline"
               >
-                <a
-                  href="/tools"
-                  onClick={() =>
-                    trackEvent("cta_click", {
-                      location: "domain_checker_result",
-                      cta_text: "Full Domain Report",
-                    })
-                  }
-                >
-                  Full Domain Report
-                </a>
+                Full Domain Report
               </Button>
             </div>
           </div>

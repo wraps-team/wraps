@@ -910,14 +910,16 @@ export default function PostmarkVsWrapsPage() {
               no send meter and keeps 30 days of dashboard history.
             </p>
             <div className="flex flex-col justify-center gap-4 sm:flex-row">
-              <Button asChild size="lg">
-                <Link href="/docs/quickstart">
-                  Get Started
-                  <ArrowRight className="ml-2 size-4" />
-                </Link>
+              <Button render={<Link href="/docs/quickstart" />} size="lg">
+                Get Started
+                <ArrowRight className="ml-2 size-4" />
               </Button>
-              <Button asChild size="lg" variant="outline">
-                <Link href="/tools/ses-calculator">Calculate Your Costs</Link>
+              <Button
+                render={<Link href="/tools/ses-calculator" />}
+                size="lg"
+                variant="outline"
+              >
+                Calculate Your Costs
               </Button>
             </div>
           </section>

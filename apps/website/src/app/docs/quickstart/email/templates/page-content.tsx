@@ -555,11 +555,12 @@ export default function TemplatesQuickstartPageContent() {
                 Configuration, brand kits, change detection, and advanced
                 template patterns.
               </p>
-              <Button asChild variant="outline">
-                <Link href="/docs/guides/templates">
-                  Full Guide
-                  <ArrowRight className="ml-2 h-4 w-4" />
-                </Link>
+              <Button
+                render={<Link href="/docs/guides/templates" />}
+                variant="outline"
+              >
+                Full Guide
+                <ArrowRight className="ml-2 h-4 w-4" />
               </Button>
             </CardContent>
           </Card>
@@ -573,11 +574,12 @@ export default function TemplatesQuickstartPageContent() {
                 All available methods for sending emails and managing templates
                 programmatically.
               </p>
-              <Button asChild variant="outline">
-                <Link href="/docs/sdk-reference">
-                  View SDK Docs
-                  <ArrowRight className="ml-2 h-4 w-4" />
-                </Link>
+              <Button
+                render={<Link href="/docs/sdk-reference" />}
+                variant="outline"
+              >
+                View SDK Docs
+                <ArrowRight className="ml-2 h-4 w-4" />
               </Button>
             </CardContent>
           </Card>
@@ -592,15 +594,17 @@ export default function TemplatesQuickstartPageContent() {
             If you run into any issues, check our GitHub discussions or open an
             issue.
           </p>
-          <Button asChild>
-            <a
-              href="https://github.com/wraps-team/wraps/discussions"
-              rel="noopener noreferrer"
-              target="_blank"
-            >
-              Get Help
-              <ArrowRight className="ml-2 h-4 w-4" />
-            </a>
+          <Button
+            render={
+              <a
+                href="https://github.com/wraps-team/wraps/discussions"
+                rel="noopener noreferrer"
+                target="_blank"
+              />
+            }
+          >
+            Get Help
+            <ArrowRight className="ml-2 h-4 w-4" />
           </Button>
         </CardContent>
       </Card>

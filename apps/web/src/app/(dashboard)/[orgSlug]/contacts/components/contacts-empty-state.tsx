@@ -121,15 +121,18 @@ export function ContactsEmptyState({
         </div>
 
         <div className="flex flex-col gap-2 sm:flex-row">
-          <Button asChild variant="outline">
-            <Link
-              href="https://wraps.dev/docs/quickstart/platform"
-              rel="noopener noreferrer"
-              target="_blank"
-            >
-              <BookOpen className="mr-2 h-4 w-4" />
-              Read the docs
-            </Link>
+          <Button
+            render={
+              <Link
+                href="https://wraps.dev/docs/quickstart/platform"
+                rel="noopener noreferrer"
+                target="_blank"
+              />
+            }
+            variant="outline"
+          >
+            <BookOpen className="mr-2 h-4 w-4" />
+            Read the docs
           </Button>
           <Button onClick={() => setImportDialogOpen(true)} variant="outline">
             <Upload className="mr-2 h-4 w-4" />

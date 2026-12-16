@@ -423,11 +423,12 @@ export default function TemplatesPageContent() {
               <p className="mb-4 text-muted-foreground text-sm">
                 Create automated email sequences using the Wraps workflow DSL.
               </p>
-              <Button asChild variant="outline">
-                <Link href="/docs/guides/workflows">
-                  Workflow Guide
-                  <ArrowRight className="ml-2 h-4 w-4" />
-                </Link>
+              <Button
+                render={<Link href="/docs/guides/workflows" />}
+                variant="outline"
+              >
+                Workflow Guide
+                <ArrowRight className="ml-2 h-4 w-4" />
               </Button>
             </CardContent>
           </Card>
@@ -442,11 +443,12 @@ export default function TemplatesPageContent() {
                 What happens when somebody edits a template in the dashboard
                 after you pushed it, and how to split copy from structure.
               </p>
-              <Button asChild variant="outline">
-                <Link href="/docs/guides/template-handoff">
-                  Handoff Guide
-                  <ArrowRight className="ml-2 h-4 w-4" />
-                </Link>
+              <Button
+                render={<Link href="/docs/guides/template-handoff" />}
+                variant="outline"
+              >
+                Handoff Guide
+                <ArrowRight className="ml-2 h-4 w-4" />
               </Button>
             </CardContent>
           </Card>
@@ -459,11 +461,12 @@ export default function TemplatesPageContent() {
               <p className="mb-4 text-muted-foreground text-sm">
                 Full SDK reference for sending emails programmatically.
               </p>
-              <Button asChild variant="outline">
-                <Link href="/docs/sdk-reference">
-                  SDK Reference
-                  <ArrowRight className="ml-2 h-4 w-4" />
-                </Link>
+              <Button
+                render={<Link href="/docs/sdk-reference" />}
+                variant="outline"
+              >
+                SDK Reference
+                <ArrowRight className="ml-2 h-4 w-4" />
               </Button>
             </CardContent>
           </Card>

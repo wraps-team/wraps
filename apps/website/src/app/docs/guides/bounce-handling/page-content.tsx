@@ -585,11 +585,12 @@ export default function BounceHandlingPageContent() {
                 SES keeps its own list of addresses it refuses to send to. Learn
                 how it interacts with yours.
               </p>
-              <Button asChild variant="outline">
-                <Link href="/docs/guides/suppression-lists">
-                  Suppression Lists
-                  <ArrowRight className="ml-2 h-4 w-4" />
-                </Link>
+              <Button
+                render={<Link href="/docs/guides/suppression-lists" />}
+                variant="outline"
+              >
+                Suppression Lists
+                <ArrowRight className="ml-2 h-4 w-4" />
               </Button>
             </CardContent>
           </Card>
@@ -603,11 +604,12 @@ export default function BounceHandlingPageContent() {
                 Point Wraps at your endpoint and configure retries and
                 signatures.
               </p>
-              <Button asChild variant="outline">
-                <Link href="/docs/guides/webhooks">
-                  Webhooks Guide
-                  <ArrowRight className="ml-2 h-4 w-4" />
-                </Link>
+              <Button
+                render={<Link href="/docs/guides/webhooks" />}
+                variant="outline"
+              >
+                Webhooks Guide
+                <ArrowRight className="ml-2 h-4 w-4" />
               </Button>
             </CardContent>
           </Card>
@@ -620,11 +622,12 @@ export default function BounceHandlingPageContent() {
                 Keeping the rates on this page low in the first place, and the
                 runbook for when one starts climbing.
               </p>
-              <Button asChild variant="outline">
-                <Link href="/docs/guides/reputation">
-                  Reputation Guide
-                  <ArrowRight className="ml-2 h-4 w-4" />
-                </Link>
+              <Button
+                render={<Link href="/docs/guides/reputation" />}
+                variant="outline"
+              >
+                Reputation Guide
+                <ArrowRight className="ml-2 h-4 w-4" />
               </Button>
             </CardContent>
           </Card>

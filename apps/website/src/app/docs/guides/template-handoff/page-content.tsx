@@ -343,14 +343,12 @@ export default function TemplateHandoffPageContent() {
           The templates guide covers authoring and the push mechanics in full.
         </p>
         <div className="flex flex-wrap gap-3">
-          <Button asChild>
-            <Link href="/docs/guides/templates">
-              Templates as code
-              <ArrowRight className="ml-2 size-4" />
-            </Link>
+          <Button render={<Link href="/docs/guides/templates" />}>
+            Templates as code
+            <ArrowRight className="ml-2 size-4" />
           </Button>
-          <Button asChild variant="outline">
-            <Link href="/for/marketing">Wraps for marketing teams</Link>
+          <Button render={<Link href="/for/marketing" />} variant="outline">
+            Wraps for marketing teams
           </Button>
         </div>
       </section>

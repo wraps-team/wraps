@@ -141,18 +141,26 @@ export default function AboutPage() {
             </p>
           </div>
           <div className="mt-6 flex flex-wrap gap-3">
-            <Button asChild className="cursor-pointer" variant="brand">
-              <a
-                href="https://github.com/wraps-team/wraps"
-                rel="noopener noreferrer"
-                target="_blank"
-              >
-                <Github aria-hidden className="size-4" />
-                View on GitHub
-              </a>
+            <Button
+              className="cursor-pointer"
+              render={
+                <a
+                  href="https://github.com/wraps-team/wraps"
+                  rel="noopener noreferrer"
+                  target="_blank"
+                />
+              }
+              variant="brand"
+            >
+              <Github aria-hidden className="size-4" />
+              View on GitHub
             </Button>
-            <Button asChild className="cursor-pointer" variant="outline">
-              <Link href="/docs">Read the docs</Link>
+            <Button
+              className="cursor-pointer"
+              render={<Link href="/docs" />}
+              variant="outline"
+            >
+              Read the docs
             </Button>
           </div>
         </Band>
@@ -167,11 +175,19 @@ export default function AboutPage() {
             </p>
           </div>
           <div className="mt-6 flex flex-wrap gap-3">
-            <Button asChild className="cursor-pointer" variant="outline">
-              <Link href="/contact">Contact us</Link>
+            <Button
+              className="cursor-pointer"
+              render={<Link href="/contact" />}
+              variant="outline"
+            >
+              Contact us
             </Button>
-            <Button asChild className="cursor-pointer" variant="outline">
-              <Link href="/privacy">Privacy policy</Link>
+            <Button
+              className="cursor-pointer"
+              render={<Link href="/privacy" />}
+              variant="outline"
+            >
+              Privacy policy
             </Button>
           </div>
         </Band>

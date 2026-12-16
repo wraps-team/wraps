@@ -63,11 +63,11 @@ export function DocsLayout({ children, headerActions }: DocsLayoutProps) {
               <SearchTrigger onClick={() => setSearchOpen(true)} />
             </div>
             {headerActions}
-            <Button asChild variant="ghost">
-              <Link href="/docs">Docs</Link>
+            <Button render={<Link href="/docs" />} variant="ghost">
+              Docs
             </Button>
-            <Button asChild variant="ghost">
-              <Link href="/">Home</Link>
+            <Button render={<Link href="/" />} variant="ghost">
+              Home
             </Button>
           </div>
         </div>

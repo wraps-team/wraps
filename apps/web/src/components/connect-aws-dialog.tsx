@@ -44,8 +44,8 @@ export function ConnectAwsDialog({
         </AlertDialogHeader>
         <AlertDialogFooter>
           <AlertDialogCancel>Cancel</AlertDialogCancel>
-          <Button asChild>
-            <Link href={`/${orgSlug}/setup`}>Connect AWS</Link>
+          <Button render={<Link href={`/${orgSlug}/setup`} />}>
+            Connect AWS
           </Button>
         </AlertDialogFooter>
       </AlertDialogContent>

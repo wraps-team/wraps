@@ -503,11 +503,12 @@ export default function AgentEmailQuickstartPageContent() {
               <p className="mb-4 text-muted-foreground text-sm">
                 Every method, option, and response shape your agent can call.
               </p>
-              <Button asChild variant="outline">
-                <Link href="/docs/sdk-reference">
-                  View SDK Docs
-                  <ArrowRight className="ml-2 h-4 w-4" />
-                </Link>
+              <Button
+                render={<Link href="/docs/sdk-reference" />}
+                variant="outline"
+              >
+                View SDK Docs
+                <ArrowRight className="ml-2 h-4 w-4" />
               </Button>
             </CardContent>
           </Card>
@@ -520,11 +521,12 @@ export default function AgentEmailQuickstartPageContent() {
               <p className="mb-4 text-muted-foreground text-sm">
                 Manage, inspect, and destroy the infrastructure your agent uses.
               </p>
-              <Button asChild variant="outline">
-                <Link href="/docs/cli-reference/email">
-                  View CLI Docs
-                  <ArrowRight className="ml-2 h-4 w-4" />
-                </Link>
+              <Button
+                render={<Link href="/docs/cli-reference/email" />}
+                variant="outline"
+              >
+                View CLI Docs
+                <ArrowRight className="ml-2 h-4 w-4" />
               </Button>
             </CardContent>
           </Card>
@@ -537,15 +539,17 @@ export default function AgentEmailQuickstartPageContent() {
           <p className="mb-4 text-muted-foreground">
             Open an issue or join the GitHub discussions — we read every one.
           </p>
-          <Button asChild>
-            <a
-              href="https://github.com/wraps-team/wraps/discussions"
-              rel="noopener noreferrer"
-              target="_blank"
-            >
-              Get Help
-              <ArrowRight className="ml-2 h-4 w-4" />
-            </a>
+          <Button
+            render={
+              <a
+                href="https://github.com/wraps-team/wraps/discussions"
+                rel="noopener noreferrer"
+                target="_blank"
+              />
+            }
+          >
+            Get Help
+            <ArrowRight className="ml-2 h-4 w-4" />
           </Button>
         </CardContent>
       </Card>

@@ -1515,15 +1515,18 @@ export default function PulumiReferencePageContent() {
                 Check out the package on npm for the latest version and
                 changelog.
               </p>
-              <Button asChild variant="outline">
-                <a
-                  href="https://www.npmjs.com/package/@wraps.dev/pulumi"
-                  rel="noopener noreferrer"
-                  target="_blank"
-                >
-                  View Package
-                  <ArrowRight className="ml-2 h-4 w-4" />
-                </a>
+              <Button
+                render={
+                  <a
+                    href="https://www.npmjs.com/package/@wraps.dev/pulumi"
+                    rel="noopener noreferrer"
+                    target="_blank"
+                  />
+                }
+                variant="outline"
+              >
+                View Package
+                <ArrowRight className="ml-2 h-4 w-4" />
               </Button>
             </CardContent>
           </Card>
@@ -1536,11 +1539,12 @@ export default function PulumiReferencePageContent() {
               <p className="mb-4 text-muted-foreground text-sm">
                 Learn how to send emails with the @wraps.dev/email SDK.
               </p>
-              <Button asChild variant="outline">
-                <Link href="/docs/sdk-reference">
-                  SDK Reference
-                  <ArrowRight className="ml-2 h-4 w-4" />
-                </Link>
+              <Button
+                render={<Link href="/docs/sdk-reference" />}
+                variant="outline"
+              >
+                SDK Reference
+                <ArrowRight className="ml-2 h-4 w-4" />
               </Button>
             </CardContent>
           </Card>
@@ -1553,15 +1557,18 @@ export default function PulumiReferencePageContent() {
               <p className="mb-4 text-muted-foreground text-sm">
                 Learn more about Pulumi and infrastructure as code.
               </p>
-              <Button asChild variant="outline">
-                <a
-                  href="https://www.pulumi.com/docs/"
-                  rel="noopener noreferrer"
-                  target="_blank"
-                >
-                  Pulumi Docs
-                  <ArrowRight className="ml-2 h-4 w-4" />
-                </a>
+              <Button
+                render={
+                  <a
+                    href="https://www.pulumi.com/docs/"
+                    rel="noopener noreferrer"
+                    target="_blank"
+                  />
+                }
+                variant="outline"
+              >
+                Pulumi Docs
+                <ArrowRight className="ml-2 h-4 w-4" />
               </Button>
             </CardContent>
           </Card>

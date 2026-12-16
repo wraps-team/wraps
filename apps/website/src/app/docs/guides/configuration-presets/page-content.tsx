@@ -506,11 +506,12 @@ export default function ConfigurationPresetsPageContent() {
               <p className="mb-4 text-muted-foreground text-sm">
                 See every AWS resource Wraps creates for each preset.
               </p>
-              <Button asChild variant="outline">
-                <Link href="/docs/infrastructure/email">
-                  Infrastructure Details
-                  <ArrowRight className="ml-2 h-4 w-4" />
-                </Link>
+              <Button
+                render={<Link href="/docs/infrastructure/email" />}
+                variant="outline"
+              >
+                Infrastructure Details
+                <ArrowRight className="ml-2 h-4 w-4" />
               </Button>
             </CardContent>
           </Card>
@@ -523,11 +524,12 @@ export default function ConfigurationPresetsPageContent() {
               <p className="mb-4 text-muted-foreground text-sm">
                 Full CLI reference for all email commands.
               </p>
-              <Button asChild variant="outline">
-                <Link href="/docs/cli-reference/email">
-                  CLI Reference
-                  <ArrowRight className="ml-2 h-4 w-4" />
-                </Link>
+              <Button
+                render={<Link href="/docs/cli-reference/email" />}
+                variant="outline"
+              >
+                CLI Reference
+                <ArrowRight className="ml-2 h-4 w-4" />
               </Button>
             </CardContent>
           </Card>

@@ -184,13 +184,19 @@ export function SetupPaths({ links }: { links: SetupAgentLinks }) {
                 </li>
               ))}
             </ol>
-            <Button asChild size="lg" variant="brand">
-              <a
-                href="https://app.wraps.dev/auth?mode=signup"
-                onClick={() => track("Start free and connect", "setup_browser")}
-              >
-                Start free and connect
-              </a>
+            <Button
+              render={
+                <a
+                  href="https://app.wraps.dev/auth?mode=signup"
+                  onClick={() =>
+                    track("Start free and connect", "setup_browser")
+                  }
+                />
+              }
+              size="lg"
+              variant="brand"
+            >
+              Start free and connect
             </Button>
           </div>
           <FlowBox label="What you need">

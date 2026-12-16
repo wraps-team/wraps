@@ -264,10 +264,12 @@ export default function ToolsPage() {
                       find out which one you missed.
                     </p>
                   </div>
-                  <Button asChild size="lg" variant="brand">
-                    <Link href="/tools/ses-production-access">
-                      Open Request Builder
-                    </Link>
+                  <Button
+                    render={<Link href="/tools/ses-production-access" />}
+                    size="lg"
+                    variant="brand"
+                  >
+                    Open Request Builder
                   </Button>
                 </div>
                 <p className="mt-4 text-muted-foreground text-sm">
@@ -297,8 +299,12 @@ export default function ToolsPage() {
                       DynamoDB.
                     </p>
                   </div>
-                  <Button asChild size="lg" variant="brand">
-                    <Link href="/tools/ses-calculator">Open Calculator</Link>
+                  <Button
+                    render={<Link href="/tools/ses-calculator" />}
+                    size="lg"
+                    variant="brand"
+                  >
+                    Open Calculator
                   </Button>
                 </div>
               </CardContent>
@@ -309,11 +315,12 @@ export default function ToolsPage() {
               <p className="mb-4 text-muted-foreground">
                 Want to learn more about email authentication?
               </p>
-              <Button asChild variant="outline">
-                <Link href="/blog/your-dmarc-policy-is-useless">
-                  Read: Why DMARC Is Broken
-                  <ArrowRight className="ml-2 h-4 w-4" />
-                </Link>
+              <Button
+                render={<Link href="/blog/your-dmarc-policy-is-useless" />}
+                variant="outline"
+              >
+                Read: Why DMARC Is Broken
+                <ArrowRight className="ml-2 h-4 w-4" />
               </Button>
             </div>
           </div>

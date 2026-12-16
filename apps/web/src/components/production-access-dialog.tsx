@@ -143,10 +143,13 @@ export function ProductionAccessDialog({
           <DialogClose asChild>
             <Button variant="outline">Close</Button>
           </DialogClose>
-          <Button asChild variant="brand">
-            <a href={openHref} rel="noopener noreferrer" target="_blank">
-              {openLabel}
-            </a>
+          <Button
+            render={
+              <a href={openHref} rel="noopener noreferrer" target="_blank" />
+            }
+            variant="brand"
+          >
+            {openLabel}
           </Button>
         </DialogFooter>
       </DialogContent>

@@ -105,8 +105,13 @@ export function UsageCard({
               </span>
             </div>
             {usage.threshold !== "normal" && (
-              <Button asChild className="w-full" size="sm" variant="outline">
-                <Link href={upgradeHref}>Upgrade Plan</Link>
+              <Button
+                className="w-full"
+                render={<Link href={upgradeHref} />}
+                size="sm"
+                variant="outline"
+              >
+                Upgrade Plan
               </Button>
             )}
           </>

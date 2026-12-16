@@ -137,11 +137,14 @@ export default function CLIReferenceEmailPageContent() {
     <DocsLayout>
       {/* Breadcrumb */}
       <div className="mb-6">
-        <Button asChild className="gap-2" size="sm" variant="ghost">
-          <Link href="/docs/cli-reference">
-            <ArrowLeft className="h-4 w-4" />
-            CLI Reference
-          </Link>
+        <Button
+          className="gap-2"
+          render={<Link href="/docs/cli-reference" />}
+          size="sm"
+          variant="ghost"
+        >
+          <ArrowLeft className="h-4 w-4" />
+          CLI Reference
         </Button>
       </div>
 
@@ -2597,17 +2600,16 @@ export default function CLIReferenceEmailPageContent() {
 
       {/* Navigation */}
       <div className="flex justify-between">
-        <Button asChild variant="outline">
-          <Link href="/docs/cli-reference">
-            <ArrowLeft className="mr-2 h-4 w-4" />
-            Back to CLI Reference
-          </Link>
+        <Button render={<Link href="/docs/cli-reference" />} variant="outline">
+          <ArrowLeft className="mr-2 h-4 w-4" />
+          Back to CLI Reference
         </Button>
-        <Button asChild variant="outline">
-          <Link href="/docs/cli-reference/cdn">
-            CDN Commands
-            <ArrowRight className="ml-2 h-4 w-4" />
-          </Link>
+        <Button
+          render={<Link href="/docs/cli-reference/cdn" />}
+          variant="outline"
+        >
+          CDN Commands
+          <ArrowRight className="ml-2 h-4 w-4" />
         </Button>
       </div>
     </DocsLayout>

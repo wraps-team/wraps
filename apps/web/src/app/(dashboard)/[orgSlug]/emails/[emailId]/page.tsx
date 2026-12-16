@@ -427,11 +427,9 @@ export default async function EmailDetailPage({
     return (
       <>
         <div className="px-4 lg:px-6">
-          <Button asChild size="sm" variant="ghost">
-            <Link href={listHref}>
-              <ArrowLeft className="mr-2 h-4 w-4" />
-              Back to emails
-            </Link>
+          <Button render={<Link href={listHref} />} size="sm" variant="ghost">
+            <ArrowLeft className="mr-2 h-4 w-4" />
+            Back to emails
           </Button>
         </div>
         <EmailUnavailable
@@ -455,11 +453,9 @@ export default async function EmailDetailPage({
     <>
       {/* Back Button */}
       <div className="px-4 lg:px-6">
-        <Button asChild size="sm" variant="ghost">
-          <Link href={listHref}>
-            <ArrowLeft className="mr-2 h-4 w-4" />
-            Back to emails
-          </Link>
+        <Button render={<Link href={listHref} />} size="sm" variant="ghost">
+          <ArrowLeft className="mr-2 h-4 w-4" />
+          Back to emails
         </Button>
       </div>
 

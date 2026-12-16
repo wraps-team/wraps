@@ -15,33 +15,41 @@ export function AgentsCtaSection() {
         </p>
 
         <div className="flex flex-col justify-center gap-4 sm:flex-row">
-          <Button asChild size="lg" variant="brand">
-            <Link
-              href="/docs/quickstart/email/agents"
-              onClick={() =>
-                trackEvent("cta_click", {
-                  location: "agents_cta",
-                  cta_text: "Read the agent quickstart",
-                })
-              }
-            >
-              Read the agent quickstart
-              <ArrowRight className="ml-2 size-4" />
-            </Link>
+          <Button
+            render={
+              <Link
+                href="/docs/quickstart/email/agents"
+                onClick={() =>
+                  trackEvent("cta_click", {
+                    location: "agents_cta",
+                    cta_text: "Read the agent quickstart",
+                  })
+                }
+              />
+            }
+            size="lg"
+            variant="brand"
+          >
+            Read the agent quickstart
+            <ArrowRight className="ml-2 size-4" />
           </Button>
-          <Button asChild size="lg" variant="outline">
-            <Link
-              href="/mcp"
-              onClick={() =>
-                trackEvent("cta_click", {
-                  location: "agents_cta",
-                  cta_text: "Meet the MCP server",
-                })
-              }
-            >
-              <Bot className="size-4" />
-              Meet the MCP server
-            </Link>
+          <Button
+            render={
+              <Link
+                href="/mcp"
+                onClick={() =>
+                  trackEvent("cta_click", {
+                    location: "agents_cta",
+                    cta_text: "Meet the MCP server",
+                  })
+                }
+              />
+            }
+            size="lg"
+            variant="outline"
+          >
+            <Bot className="size-4" />
+            Meet the MCP server
           </Button>
         </div>
       </div>

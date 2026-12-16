@@ -156,11 +156,9 @@ export default function QuickstartPageContent() {
                     </li>
                   ))}
                 </ul>
-                <Button asChild className="w-full">
-                  <a href={guide.href}>
-                    Get Started with {guide.title}
-                    <ArrowRight className="ml-2 h-4 w-4" />
-                  </a>
+                <Button className="w-full" render={<a href={guide.href} />}>
+                  Get Started with {guide.title}
+                  <ArrowRight className="ml-2 h-4 w-4" />
                 </Button>
               </CardContent>
             </Card>
@@ -186,15 +184,19 @@ export default function QuickstartPageContent() {
               </li>
             ))}
           </ul>
-          <Button asChild className="w-full md:w-auto" variant="brand">
-            <a
-              href="https://app.wraps.dev/auth?mode=signup&plan=starter"
-              rel="noopener noreferrer"
-              target="_blank"
-            >
-              Subscribe to Platform
-              <Sparkles className="ml-2 h-4 w-4" />
-            </a>
+          <Button
+            className="w-full md:w-auto"
+            render={
+              <a
+                href="https://app.wraps.dev/auth?mode=signup&plan=starter"
+                rel="noopener noreferrer"
+                target="_blank"
+              />
+            }
+            variant="brand"
+          >
+            Subscribe to Platform
+            <Sparkles className="ml-2 h-4 w-4" />
           </Button>
         </CardContent>
       </Card>
@@ -217,11 +219,12 @@ export default function QuickstartPageContent() {
               </li>
             ))}
           </ul>
-          <Button asChild className="w-full md:w-auto">
-            <a href={workflowsGuide.href}>
-              Get Started with Workflows
-              <ArrowRight className="ml-2 h-4 w-4" />
-            </a>
+          <Button
+            className="w-full md:w-auto"
+            render={<a href={workflowsGuide.href} />}
+          >
+            Get Started with Workflows
+            <ArrowRight className="ml-2 h-4 w-4" />
           </Button>
         </CardContent>
       </Card>
@@ -234,11 +237,12 @@ export default function QuickstartPageContent() {
             Most developers start with Email. It's the most common use case and
             takes about 2 minutes to set up.
           </p>
-          <Button asChild variant="outline">
-            <Link href="/docs/quickstart/email">
-              Start with Email
-              <ArrowRight className="ml-2 h-4 w-4" />
-            </Link>
+          <Button
+            render={<Link href="/docs/quickstart/email" />}
+            variant="outline"
+          >
+            Start with Email
+            <ArrowRight className="ml-2 h-4 w-4" />
           </Button>
         </CardContent>
       </Card>

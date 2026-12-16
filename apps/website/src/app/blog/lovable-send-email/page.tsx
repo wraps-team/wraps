@@ -618,20 +618,25 @@ await supabase.functions.invoke("track-event", {
               clean.
             </p>
             <div className="flex flex-col items-center justify-center gap-4 sm:flex-row">
-              <Button asChild size="lg">
-                <Link href="/docs/guides/custom-events">
-                  Custom Events Guide
-                  <ArrowRight className="ml-2 h-4 w-4" />
-                </Link>
+              <Button
+                render={<Link href="/docs/guides/custom-events" />}
+                size="lg"
+              >
+                Custom Events Guide
+                <ArrowRight className="ml-2 h-4 w-4" />
               </Button>
-              <Button asChild size="lg" variant="outline">
-                <a
-                  href="https://app.wraps.dev"
-                  rel="noopener noreferrer"
-                  target="_blank"
-                >
-                  Open Wraps Dashboard
-                </a>
+              <Button
+                render={
+                  <a
+                    href="https://app.wraps.dev"
+                    rel="noopener noreferrer"
+                    target="_blank"
+                  />
+                }
+                size="lg"
+                variant="outline"
+              >
+                Open Wraps Dashboard
               </Button>
             </div>
           </section>

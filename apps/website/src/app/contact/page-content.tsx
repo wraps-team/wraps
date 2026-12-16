@@ -268,15 +268,15 @@ function BookingPanel() {
             : "Prefer the full page? Book from cal.com instead."}
         </p>
         <Button
-          asChild
           className="cursor-pointer"
+          render={
+            <a href={CAL_PAGE_URL} rel="noopener noreferrer" target="_blank" />
+          }
           size="sm"
           variant={degraded ? "brand" : "outline"}
         >
-          <a href={CAL_PAGE_URL} rel="noopener noreferrer" target="_blank">
-            Open booking page
-            <ArrowUpRight aria-hidden="true" className="size-3.5" />
-          </a>
+          Open booking page
+          <ArrowUpRight aria-hidden="true" className="size-3.5" />
         </Button>
       </div>
     </div>

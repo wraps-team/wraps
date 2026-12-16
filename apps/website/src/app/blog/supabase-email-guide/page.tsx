@@ -1094,17 +1094,17 @@ wraps email send --to user@example.com --subject "Hello from Wraps"`}
               AWS account. Unlimited contacts on every plan.
             </p>
             <div className="flex flex-col items-center justify-center gap-4 sm:flex-row">
-              <Button asChild size="lg">
-                <Link href="/docs/quickstart/email">
-                  Quickstart Guide
-                  <ArrowRight className="ml-2 h-4 w-4" />
-                </Link>
+              <Button render={<Link href="/docs/quickstart/email" />} size="lg">
+                Quickstart Guide
+                <ArrowRight className="ml-2 h-4 w-4" />
               </Button>
-              <Button asChild size="lg" variant="outline">
-                <Link href="/tools/ses-calculator">
-                  <CircleDollarSign className="mr-2 h-4 w-4" />
-                  Calculate Your Savings
-                </Link>
+              <Button
+                render={<Link href="/tools/ses-calculator" />}
+                size="lg"
+                variant="outline"
+              >
+                <CircleDollarSign className="mr-2 h-4 w-4" />
+                Calculate Your Savings
               </Button>
             </div>
           </section>

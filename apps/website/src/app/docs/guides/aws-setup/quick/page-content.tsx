@@ -366,11 +366,12 @@ export default function QuickStartPageContent() {
               <p className="mb-4 text-muted-foreground text-sm">
                 Set up DKIM, SPF, and DMARC for better deliverability.
               </p>
-              <Button asChild variant="outline">
-                <Link href="/docs/guides/domain-verification">
-                  Domain Setup
-                  <ArrowRight className="ml-2 h-4 w-4" />
-                </Link>
+              <Button
+                render={<Link href="/docs/guides/domain-verification" />}
+                variant="outline"
+              >
+                Domain Setup
+                <ArrowRight className="ml-2 h-4 w-4" />
               </Button>
             </CardContent>
           </Card>
@@ -383,11 +384,12 @@ export default function QuickStartPageContent() {
               <p className="mb-4 text-muted-foreground text-sm">
                 Move out of sandbox mode to send to any recipient.
               </p>
-              <Button asChild variant="outline">
-                <Link href="/docs/guides/production-access">
-                  Get Production Access
-                  <ArrowRight className="ml-2 h-4 w-4" />
-                </Link>
+              <Button
+                render={<Link href="/docs/guides/production-access" />}
+                variant="outline"
+              >
+                Get Production Access
+                <ArrowRight className="ml-2 h-4 w-4" />
               </Button>
             </CardContent>
           </Card>

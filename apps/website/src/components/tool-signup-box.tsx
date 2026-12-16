@@ -112,22 +112,30 @@ export function ToolSignupBox({
                   : "flex flex-col gap-3 sm:flex-row"
               }
             >
-              <Button asChild size="lg" variant="brand">
-                <a
-                  href={cta.primary.href}
-                  onClick={() => trackToolCtaClick(context, "primary")}
-                >
-                  {cta.primary.label}
-                  <ArrowRight aria-hidden="true" className="ml-2 size-4" />
-                </a>
+              <Button
+                render={
+                  <a
+                    href={cta.primary.href}
+                    onClick={() => trackToolCtaClick(context, "primary")}
+                  />
+                }
+                size="lg"
+                variant="brand"
+              >
+                {cta.primary.label}
+                <ArrowRight aria-hidden="true" className="ml-2 size-4" />
               </Button>
-              <Button asChild size="lg" variant="outline">
-                <Link
-                  href={cta.secondary.href}
-                  onClick={() => trackToolCtaClick(context, "secondary")}
-                >
-                  {cta.secondary.label}
-                </Link>
+              <Button
+                render={
+                  <Link
+                    href={cta.secondary.href}
+                    onClick={() => trackToolCtaClick(context, "secondary")}
+                  />
+                }
+                size="lg"
+                variant="outline"
+              >
+                {cta.secondary.label}
               </Button>
             </div>
           </div>

@@ -547,11 +547,12 @@ export default function ProductionAccessPageContent() {
               <p className="mb-4 text-muted-foreground text-sm">
                 Set up DKIM, SPF, and DMARC for better deliverability.
               </p>
-              <Button asChild variant="outline">
-                <Link href="/docs/guides/domain-verification">
-                  Domain Verification
-                  <ArrowRight className="ml-2 h-4 w-4" />
-                </Link>
+              <Button
+                render={<Link href="/docs/guides/domain-verification" />}
+                variant="outline"
+              >
+                Domain Verification
+                <ArrowRight className="ml-2 h-4 w-4" />
               </Button>
             </CardContent>
           </Card>
@@ -564,11 +565,12 @@ export default function ProductionAccessPageContent() {
               <p className="mb-4 text-muted-foreground text-sm">
                 Once approved, start sending with the Wraps SDK.
               </p>
-              <Button asChild variant="outline">
-                <Link href="/docs/quickstart/email">
-                  Email Quickstart
-                  <ArrowRight className="ml-2 h-4 w-4" />
-                </Link>
+              <Button
+                render={<Link href="/docs/quickstart/email" />}
+                variant="outline"
+              >
+                Email Quickstart
+                <ArrowRight className="ml-2 h-4 w-4" />
               </Button>
             </CardContent>
           </Card>

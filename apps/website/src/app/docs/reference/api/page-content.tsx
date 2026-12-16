@@ -840,15 +840,17 @@ export default function PageContent() {
           </p>
         </CardHeader>
         <CardContent className="pt-0">
-          <Button asChild>
-            <a
-              href="https://api.wraps.dev/swagger"
-              rel="noopener noreferrer"
-              target="_blank"
-            >
-              Open Swagger UI
-              <ExternalLink className="ml-2 h-4 w-4" />
-            </a>
+          <Button
+            render={
+              <a
+                href="https://api.wraps.dev/swagger"
+                rel="noopener noreferrer"
+                target="_blank"
+              />
+            }
+          >
+            Open Swagger UI
+            <ExternalLink className="ml-2 h-4 w-4" />
           </Button>
         </CardContent>
       </Card>
@@ -2892,15 +2894,19 @@ export default function PageContent() {
               <p className="mb-3 text-muted-foreground text-sm">
                 Browse and test endpoints in the Swagger UI.
               </p>
-              <Button asChild size="sm" variant="outline">
-                <a
-                  href="https://api.wraps.dev/swagger"
-                  rel="noopener noreferrer"
-                  target="_blank"
-                >
-                  Open Swagger UI
-                  <ExternalLink className="ml-1.5 h-3.5 w-3.5" />
-                </a>
+              <Button
+                render={
+                  <a
+                    href="https://api.wraps.dev/swagger"
+                    rel="noopener noreferrer"
+                    target="_blank"
+                  />
+                }
+                size="sm"
+                variant="outline"
+              >
+                Open Swagger UI
+                <ExternalLink className="ml-1.5 h-3.5 w-3.5" />
               </Button>
             </CardContent>
           </Card>
@@ -2912,15 +2918,19 @@ export default function PageContent() {
               <p className="mb-3 text-muted-foreground text-sm">
                 Import into Postman, Insomnia, Scalar, or any OpenAPI tool.
               </p>
-              <Button asChild size="sm" variant="outline">
-                <a
-                  href="https://api.wraps.dev/swagger/json"
-                  rel="noopener noreferrer"
-                  target="_blank"
-                >
-                  Download OpenAPI JSON
-                  <ExternalLink className="ml-1.5 h-3.5 w-3.5" />
-                </a>
+              <Button
+                render={
+                  <a
+                    href="https://api.wraps.dev/swagger/json"
+                    rel="noopener noreferrer"
+                    target="_blank"
+                  />
+                }
+                size="sm"
+                variant="outline"
+              >
+                Download OpenAPI JSON
+                <ExternalLink className="ml-1.5 h-3.5 w-3.5" />
               </Button>
             </CardContent>
           </Card>
@@ -2941,10 +2951,12 @@ export default function PageContent() {
               <p className="mb-3 text-muted-foreground text-sm">
                 Per-minute and daily limits by plan.
               </p>
-              <Button asChild size="sm" variant="outline">
-                <Link href="/docs/reference/rate-limits">
-                  View Rate Limits <ArrowRight className="ml-2 h-4 w-4" />
-                </Link>
+              <Button
+                render={<Link href="/docs/reference/rate-limits" />}
+                size="sm"
+                variant="outline"
+              >
+                View Rate Limits <ArrowRight className="ml-2 h-4 w-4" />
               </Button>
             </CardContent>
           </Card>
@@ -2956,10 +2968,12 @@ export default function PageContent() {
               <p className="mb-3 text-muted-foreground text-sm">
                 Complete reference for CLI and SDK error codes.
               </p>
-              <Button asChild size="sm" variant="outline">
-                <Link href="/docs/reference/errors">
-                  View Error Codes <ArrowRight className="ml-2 h-4 w-4" />
-                </Link>
+              <Button
+                render={<Link href="/docs/reference/errors" />}
+                size="sm"
+                variant="outline"
+              >
+                View Error Codes <ArrowRight className="ml-2 h-4 w-4" />
               </Button>
             </CardContent>
           </Card>
@@ -2971,10 +2985,12 @@ export default function PageContent() {
               <p className="mb-3 text-muted-foreground text-sm">
                 Typed TypeScript wrapper for the API.
               </p>
-              <Button asChild size="sm" variant="outline">
-                <Link href="/docs/client-sdk-reference">
-                  View SDK Reference <ArrowRight className="ml-2 h-4 w-4" />
-                </Link>
+              <Button
+                render={<Link href="/docs/client-sdk-reference" />}
+                size="sm"
+                variant="outline"
+              >
+                View SDK Reference <ArrowRight className="ml-2 h-4 w-4" />
               </Button>
             </CardContent>
           </Card>
@@ -2986,10 +3002,12 @@ export default function PageContent() {
               <p className="mb-3 text-muted-foreground text-sm">
                 All env vars for CLI, SDKs, and CI/CD.
               </p>
-              <Button asChild size="sm" variant="outline">
-                <Link href="/docs/reference/environment-variables">
-                  View Env Vars <ArrowRight className="ml-2 h-4 w-4" />
-                </Link>
+              <Button
+                render={<Link href="/docs/reference/environment-variables" />}
+                size="sm"
+                variant="outline"
+              >
+                View Env Vars <ArrowRight className="ml-2 h-4 w-4" />
               </Button>
             </CardContent>
           </Card>

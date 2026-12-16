@@ -998,17 +998,19 @@ export default function PageContent() {
 
       {/* Navigation */}
       <div className="flex justify-between">
-        <Button asChild variant="outline">
-          <Link href="/docs/reference/errors">
-            <ArrowLeft className="mr-2 h-4 w-4" />
-            Error Codes
-          </Link>
+        <Button
+          render={<Link href="/docs/reference/errors" />}
+          variant="outline"
+        >
+          <ArrowLeft className="mr-2 h-4 w-4" />
+          Error Codes
         </Button>
-        <Button asChild variant="outline">
-          <Link href="/docs/reference/environment-variables">
-            Environment Variables
-            <ArrowRight className="ml-2 h-4 w-4" />
-          </Link>
+        <Button
+          render={<Link href="/docs/reference/environment-variables" />}
+          variant="outline"
+        >
+          Environment Variables
+          <ArrowRight className="ml-2 h-4 w-4" />
         </Button>
       </div>
     </DocsLayout>

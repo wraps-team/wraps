@@ -342,20 +342,22 @@ export function UpgradeSection() {
         <div className="relative z-10 mx-auto max-w-5xl px-4 py-8 sm:px-6 lg:px-8">
           <div className="flex flex-col items-center gap-4 sm:flex-row sm:justify-center">
             <Button
-              asChild
               className="border-success/50 bg-background text-success hover:bg-success/10 dark:text-success"
+              render={
+                <a href="https://app.wraps.dev/auth?mode=signup&plan=free" />
+              }
               size="lg"
               variant="outline"
             >
-              <a href="https://app.wraps.dev/auth?mode=signup&plan=free">
-                Start Free
-              </a>
+              Start Free
             </Button>
-            <Button asChild size="lg" variant="brand">
-              <Link href="/platform">
-                See Platform Details
-                <ArrowRight aria-hidden="true" className="ml-2 h-4 w-4" />
-              </Link>
+            <Button
+              render={<Link href="/platform" />}
+              size="lg"
+              variant="brand"
+            >
+              See Platform Details
+              <ArrowRight aria-hidden="true" className="ml-2 h-4 w-4" />
             </Button>
           </div>
         </div>

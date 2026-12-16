@@ -169,10 +169,12 @@ export function CodeTemplateToolbar({
           {/* Back to templates */}
           <Tooltip>
             <TooltipTrigger asChild>
-              <Button asChild size="icon-sm" variant="ghost">
-                <Link href={`/${orgSlug}/emails/templates`}>
-                  <ArrowLeft className="h-4 w-4" />
-                </Link>
+              <Button
+                render={<Link href={`/${orgSlug}/emails/templates`} />}
+                size="icon-sm"
+                variant="ghost"
+              >
+                <ArrowLeft className="h-4 w-4" />
               </Button>
             </TooltipTrigger>
             <TooltipContent>Back to templates</TooltipContent>
