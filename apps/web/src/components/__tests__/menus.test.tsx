@@ -47,7 +47,7 @@ import {
   NavigationMenuList,
   NavigationMenuTrigger,
 } from "@wraps/ui/components/ui/navigation-menu";
-import { type ReactElement, useState } from "react";
+import { type ComponentProps, type ReactElement, useState } from "react";
 import { renderToString } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Button as AppButton } from "@/components/ui/button";
@@ -218,30 +218,91 @@ describe("DropdownMenu", () => {
     );
   });
 
-  it("closes the menu when a client-side link item cancels the click", async () => {
-    // Next's <Link> cancels the click to navigate on the client.
+  it("runs and closes a client-side link item, which cancels the click after our handler", async () => {
     const user = userEvent.setup();
-    const onNavigate = vi.fn((event: { preventDefault: () => void }) =>
-      event.preventDefault()
-    );
+    const onNavigate = vi.fn();
+    const onSelect = vi.fn();
+    // Next's <Link> calls the onClick it is handed, then cancels the click
+    // and navigates on the client.
+    function ClientLink({ onClick, ...props }: ComponentProps<"a">) {
+      return (
+        <a
+          {...props}
+          onClick={(event) => {
+            onClick?.(event);
+            event.preventDefault();
+            onNavigate();
+          }}
+        />
+      );
+    }
     render(
-      <DropdownMenu>
-        <DropdownMenuTrigger render={<Button>Actions</Button>} />
-        <DropdownMenuContent>
-          <DropdownMenuItem render={<a href="/docs" onClick={onNavigate} />}>
-            Docs
-          </DropdownMenuItem>
-        </DropdownMenuContent>
-      </DropdownMenu>
+      <table>
+        <tbody>
+          <tr onClick={() => onSelect("row")}>
+            <td>
+              <DropdownMenu>
+                <DropdownMenuTrigger
+                  render={
+                    <Button onClick={(event) => event.stopPropagation()}>
+                      Actions
+                    </Button>
+                  }
+                />
+                <DropdownMenuContent>
+                  <DropdownMenuItem
+                    onSelect={() => onSelect("item")}
+                    render={<ClientLink href="/docs" />}
+                  >
+                    Docs
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            </td>
+          </tr>
+        </tbody>
+      </table>
     );
     await openMenu(user);
 
     await user.click(screen.getByRole("menuitem", { name: "Docs" }));
 
     expect(onNavigate).toHaveBeenCalledTimes(1);
+    expect(onSelect.mock.calls).toEqual([["item"]]);
     await waitFor(() =>
       expect(screen.queryByRole("menu")).not.toBeInTheDocument()
     );
+  });
+
+  it("runs a plain link item on click and on Enter", async () => {
+    const user = userEvent.setup();
+    const onSelect = vi.fn();
+    render(
+      <DropdownMenu>
+        <DropdownMenuTrigger render={<Button>Actions</Button>} />
+        <DropdownMenuContent>
+          <DropdownMenuItem onSelect={onSelect} render={<a href="#docs" />}>
+            Docs
+          </DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
+    );
+
+    await openMenu(user);
+    await user.click(screen.getByRole("menuitem", { name: "Docs" }));
+    await waitFor(() =>
+      expect(screen.queryByRole("menu")).not.toBeInTheDocument()
+    );
+    expect(onSelect).toHaveBeenCalledTimes(1);
+
+    screen.getByRole("button", { name: "Actions" }).focus();
+    await user.keyboard("{Enter}");
+    await screen.findByRole("menu");
+    await user.keyboard("{Enter}");
+    await waitFor(() =>
+      expect(screen.queryByRole("menu")).not.toBeInTheDocument()
+    );
+    expect(onSelect).toHaveBeenCalledTimes(2);
   });
 
   it("does not pass an item's click or Enter on to a clickable row around the menu", async () => {

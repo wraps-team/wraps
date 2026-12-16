@@ -6,18 +6,10 @@ import type { MouseEvent } from "react";
  * component tree, so without this, choosing "Edit" in a row menu also runs
  * the row's own click handler.
  *
- * One click passes: a link item whose own handler already cancelled it, the
- * way Next's `<Link>` does to route on the client. UI SDK then runs the item
- * from its `linkClick` listener on `window`, and stopping the click would keep
- * it from getting there, so the menu would stay open. That click still reaches
- * the ancestors, as every menu click did with Radix.
+ * Link items are no exception. Next's `<Link>` calls the `onClick` UI SDK
+ * hands it before it cancels the click, so the item runs and closes the menu
+ * before the click gets here.
  */
 export function stopMenuClick(event: MouseEvent): void {
-  const linkCancelled =
-    event.defaultPrevented &&
-    event.target instanceof Element &&
-    event.target.closest("a[href]") !== null;
-  if (!linkCancelled) {
-    event.stopPropagation();
-  }
+  event.stopPropagation();
 }
