@@ -380,11 +380,13 @@ afterEach(() => {
 
 // The editor loads CanvasView with a dynamic import, so the first test that shows
 // the canvas would pay for its whole module graph (a cold transform, tens of
-// seconds under load) inside findByTitle's 1 s. Load it once here, under the
-// hook timeout.
+// seconds under load) inside findByTitle's 1 s. Load it once here, with its own
+// allowance: the 30 s hook timeout would fail every test in the file if the
+// import took longer, and a transform costs CPU, not a number of seconds.
+const COLD_IMPORT_ALLOWANCE_MS = 300_000;
 beforeAll(async () => {
   await import("../canvas/canvas-view");
-});
+}, COLD_IMPORT_ALLOWANCE_MS);
 
 beforeEach(() => {
   vi.clearAllMocks();
