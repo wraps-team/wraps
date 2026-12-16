@@ -76,12 +76,16 @@ describe("realtime tickets", () => {
       { alg: "HS512", key: ticketSecret("c".repeat(64)) as Uint8Array }
     );
     expect((await verifyTicket(hs512, SECRET, NOW)).ok).toBe(false);
-    // HS512 with the right key bytes is refused too: the algorithm is pinned.
+    // HS512 signed with the verifier's own key bytes is refused too: only the
+    // algorithm pin stands between this token and a valid signature.
     const hs512Same = await signRaw(
       { ...CLAIMS, jti: newJti() },
-      { alg: "HS512", key: new TextEncoder().encode("a".repeat(64)) }
+      { alg: "HS512", key: SECRET }
     );
-    expect((await verifyTicket(hs512Same, SECRET, NOW)).ok).toBe(false);
+    expect(await verifyTicket(hs512Same, SECRET, NOW)).toEqual({
+      ok: false,
+      reason: "invalid",
+    });
   });
 
   it("rejects tampered claims", async () => {
