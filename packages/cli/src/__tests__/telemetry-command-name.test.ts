@@ -103,79 +103,97 @@ afterAll(() => {
 });
 
 describe("telemetry identity never echoes raw argv", () => {
-  it("does not put a mistyped command's domain in the event name", () => {
-    // `wraps email check acme-corp.com` with the service word dropped — the
-    // shape the CLI's own help invites (`email check`).
-    const { events, commands, stdout } = runCli(["check", "acme-corp.com"]);
+  it(
+    "does not put a mistyped command's domain in the event name",
+    () => {
+      // `wraps email check acme-corp.com` with the service word dropped — the
+      // shape the CLI's own help invites (`email check`).
+      const { events, commands, stdout } = runCli(["check", "acme-corp.com"]);
 
-    // Guards the capture itself: no events means the regex, the debug flag or
-    // the spawn stopped working and every assertion below is vacuous.
-    expect(
-      events.length,
-      `no telemetry events captured in:\n${stdout}`
-    ).toBeGreaterThan(0);
-    expect(events).toContain("error:occurred");
+      // Guards the capture itself: no events means the regex, the debug flag or
+      // the spawn stopped working and every assertion below is vacuous.
+      expect(
+        events.length,
+        `no telemetry events captured in:\n${stdout}`
+      ).toBeGreaterThan(0);
+      expect(events).toContain("error:occurred");
 
-    for (const event of events) {
-      expect(event).not.toContain("acme-corp.com");
-    }
-    for (const command of commands) {
-      expect(command).not.toContain("acme-corp.com");
-    }
-  }, TEST_TIMEOUT_MS);
+      for (const event of events) {
+        expect(event).not.toContain("acme-corp.com");
+      }
+      for (const command of commands) {
+        expect(command).not.toContain("acme-corp.com");
+      }
+    },
+    TEST_TIMEOUT_MS
+  );
 
-  it("does not put a mistyped command's email address in the event name", () => {
-    const { events, commands, stdout } = runCli([
-      "send",
-      "alice@acme-corp.com",
-    ]);
+  it(
+    "does not put a mistyped command's email address in the event name",
+    () => {
+      const { events, commands, stdout } = runCli([
+        "send",
+        "alice@acme-corp.com",
+      ]);
 
-    expect(
-      events.length,
-      `no telemetry events captured in:\n${stdout}`
-    ).toBeGreaterThan(0);
-    expect(events).toContain("error:occurred");
+      expect(
+        events.length,
+        `no telemetry events captured in:\n${stdout}`
+      ).toBeGreaterThan(0);
+      expect(events).toContain("error:occurred");
 
-    for (const event of events) {
-      expect(event).not.toContain("alice@");
-      expect(event).not.toContain("acme-corp.com");
-    }
-    for (const command of commands) {
-      expect(command).not.toContain("alice@");
-      expect(command).not.toContain("acme-corp.com");
-    }
-  }, TEST_TIMEOUT_MS);
+      for (const event of events) {
+        expect(event).not.toContain("alice@");
+        expect(event).not.toContain("acme-corp.com");
+      }
+      for (const command of commands) {
+        expect(command).not.toContain("alice@");
+        expect(command).not.toContain("acme-corp.com");
+      }
+    },
+    TEST_TIMEOUT_MS
+  );
 
-  it("does not put a pushed template slug in the event name", () => {
-    const { events, commands, stdout } = runCli([
-      "push",
-      "northstar-onboarding",
-    ]);
+  it(
+    "does not put a pushed template slug in the event name",
+    () => {
+      const { events, commands, stdout } = runCli([
+        "push",
+        "northstar-onboarding",
+      ]);
 
-    expect(
-      events.length,
-      `no telemetry events captured in:\n${stdout}`
-    ).toBeGreaterThan(0);
+      expect(
+        events.length,
+        `no telemetry events captured in:\n${stdout}`
+      ).toBeGreaterThan(0);
 
-    for (const event of events) {
-      expect(event).not.toContain("northstar-onboarding");
-    }
-    for (const command of commands) {
-      expect(command).not.toContain("northstar-onboarding");
-    }
-  }, TEST_TIMEOUT_MS);
+      for (const event of events) {
+        expect(event).not.toContain("northstar-onboarding");
+      }
+      for (const command of commands) {
+        expect(command).not.toContain("northstar-onboarding");
+      }
+    },
+    TEST_TIMEOUT_MS
+  );
 
-  it("still reports a real command pair verbatim", () => {
-    // The scrub must not cost the dashboards their signal: a routed command
-    // with a routed subcommand keeps the name it has always had.
-    const { events, stdout } = runCli(["email", "agent"]);
+  it(
+    "still reports a real command pair verbatim",
+    () => {
+      // The scrub must not cost the dashboards their signal: a routed command
+      // with a routed subcommand keeps the name it has always had.
+      const { events, stdout } = runCli(["email", "agent"]);
 
-    expect(
-      events.length,
-      `no telemetry events captured in:\n${stdout}`
-    ).toBeGreaterThan(0);
-    expect(events.some((e) => e.startsWith("command:email:agent"))).toBe(true);
-  }, TEST_TIMEOUT_MS);
+      expect(
+        events.length,
+        `no telemetry events captured in:\n${stdout}`
+      ).toBeGreaterThan(0);
+      expect(events.some((e) => e.startsWith("command:email:agent"))).toBe(
+        true
+      );
+    },
+    TEST_TIMEOUT_MS
+  );
 });
 
 describe("telemetryCommandName", () => {

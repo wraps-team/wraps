@@ -165,43 +165,59 @@ describe("scales tells quadratic work from linear", () => {
     return acc;
   };
 
-  it("fails a nested loop over the input length", () => {
-    expect(() => scales((f) => Math.round(45_000 * f), quadratic)).toThrow(
-      CPU_RATIO_FAILURE
-    );
-  }, WALL_ALLOWANCE_MS);
+  it(
+    "fails a nested loop over the input length",
+    () => {
+      expect(() => scales((f) => Math.round(45_000 * f), quadratic)).toThrow(
+        CPU_RATIO_FAILURE
+      );
+    },
+    WALL_ALLOWANCE_MS
+  );
 
-  it("passes a single loop over the input length", () => {
-    expect(scales((f) => Math.round(800_000_000 * f), linear)).toBe(
-      400_000_000
-    );
-  }, WALL_ALLOWANCE_MS);
+  it(
+    "passes a single loop over the input length",
+    () => {
+      expect(scales((f) => Math.round(800_000_000 * f), linear)).toBe(
+        400_000_000
+      );
+    },
+    WALL_ALLOWANCE_MS
+  );
 
   // The absolute bound is CPU time: linear work that costs more CPU than the
   // bound fails it ...
-  it("fails linear work whose CPU time passes the bound", () => {
-    expect(() =>
-      scales((f) => Math.round(200_000_000 * f), linear, 24, 5)
-    ).toThrow(/scales: cpu bound/);
-  }, WALL_ALLOWANCE_MS);
+  it(
+    "fails linear work whose CPU time passes the bound",
+    () => {
+      expect(() =>
+        scales((f) => Math.round(200_000_000 * f), linear, 24, 5)
+      ).toThrow(/scales: cpu bound/);
+    },
+    WALL_ALLOWANCE_MS
+  );
 
   // ... and time spent waiting for a core is not CPU time, so a machine that
   // gives the process a sliver of a core (simulated here by blocking, with
   // the CPU idle, for 150 ms a call) does not fail it.
-  it("passes work that is slow on the wall clock but cheap in CPU", () => {
-    const stall = new Int32Array(new SharedArrayBuffer(4));
-    const t = performance.now();
-    scales(
-      (f) => f,
-      (f) => {
-        Atomics.wait(stall, 0, 0, 150);
-        return f;
-      },
-      24,
-      50
-    );
-    expect(performance.now() - t).toBeGreaterThan(9 * 150 - 1);
-  }, WALL_ALLOWANCE_MS);
+  it(
+    "passes work that is slow on the wall clock but cheap in CPU",
+    () => {
+      const stall = new Int32Array(new SharedArrayBuffer(4));
+      const t = performance.now();
+      scales(
+        (f) => f,
+        (f) => {
+          Atomics.wait(stall, 0, 0, 150);
+          return f;
+        },
+        24,
+        50
+      );
+      expect(performance.now() - t).toBeGreaterThan(9 * 150 - 1);
+    },
+    WALL_ALLOWANCE_MS
+  );
 });
 
 describe("in-process calls are bounded at the size caps (guarantee (c))", () => {
@@ -265,26 +281,30 @@ describe("in-process calls are bounded at the size caps (guarantee (c))", () => 
   const tree = (depth: number, leaves: number) =>
     `import { Html } from "@react-email/components";\nexport default function T() {\n  return <Html>${"<b>".repeat(depth)}${"<b/>".repeat(leaves)}${"</b>".repeat(depth)}</Html>;\n}\n`;
 
-  it("parses at the JSX caps (126 nested <b> over 19.8k leaves) fast, and linearly", () => {
-    // `scales` returns the full-size run's result.
-    const { count, chars } = scales(
-      (f): ModuleSet => ({
-        entry: "templates/t.tsx",
-        files: { "templates/t.tsx": tree(126, Math.round(19_800 * f)) },
-      }),
-      (one) => {
-        const doc = parse(one);
-        let ids = 0;
-        for (const n of doc.nodes.values()) {
-          ids += n.id.length;
+  it(
+    "parses at the JSX caps (126 nested <b> over 19.8k leaves) fast, and linearly",
+    () => {
+      // `scales` returns the full-size run's result.
+      const { count, chars } = scales(
+        (f): ModuleSet => ({
+          entry: "templates/t.tsx",
+          files: { "templates/t.tsx": tree(126, Math.round(19_800 * f)) },
+        }),
+        (one) => {
+          const doc = parse(one);
+          let ids = 0;
+          for (const n of doc.nodes.values()) {
+            ids += n.id.length;
+          }
+          return { count: doc.nodes.size, chars: ids };
         }
-        return { count: doc.nodes.size, chars: ids };
-      }
-    );
-    expect(count).toBeGreaterThan(19_000);
-    // About 19.8k ids of about 2 x 127 characters.
-    expect(chars).toBeLessThan(LIMITS.jsxNodes * (2 * LIMITS.jsxDepth + 8));
-  }, WALL_ALLOWANCE_MS);
+      );
+      expect(count).toBeGreaterThan(19_000);
+      // About 19.8k ids of about 2 x 127 characters.
+      expect(chars).toBeLessThan(LIMITS.jsxNodes * (2 * LIMITS.jsxDepth + 8));
+    },
+    WALL_ALLOWANCE_MS
+  );
 
   it.each([
     [
@@ -344,11 +364,15 @@ describe("in-process calls are bounded at the size caps (guarantee (c))", () => 
     );
   });
 
-  it("refuses 20k empty files fast", () => {
-    const t = cpuNow();
-    expect(() => parse(manyFiles(20_000))).toThrow(/past 256 files/);
-    expect(cpuNow() - t).toBeLessThan(BOUND_MS);
-  }, WALL_ALLOWANCE_MS);
+  it(
+    "refuses 20k empty files fast",
+    () => {
+      const t = cpuNow();
+      expect(() => parse(manyFiles(20_000))).toThrow(/past 256 files/);
+      expect(cpuNow() - t).toBeLessThan(BOUND_MS);
+    },
+    WALL_ALLOWANCE_MS
+  );
 
   it("refuses a closure one character past the cap before parsing", () => {
     const over: ModuleSet = {
@@ -587,16 +611,20 @@ describe("in-process calls are bounded at the size caps (guarantee (c))", () => 
       files: { "templates/t.tsx": `${base}${lines((i) => String(i % 2))}\n` },
     };
 
-    it("diffs a whole-file replaceSource fast (falls back to a whole-file patch)", () => {
-      const text = `${base}${lines((i) => String((i * 3) % 7))}\n`;
-      const t = cpuNow();
-      const r = apply(big, [{ op: "replaceSource", path: big.entry, text }], {
-        bundleHash: bundleHash(big),
-      });
-      expect(cpuNow() - t).toBeLessThan(BOUND_MS);
-      expect(r.moduleSet.files[big.entry]).toBe(text);
-      expect(r.diffs[0]?.patch).toContain("@@ -1,");
-    }, WALL_ALLOWANCE_MS);
+    it(
+      "diffs a whole-file replaceSource fast (falls back to a whole-file patch)",
+      () => {
+        const text = `${base}${lines((i) => String((i * 3) % 7))}\n`;
+        const t = cpuNow();
+        const r = apply(big, [{ op: "replaceSource", path: big.entry, text }], {
+          bundleHash: bundleHash(big),
+        });
+        expect(cpuNow() - t).toBeLessThan(BOUND_MS);
+        expect(r.moduleSet.files[big.entry]).toBe(text);
+        expect(r.diffs[0]?.patch).toContain("@@ -1,");
+      },
+      WALL_ALLOWANCE_MS
+    );
 
     // At LIMITS.applyParseBytes on the densest tree at the jsxNodes cap
     // (`{0}`, 3 characters a node): each batch runs until the budget refuses
@@ -663,32 +691,40 @@ describe("in-process calls are bounded at the size caps (guarantee (c))", () => 
       WALL_ALLOWANCE_MS
     );
 
-    it("refuses an edit that grows the entry past LIMITS.sourceBytes before parsing it", () => {
-      const ops = [
-        { op: "setText", id: hi?.id, text: "x".repeat(LIMITS.sourceBytes) },
-      ];
-      const t = cpuNow();
-      expect(() =>
-        apply(denseSet, ops, { bundleHash: bundleHash(denseSet) })
-      ).toThrow(/over 512000 characters/);
-      expect(cpuNow() - t).toBeLessThan(BOUND_MS);
-    }, WALL_ALLOWANCE_MS);
+    it(
+      "refuses an edit that grows the entry past LIMITS.sourceBytes before parsing it",
+      () => {
+        const ops = [
+          { op: "setText", id: hi?.id, text: "x".repeat(LIMITS.sourceBytes) },
+        ];
+        const t = cpuNow();
+        expect(() =>
+          apply(denseSet, ops, { bundleHash: bundleHash(denseSet) })
+        ).toThrow(/over 512000 characters/);
+        expect(cpuNow() - t).toBeLessThan(BOUND_MS);
+      },
+      WALL_ALLOWANCE_MS
+    );
 
-    it("refuses a batch that would re-parse more than LIMITS.applyParseBytes", () => {
-      const text = [...parse(big).nodes.values()].find(
-        (n) => n.kind === "text"
-      );
-      const ops = Array.from({ length: 100 }, (_, k) => ({
-        op: "setText",
-        id: text?.id,
-        text: `x${k}`, // a no-op edit parses nothing, so it costs nothing
-      }));
-      const t = cpuNow();
-      expect(() => apply(big, ops, { bundleHash: bundleHash(big) })).toThrow(
-        /re-parses more than/
-      );
-      expect(cpuNow() - t).toBeLessThan(BOUND_MS * 2);
-    }, WALL_ALLOWANCE_MS);
+    it(
+      "refuses a batch that would re-parse more than LIMITS.applyParseBytes",
+      () => {
+        const text = [...parse(big).nodes.values()].find(
+          (n) => n.kind === "text"
+        );
+        const ops = Array.from({ length: 100 }, (_, k) => ({
+          op: "setText",
+          id: text?.id,
+          text: `x${k}`, // a no-op edit parses nothing, so it costs nothing
+        }));
+        const t = cpuNow();
+        expect(() => apply(big, ops, { bundleHash: bundleHash(big) })).toThrow(
+          /re-parses more than/
+        );
+        expect(cpuNow() - t).toBeLessThan(BOUND_MS * 2);
+      },
+      WALL_ALLOWANCE_MS
+    );
   });
 });
 
@@ -787,19 +823,23 @@ describe("setColumns' Column emptiness check is linear (plan 091c)", () => {
     return { ms, id, hash: bundleHash(ms) };
   };
 
-  it("refuses to shrink over a Column of 400,000 spaces between text, fast and linearly", () => {
-    const error = scales(prepare, (p) => {
-      try {
-        apply(p.ms, [{ op: "setColumns", id: p.id, widths: [100] }], {
-          bundleHash: p.hash,
-        });
-        return "applied";
-      } catch (err) {
-        return String(err);
-      }
-    });
-    expect(error).toMatch(/move or remove its blocks first/);
-  }, WALL_ALLOWANCE_MS);
+  it(
+    "refuses to shrink over a Column of 400,000 spaces between text, fast and linearly",
+    () => {
+      const error = scales(prepare, (p) => {
+        try {
+          apply(p.ms, [{ op: "setColumns", id: p.id, widths: [100] }], {
+            bundleHash: p.hash,
+          });
+          return "applied";
+        } catch (err) {
+          return String(err);
+        }
+      });
+      expect(error).toMatch(/move or remove its blocks first/);
+    },
+    WALL_ALLOWANCE_MS
+  );
 });
 
 // The variable schema's guard scan (plan 099a) also reads the transformed
@@ -812,11 +852,15 @@ describe("bareUnguardedNames is linear", () => {
     return `${"{{#if g}}".repeat(32)}${"{{b}}{{{c}}}".repeat(n / 4)}${near.repeat(n / 4)}${"{{/if}}{{else}}".repeat(n / 4)}`;
   };
 
-  it("scans 20,000 {{ at the open-block cap fast, and linearly", () => {
-    expect(worst(1).split("{{").length - 1).toBeGreaterThanOrEqual(20_000);
-    const names = scales(worst, bareUnguardedNames);
-    expect([...names].sort()).toEqual(["b", "c"]);
-  }, WALL_ALLOWANCE_MS);
+  it(
+    "scans 20,000 {{ at the open-block cap fast, and linearly",
+    () => {
+      expect(worst(1).split("{{").length - 1).toBeGreaterThanOrEqual(20_000);
+      const names = scales(worst, bareUnguardedNames);
+      expect([...names].sort()).toEqual(["b", "c"]);
+    },
+    WALL_ALLOWANCE_MS
+  );
 });
 
 // setInline and parseInline run in-process too (inline rich text). Each case below is a worst case a review found for
