@@ -2920,6 +2920,55 @@ describe("useCanvasEditor text edits", () => {
     expect(h.result.current.canUndo).toBe(false);
   });
 
+  it("an ops reply that doesn't parse, whose re-read takes in a moved template: refused without retry, the edit may have landed", async () => {
+    const h = await mount();
+    const frame = bindFrame(h);
+    await openEdit(h);
+    const id = block();
+    api.s.override = (c) => {
+      if (c.path !== "/ops") {
+        return undefined;
+      }
+      // The op landed (the hash moved), but the reply isn't one the editor reads.
+      api.s.override = refreshedTo(id, elsewhere(id), [
+        { type: "text", text: "Hello there", marks: [] },
+      ]);
+      return { status: 200, body: { unexpected: true } };
+    };
+    frame.enter(RUNS);
+    await tick();
+    expect(frame.answers()).toEqual([
+      expect.objectContaining({
+        type: "wraps-canvas:refused",
+        id,
+        reason: COULDNT_SAVE,
+        retry: false,
+      }),
+    ]);
+    expect(setInlines()).toHaveLength(1);
+  });
+
+  it("an ops reply that doesn't parse, whose re-read finds the template as it was: refused with retry", async () => {
+    const h = await mount();
+    const frame = bindFrame(h);
+    api.s.override = (c) =>
+      c.path === "/ops"
+        ? { status: 200, body: { unexpected: true } }
+        : undefined;
+    await openEdit(h);
+    const id = block();
+    frame.enter(RUNS);
+    await tick();
+    expect(frame.answers()).toEqual([
+      expect.objectContaining({
+        type: "wraps-canvas:refused",
+        id,
+        reason: COULDNT_SAVE,
+        retry: true,
+      }),
+    ]);
+  });
+
   it("an op that never answers times out into Couldn't save, never stuck saving", async () => {
     const h = await mount();
     const frame = bindFrame(h);

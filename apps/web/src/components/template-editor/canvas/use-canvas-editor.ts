@@ -913,9 +913,14 @@ function createSession(queryClient: QueryClient, initial: Options) {
             opError: "The change was applied but the response didn't parse",
           });
         }
-        await refreshTree({ adoptHash: true });
+        const held = bundleHash;
+        const tree = await refreshTree({ adoptHash: true });
         // Still a refusal: `open` and `seqs` don't move on a reply not understood.
-        return failed(COULDNT_SAVE);
+        // A moved tree may hold the op (or other text): retry only over unchanged text.
+        return failed(
+          COULDNT_SAVE,
+          tree !== null && tree.bundleHash !== held ? "unchanged" : "resolves"
+        );
       }
       open = true;
       seqs.push(parsed.data.seq);
