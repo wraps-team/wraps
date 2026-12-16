@@ -174,10 +174,13 @@ describe("DropdownMenu", () => {
     );
     await openMenu(user);
 
-    expect(document.documentElement.style.overflow).toBe("hidden");
-    expect(
-      (screen.getByTestId("page") as HTMLElement & { inert?: boolean }).inert
-    ).toBe(true);
+    // The lock lands after the menu's first paint, a frame after it appears.
+    await waitFor(() => {
+      expect(document.documentElement.style.overflow).toBe("hidden");
+      expect(
+        (screen.getByTestId("page") as HTMLElement & { inert?: boolean }).inert
+      ).toBe(true);
+    });
   });
 
   it("lets a caller opt out of modal", async () => {
@@ -194,8 +197,13 @@ describe("DropdownMenu", () => {
       </div>
     );
     await openMenu(user);
+    // Past the frame in which a modal menu would have locked the page.
+    await new Promise((resolve) => setTimeout(resolve, 100));
 
     expect(document.documentElement.style.overflow).not.toBe("hidden");
+    expect(
+      (screen.getByTestId("page") as HTMLElement & { inert?: boolean }).inert
+    ).not.toBe(true);
   });
 
   it("closes the menu when a link item is clicked", async () => {
