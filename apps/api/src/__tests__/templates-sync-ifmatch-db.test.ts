@@ -150,6 +150,9 @@ describe("push with ifMatch", () => {
     try {
       // Hold the row so both pushes reach their write before either commits.
       await holder.query("BEGIN");
+      const {
+        rows: [{ pid }],
+      } = await holder.query<{ pid: number }>("SELECT pg_backend_pid() AS pid");
       await holder.query(
         "SELECT id FROM template WHERE organization_id = $1 AND slug = $2 FOR UPDATE",
         [ids.org, s]
@@ -161,10 +164,16 @@ describe("push with ifMatch", () => {
       let waiting = 0;
       const deadline = Date.now() + 20_000;
       while (waiting < 2 && Date.now() < deadline) {
+        // Backends blocked by the holder, or by a backend the holder blocks
+        // (the second push queues behind the first on the row).
         const { rows } = await watcher.query<{ n: number }>(
-          `SELECT count(*)::int AS n FROM pg_stat_activity
-            WHERE datname = current_database() AND wait_event_type = 'Lock'
-              AND query ILIKE 'update "template"%'`
+          `WITH direct AS (
+             SELECT pid FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid))
+           )
+           SELECT count(*)::int AS n FROM pg_stat_activity a
+            WHERE a.pid IN (SELECT pid FROM direct)
+               OR EXISTS (SELECT 1 FROM direct d WHERE d.pid = ANY(pg_blocking_pids(a.pid)))`,
+          [pid]
         );
         waiting = rows[0]?.n ?? 0;
         if (waiting < 2) {
