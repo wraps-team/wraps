@@ -1193,13 +1193,13 @@ Send a Wraps API key as `Authorization: Bearer wraps_...`. Only API keys work. A
 
 ### What it includes
 
-The API-backed tools: contacts, segments, topics, templates, broadcasts, custom events, adding and removing suppressions, workflows and their executions, email metrics, inbound email, brand kits, account health and `email_check`. For agents it has only the read tools `list_agents` and `list_agent_approvals`.
+The API-backed tools: contacts, segments, topics, templates, broadcasts, custom events, adding and removing suppressions, workflows and their executions, email metrics, inbound email, brand kits, account health, the Wraps send log, connected AWS accounts, sending domains, the SES account suppression list and `email_check`. For agents it has the read tools `list_agents` and `list_agent_approvals`, and the two that only take capability away: `kill_agent` and `reject_agent_approval`.
 
 It leaves out three groups:
 
 - The AWS tools (`send_email`, `list_recent_sends`, `get_email_event_log`, `verify_domain_status`, `list_suppressions`, `get_setup_status`, `check_send_status`). They stay in the local `@wraps.dev/mcp` server, which runs with your AWS credentials.
 - `estimate_cost`. Use the public docs server for it.
-- The five agent approval and admin tools: `approve_agent_approval`, `reject_agent_approval`, `create_agent`, `kill_agent` and `set_agent_policy`. A held send is approved in the Wraps dashboard, not by the agent that sent it.
+- Three agent tools: `approve_agent_approval`, `create_agent` and `set_agent_policy`. A key with `agents:write` could approve its own held send or loosen its own policy, so a held send is approved in the Wraps dashboard, not by the agent that sent it.
 
 ### Reads, writes and confirm
 
@@ -1287,9 +1287,9 @@ These tools call the Wraps API for your organization. Each one is a read (R), a 
 #### Contacts
 - Read: `list_contacts`, `get_contact`, `validate_contact_emails`, `export_contacts`
 - Write: `create_contact`, `update_contact`, `set_contact_topics`, `import_contacts`
-- Destructive: `delete_contact`
+- Destructive: `delete_contact`, `delete_contacts`
 
-`import_contacts` takes up to 10,000 rows per call and needs `confirm: true` only when `duplicateStrategy` is `"update"`, because that changes existing contacts. `export_contacts` returns at most 1,000 rows per call. When `truncated` is `true`, narrow the filters and call again, because there is no paging.
+`delete_contacts` deletes up to 100 contacts by contact UUID in one call and needs `confirm: true`. It cannot be undone. `import_contacts` takes up to 10,000 rows per call and needs `confirm: true` only when `duplicateStrategy` is `"update"`, because that changes existing contacts. `export_contacts` returns at most 1,000 rows per call. When `truncated` is `true`, narrow the filters and call again, because there is no paging.
 
 #### Segments
 - Read: `list_segments`, `get_segment`, `preview_segment`
@@ -1309,13 +1309,17 @@ These tools call the Wraps API for your organization. Each one is a read (R), a 
 `delete_template` deletes up to 100 templates, with their versions, and is refused with 409 (nothing deleted) while a draft, scheduled, queued or processing broadcast, or an enabled workflow, uses one. It needs `confirm: true`.
 
 #### Broadcasts
-- Read: `list_broadcasts`, `get_broadcast`, `list_broadcast_recipients`, `get_broadcast_clicks`
+- Read: `list_broadcasts`, `get_broadcast`, `get_broadcast_content`, `list_broadcast_recipients`, `get_broadcast_clicks`
 - Write: `create_broadcast`, `update_broadcast`, `duplicate_broadcast`
 - Destructive: `send_broadcast`, `resume_broadcast`, `cancel_broadcast`
 
+`get_broadcast_content` returns at most 50,000 characters of `htmlContent`; when `htmlTruncated` is `true`, `htmlLength` gives the full length. A broadcast made from a template (`templateId` set) keeps its body in the template, so read it with `get_template`.
+
 #### Events
 - Read: `list_events`, `get_event`, `get_event_analytics`, `list_event_names`
-- Destructive: `track_event`
+- Destructive: `track_event`, `track_events`
+
+`track_events` records up to 100 events in one call, each for an existing contact, and needs `confirm: true`. Unlike `track_event`, it never creates a contact. An event can start workflows that send email or SMS.
 
 #### Suppressions
 - Destructive: `add_suppression`, `remove_suppression`
@@ -1325,18 +1329,22 @@ These tools call the Wraps API for your organization. Each one is a read (R), a 
 #### Workflows
 - Read: `list_workflows`, `get_workflow`, `list_workflow_executions`, `get_workflow_execution`
 - Write: `enable_workflow_schedule`, `disable_workflow_schedule`
-- Destructive: `trigger_workflow`, `retry_workflow_execution`, `cancel_workflow_execution`
+- Destructive: `trigger_workflow`, `trigger_workflow_for_contacts`, `retry_workflow_execution`, `cancel_workflow_execution`
+
+`trigger_workflow_for_contacts` queues one run of an API-triggered workflow for each of up to 100 contacts and needs `confirm: true`. The steps can send real email or SMS to every contact listed.
 
 #### Agents
 - Read: `list_agents`
 - Write: `create_agent`
 - Destructive: `kill_agent`, `set_agent_policy`
 
-`set_agent_policy` replaces the whole send policy (all four fields) and needs `confirm: true`. `kill_agent` is irreversible and needs `confirm: true`. `create_agent`, `kill_agent` and `set_agent_policy` need a key with the `agents:write` scope.
+`set_agent_policy` replaces the whole send policy (all four fields) and needs `confirm: true`. `kill_agent` is irreversible and needs `confirm: true`. `create_agent`, `kill_agent` and `set_agent_policy` need a key with the `agents:write` scope. The hosted server serves `kill_agent` but not `create_agent` or `set_agent_policy`.
 
 #### Agent approvals
 - Read: `list_agent_approvals`
 - Destructive: `approve_agent_approval`, `reject_agent_approval`
+
+`reject_agent_approval` is final: a rejected send cannot be approved later. It needs `confirm: true` and the `agents:write` scope. The hosted server serves `reject_agent_approval` but not `approve_agent_approval`.
 
 #### Metrics
 - Read: `get_email_metrics`
@@ -1348,6 +1356,16 @@ These tools call the Wraps API for your organization. Each one is a read (R), a 
 - Read: `list_brand_kits`, `get_brand_kit`
 - Write: `create_brand_kit`, `update_brand_kit`, `set_default_brand_kit`
 - Destructive: `delete_brand_kit`
+
+#### Send log
+- Read: `list_email_logs`, `get_email_log`
+
+`list_email_logs` lists the sends in the Wraps send log, newest first: broadcasts, workflow sends, workflow SMS and SDK sends from your connected AWS accounts whose delivery events reached Wraps. It is not a complete history of your AWS account, and it has no recipient filter. `get_email_log` returns one send by message id. The body is returned only with `includeBody`, and merge variables never are.
+
+#### AWS accounts, domains and account suppressions
+- Read: `list_aws_accounts`, `list_domains`, `get_domain`, `list_account_suppressions`
+
+`list_aws_accounts` returns the Wraps id, in its `id` field, that the other tools take as `awsAccountId`. `list_domains` reads the SES sending identities live and shows each one's verification status and whether sending is enabled. It returns at most 200 identities; when `truncated` is `true`, narrow by `awsAccountId`, `identityType` or `search`. `get_domain` reads one identity live and shows its DKIM, custom MAIL FROM and feedback forwarding detail. `list_account_suppressions` lists the SES account-level suppression list, with the reason (BOUNCE or COMPLAINT); add and remove addresses with `add_suppression` and `remove_suppression`.
 
 #### Account health
 - Read: `get_account_health`

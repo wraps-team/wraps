@@ -310,7 +310,7 @@ describe("POST /mcp protocol (read-only key)", () => {
     expect(result.protocolVersion).toEqual(expect.any(String));
   });
 
-  it("lists the hosted tools on a bare tools/list, without send or approval tools", async () => {
+  it("lists the hosted tools on a bare tools/list, without send tools or the agent tools that add capability", async () => {
     const result = await rpc<{ tools: { name: string }[] }>(
       keys.readonly,
       "tools/list"
@@ -319,7 +319,26 @@ describe("POST /mcp protocol (read-only key)", () => {
     expect(names).toContain("get_template");
     expect(names).toContain("list_contacts");
     expect(names).not.toContain("send_email");
-    expect(names).not.toContain("approve_agent_approval");
+    // Agent tools that only take capability away are served; the ones that
+    // approve a held send or loosen a policy are not. The read-only key still
+    // sees the write tools: scopes are enforced on call, not on listing.
+    for (const served of [
+      "kill_agent",
+      "reject_agent_approval",
+      "get_broadcast_content",
+      "list_email_logs",
+      "list_aws_accounts",
+      "delete_contacts",
+    ]) {
+      expect(names).toContain(served);
+    }
+    for (const withheld of [
+      "approve_agent_approval",
+      "create_agent",
+      "set_agent_policy",
+    ]) {
+      expect(names).not.toContain(withheld);
+    }
   });
 
   it("answers a notification-only POST with 202", async () => {

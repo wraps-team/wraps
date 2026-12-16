@@ -200,6 +200,12 @@ const tools = [
       "Permanently delete ONE contact by UUID, email, or externalId. Needs confirm: true.",
   },
   {
+    name: "delete_contacts",
+    write: true,
+    description:
+      "Permanently delete up to 100 contacts by contact UUID in one call. Cannot be undone. Needs confirm: true.",
+  },
+  {
     name: "validate_contact_emails",
     write: false,
     description:
@@ -349,6 +355,12 @@ const tools = [
       "Get the link-click breakdown for ONE broadcast: which URLs were clicked and how often, plus the unsubscribe click count.",
   },
   {
+    name: "get_broadcast_content",
+    write: false,
+    description:
+      "Get what ONE broadcast sends: subject, sender, reply-to, HTML and plain-text body (or the SMS body and sender id), template id, audience, AWS account and schedule. Works for every status.",
+  },
+  {
     name: "create_broadcast",
     write: true,
     description: "Create a NEW broadcast as a draft.",
@@ -413,6 +425,12 @@ const tools = [
     description: "Record a custom event for one contact. Needs confirm: true.",
   },
   {
+    name: "track_events",
+    write: true,
+    description:
+      "Record up to 100 custom events in one call, each for one existing contact. Never creates a contact. Needs confirm: true.",
+  },
+  {
     name: "add_suppression",
     write: true,
     description:
@@ -465,6 +483,12 @@ const tools = [
     write: true,
     description:
       "Start one run of an API-triggered workflow for one contact, so the workflow steps begin for that contact now. Needs confirm: true.",
+  },
+  {
+    name: "trigger_workflow_for_contacts",
+    write: true,
+    description:
+      "Queue one run of an API-triggered workflow for each of up to 100 contacts in one call. The steps can send real email or SMS to every contact listed. Needs confirm: true.",
   },
   {
     name: "retry_workflow_execution",
@@ -543,6 +567,42 @@ const tools = [
     write: false,
     description:
       "Get the SES sending health of the AWS accounts connected to your organization: status, when it was last checked, quota, reputation and the reasons for the status. Reads the verdict the hourly sweep last saved, with no AWS calls.",
+  },
+  {
+    name: "list_email_logs",
+    write: false,
+    description:
+      "List the sends in the Wraps send log for your organization, newest first, with status, recipient, subject and delivery times. It is not a complete history of your AWS account.",
+  },
+  {
+    name: "get_email_log",
+    write: false,
+    description:
+      "Get the log entry of ONE send in the Wraps send log, by message id: status, channel, recipient, subject, which broadcast or workflow run made it, delivery, open, click and bounce times, and any error.",
+  },
+  {
+    name: "list_aws_accounts",
+    write: false,
+    description:
+      "List the AWS accounts connected to your Wraps organization, with the Wraps id (the awsAccountId other tools take), region, and whether email, SMS and the event webhook are set up.",
+  },
+  {
+    name: "list_domains",
+    write: false,
+    description:
+      "List the SES sending identities (domains and email addresses) in the AWS accounts connected to your Wraps organization, with each one's verification status and whether sending is enabled.",
+  },
+  {
+    name: "get_domain",
+    write: false,
+    description:
+      "Get the verification and DKIM detail of one SES sending identity: verification status, DKIM status and tokens, custom MAIL FROM domain, feedback forwarding and configuration set.",
+  },
+  {
+    name: "list_account_suppressions",
+    write: false,
+    description:
+      "List the addresses on the SES account-level suppression list of the AWS accounts connected to your Wraps organization, each with its reason (BOUNCE or COMPLAINT) and when it changed.",
   },
   {
     name: "email_check",
@@ -775,13 +835,19 @@ export default function McpReferencePageContent() {
           The API-backed tools: contacts, segments, topics, templates,
           broadcasts, custom events, adding and removing suppressions, workflows
           and their executions, email metrics, inbound email, brand kits,
-          account health and{" "}
+          account health, the Wraps send log, connected AWS accounts, sending
+          domains, the SES account suppression list and{" "}
           <code className="rounded bg-muted px-1.5 py-0.5">email_check</code>.
-          For agents it has only the read tools{" "}
+          For agents it has the read tools{" "}
           <code className="rounded bg-muted px-1.5 py-0.5">list_agents</code>{" "}
           and{" "}
           <code className="rounded bg-muted px-1.5 py-0.5">
             list_agent_approvals
+          </code>
+          , and the two that only take capability away:{" "}
+          <code className="rounded bg-muted px-1.5 py-0.5">kill_agent</code> and{" "}
+          <code className="rounded bg-muted px-1.5 py-0.5">
+            reject_agent_approval
           </code>
           . It leaves out three groups:
         </p>
@@ -822,23 +888,21 @@ export default function McpReferencePageContent() {
             . Use the public docs server for it.
           </li>
           <li>
-            The five agent approval and admin tools:{" "}
+            Three agent tools:{" "}
             <code className="rounded bg-muted px-1.5 py-0.5">
               approve_agent_approval
             </code>
             ,{" "}
-            <code className="rounded bg-muted px-1.5 py-0.5">
-              reject_agent_approval
-            </code>
-            ,{" "}
-            <code className="rounded bg-muted px-1.5 py-0.5">create_agent</code>
-            , <code className="rounded bg-muted px-1.5 py-0.5">kill_agent</code>{" "}
+            <code className="rounded bg-muted px-1.5 py-0.5">create_agent</code>{" "}
             and{" "}
             <code className="rounded bg-muted px-1.5 py-0.5">
               set_agent_policy
             </code>
-            . A held send is approved in the Wraps dashboard, not by the agent
-            that sent it.
+            . A key with{" "}
+            <code className="rounded bg-muted px-1.5 py-0.5">agents:write</code>{" "}
+            could approve its own held send or loosen its own policy, so a held
+            send is approved in the Wraps dashboard, not by the agent that sent
+            it.
           </li>
         </ul>
 
