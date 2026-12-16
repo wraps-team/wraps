@@ -956,7 +956,7 @@ describe("parseInline and setInline are linear (guarantee (c))", () => {
       `      <Text>{"${"{{#if a}}".repeat(Math.round((N * f) / 9))}"}</Text>`;
     const parsed = scales(prepare(build), ({ m, id }) => parseInline(m, id));
     expect(parsed.ok).toBe(true);
-  }, 120_000);
+  }, WALL_ALLOWANCE_MS);
 
   it("the same, in the text of an op (50k characters of {{#if a}} in one run)", () => {
     const build = () => "      <Text>a paragraph\n        of two lines</Text>";
@@ -979,7 +979,7 @@ describe("parseInline and setInline are linear (guarantee (c))", () => {
       }
     );
     expect(out).toMatch(/hb atom must equal one already in the block/);
-  }, 120_000);
+  }, WALL_ALLOWANCE_MS);
 
   it("a 400k whitespace attribute on a mark, and on the block", () => {
     const onMark = (f: number) =>
@@ -994,7 +994,7 @@ describe("parseInline and setInline are linear (guarantee (c))", () => {
         withBudget(() => refusedOrApplied(() => linkFirstChar(m, id)))
       );
     }
-  }, 120_000);
+  }, WALL_ALLOWANCE_MS);
 
   it("50k spaces then x in op text, at the end of a multi-line paragraph", () => {
     const build = () =>
@@ -1007,7 +1007,7 @@ describe("parseInline and setInline are linear (guarantee (c))", () => {
       ({ m, id, n }) => typeAtEnd(m, id, `${" ".repeat(n)}x`)
     );
     expect(out.inverse.length).toBeGreaterThan(0);
-  }, 120_000);
+  }, WALL_ALLOWANCE_MS);
 
   it('one long source line of {" "} runs that an edit touches', () => {
     const build = (f: number) =>
@@ -1016,7 +1016,7 @@ describe("parseInline and setInline are linear (guarantee (c))", () => {
       withBudget(() => typeAtEnd(m, id, "X"))
     );
     expect(out.inverse.length).toBeGreaterThan(0);
-  }, 120_000);
+  }, WALL_ALLOWANCE_MS);
 
   // wrapTouched adds a patch per ~80 columns of a long touched line, so a 500k-character line takes thousands
   it("applyPatches on one 500k-character line with thousands of patches", () => {
@@ -1038,5 +1038,5 @@ describe("parseInline and setInline are linear (guarantee (c))", () => {
     );
     expect(out.length).toBeGreaterThan(500_000);
     expect(out.split("\n").length).toBe(6001);
-  }, 120_000);
+  }, WALL_ALLOWANCE_MS);
 });
