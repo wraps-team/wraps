@@ -2696,6 +2696,38 @@ describe("useCanvasEditor text edits", () => {
     expect(h.result.current.textEdit).toEqual({ phase: "refused", id });
   });
 
+  it("a changed template taken in while the island is open, and the block's text can't be read: Couldn't save, with retry, and the next Enter compares again", async () => {
+    const h = await mount();
+    const { frame, id } = await keepConflictWhileOpen(h, HELLO);
+    const unchanged = api.s.override;
+    api.s.override = (c) =>
+      c.path.startsWith("/inline")
+        ? { status: 500, body: { error: "internal", message: "db timeout" } }
+        : undefined;
+    frame.enter(RUNS);
+    await tick();
+    expect(setInlines()).toHaveLength(0);
+    expect(frame.answers()).toEqual([
+      expect.objectContaining({
+        type: "wraps-canvas:refused",
+        id,
+        reason: COULDNT_SAVE,
+        retry: true,
+      }),
+    ]);
+    api.s.override = unchanged;
+    const reads = api.inlines().length;
+    frame.enter(RUNS);
+    await tick();
+    expect(api.inlines()).toHaveLength(reads + 1);
+    expect(setInlines()).toHaveLength(1);
+    expect(frame.answers().at(-1)).toEqual({
+      type: "wraps-canvas:saved",
+      id,
+      seq: expect.any(Number),
+    });
+  });
+
   it("a changed template taken in while the island is open, with the block's text unchanged: Enter saves at the new bundleHash", async () => {
     const h = await mount();
     const { frame, id } = await keepConflictWhileOpen(h, HELLO);

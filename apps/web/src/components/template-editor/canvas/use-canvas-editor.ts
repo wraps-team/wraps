@@ -1142,15 +1142,22 @@ function createSession(queryClient: QueryClient, initial: Options) {
    * the text the edit started from, at the bundleHash now held. Only then may
    * the edit be sent; a block's id covers its tag and literal props, not its
    * text, so another editor may have changed the text under the same id.
-   * When it has, the session's hash moves to the one held now.
+   * When it has, the session's hash moves to the one held now. Null when the
+   * block's text couldn't be read.
    */
-  async function textUnchanged(session: TextSession, id: string) {
+  async function textUnchanged(
+    session: TextSession,
+    id: string
+  ): Promise<boolean | null> {
     if (!state.tree?.nodes.some((n) => n.id === id)) {
       return false;
     }
     const r = await readInline(id);
     const parsed = inlineReadSchema.safeParse(r.status === 200 ? r.body : null);
-    const read = parsed.success && parsed.data.ok ? parsed.data : null;
+    if (!parsed.success) {
+      return null;
+    }
+    const read = parsed.data.ok ? parsed.data : null;
     const same =
       read !== null &&
       read.blockId === id &&
@@ -1330,17 +1337,20 @@ function createSession(queryClient: QueryClient, initial: Options) {
       try {
         // A changed tree taken in since the text was read (a keep's or a
         // retry's conflict): send only over the text the edit started from.
-        if (
-          !target.dropped &&
-          session.hash !== bundleHash &&
-          !(await textUnchanged(session, id))
-        ) {
-          failure = failed(CHANGED_ELSEWHERE, "unchanged");
-          return;
+        if (!target.dropped && session.hash !== bundleHash) {
+          const same = await textUnchanged(session, id);
+          if (same !== true) {
+            // Unread, the hash stays put, so the next Enter compares again.
+            failure =
+              same === null
+                ? failed(COULDNT_SAVE)
+                : failed(CHANGED_ELSEWHERE, "unchanged");
+            return;
+          }
         }
         failure = await editTask(build, target, false, true);
         if (failure?.retry === "unchanged" && text === session) {
-          unchanged = await textUnchanged(session, id);
+          unchanged = (await textUnchanged(session, id)) === true;
         }
       } finally {
         pendingTargets.delete(target);
