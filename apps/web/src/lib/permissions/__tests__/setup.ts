@@ -19,6 +19,13 @@ if (typeof document !== "undefined") {
     Element.prototype.getAnimations = () => [];
   }
 
+  // jsdom has no layout, so no scrollIntoView. UI SDK scrolls a list's active
+  // item into view as it moves (topics-table's row menus hit it), and the
+  // missing method surfaced as an unhandled error that failed the whole run.
+  if (!Element.prototype.scrollIntoView) {
+    Element.prototype.scrollIntoView = () => {};
+  }
+
   // jsdom has no top layer, Popover API or `inert`. UI SDK opens its dialogs,
   // popovers and tooltips as `popover="manual"` elements, and jsdom's UA sheet
   // hides one it never saw `showPopover()` open, so Testing Library's role
