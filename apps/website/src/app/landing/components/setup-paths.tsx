@@ -133,17 +133,16 @@ const ILLUSTRATION = [
 
 export function SetupPaths({ links }: { links: SetupAgentLinks }) {
   return (
-    <Tabs appearance="cards" defaultValue="browser">
+    <Tabs defaultValue="browser" variant="cards">
       <TabsList
-        appearance="cards"
         aria-label="How to connect your AWS account"
         className="mb-8 gap-3 sm:grid-cols-2"
       >
-        <TabsTrigger appearance="cards" value="browser">
+        <TabsTrigger value="browser">
           <b className="font-semibold">In your browser</b>
           <span className="text-xs opacity-80">No terminal needed</span>
         </TabsTrigger>
-        <TabsTrigger appearance="cards" value="agent">
+        <TabsTrigger value="agent">
           <b className="font-semibold">With your AI agent</b>
           <span className="text-xs opacity-80">
             If you use Claude or Cursor
@@ -151,7 +150,7 @@ export function SetupPaths({ links }: { links: SetupAgentLinks }) {
         </TabsTrigger>
       </TabsList>
 
-      <TabsContent appearance="cards" tabIndex={0} value="browser">
+      <TabsContent tabIndex={0} value="browser">
         <div className="grid items-start gap-8 lg:grid-cols-2">
           <div>
             <h3 className="font-heading font-semibold text-foreground text-xl">
@@ -212,7 +211,7 @@ export function SetupPaths({ links }: { links: SetupAgentLinks }) {
         </div>
       </TabsContent>
 
-      <TabsContent appearance="cards" tabIndex={0} value="agent">
+      <TabsContent tabIndex={0} value="agent">
         <div className="grid items-start gap-8 lg:grid-cols-2">
           <div>
             <h3 className="font-heading font-semibold text-foreground text-xl">
