@@ -9,9 +9,14 @@
  * and an isolated renderer will change it. Plan 088 stops at 10 s of compile.
  *
  * That 10 s is a smoke bound, not a product SLO (plan 088 set it as a stop
- * condition for its own work; nothing in the API or the renderer's budget
- * refers to it). It is checked against the process's CPU time, not the wall
- * clock: compile awaits Neon reads and shares the machine with other suites, so
+ * condition for its own work). It is not the production budget either:
+ * `DEFAULT_COMPILE_CONCURRENCY` (packages/template-store/src/cli.ts) is chosen
+ * so a 200-template push's compile phase stays under 10 s (plan 097), which
+ * is 200 templates through the renderer on the wall clock. This test compiles
+ * 46 templates in process and never measured that, so do not read its bound as
+ * licence to relax the production one, or the reverse.
+ *
+ * The bound is checked against the process's CPU time, not the wall clock: compile awaits Neon reads and shares the machine with other suites, so
  * its wall time was 11 s at load 90 and 29 s at load 110, while its CPU time
  * stayed at 3.7-3.9 s across 12 runs at loads of 35-90. 10 s of CPU is about
  * 2.7x what the corpus costs, so it still catches a compile step that got
