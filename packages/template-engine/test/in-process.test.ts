@@ -951,92 +951,121 @@ describe("parseInline and setInline are linear (guarantee (c))", () => {
     }
   };
 
-  it("an unclosed {{#if a}} repeated through 400k characters of a string literal (parseInline)", () => {
-    const build = (f: number) =>
-      `      <Text>{"${"{{#if a}}".repeat(Math.round((N * f) / 9))}"}</Text>`;
-    const parsed = scales(prepare(build), ({ m, id }) => parseInline(m, id));
-    expect(parsed.ok).toBe(true);
-  }, WALL_ALLOWANCE_MS);
-
-  it("the same, in the text of an op (50k characters of {{#if a}} in one run)", () => {
-    const build = () => "      <Text>a paragraph\n        of two lines</Text>";
-    const out = scales(
-      (f) => ({
-        ...prepare(build)(f),
-        text: "{{#if a}}".repeat(Math.floor((LIMITS.inlineTextChars * f) / 9)),
-      }),
-      ({ m, id, text }) => {
-        let message = "applied";
-        refusedOrApplied(() => {
-          try {
-            typeAtEnd(m, id, text);
-          } catch (err) {
-            message = String(err);
-            throw err;
-          }
-        });
-        return message;
-      }
-    );
-    expect(out).toMatch(/hb atom must equal one already in the block/);
-  }, WALL_ALLOWANCE_MS);
-
-  it("a 400k whitespace attribute on a mark, and on the block", () => {
-    const onMark = (f: number) =>
-      `      <Text className="p">a <Link className="${" ".repeat(Math.round(400_000 * f))}" href="https://a.dev">docs</Link> b\n        and more words on a second line</Text>`;
-    const onBlock = (f: number) =>
-      `      <Text className="${" ".repeat(Math.round(400_000 * f))}">a <Link href="https://a.dev">docs</Link> b\n        and more words on a second line</Text>`;
-    for (const build of [onMark, onBlock]) {
+  it(
+    "an unclosed {{#if a}} repeated through 400k characters of a string literal (parseInline)",
+    () => {
+      const build = (f: number) =>
+        `      <Text>{"${"{{#if a}}".repeat(Math.round((N * f) / 9))}"}</Text>`;
       const parsed = scales(prepare(build), ({ m, id }) => parseInline(m, id));
       expect(parsed.ok).toBe(true);
-      // a mark's 400k className is refused when copied (propProblem); the block's is never copied
-      scales(prepare(build), ({ m, id }) =>
-        withBudget(() => refusedOrApplied(() => linkFirstChar(m, id)))
+    },
+    WALL_ALLOWANCE_MS
+  );
+
+  it(
+    "the same, in the text of an op (50k characters of {{#if a}} in one run)",
+    () => {
+      const build = () =>
+        "      <Text>a paragraph\n        of two lines</Text>";
+      const out = scales(
+        (f) => ({
+          ...prepare(build)(f),
+          text: "{{#if a}}".repeat(
+            Math.floor((LIMITS.inlineTextChars * f) / 9)
+          ),
+        }),
+        ({ m, id, text }) => {
+          let message = "applied";
+          refusedOrApplied(() => {
+            try {
+              typeAtEnd(m, id, text);
+            } catch (err) {
+              message = String(err);
+              throw err;
+            }
+          });
+          return message;
+        }
       );
-    }
-  }, WALL_ALLOWANCE_MS);
+      expect(out).toMatch(/hb atom must equal one already in the block/);
+    },
+    WALL_ALLOWANCE_MS
+  );
 
-  it("50k spaces then x in op text, at the end of a multi-line paragraph", () => {
-    const build = () =>
-      "      <Text>\n        the first line of a paragraph\n        and the second line of it\n      </Text>";
-    const out = scales(
-      (f) => ({
-        ...prepare(build)(f),
-        n: Math.floor(LIMITS.inlineTextChars * f) - 1,
-      }),
-      ({ m, id, n }) => typeAtEnd(m, id, `${" ".repeat(n)}x`)
-    );
-    expect(out.inverse.length).toBeGreaterThan(0);
-  }, WALL_ALLOWANCE_MS);
+  it(
+    "a 400k whitespace attribute on a mark, and on the block",
+    () => {
+      const onMark = (f: number) =>
+        `      <Text className="p">a <Link className="${" ".repeat(Math.round(400_000 * f))}" href="https://a.dev">docs</Link> b\n        and more words on a second line</Text>`;
+      const onBlock = (f: number) =>
+        `      <Text className="${" ".repeat(Math.round(400_000 * f))}">a <Link href="https://a.dev">docs</Link> b\n        and more words on a second line</Text>`;
+      for (const build of [onMark, onBlock]) {
+        const parsed = scales(prepare(build), ({ m, id }) =>
+          parseInline(m, id)
+        );
+        expect(parsed.ok).toBe(true);
+        // a mark's 400k className is refused when copied (propProblem); the block's is never copied
+        scales(prepare(build), ({ m, id }) =>
+          withBudget(() => refusedOrApplied(() => linkFirstChar(m, id)))
+        );
+      }
+    },
+    WALL_ALLOWANCE_MS
+  );
 
-  it('one long source line of {" "} runs that an edit touches', () => {
-    const build = (f: number) =>
-      `      <Text>${'a{" "}'.repeat(Math.round(9000 * f))}</Text>`;
-    const out = scales(prepare(build), ({ m, id }) =>
-      withBudget(() => typeAtEnd(m, id, "X"))
-    );
-    expect(out.inverse.length).toBeGreaterThan(0);
-  }, WALL_ALLOWANCE_MS);
+  it(
+    "50k spaces then x in op text, at the end of a multi-line paragraph",
+    () => {
+      const build = () =>
+        "      <Text>\n        the first line of a paragraph\n        and the second line of it\n      </Text>";
+      const out = scales(
+        (f) => ({
+          ...prepare(build)(f),
+          n: Math.floor(LIMITS.inlineTextChars * f) - 1,
+        }),
+        ({ m, id, n }) => typeAtEnd(m, id, `${" ".repeat(n)}x`)
+      );
+      expect(out.inverse.length).toBeGreaterThan(0);
+    },
+    WALL_ALLOWANCE_MS
+  );
+
+  it(
+    'one long source line of {" "} runs that an edit touches',
+    () => {
+      const build = (f: number) =>
+        `      <Text>${'a{" "}'.repeat(Math.round(9000 * f))}</Text>`;
+      const out = scales(prepare(build), ({ m, id }) =>
+        withBudget(() => typeAtEnd(m, id, "X"))
+      );
+      expect(out.inverse.length).toBeGreaterThan(0);
+    },
+    WALL_ALLOWANCE_MS
+  );
 
   // wrapTouched adds a patch per ~80 columns of a long touched line, so a 500k-character line takes thousands
-  it("applyPatches on one 500k-character line with thousands of patches", () => {
-    const out = scales(
-      (f) => {
-        const len = Math.round(500_000 * f);
-        const count = Math.round(6000 * f);
-        const step = Math.floor(len / count);
-        return {
-          source: "a".repeat(len),
-          patches: Array.from({ length: count }, (_, k) => ({
-            start: k * step,
-            end: k * step + 1,
-            text: "\n  ",
-          })),
-        };
-      },
-      ({ source, patches }) => applyPatches(source, patches)
-    );
-    expect(out.length).toBeGreaterThan(500_000);
-    expect(out.split("\n").length).toBe(6001);
-  }, WALL_ALLOWANCE_MS);
+  it(
+    "applyPatches on one 500k-character line with thousands of patches",
+    () => {
+      const out = scales(
+        (f) => {
+          const len = Math.round(500_000 * f);
+          const count = Math.round(6000 * f);
+          const step = Math.floor(len / count);
+          return {
+            source: "a".repeat(len),
+            patches: Array.from({ length: count }, (_, k) => ({
+              start: k * step,
+              end: k * step + 1,
+              text: "\n  ",
+            })),
+          };
+        },
+        ({ source, patches }) => applyPatches(source, patches)
+      );
+      expect(out.length).toBeGreaterThan(500_000);
+      expect(out.split("\n").length).toBe(6001);
+    },
+    WALL_ALLOWANCE_MS
+  );
 });
