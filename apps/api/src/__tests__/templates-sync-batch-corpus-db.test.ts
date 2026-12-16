@@ -107,14 +107,20 @@ describe("POST /v1/templates/push/batch with the template corpus", () => {
     const templates = corpus();
     expect(templates.length).toBeGreaterThanOrEqual(46);
 
-    const cpu0 = process.cpuUsage();
-    const prepared = await prepareCliPushes(
-      templateStoreContext(
-        { organizationId: ids.org, userId: ids.user, apiKeyId: null },
-        "cli"
-      ),
-      templates
+    const storeContext = templateStoreContext(
+      { organizationId: ids.org, userId: ids.user, apiKeyId: null },
+      "cli"
     );
+    const cpu0 = process.cpuUsage();
+    // The engine's own 5 s deadline per compile (LIMITS.timeMs) is wall-clock
+    // and starts when a compile does. Four compiles run at once, so on a
+    // starved process the first four also pay the engine's first-use cost
+    // (module loads, cold code) inside that deadline: every run that hit "time
+    // budget of 5000 ms exceeded" failed four templates, and both whose slugs
+    // were read were the first four. Compile one alone first, so that cost is
+    // paid outside any concurrent deadline. Its CPU is counted below.
+    await prepareCliPushes(storeContext, templates.slice(0, 1));
+    const prepared = await prepareCliPushes(storeContext, templates);
     const compileCpu = process.cpuUsage(cpu0);
     const compileCpuMs = (compileCpu.user + compileCpu.system) / 1000;
     // Name what did not compile, and why: a bare `false` does not say whether a
