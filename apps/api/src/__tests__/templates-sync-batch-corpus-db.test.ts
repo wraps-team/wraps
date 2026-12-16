@@ -7,6 +7,15 @@
  *
  * The timing is an in-process baseline: compile is an injected dependency
  * and an isolated renderer will change it. Plan 088 stops at 10 s of compile.
+ *
+ * That 10 s is a smoke bound, not a product SLO (plan 088 set it as a stop
+ * condition for its own work; nothing in the API or the renderer's budget
+ * refers to it). It is checked against the process's CPU time, not the wall
+ * clock: compile awaits Neon reads and shares the machine with other suites, so
+ * its wall time was 11 s at load 90 and 29 s at load 110, while its CPU time
+ * stayed at 3.7-3.9 s across 12 runs at loads of 35-90. 10 s of CPU is about
+ * 2.7x what the corpus costs, so it still catches a compile step that got
+ * several times slower, such as a quadratic one, or a corpus that outgrew it.
  */
 
 import { readdirSync, readFileSync } from "node:fs";
@@ -94,11 +103,11 @@ afterAll(async () => {
 });
 
 describe("POST /v1/templates/push/batch with the template corpus", () => {
-  it("compiles every template under 10 s and writes them all in one request", async () => {
+  it("compiles every template under 10 s of CPU and writes them all in one request", async () => {
     const templates = corpus();
     expect(templates.length).toBeGreaterThanOrEqual(46);
 
-    const t0 = performance.now();
+    const cpu0 = process.cpuUsage();
     const prepared = await prepareCliPushes(
       templateStoreContext(
         { organizationId: ids.org, userId: ids.user, apiKeyId: null },
@@ -106,10 +115,20 @@ describe("POST /v1/templates/push/batch with the template corpus", () => {
       ),
       templates
     );
-    const compileMs = performance.now() - t0;
-    expect(prepared.every((p) => p.outcome.ran && p.outcome.compiled)).toBe(
-      true
-    );
+    const compileCpu = process.cpuUsage(cpu0);
+    const compileCpuMs = (compileCpu.user + compileCpu.system) / 1000;
+    // Name what did not compile, and why: a bare `false` does not say whether a
+    // template broke or the engine ran out of its own time budget.
+    expect(
+      prepared
+        .map((p, i) => ({
+          slug: templates[i]?.slug,
+          ran: p.outcome.ran,
+          compiled: p.outcome.ran && p.outcome.compiled,
+          issues: p.outcome.ran ? p.outcome.issues : [],
+        }))
+        .filter((r) => !r.compiled)
+    ).toEqual([]);
 
     const { app } = createErrorHarness();
     const handler = app
@@ -157,8 +176,8 @@ describe("POST /v1/templates/push/batch with the template corpus", () => {
 
     // Picked up by plans/088-evidence.md.
     console.log(
-      `[088 batch timing] compile (in process, ${templates.length} templates): ${Math.round(compileMs)} ms; POST /push/batch wall time: ${Math.round(requestMs)} ms; templates importing a library file: ${rows.filter((r) => (r.libraryImports?.length ?? 0) > 0).length}`
+      `[088 batch timing] compile (in process, ${templates.length} templates): ${Math.round(compileCpuMs)} ms of CPU; POST /push/batch wall time: ${Math.round(requestMs)} ms; templates importing a library file: ${rows.filter((r) => (r.libraryImports?.length ?? 0) > 0).length}`
     );
-    expect(compileMs).toBeLessThan(10_000);
+    expect(compileCpuMs).toBeLessThan(10_000);
   }, 180_000);
 });
