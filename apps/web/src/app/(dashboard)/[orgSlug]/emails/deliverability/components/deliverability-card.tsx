@@ -164,16 +164,18 @@ function InfoPopover({
 }) {
   return (
     <Popover>
-      <PopoverTrigger asChild>
-        <Button
-          aria-label={label}
-          className="-my-2"
-          size="icon-sm"
-          variant="ghost"
-        >
-          <Info className="size-3.5" />
-        </Button>
-      </PopoverTrigger>
+      <PopoverTrigger
+        render={
+          <Button
+            aria-label={label}
+            className="-my-2"
+            size="icon-sm"
+            variant="ghost"
+          >
+            <Info className="size-3.5" />
+          </Button>
+        }
+      />
       <PopoverContent align="start" className="w-72" side="top">
         <p className="text-sm">{children}</p>
       </PopoverContent>

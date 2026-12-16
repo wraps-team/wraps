@@ -84,7 +84,7 @@ function IconBox({
   if (label) {
     return (
       <Tooltip>
-        <TooltipTrigger asChild>{iconElement}</TooltipTrigger>
+        <TooltipTrigger render={iconElement} />
         <TooltipContent>{label}</TooltipContent>
       </Tooltip>
     );

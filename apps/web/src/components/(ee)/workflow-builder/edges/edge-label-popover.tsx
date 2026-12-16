@@ -48,21 +48,28 @@ export function EdgeLabelPopover({
   }
 
   return (
-    <Popover onOpenChange={setOpen} open={open}>
-      <PopoverTrigger asChild>
-        <button
-          className={`cursor-pointer rounded px-2 py-0.5 font-medium text-xs ${labelColor}`}
-          type="button"
-        >
-          {label}
-        </button>
-      </PopoverTrigger>
-      <PopoverContent
-        className="w-56 p-3"
-        onPointerDownOutside={(e) => e.preventDefault()}
-        side="top"
-        sideOffset={8}
-      >
+    <Popover
+      onOpenChange={(next, details) => {
+        // A press outside leaves the popover open.
+        if (!next && details.reason === "outside-press") {
+          details.cancel();
+          return;
+        }
+        setOpen(next);
+      }}
+      open={open}
+    >
+      <PopoverTrigger
+        render={
+          <button
+            className={`cursor-pointer rounded px-2 py-0.5 font-medium text-xs ${labelColor}`}
+            type="button"
+          >
+            {label}
+          </button>
+        }
+      />
+      <PopoverContent className="w-56 p-3" side="top" sideOffset={8}>
         <div className="space-y-2">
           <p className="font-medium text-sm">{summary.title}</p>
           <p className="text-muted-foreground text-xs">{summary.description}</p>

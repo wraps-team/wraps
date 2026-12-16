@@ -83,17 +83,19 @@ export function TrustedBySection() {
         >
           <StaggerItem>
             <Tooltip>
-              <TooltipTrigger asChild>
-                <a
-                  aria-label="Learn more about Pulumi"
-                  className="group transition-opacity hover:opacity-70"
-                  href="https://www.pulumi.com"
-                  rel="noopener noreferrer"
-                  target="_blank"
-                >
-                  <PulumiLogo className="h-12 w-auto text-muted-foreground transition-colors group-hover:text-foreground sm:h-14" />
-                </a>
-              </TooltipTrigger>
+              <TooltipTrigger
+                render={
+                  <a
+                    aria-label="Learn more about Pulumi"
+                    className="group transition-opacity hover:opacity-70"
+                    href="https://www.pulumi.com"
+                    rel="noopener noreferrer"
+                    target="_blank"
+                  >
+                    <PulumiLogo className="h-12 w-auto text-muted-foreground transition-colors group-hover:text-foreground sm:h-14" />
+                  </a>
+                }
+              />
               <TooltipContent>Pulumi</TooltipContent>
             </Tooltip>
           </StaggerItem>
@@ -104,17 +106,19 @@ export function TrustedBySection() {
 
           <StaggerItem>
             <Tooltip>
-              <TooltipTrigger asChild>
-                <a
-                  aria-label="Learn more about Vercel"
-                  className="group transition-opacity hover:opacity-70"
-                  href="https://vercel.com"
-                  rel="noopener noreferrer"
-                  target="_blank"
-                >
-                  <VercelLogo className="h-8 w-auto text-muted-foreground transition-colors group-hover:text-foreground sm:h-10" />
-                </a>
-              </TooltipTrigger>
+              <TooltipTrigger
+                render={
+                  <a
+                    aria-label="Learn more about Vercel"
+                    className="group transition-opacity hover:opacity-70"
+                    href="https://vercel.com"
+                    rel="noopener noreferrer"
+                    target="_blank"
+                  >
+                    <VercelLogo className="h-8 w-auto text-muted-foreground transition-colors group-hover:text-foreground sm:h-10" />
+                  </a>
+                }
+              />
               <TooltipContent>Vercel</TooltipContent>
             </Tooltip>
           </StaggerItem>

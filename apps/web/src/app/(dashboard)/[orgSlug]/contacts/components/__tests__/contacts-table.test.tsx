@@ -23,9 +23,13 @@ import type { ContactWithMeta } from "@/lib/contacts";
 const push = vi.fn();
 const replace = vi.fn();
 let currentSearchParams = new URLSearchParams();
+// One router object, as Next's useRouter returns. A new object per render
+// rebuilt the table's columns on every keystroke and remounted each row's
+// cells, which made typing in these tests slow enough to outrun the debounce.
+const router = { push, replace, refresh: vi.fn() };
 
 vi.mock("next/navigation", () => ({
-  useRouter: () => ({ push, replace, refresh: vi.fn() }),
+  useRouter: () => router,
   useSearchParams: () => currentSearchParams,
 }));
 

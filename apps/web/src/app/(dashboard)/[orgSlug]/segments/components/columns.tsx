@@ -92,20 +92,21 @@ export function createColumns(
         const segment = row.original;
         return (
           <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button
-                onClick={(e) => e.stopPropagation()}
-                size="icon-sm"
-                variant="ghost"
-              >
-                <span className="sr-only">Open menu</span>
-                <MoreHorizontal className="h-4 w-4" />
-              </Button>
+            <DropdownMenuTrigger
+              render={
+                <Button
+                  onClick={(e) => e.stopPropagation()}
+                  size="icon-sm"
+                  variant="ghost"
+                />
+              }
+            >
+              <span className="sr-only">Open menu</span>
+              <MoreHorizontal className="h-4 w-4" />
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end">
               <DropdownMenuItem
-                onClick={(e) => {
-                  e.stopPropagation();
+                onSelect={() => {
                   actions.onEdit(segment);
                 }}
               >
@@ -113,8 +114,7 @@ export function createColumns(
                 Edit
               </DropdownMenuItem>
               <DropdownMenuItem
-                onClick={(e) => {
-                  e.stopPropagation();
+                onSelect={() => {
                   actions.onSplit(segment);
                 }}
               >
@@ -123,8 +123,7 @@ export function createColumns(
               </DropdownMenuItem>
               <DropdownMenuSeparator />
               <DropdownMenuItem
-                onClick={(e) => {
-                  e.stopPropagation();
+                onSelect={() => {
                   actions.onDelete(segment);
                 }}
                 variant="destructive"

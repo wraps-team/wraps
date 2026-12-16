@@ -125,27 +125,29 @@ export function DateRangePicker({
 
       {selectedPreset === "custom" && (
         <Popover onOpenChange={setIsOpen} open={isOpen}>
-          <PopoverTrigger asChild>
-            <Button
-              className="justify-start text-left"
-              id="date"
-              variant="outline"
-            >
-              <CalendarIcon className="mr-2 h-4 w-4" />
-              {dateRange?.from ? (
-                dateRange.to ? (
-                  <>
-                    {format(dateRange.from, "LLL dd, y")} -{" "}
-                    {format(dateRange.to, "LLL dd, y")}
-                  </>
+          <PopoverTrigger
+            render={
+              <Button
+                className="justify-start text-left"
+                id="date"
+                variant="outline"
+              >
+                <CalendarIcon className="mr-2 h-4 w-4" />
+                {dateRange?.from ? (
+                  dateRange.to ? (
+                    <>
+                      {format(dateRange.from, "LLL dd, y")} -{" "}
+                      {format(dateRange.to, "LLL dd, y")}
+                    </>
+                  ) : (
+                    format(dateRange.from, "LLL dd, y")
+                  )
                 ) : (
-                  format(dateRange.from, "LLL dd, y")
-                )
-              ) : (
-                <span>Pick a date range</span>
-              )}
-            </Button>
-          </PopoverTrigger>
+                  <span>Pick a date range</span>
+                )}
+              </Button>
+            }
+          />
           <PopoverContent align="start" className="w-auto p-0">
             <Calendar
               defaultMonth={dateRange?.from}

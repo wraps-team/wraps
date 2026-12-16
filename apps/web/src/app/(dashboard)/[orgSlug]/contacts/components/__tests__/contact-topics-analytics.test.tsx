@@ -11,8 +11,17 @@
  */
 
 import "@testing-library/jest-dom/vitest";
+// The dialogs scope their queries: UI SDK makes the page behind a modal inert,
+// which jsdom does not apply to role queries, so the page's own buttons and
+// comboboxes still match.
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import {
+  cleanup,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -283,9 +292,15 @@ describe("bulk, via the row-selection actions menu", () => {
     );
     await userEvent.click(screen.getByRole("button", { name: /actions/i }));
     await userEvent.click(await screen.findByText(/subscribe to topic/i));
-    await userEvent.click(screen.getByRole("combobox"));
+    await userEvent.click(
+      within(screen.getByRole("dialog")).getByRole("combobox")
+    );
     await userEvent.click(await screen.findByText("Newsletter"));
-    await userEvent.click(screen.getByRole("button", { name: /^subscribe$/i }));
+    await userEvent.click(
+      within(screen.getByRole("dialog")).getByRole("button", {
+        name: /^subscribe$/i,
+      })
+    );
 
     await waitFor(() => {
       expect(capture).toHaveBeenCalledWith("contact_topic_subscribed", {
@@ -317,10 +332,14 @@ describe("bulk, via the row-selection actions menu", () => {
     );
     await userEvent.click(screen.getByRole("button", { name: /actions/i }));
     await userEvent.click(await screen.findByText(/unsubscribe from topic/i));
-    await userEvent.click(screen.getByRole("combobox"));
+    await userEvent.click(
+      within(screen.getByRole("dialog")).getByRole("combobox")
+    );
     await userEvent.click(await screen.findByText("Newsletter"));
     await userEvent.click(
-      screen.getByRole("button", { name: /^unsubscribe$/i })
+      within(screen.getByRole("dialog")).getByRole("button", {
+        name: /^unsubscribe$/i,
+      })
     );
 
     await waitFor(() => {

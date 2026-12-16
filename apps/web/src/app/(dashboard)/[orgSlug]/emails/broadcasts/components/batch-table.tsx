@@ -417,12 +417,14 @@ export function BatchTable({
               </Badge>
               {stall && (
                 <Tooltip>
-                  <TooltipTrigger asChild>
-                    <Badge variant="warning">
-                      <AlertTriangle className="mr-1 h-3 w-3" />
-                      {stall.label}
-                    </Badge>
-                  </TooltipTrigger>
+                  <TooltipTrigger
+                    render={
+                      <Badge variant="warning">
+                        <AlertTriangle className="mr-1 h-3 w-3" />
+                        {stall.label}
+                      </Badge>
+                    }
+                  />
                   <TooltipContent className="max-w-xs">
                     {stall.explanation}
                   </TooltipContent>
@@ -591,20 +593,21 @@ export function BatchTable({
 
           return (
             <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button size="icon-sm" variant="ghost">
-                  <span className="sr-only">Open menu</span>
-                  <MoreHorizontal className="h-4 w-4" />
-                </Button>
+              <DropdownMenuTrigger
+                onClick={(e) => e.stopPropagation()}
+                render={<Button size="icon-sm" variant="ghost" />}
+              >
+                <span className="sr-only">Open menu</span>
+                <MoreHorizontal className="h-4 w-4" />
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end">
                 {isDraft ? (
                   <DropdownMenuItem
-                    onClick={() =>
+                    onSelect={() => {
                       router.push(
                         `/${orgSlug}/emails/broadcasts/${batch.id}/edit`
-                      )
-                    }
+                      );
+                    }}
                   >
                     <Pencil className="mr-2 h-4 w-4" />
                     Continue editing
@@ -612,19 +615,21 @@ export function BatchTable({
                 ) : (
                   <>
                     <DropdownMenuItem
-                      onClick={() =>
-                        router.push(`/${orgSlug}/emails/broadcasts/${batch.id}`)
-                      }
+                      onSelect={() => {
+                        router.push(
+                          `/${orgSlug}/emails/broadcasts/${batch.id}`
+                        );
+                      }}
                     >
                       View details
                     </DropdownMenuItem>
                     {canEditScheduled && (
                       <DropdownMenuItem
-                        onClick={() =>
+                        onSelect={() => {
                           router.push(
                             `/${orgSlug}/emails/broadcasts/${batch.id}/edit`
-                          )
-                        }
+                          );
+                        }}
                       >
                         <Pencil className="mr-2 h-4 w-4" />
                         Edit
@@ -637,7 +642,9 @@ export function BatchTable({
                     <DropdownMenuSeparator />
                     <DropdownMenuItem
                       disabled={isPending}
-                      onClick={() => handleDuplicate(batch.id)}
+                      onSelect={() => {
+                        handleDuplicate(batch.id);
+                      }}
                     >
                       <Copy className="mr-2 h-4 w-4" />
                       Duplicate
@@ -649,13 +656,13 @@ export function BatchTable({
                     <DropdownMenuSeparator />
                     <DropdownMenuItem
                       disabled={isPending}
-                      onClick={() =>
+                      onSelect={() => {
                         setPendingDestructive({
                           kind: "delete",
                           batchId: batch.id,
                           name: batch.name || "Untitled",
-                        })
-                      }
+                        });
+                      }}
                       variant="destructive"
                     >
                       <Trash2 className="mr-2 h-4 w-4" />
@@ -668,13 +675,13 @@ export function BatchTable({
                     <DropdownMenuSeparator />
                     <DropdownMenuItem
                       disabled={isPending}
-                      onClick={() =>
+                      onSelect={() => {
                         setPendingDestructive({
                           kind: "cancel",
                           batchId: batch.id,
                           name: batch.name || "Untitled",
-                        })
-                      }
+                        });
+                      }}
                       variant="destructive"
                     >
                       Cancel send
@@ -755,64 +762,66 @@ export function BatchTable({
         {/* Button Group: Export | New Broadcast */}
         <ButtonGroup className="w-full sm:w-auto">
           <Tooltip>
-            <TooltipTrigger asChild>
-              <Button
-                disabled={isExporting}
-                onClick={async () => {
-                  setIsExporting(true);
-                  try {
-                    const selectedRows = table.getSelectedRowModel().rows;
-                    if (selectedRows.length > 0) {
-                      // Export selected rows as-is — the user picked them, so
-                      // this is honest even though it is only the loaded page.
-                      const rows = selectedRows.map((r) => r.original);
-                      exportTableToCSV(
-                        rows,
-                        broadcastCSVColumns,
-                        `broadcasts-${new Date().toISOString().slice(0, 10)}.csv`
-                      );
-                      toast.success(
-                        `Exported ${rows.length} broadcasts to CSV`
-                      );
-                      return;
-                    }
+            <TooltipTrigger
+              render={
+                <Button
+                  disabled={isExporting}
+                  onClick={async () => {
+                    setIsExporting(true);
+                    try {
+                      const selectedRows = table.getSelectedRowModel().rows;
+                      if (selectedRows.length > 0) {
+                        // Export selected rows as-is — the user picked them, so
+                        // this is honest even though it is only the loaded page.
+                        const rows = selectedRows.map((r) => r.original);
+                        exportTableToCSV(
+                          rows,
+                          broadcastCSVColumns,
+                          `broadcasts-${new Date().toISOString().slice(0, 10)}.csv`
+                        );
+                        toast.success(
+                          `Exported ${rows.length} broadcasts to CSV`
+                        );
+                        return;
+                      }
 
-                    // Nothing selected: fetch everything matching the current
-                    // filters server-side, so the export is never silently
-                    // limited to the loaded page.
-                    const result = await exportAllBroadcasts(organizationId, {
-                      search,
-                      status: status as BatchStatus | undefined,
-                    });
-                    if (result.success) {
-                      exportTableToCSV(
-                        result.batches,
-                        broadcastCSVColumns,
-                        `broadcasts-${new Date().toISOString().slice(0, 10)}.csv`
-                      );
-                      toast.success(
-                        result.truncated
-                          ? `Exported the first ${result.batches.length.toLocaleString()} of ${result.total.toLocaleString()} broadcasts`
-                          : `Exported ${result.batches.length.toLocaleString()} broadcasts to CSV`
-                      );
-                    } else {
-                      toast.error(result.error);
+                      // Nothing selected: fetch everything matching the current
+                      // filters server-side, so the export is never silently
+                      // limited to the loaded page.
+                      const result = await exportAllBroadcasts(organizationId, {
+                        search,
+                        status: status as BatchStatus | undefined,
+                      });
+                      if (result.success) {
+                        exportTableToCSV(
+                          result.batches,
+                          broadcastCSVColumns,
+                          `broadcasts-${new Date().toISOString().slice(0, 10)}.csv`
+                        );
+                        toast.success(
+                          result.truncated
+                            ? `Exported the first ${result.batches.length.toLocaleString()} of ${result.total.toLocaleString()} broadcasts`
+                            : `Exported ${result.batches.length.toLocaleString()} broadcasts to CSV`
+                        );
+                      } else {
+                        toast.error(result.error);
+                      }
+                    } finally {
+                      setIsExporting(false);
                     }
-                  } finally {
-                    setIsExporting(false);
-                  }
-                }}
-                size="icon"
-                variant="outline"
-              >
-                {isExporting ? (
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                ) : (
-                  <Download className="h-4 w-4" />
-                )}
-                <span className="sr-only">Export</span>
-              </Button>
-            </TooltipTrigger>
+                  }}
+                  size="icon"
+                  variant="outline"
+                >
+                  {isExporting ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <Download className="h-4 w-4" />
+                  )}
+                  <span className="sr-only">Export</span>
+                </Button>
+              }
+            />
             <TooltipContent>Export as CSV</TooltipContent>
           </Tooltip>
           {canManage && (
@@ -862,6 +871,11 @@ export function BatchTable({
                     onKeyDown={(event) => {
                       // Rows used to open on click only, so keyboard users had to
                       // route through the overflow menu to reach a broadcast.
+                      // Keys from inside the row (its "..." menu and the
+                      // menu's items) belong to that control, not the row.
+                      if (event.target !== event.currentTarget) {
+                        return;
+                      }
                       if (event.key === "Enter" || event.key === " ") {
                         event.preventDefault();
                         router.push(href);

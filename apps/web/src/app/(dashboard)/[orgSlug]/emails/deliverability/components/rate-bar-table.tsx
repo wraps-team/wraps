@@ -268,17 +268,19 @@ function RateBar({
   return (
     <TooltipProvider>
       <Tooltip>
-        <TooltipTrigger asChild>
-          <span className="block w-full">
-            <Meter
-              aria-label={`${barLabel(name, metric, rate)}. ${tip}`}
-              fillClass={TONE_FILL[tone]}
-              fillPct={fillPct}
-              reviewTick={reviewTick}
-              role="img"
-            />
-          </span>
-        </TooltipTrigger>
+        <TooltipTrigger
+          render={
+            <span className="block w-full">
+              <Meter
+                aria-label={`${barLabel(name, metric, rate)}. ${tip}`}
+                fillClass={TONE_FILL[tone]}
+                fillPct={fillPct}
+                reviewTick={reviewTick}
+                role="img"
+              />
+            </span>
+          }
+        />
         <TooltipContent>{tip}</TooltipContent>
       </Tooltip>
     </TooltipProvider>

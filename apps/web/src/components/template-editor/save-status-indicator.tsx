@@ -91,21 +91,23 @@ export function SaveStatusIndicator({
 
   return (
     <Tooltip>
-      <TooltipTrigger asChild>
-        <div
-          aria-label={config.tooltip}
-          aria-live="polite"
-          className={cn(
-            "flex items-center gap-1.5 text-xs transition-colors duration-200",
-            config.className,
-            className
-          )}
-          role="status"
-        >
-          <span aria-hidden="true">{config.icon}</span>
-          <span className="hidden sm:inline">{config.text}</span>
-        </div>
-      </TooltipTrigger>
+      <TooltipTrigger
+        render={
+          <div
+            aria-label={config.tooltip}
+            aria-live="polite"
+            className={cn(
+              "flex items-center gap-1.5 text-xs transition-colors duration-200",
+              config.className,
+              className
+            )}
+            role="status"
+          >
+            <span aria-hidden="true">{config.icon}</span>
+            <span className="hidden sm:inline">{config.text}</span>
+          </div>
+        }
+      />
       <TooltipContent side="bottom">
         <p>{config.tooltip}</p>
       </TooltipContent>

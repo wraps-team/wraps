@@ -69,12 +69,14 @@ export function RemoveSuppressionButton({
       }}
       open={open}
     >
-      <AlertDialogTrigger asChild>
-        <Button size="sm" variant="outline">
-          <Trash2 className="mr-2 h-4 w-4" />
-          Unsuppress
-        </Button>
-      </AlertDialogTrigger>
+      <AlertDialogTrigger
+        render={
+          <Button size="sm" variant="outline">
+            <Trash2 className="mr-2 h-4 w-4" />
+            Unsuppress
+          </Button>
+        }
+      />
       <AlertDialogContent>
         <AlertDialogHeader>
           <AlertDialogTitle>

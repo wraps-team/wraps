@@ -162,31 +162,33 @@ export function EmailFields({ to, from, organizationId }: EmailFieldsProps) {
           {organizationId && toEmail && (
             <InputGroupAddon align="inline-end">
               <Tooltip>
-                <TooltipTrigger asChild>
-                  <InputGroupButton
-                    aria-label={
-                      newRecipientCount === 0
-                        ? "All recipients are contacts"
-                        : `Create ${newRecipientCount} contact${newRecipientCount === 1 ? "" : "s"}`
-                    }
-                    disabled={isPending || newRecipientCount === 0}
-                    onClick={handleCreateContact}
-                    size="icon-xs"
-                    title={
-                      newRecipientCount === 0
-                        ? "Already a contact"
-                        : "Create contact"
-                    }
-                  >
-                    {isPending ? (
-                      <span className="size-3.5 animate-spin rounded-full border-2 border-current border-t-transparent" />
-                    ) : newRecipientCount === 0 ? (
-                      <Check className="size-3.5 text-success" />
-                    ) : (
-                      <UserPlus className="size-3.5" />
-                    )}
-                  </InputGroupButton>
-                </TooltipTrigger>
+                <TooltipTrigger
+                  render={
+                    <InputGroupButton
+                      aria-label={
+                        newRecipientCount === 0
+                          ? "All recipients are contacts"
+                          : `Create ${newRecipientCount} contact${newRecipientCount === 1 ? "" : "s"}`
+                      }
+                      disabled={isPending || newRecipientCount === 0}
+                      onClick={handleCreateContact}
+                      size="icon-xs"
+                      title={
+                        newRecipientCount === 0
+                          ? "Already a contact"
+                          : "Create contact"
+                      }
+                    >
+                      {isPending ? (
+                        <span className="size-3.5 animate-spin rounded-full border-2 border-current border-t-transparent" />
+                      ) : newRecipientCount === 0 ? (
+                        <Check className="size-3.5 text-success" />
+                      ) : (
+                        <UserPlus className="size-3.5" />
+                      )}
+                    </InputGroupButton>
+                  }
+                />
                 <TooltipContent>
                   {newRecipientCount === 0
                     ? "All recipients are contacts"

@@ -124,16 +124,18 @@ export function VersionHistoryPanel({
         </div>
         <TooltipProvider>
           <Tooltip>
-            <TooltipTrigger asChild>
-              <Button
-                onClick={() => setShowSaveDialog(true)}
-                size="sm"
-                variant="outline"
-              >
-                <Save className="mr-2 h-4 w-4" />
-                Snapshot
-              </Button>
-            </TooltipTrigger>
+            <TooltipTrigger
+              render={
+                <Button
+                  onClick={() => setShowSaveDialog(true)}
+                  size="sm"
+                  variant="outline"
+                >
+                  <Save className="mr-2 h-4 w-4" />
+                  Snapshot
+                </Button>
+              }
+            />
             <TooltipContent>Save current state as a new version</TooltipContent>
           </Tooltip>
         </TooltipProvider>
@@ -361,17 +363,19 @@ function VersionItem({
           <div className="flex gap-1 opacity-0 transition-opacity group-hover:opacity-100">
             <TooltipProvider>
               <Tooltip>
-                <TooltipTrigger asChild>
-                  <Button
-                    aria-label="Restore version"
-                    className="h-7 w-7"
-                    onClick={onRestore}
-                    size="icon"
-                    variant="ghost"
-                  >
-                    <RotateCcw className="h-3.5 w-3.5" />
-                  </Button>
-                </TooltipTrigger>
+                <TooltipTrigger
+                  render={
+                    <Button
+                      aria-label="Restore version"
+                      className="h-7 w-7"
+                      onClick={onRestore}
+                      size="icon"
+                      variant="ghost"
+                    >
+                      <RotateCcw className="h-3.5 w-3.5" />
+                    </Button>
+                  }
+                />
                 <TooltipContent>Restore this version</TooltipContent>
               </Tooltip>
             </TooltipProvider>

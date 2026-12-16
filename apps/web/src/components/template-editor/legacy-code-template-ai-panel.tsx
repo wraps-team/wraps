@@ -682,31 +682,37 @@ export function LegacyCodeTemplateAIPanel({
               orgSlug={orgSlug}
             />
             <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button
-                  aria-label="Brand kit"
-                  className="h-7 w-7"
-                  size="icon"
-                  title="Brand kit"
-                  type="button"
-                  variant="ghost"
-                >
-                  {selectedBrandKit ? (
-                    <div
-                      className="h-3.5 w-3.5 rounded-full border"
-                      style={{
-                        backgroundColor:
-                          // oxlint-disable-next-line shadcn/no-inline-styles -- frozen copy of the pre-change code tab; main's own finding
-                          selectedBrandKit.primaryColor ?? undefined,
-                      }}
-                    />
-                  ) : (
-                    <Palette className="h-3.5 w-3.5" />
-                  )}
-                </Button>
+              <DropdownMenuTrigger
+                render={
+                  <Button
+                    aria-label="Brand kit"
+                    className="h-7 w-7"
+                    size="icon"
+                    title="Brand kit"
+                    type="button"
+                    variant="ghost"
+                  />
+                }
+              >
+                {selectedBrandKit ? (
+                  <div
+                    className="h-3.5 w-3.5 rounded-full border"
+                    style={{
+                      backgroundColor:
+                        // oxlint-disable-next-line shadcn/no-inline-styles -- frozen copy of the pre-change code tab; main's own finding
+                        selectedBrandKit.primaryColor ?? undefined,
+                    }}
+                  />
+                ) : (
+                  <Palette className="h-3.5 w-3.5" />
+                )}
               </DropdownMenuTrigger>
               <DropdownMenuContent align="start" side="top">
-                <DropdownMenuItem onClick={() => setSelectedBrandKitId("none")}>
+                <DropdownMenuItem
+                  onSelect={() => {
+                    setSelectedBrandKitId("none");
+                  }}
+                >
                   <Palette className="mr-2 h-3.5 w-3.5 text-muted-foreground" />
                   None
                   {selectedBrandKitId === "none" && (
@@ -716,7 +722,9 @@ export function LegacyCodeTemplateAIPanel({
                 {brandKits?.map((kit) => (
                   <DropdownMenuItem
                     key={kit.id}
-                    onClick={() => setSelectedBrandKitId(kit.id)}
+                    onSelect={() => {
+                      setSelectedBrandKitId(kit.id);
+                    }}
                   >
                     <div
                       className="mr-2 h-3.5 w-3.5 rounded-full border"

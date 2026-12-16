@@ -479,25 +479,31 @@ export function OrganizationSettingsMembers({
                     </div>
                     {canEdit && member.role !== "owner" && (
                       <DropdownMenu>
-                        <DropdownMenuTrigger asChild>
-                          <Button
-                            aria-label="More actions"
-                            disabled={isPending}
-                            size="icon"
-                            variant="ghost"
-                          >
-                            <MoreVertical className="h-4 w-4" />
-                          </Button>
+                        <DropdownMenuTrigger
+                          render={
+                            <Button
+                              aria-label="More actions"
+                              disabled={isPending}
+                              size="icon"
+                              variant="ghost"
+                            />
+                          }
+                        >
+                          <MoreVertical className="h-4 w-4" />
                         </DropdownMenuTrigger>
                         <DropdownMenuContent align="end">
                           <DropdownMenuItem
-                            onClick={() => handleOpenChangeRole(member)}
+                            onSelect={() => {
+                              handleOpenChangeRole(member);
+                            }}
                           >
                             Change Role
                           </DropdownMenuItem>
                           <DropdownMenuSeparator />
                           <DropdownMenuItem
-                            onClick={() => handleRemoveMember(member.id)}
+                            onSelect={() => {
+                              handleRemoveMember(member.id);
+                            }}
                             variant="destructive"
                           >
                             Remove Member

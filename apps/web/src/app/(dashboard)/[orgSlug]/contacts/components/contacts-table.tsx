@@ -233,7 +233,7 @@ export function ContactsTable({
         return;
       }
       // Any open dialog or sheet owns the keyboard until it closes.
-      if (document.querySelector('[role="dialog"][data-state="open"]')) {
+      if (document.querySelector('[role="dialog"][data-open]')) {
         return;
       }
       e.preventDefault();
@@ -708,6 +708,53 @@ export function ContactsTable({
     });
   };
 
+  const handleExportAll = async () => {
+    setIsExporting(true);
+    try {
+      const result = await exportAllContacts(organizationId, {
+        // The URL, not `searchInput`. Every other filter here
+        // reads from the URL, and mixing the two sources let a
+        // not-yet-committed (or stale) term into an export of
+        // a list that was never filtered by it.
+        search: searchParam || undefined,
+        emailStatus: statusFilter ?? undefined,
+        topicId: topicFilter || undefined,
+      });
+      if (result.success) {
+        exportTableToCSV(
+          result.contacts,
+          contactCSVColumns,
+          `contacts-${new Date().toISOString().slice(0, 10)}.csv`
+        );
+        captureContactsExportedCsv({
+          row_count: result.contacts.length,
+          selection_only: false,
+          was_truncated: result.truncated,
+        });
+        // audit F23: the export used to report the truncated
+        // fetch's own length as "total", which reads as the
+        // whole match even when it silently dropped rows past
+        // MAX_EXPORT_ROWS. `total` is now the real matching
+        // count, so a truncated export says so explicitly.
+        if (result.truncated) {
+          toast.warning(
+            `Exported ${result.contacts.length} of ${result.total.toLocaleString()} matching contacts`,
+            {
+              description:
+                "This export is capped and left some contacts out. Narrow your filters to export the rest.",
+            }
+          );
+        } else {
+          toast.success(`Exported ${result.contacts.length} contacts to CSV`);
+        }
+      } else {
+        toast.error("Failed to export contacts");
+      }
+    } finally {
+      setIsExporting(false);
+    }
+  };
+
   const handleDeleteContact = async () => {
     if (!selectedContact) {
       return;
@@ -965,22 +1012,26 @@ export function ContactsTable({
           */}
           {selectedContactIds.length > 0 && canEdit && (
             <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button size="touch" variant="outline">
-                  <Tags className="mr-2 h-4 w-4" />
-                  Actions ({selectedContactIds.length})
-                </Button>
+              <DropdownMenuTrigger
+                render={<Button size="touch" variant="outline" />}
+              >
+                <Tags className="mr-2 h-4 w-4" />
+                Actions ({selectedContactIds.length})
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end">
                 {topics.length > 0 && (
                   <>
                     <DropdownMenuItem
-                      onClick={() => setBulkSubscribeDialogOpen(true)}
+                      onSelect={() => {
+                        setBulkSubscribeDialogOpen(true);
+                      }}
                     >
                       Subscribe to topic
                     </DropdownMenuItem>
                     <DropdownMenuItem
-                      onClick={() => setBulkUnsubscribeDialogOpen(true)}
+                      onSelect={() => {
+                        setBulkUnsubscribeDialogOpen(true);
+                      }}
                     >
                       Unsubscribe from topic
                     </DropdownMenuItem>
@@ -988,7 +1039,9 @@ export function ContactsTable({
                   </>
                 )}
                 <DropdownMenuItem
-                  onClick={() => setBulkDeleteDialogOpen(true)}
+                  onSelect={() => {
+                    setBulkDeleteDialogOpen(true);
+                  }}
                   variant="destructive"
                 >
                   <Trash2 className="mr-2 h-4 w-4" />
@@ -1002,30 +1055,36 @@ export function ContactsTable({
           <ButtonGroup className="w-full sm:w-auto">
             {canEdit && (
               <Tooltip>
-                <TooltipTrigger asChild>
-                  <Button
-                    onClick={() => {
-                      captureContactsImportStarted();
-                      setImportDialogOpen(true);
-                    }}
-                    size="touch"
-                    variant="outline"
-                  >
-                    <Upload className="h-4 w-4" />
-                    <span className="sr-only">Import</span>
-                  </Button>
-                </TooltipTrigger>
+                <TooltipTrigger
+                  render={
+                    <Button
+                      onClick={() => {
+                        captureContactsImportStarted();
+                        setImportDialogOpen(true);
+                      }}
+                      size="touch"
+                      variant="outline"
+                    >
+                      <Upload className="h-4 w-4" />
+                      <span className="sr-only">Import</span>
+                    </Button>
+                  }
+                />
                 <TooltipContent>Import contacts</TooltipContent>
               </Tooltip>
             )}
             <DropdownMenu>
               <Tooltip>
-                <TooltipTrigger asChild>
-                  <DropdownMenuTrigger asChild>
-                    <Button
-                      disabled={isExporting}
-                      size="touch"
-                      variant="outline"
+                <TooltipTrigger
+                  render={
+                    <DropdownMenuTrigger
+                      render={
+                        <Button
+                          disabled={isExporting}
+                          size="touch"
+                          variant="outline"
+                        />
+                      }
                     >
                       {isExporting ? (
                         <Loader2 className="h-4 w-4 animate-spin" />
@@ -1033,15 +1092,15 @@ export function ContactsTable({
                         <Download className="h-4 w-4" />
                       )}
                       <span className="sr-only">Export</span>
-                    </Button>
-                  </DropdownMenuTrigger>
-                </TooltipTrigger>
+                    </DropdownMenuTrigger>
+                  }
+                />
                 <TooltipContent>Export as CSV</TooltipContent>
               </Tooltip>
               <DropdownMenuContent align="end">
                 {selectedContactIds.length > 0 && (
                   <DropdownMenuItem
-                    onClick={() => {
+                    onSelect={() => {
                       const rows = table
                         .getSelectedRowModel()
                         .rows.map((r) => r.original);
@@ -1064,53 +1123,8 @@ export function ContactsTable({
                   </DropdownMenuItem>
                 )}
                 <DropdownMenuItem
-                  onClick={async () => {
-                    setIsExporting(true);
-                    try {
-                      const result = await exportAllContacts(organizationId, {
-                        // The URL, not `searchInput`. Every other filter here
-                        // reads from the URL, and mixing the two sources let a
-                        // not-yet-committed (or stale) term into an export of
-                        // a list that was never filtered by it.
-                        search: searchParam || undefined,
-                        emailStatus: statusFilter ?? undefined,
-                        topicId: topicFilter || undefined,
-                      });
-                      if (result.success) {
-                        exportTableToCSV(
-                          result.contacts,
-                          contactCSVColumns,
-                          `contacts-${new Date().toISOString().slice(0, 10)}.csv`
-                        );
-                        captureContactsExportedCsv({
-                          row_count: result.contacts.length,
-                          selection_only: false,
-                          was_truncated: result.truncated,
-                        });
-                        // audit F23: the export used to report the truncated
-                        // fetch's own length as "total", which reads as the
-                        // whole match even when it silently dropped rows past
-                        // MAX_EXPORT_ROWS. `total` is now the real matching
-                        // count, so a truncated export says so explicitly.
-                        if (result.truncated) {
-                          toast.warning(
-                            `Exported ${result.contacts.length} of ${result.total.toLocaleString()} matching contacts`,
-                            {
-                              description:
-                                "This export is capped and left some contacts out. Narrow your filters to export the rest.",
-                            }
-                          );
-                        } else {
-                          toast.success(
-                            `Exported ${result.contacts.length} contacts to CSV`
-                          );
-                        }
-                      } else {
-                        toast.error("Failed to export contacts");
-                      }
-                    } finally {
-                      setIsExporting(false);
-                    }
+                  onSelect={() => {
+                    void handleExportAll();
                   }}
                 >
                   Export all

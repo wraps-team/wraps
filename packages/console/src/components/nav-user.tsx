@@ -106,24 +106,24 @@ export function NavUser({
     <SidebarMenu>
       <SidebarMenuItem>
         <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <SidebarMenuButton className="md:h-8" size="lg">
-              <Avatar className="h-8 w-8 rounded-lg">
-                <AvatarImage alt={accountName} src={user.avatar} />
-                <AvatarFallback className="rounded-lg bg-orange-500 text-white">
-                  AWS
-                </AvatarFallback>
-              </Avatar>
-              <div className="grid flex-1 text-left text-sm leading-tight">
-                <span className="truncate font-medium">{accountName}</span>
-                <span className="truncate text-xs">{regionDisplay}</span>
-              </div>
-              <ChevronsUpDown className="ml-auto size-4" />
-            </SidebarMenuButton>
+          <DropdownMenuTrigger
+            render={<SidebarMenuButton className="md:h-8" size="lg" />}
+          >
+            <Avatar className="h-8 w-8 rounded-lg">
+              <AvatarImage alt={accountName} src={user.avatar} />
+              <AvatarFallback className="rounded-lg bg-orange-500 text-white">
+                AWS
+              </AvatarFallback>
+            </Avatar>
+            <div className="grid flex-1 text-left text-sm leading-tight">
+              <span className="truncate font-medium">{accountName}</span>
+              <span className="truncate text-xs">{regionDisplay}</span>
+            </div>
+            <ChevronsUpDown className="ml-auto size-4" />
           </DropdownMenuTrigger>
           <DropdownMenuContent
             align="end"
-            className="w-(--radix-dropdown-menu-trigger-width) min-w-56"
+            className="w-(--anchor-width) min-w-56"
             side={isMobile ? "bottom" : "right"}
             sideOffset={4}
           >
@@ -149,13 +149,19 @@ export function NavUser({
             </DropdownMenuLabel>
             <DropdownMenuSeparator />
             <DropdownMenuItem
-              onClick={() => setTheme(theme === "dark" ? "light" : "dark")}
+              onSelect={() => {
+                setTheme(theme === "dark" ? "light" : "dark");
+              }}
             >
               {theme === "dark" ? <Sun /> : <Moon />}
               {theme === "dark" ? "Light Mode" : "Dark Mode"}
             </DropdownMenuItem>
             <DropdownMenuSeparator />
-            <DropdownMenuItem onClick={handleCloseConsole}>
+            <DropdownMenuItem
+              onSelect={() => {
+                handleCloseConsole();
+              }}
+            >
               <X />
               Close Console
             </DropdownMenuItem>

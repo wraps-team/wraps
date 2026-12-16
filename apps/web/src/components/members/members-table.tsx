@@ -186,11 +186,18 @@ export function MembersTable({
               {canManageMembers && (
                 <TableCell>
                   <DropdownMenu>
-                    <DropdownMenuTrigger asChild>
-                      <Button className="h-8 w-8" size="icon" variant="ghost">
-                        <MoreVertical className="h-4 w-4" />
-                        <span className="sr-only">Open menu</span>
-                      </Button>
+                    <DropdownMenuTrigger
+                      render={
+                        <Button
+                          aria-label="Open menu"
+                          className="h-8 w-8"
+                          size="icon"
+                          variant="ghost"
+                        />
+                      }
+                    >
+                      <MoreVertical className="h-4 w-4" />
+                      <span className="sr-only">Open menu</span>
                     </DropdownMenuTrigger>
                     <DropdownMenuContent align="end">
                       <DropdownMenuLabel>Actions</DropdownMenuLabel>
@@ -198,7 +205,9 @@ export function MembersTable({
                       {(userRole === "owner" ||
                         (userRole === "admin" && member.role !== "owner")) && (
                         <DropdownMenuItem
-                          onClick={() => handleChangeRole(member)}
+                          onSelect={() => {
+                            handleChangeRole(member);
+                          }}
                         >
                           <UserCog className="mr-2 h-4 w-4" />
                           Change Role
@@ -208,7 +217,9 @@ export function MembersTable({
                         (userRole === "admin" && member.role !== "owner")) && (
                         <DropdownMenuItem
                           disabled={removingMemberId === member.id}
-                          onClick={() => setMemberToRemove(member)}
+                          onSelect={() => {
+                            setMemberToRemove(member);
+                          }}
                           variant="destructive"
                         >
                           <Trash2 className="mr-2 size-4" />

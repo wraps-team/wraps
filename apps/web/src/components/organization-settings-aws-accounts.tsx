@@ -324,25 +324,29 @@ export function OrganizationSettingsAwsAccounts({
                     </TableCell>
                     <TableCell>
                       <DropdownMenu>
-                        <DropdownMenuTrigger asChild>
-                          <Button
-                            aria-label={`Actions for ${account.name}`}
-                            size="icon"
-                            variant="ghost"
-                          >
-                            <MoreHorizontal className="h-4 w-4" />
-                          </Button>
+                        <DropdownMenuTrigger
+                          render={
+                            <Button
+                              aria-label={`Actions for ${account.name}`}
+                              size="icon"
+                              variant="ghost"
+                            />
+                          }
+                        >
+                          <MoreHorizontal className="h-4 w-4" />
                         </DropdownMenuTrigger>
                         <DropdownMenuContent align="end">
-                          <DropdownMenuItem asChild>
-                            <Link href={detailHref}>Open</Link>
+                          <DropdownMenuItem render={<Link href={detailHref} />}>
+                            Open
                           </DropdownMenuItem>
                           {canEdit && (
                             <>
-                              <DropdownMenuItem asChild>
-                                <Link href={`${detailHref}/permissions`}>
-                                  Access
-                                </Link>
+                              <DropdownMenuItem
+                                render={
+                                  <Link href={`${detailHref}/permissions`} />
+                                }
+                              >
+                                Access
                               </DropdownMenuItem>
                               <DropdownMenuSeparator />
                               <DropdownMenuItem

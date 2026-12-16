@@ -45,9 +45,7 @@ vi.mock("../monaco-react-email", () => ({
 }));
 vi.mock("@wraps/ui/components/ui/tooltip", () => ({
   Tooltip: ({ children }: { children: React.ReactNode }) => <>{children}</>,
-  TooltipTrigger: ({ children }: { children: React.ReactNode }) => (
-    <>{children}</>
-  ),
+  TooltipTrigger: ({ render }: { render?: React.ReactNode }) => <>{render}</>,
   TooltipContent: () => null,
 }));
 vi.mock("@/lib/compile-template", () => ({

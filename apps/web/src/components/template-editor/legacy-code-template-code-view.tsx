@@ -259,68 +259,76 @@ export function LegacyCodeTemplateCodeView({
         </div>
         <div className="flex items-center gap-1">
           <Tooltip>
-            <TooltipTrigger asChild>
-              <Button
-                className="h-8"
-                disabled={!hasChanges || isSaving}
-                onClick={handleSave}
-                size="sm"
-                variant="default"
-              >
-                {isSaving ? (
-                  <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" />
-                ) : (
-                  <Save className="mr-1 h-3.5 w-3.5" />
-                )}
-                Save
-              </Button>
-            </TooltipTrigger>
+            <TooltipTrigger
+              render={
+                <Button
+                  className="h-8"
+                  disabled={!hasChanges || isSaving}
+                  onClick={handleSave}
+                  size="sm"
+                  variant="default"
+                >
+                  {isSaving ? (
+                    <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Save className="mr-1 h-3.5 w-3.5" />
+                  )}
+                  Save
+                </Button>
+              }
+            />
             <TooltipContent>Save changes (Cmd+S)</TooltipContent>
           </Tooltip>
 
           {hasChanges && (
             <Tooltip>
-              <TooltipTrigger asChild>
-                <Button
-                  className="h-8"
-                  disabled={isSaving}
-                  onClick={handleDiscard}
-                  size="sm"
-                  variant="outline"
-                >
-                  <RotateCcw className="mr-1 h-3.5 w-3.5" />
-                  Discard
-                </Button>
-              </TooltipTrigger>
+              <TooltipTrigger
+                render={
+                  <Button
+                    className="h-8"
+                    disabled={isSaving}
+                    onClick={handleDiscard}
+                    size="sm"
+                    variant="outline"
+                  >
+                    <RotateCcw className="mr-1 h-3.5 w-3.5" />
+                    Discard
+                  </Button>
+                }
+              />
               <TooltipContent>Discard changes</TooltipContent>
             </Tooltip>
           )}
 
           <Tooltip>
-            <TooltipTrigger asChild>
-              <Button
-                onClick={handleCopy}
-                size="icon-sm"
-                variant={copied ? "secondary" : "ghost"}
-              >
-                {copied ? (
-                  <Check className="h-3.5 w-3.5" />
-                ) : (
-                  <Copy className="h-3.5 w-3.5" />
-                )}
-              </Button>
-            </TooltipTrigger>
+            <TooltipTrigger
+              render={
+                <Button
+                  onClick={handleCopy}
+                  size="icon-sm"
+                  variant={copied ? "secondary" : "ghost"}
+                >
+                  {copied ? (
+                    <Check className="h-3.5 w-3.5" />
+                  ) : (
+                    <Copy className="h-3.5 w-3.5" />
+                  )}
+                </Button>
+              }
+            />
             <TooltipContent>
               {copied ? "Copied!" : "Copy to clipboard"}
             </TooltipContent>
           </Tooltip>
 
           <Tooltip>
-            <TooltipTrigger asChild>
-              <Button onClick={handleDownload} size="icon-sm" variant="ghost">
-                <Download className="h-3.5 w-3.5" />
-              </Button>
-            </TooltipTrigger>
+            <TooltipTrigger
+              render={
+                <Button onClick={handleDownload} size="icon-sm" variant="ghost">
+                  <Download className="h-3.5 w-3.5" />
+                </Button>
+              }
+            />
             <TooltipContent>Download file</TooltipContent>
           </Tooltip>
         </div>

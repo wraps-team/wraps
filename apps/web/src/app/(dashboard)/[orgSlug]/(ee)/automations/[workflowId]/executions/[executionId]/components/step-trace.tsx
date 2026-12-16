@@ -137,14 +137,16 @@ function EngagementDots({ engagement }: { engagement: StepEngagement }) {
         const config = ENGAGEMENT_DOT_CONFIG[key];
         return (
           <Tooltip key={key}>
-            <TooltipTrigger asChild>
-              <span
-                className={cn(
-                  "inline-block h-2 w-2 rounded-full",
-                  config.color
-                )}
-              />
-            </TooltipTrigger>
+            <TooltipTrigger
+              render={
+                <span
+                  className={cn(
+                    "inline-block h-2 w-2 rounded-full",
+                    config.color
+                  )}
+                />
+              }
+            />
             <TooltipContent side="top">
               <span className="font-medium">{config.label}</span>
               {timestamp && (

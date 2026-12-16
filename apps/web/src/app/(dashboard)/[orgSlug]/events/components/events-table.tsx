@@ -251,60 +251,64 @@ export function EventsTable({
               preset={datePreset as DateRangePreset | undefined}
             />
             <Tooltip>
-              <TooltipTrigger asChild>
-                <Button
-                  disabled={isExporting}
-                  onClick={async () => {
-                    setIsExporting(true);
-                    try {
-                      const selectedRows = table.getSelectedRowModel().rows;
-                      if (selectedRows.length > 0) {
-                        const rows = selectedRows.map((r) => r.original);
-                        exportTableToCSV(
-                          rows,
-                          eventCSVColumns,
-                          `events-${new Date().toISOString().slice(0, 10)}.csv`
-                        );
-                        toast.success(`Exported ${rows.length} events to CSV`);
-                      } else {
-                        const result = await exportAllEvents(organizationId, {
-                          search: searchInput || undefined,
-                          eventName: eventNameFilter || undefined,
-                          dateFrom: dateFromParam
-                            ? new Date(dateFromParam)
-                            : undefined,
-                          dateTo: dateToParam
-                            ? new Date(dateToParam)
-                            : undefined,
-                        });
-                        if (result.success) {
+              <TooltipTrigger
+                render={
+                  <Button
+                    disabled={isExporting}
+                    onClick={async () => {
+                      setIsExporting(true);
+                      try {
+                        const selectedRows = table.getSelectedRowModel().rows;
+                        if (selectedRows.length > 0) {
+                          const rows = selectedRows.map((r) => r.original);
                           exportTableToCSV(
-                            result.events,
+                            rows,
                             eventCSVColumns,
                             `events-${new Date().toISOString().slice(0, 10)}.csv`
                           );
                           toast.success(
-                            `Exported ${result.events.length} events to CSV`
+                            `Exported ${rows.length} events to CSV`
                           );
                         } else {
-                          toast.error("Failed to export events");
+                          const result = await exportAllEvents(organizationId, {
+                            search: searchInput || undefined,
+                            eventName: eventNameFilter || undefined,
+                            dateFrom: dateFromParam
+                              ? new Date(dateFromParam)
+                              : undefined,
+                            dateTo: dateToParam
+                              ? new Date(dateToParam)
+                              : undefined,
+                          });
+                          if (result.success) {
+                            exportTableToCSV(
+                              result.events,
+                              eventCSVColumns,
+                              `events-${new Date().toISOString().slice(0, 10)}.csv`
+                            );
+                            toast.success(
+                              `Exported ${result.events.length} events to CSV`
+                            );
+                          } else {
+                            toast.error("Failed to export events");
+                          }
                         }
+                      } finally {
+                        setIsExporting(false);
                       }
-                    } finally {
-                      setIsExporting(false);
-                    }
-                  }}
-                  size="icon"
-                  variant="outline"
-                >
-                  {isExporting ? (
-                    <Loader2 className="h-4 w-4 animate-spin" />
-                  ) : (
-                    <Download className="h-4 w-4" />
-                  )}
-                  <span className="sr-only">Export</span>
-                </Button>
-              </TooltipTrigger>
+                    }}
+                    size="icon"
+                    variant="outline"
+                  >
+                    {isExporting ? (
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                    ) : (
+                      <Download className="h-4 w-4" />
+                    )}
+                    <span className="sr-only">Export</span>
+                  </Button>
+                }
+              />
               <TooltipContent>Export as CSV</TooltipContent>
             </Tooltip>
           </ButtonGroup>

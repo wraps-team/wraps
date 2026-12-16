@@ -20,7 +20,21 @@
 
 import "@testing-library/jest-dom/vitest";
 import { cleanup, render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
+
+class ResizeObserverStub {
+  observe() {
+    // no-op
+  }
+  unobserve() {
+    // no-op
+  }
+  disconnect() {
+    // no-op
+  }
+}
+vi.stubGlobal("ResizeObserver", ResizeObserverStub);
 
 // jsdom has no matchMedia; useSidebar's mobile-breakpoint hook calls it on
 // mount.
@@ -95,7 +109,10 @@ describe("OrganizationSwitcher role badge", () => {
     renderSwitcher();
     // Positive control: the component got past its isLoading/!activeOrganization
     // skeleton guard and rendered the real org.
-    expect(screen.getByText("Acme")).toBeInTheDocument();
+    // The tooltip keeps its hidden text in the page, so match the visible name.
+    expect(
+      screen.getByText("Acme", { selector: "span.truncate" })
+    ).toBeInTheDocument();
     expect(screen.getByText("owner")).toBeInTheDocument();
   });
 
@@ -106,9 +123,30 @@ describe("OrganizationSwitcher role badge", () => {
     };
     renderSwitcher();
     // Still past the skeleton guard...
-    expect(screen.getByText("Acme")).toBeInTheDocument();
+    // The tooltip keeps its hidden text in the page, so match the visible name.
+    expect(
+      screen.getByText("Acme", { selector: "span.truncate" })
+    ).toBeInTheDocument();
     // ...but the badge text is absent, proving the assertion above matches on
     // the derivation and not on any text that happens to be on screen.
     expect(screen.queryByText("owner")).not.toBeInTheDocument();
+  });
+});
+
+describe("OrganizationSwitcher create item", () => {
+  it("opens the create organization dialog when its menu item is selected", async () => {
+    const user = userEvent.setup();
+    renderSwitcher();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: /Acme/ }));
+    await user.click(
+      await screen.findByRole("menuitem", { name: "Create workspace" })
+    );
+
+    expect(
+      await screen.findByRole("dialog", { name: "Create Organization" })
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("menu")).not.toBeInTheDocument();
   });
 });

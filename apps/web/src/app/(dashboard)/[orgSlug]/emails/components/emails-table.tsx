@@ -218,7 +218,7 @@ export function EmailsTable({
         return;
       }
       // Any open dialog owns the keyboard until it closes.
-      if (document.querySelector('[role="dialog"][data-state="open"]')) {
+      if (document.querySelector('[role="dialog"][data-open]')) {
         return;
       }
       event.preventDefault();
@@ -548,16 +548,18 @@ export function EmailsTable({
             the same disclosure the activity panel gives its reputation scope.
           */}
           <Popover>
-            <PopoverTrigger asChild>
-              <Button
-                aria-label="What this list covers"
-                className="-my-2"
-                size="icon-sm"
-                variant="ghost"
-              >
-                <Info className="size-3.5" />
-              </Button>
-            </PopoverTrigger>
+            <PopoverTrigger
+              render={
+                <Button
+                  aria-label="What this list covers"
+                  className="-my-2"
+                  size="icon-sm"
+                  variant="ghost"
+                >
+                  <Info className="size-3.5" />
+                </Button>
+              }
+            />
             <PopoverContent align="start" className="w-80">
               <p className="text-sm">{EMAIL_COVERAGE_EXPLAINER}</p>
             </PopoverContent>
@@ -661,21 +663,23 @@ export function EmailsTable({
                 </SelectContent>
               </Select>
               <Tooltip>
-                <TooltipTrigger asChild>
-                  <Button
-                    disabled={isExporting}
-                    onClick={handleExportClick}
-                    size="icon"
-                    variant="outline"
-                  >
-                    {isExporting ? (
-                      <Loader2 className="h-4 w-4 animate-spin" />
-                    ) : (
-                      <Download className="h-4 w-4" />
-                    )}
-                    <span className="sr-only">Export</span>
-                  </Button>
-                </TooltipTrigger>
+                <TooltipTrigger
+                  render={
+                    <Button
+                      disabled={isExporting}
+                      onClick={handleExportClick}
+                      size="icon"
+                      variant="outline"
+                    >
+                      {isExporting ? (
+                        <Loader2 className="h-4 w-4 animate-spin" />
+                      ) : (
+                        <Download className="h-4 w-4" />
+                      )}
+                      <span className="sr-only">Export</span>
+                    </Button>
+                  }
+                />
                 <TooltipContent>Export as CSV</TooltipContent>
               </Tooltip>
             </ButtonGroup>

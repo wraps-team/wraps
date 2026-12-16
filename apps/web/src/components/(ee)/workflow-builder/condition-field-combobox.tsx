@@ -78,24 +78,23 @@ export function ConditionFieldCombobox({
 
   return (
     <Popover onOpenChange={setOpen} open={open}>
-      <PopoverTrigger asChild>
-        <Button
-          aria-controls={listboxId}
-          aria-expanded={open}
-          className="w-full justify-between"
-          role="combobox"
-          variant="outline"
-        >
-          <span className={cn(!value && "text-muted-foreground")}>
-            {value ? getFieldLabel(value) : "Select field..."}
-          </span>
-          <ChevronsUpDown className="ml-2 h-4 w-4 shrink-0 opacity-50" />
-        </Button>
-      </PopoverTrigger>
-      <PopoverContent
-        align="start"
-        className="w-[var(--radix-popover-trigger-width)] p-0"
-      >
+      <PopoverTrigger
+        render={
+          <Button
+            aria-controls={listboxId}
+            aria-expanded={open}
+            className="w-full justify-between"
+            role="combobox"
+            variant="outline"
+          >
+            <span className={cn(!value && "text-muted-foreground")}>
+              {value ? getFieldLabel(value) : "Select field..."}
+            </span>
+            <ChevronsUpDown className="ml-2 h-4 w-4 shrink-0 opacity-50" />
+          </Button>
+        }
+      />
+      <PopoverContent align="start" className="w-(--anchor-width) p-0">
         <Command>
           <CommandInput placeholder="Search fields..." />
           <CommandList id={listboxId}>
