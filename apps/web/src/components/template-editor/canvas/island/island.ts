@@ -217,22 +217,19 @@ type Session = {
   hadFocus: boolean;
   /** The dashboard refused the last commit: why, whether Enter may send it again, and the runs it refused. */
   refused: { reason: string; retry: boolean; runs: string } | null;
-  /** The last commit's runs. */
-  sent: string;
-  /** Ends the wait for the saving commit's answer (see `SAVE_DEADLINE_MS`). */
+  /** Marks the saving commit as late (see `SAVE_DEADLINE_MS`). */
   deadline?: ReturnType<typeof setTimeout>;
-  /** A commit that ran out of time: its answer may still come, until one is taken. */
-  late: { seq: number; runs: string } | null;
+  /** The saving commit ran out of time: the dashboard's refusal for no commit is taken too. */
+  late: boolean;
 };
 
 /**
- * How long a commit waits, read-only, for the dashboard's answer. The dashboard bounds every step of a save
- * (its queue, the op, a keep and the reads after a conflict), so past this the commit was dropped on the way
- * or its answer lost: the island is editable again with the text and "Couldn't save", and Enter sends it again.
+ * How long a commit waits for the dashboard's answer before the island says it couldn't confirm the save. The
+ * island stays read-only with the text: the dashboard may still be saving it, and ends the edit when it does.
+ * If the commit was dropped on the way, the dashboard holds no commit, so a press elsewhere runs out its
+ * `finish` and it refuses for no commit, which makes the island editable again.
  */
 export const SAVE_DEADLINE_MS = 60_000;
-
-const COULDNT_SAVE = "Couldn't save";
 
 const refusedNote = (reason: string, retry: boolean) =>
   retry
@@ -573,7 +570,9 @@ export function createIsland(): IslandApi {
       const note = make("div");
       note.className = "status";
       setAttr.call(note, "role", "status");
-      note.textContent = "Saving...";
+      note.textContent = cur.late
+        ? "Couldn't confirm the save. Your text is kept; click elsewhere in the dashboard to try again."
+        : "Saving...";
       append.call(bar, note);
       placeBar(view);
       return;
@@ -1001,8 +1000,7 @@ export function createIsland(): IslandApi {
       seq: 0,
       hadFocus: false,
       refused: null,
-      sent: "",
-      late: null,
+      late: false,
     };
     view.focus();
     const placed = at ? selectionAt(view, at) : null;
@@ -1057,7 +1055,7 @@ export function createIsland(): IslandApi {
     commits += 1;
     const seq = commits;
     cur.seq = seq;
-    cur.sent = now;
+    cur.late = false;
     cur.saving = true;
     cur.hadFocus = view.hasFocus();
     cur.field = null;
@@ -1067,8 +1065,8 @@ export function createIsland(): IslandApi {
     clearTimeout(cur.deadline);
     cur.deadline = setTimeout(() => {
       if (cur?.saving && cur.seq === seq) {
-        cur.late = { seq, runs: cur.sent };
-        refuse(COULDNT_SAVE, true);
+        cur.late = true;
+        renderBar(cur.view);
       }
     }, SAVE_DEADLINE_MS);
   }
@@ -1076,41 +1074,27 @@ export function createIsland(): IslandApi {
   /**
    * Takes an answer only for the commit that is saving (its `seq`), or a refusal for no commit while none is: a
    * timeout's refusal that crossed a late commit doesn't make the island editable under that commit's save.
-   * The answer to a commit that ran out of time is taken too: the dashboard was still saving it, so it dropped
-   * any commit sent since. Its `saved` closes the island only over the text it saved.
+   * Once the commit ran out of time, a refusal for no commit is taken too: the dashboard refuses for no commit
+   * only from its `finish` timeout, which runs only while it holds no commit, so this one was dropped.
    */
   function answer(message: unknown) {
     const m = parseAnswer(message);
     if (!(m && cur) || m.id !== cur.payload.id) {
       return;
     }
-    const late = cur.late !== null && m.seq === cur.late.seq ? cur.late : null;
-    const taken =
-      late !== null || (cur.saving ? m.seq === cur.seq : m.seq === undefined);
+    const taken = cur.saving
+      ? m.seq === cur.seq || (cur.late && m.seq === undefined)
+      : m.seq === undefined;
     if (!taken) {
       return;
     }
     clearTimeout(cur.deadline);
-    cur.late = null;
+    cur.late = false;
     if (m.type === "wraps-canvas:saved") {
-      closeSaved(late);
+      teardown(true);
       return;
     }
     refuse(m.reason, m.retry);
-  }
-
-  /** The dashboard saved the commit; one that ran out of time (`late`) only if it is still the text shown. */
-  function closeSaved(late: { runs: string } | null) {
-    if (!cur) {
-      return;
-    }
-    const now = JSON.stringify(docToRuns(cur.view.state.doc, cur.hints));
-    if (late !== null && now !== late.runs) {
-      // Saved, but not this text, and the dashboard has ended the edit.
-      refuse(COULDNT_SAVE, false);
-      return;
-    }
-    teardown(true);
   }
 
   /**
