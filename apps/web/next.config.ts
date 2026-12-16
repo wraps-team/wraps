@@ -14,7 +14,7 @@ const nextConfig: NextConfig = {
   productionBrowserSourceMaps: true,
 
   experimental: {
-    optimizePackageImports: ["lucide-react", "@radix-ui/react-icons"],
+    optimizePackageImports: ["lucide-react"],
 
     // The contact importer posts every mapped row to a Server Action in one
     // body. The 1 MB default rejected real customer files at the framework
