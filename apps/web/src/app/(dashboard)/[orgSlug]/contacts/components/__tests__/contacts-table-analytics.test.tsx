@@ -137,8 +137,8 @@ function renderTable(ui: ReactElement) {
   );
 }
 
-// jsdom has no Pointer Events implementation; Radix Select's trigger calls
-// these during open/close. Matches emails-table-navigation.test.tsx's stub.
+// jsdom has no Pointer Events implementation; the select trigger calls these
+// during open/close. Matches emails-table-navigation.test.tsx's stub.
 function stubPointerEvents() {
   Element.prototype.hasPointerCapture = () => false;
   Element.prototype.setPointerCapture = () => undefined;
@@ -158,8 +158,8 @@ beforeEach(() => {
   currentSearchParams = new URLSearchParams();
 });
 
-// Radix FocusScope dispatches its unmount event from a setTimeout(0). Let it
-// fire before vitest tears down jsdom, or it lands as an unhandled error.
+// A popup's focus scope can dispatch its unmount event from a setTimeout(0).
+// Let it fire before vitest tears down jsdom, or it lands as an unhandled error.
 afterEach(async () => {
   cleanup();
   await new Promise((resolve) => setTimeout(resolve, 0));

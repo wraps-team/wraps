@@ -117,7 +117,7 @@ function renderSheet(
   return { onClose, onSave };
 }
 
-// Radix FocusScope dispatches its unmount event from a setTimeout(0). Let it
+// A popup's focus scope can dispatch its unmount event from a setTimeout(0). Let it
 // fire before vitest tears down jsdom, or it lands as an unhandled error.
 afterEach(async () => {
   cleanup();
@@ -389,7 +389,7 @@ describe("Save sends only the fields the user changed", () => {
     expect(sent.emailStatus).toBeUndefined();
   });
 
-  // Radix Select needs these in jsdom; set per test, restored after each.
+  // The select needs these in jsdom; set per test, restored after each.
   const original = {
     hasPointerCapture: Element.prototype.hasPointerCapture,
     setPointerCapture: Element.prototype.setPointerCapture,

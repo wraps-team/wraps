@@ -150,6 +150,9 @@ describe("parts with a render prop keep a link a link in server HTML", () => {
         expect(open).not.toMatch(DISABLED_ATTR);
         expect(open).not.toMatch(ROLE_BUTTON);
       }
+      expect(html.match(new RegExp(`<${tag}\\b[^>]*id="t"`, "g"))).toHaveLength(
+        5
+      );
     });
 
     it("a menu button with a tooltip", () => {

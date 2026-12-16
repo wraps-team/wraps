@@ -59,8 +59,8 @@ vi.mock("@/actions/segments", () => ({
 
 import { SegmentsTable } from "../segments-table";
 
-// jsdom has no ResizeObserver, which Radix's Select measures its trigger
-// with, and no Pointer Events implementation - matches segments-table.test.tsx.
+// jsdom has no ResizeObserver and no Pointer Events implementation; the
+// select and menu popups use both. Matches segments-table.test.tsx.
 globalThis.ResizeObserver ??= class {
   observe() {
     // no layout in jsdom
