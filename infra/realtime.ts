@@ -19,7 +19,7 @@
  * imports the routes from here).
  */
 
-import { realtimeTicketSecret, sentryEnv } from "./secrets";
+import { axiomToken, realtimeTicketSecret, sentryEnv } from "./secrets";
 import { realtimeConnections } from "./tables";
 
 export const realtime = new sst.aws.ApiGatewayWebSocket("Realtime", {
@@ -65,6 +65,9 @@ export const realtimeConnectRoute = realtime.route("$connect", {
   handler: "apps/api/src/realtime/connect.handler",
   environment: {
     NODE_ENV: "production",
+    // Log lines go to Axiom as well as CloudWatch, as ApiHandler's and the crons' do.
+    AXIOM_TOKEN: axiomToken.value,
+    AXIOM_DATASET: "wraps",
     REALTIME_TICKET_SECRET: realtimeTicketSecret.value,
     REALTIME_TABLE_NAME: realtimeConnections.name,
     REALTIME_MAX_CONNECTIONS_PER_ORG: "200",
@@ -88,6 +91,9 @@ export const realtimeDisconnectRoute = realtime.route("$disconnect", {
   handler: "apps/api/src/realtime/disconnect.handler",
   environment: {
     NODE_ENV: "production",
+    // Log lines go to Axiom as well as CloudWatch, as ApiHandler's and the crons' do.
+    AXIOM_TOKEN: axiomToken.value,
+    AXIOM_DATASET: "wraps",
     REALTIME_TABLE_NAME: realtimeConnections.name,
     ...sentryEnv,
   },
@@ -104,6 +110,9 @@ export const realtimeDefaultRoute = realtime.route("$default", {
   handler: "apps/api/src/realtime/default.handler",
   environment: {
     NODE_ENV: "production",
+    // Log lines go to Axiom as well as CloudWatch, as ApiHandler's and the crons' do.
+    AXIOM_TOKEN: axiomToken.value,
+    AXIOM_DATASET: "wraps",
     REALTIME_TABLE_NAME: realtimeConnections.name,
     REALTIME_MANAGEMENT_ENDPOINT: realtime.managementEndpoint,
     ...sentryEnv,
