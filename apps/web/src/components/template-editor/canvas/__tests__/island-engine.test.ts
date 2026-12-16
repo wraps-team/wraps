@@ -389,13 +389,13 @@ describe("the island's runs and the engine", () => {
 
   // Every edit kind on every block of a template: about 1.6 s of CPU a template
   // on average, 72 s for the corpus (46 templates), too much for every local run.
-  // A local run walks every 4th template; CI (`CI` is set) and `pnpm test:corpus-full`
-  // walk them all. One test per template, so a failure names its template and
+  // A local run walks every 4th template; CI (test.yml sets `CORPUS_FULL`) and
+  // `pnpm test:corpus-full` walk them all. One test per template, so a failure names its template and
   // the work is not one test of minutes. The timeout only has to outlast the
   // wall time a loaded machine needs for the CPU a template costs: this is
   // synchronous work, which Vitest cannot interrupt, and the test asserts
   // correctness, not speed.
-  const FULL = Boolean(process.env.CI || process.env.CORPUS_FULL);
+  const FULL = process.env.CORPUS_FULL === "1";
   const SAMPLE_EVERY = 4;
   const allEntries = corpus();
   const entries = allEntries.filter((_, i) => FULL || i % SAMPLE_EVERY === 0);

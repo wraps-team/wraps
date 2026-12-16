@@ -256,6 +256,9 @@ jobs:
           # Test sends that build those links throw without this.
           NEXT_PUBLIC_API_URL: http://localhost:3001
           CORS_ORIGIN: http://localhost:3000
+          # The island-engine corpus walk takes every 4th template unless this
+          # is set; CI walks all of them (apps/web/CLAUDE.md, Testing).
+          CORPUS_FULL: "1"
 
   test-db:
     if: github.repository == 'wraps-team/wraps'
