@@ -305,3 +305,78 @@ describe("upsertTemplateFromCli: what a push writes", () => {
     }
   });
 });
+
+describe("upsertTemplateFromCli: ifMatch in the UPDATE's WHERE", () => {
+  it("a stale ifMatch is a conflict that reports the stored source's hash, and writes nothing", async () => {
+    await upsertTemplateFromCli(cli(), { body: body() });
+    const r = await upsertTemplateFromCli(cli(), {
+      body: body({ source: SIMPLE_V2 }),
+      ifMatch: sha(SIMPLE_V2),
+    });
+    expect(r).toMatchObject({
+      conflict: true,
+      lastEditedFrom: "cli",
+      currentSourceHash: sha(SIMPLE),
+    });
+    expect((await rowBySlug("welcome"))?.source).toBe(SIMPLE);
+  });
+
+  it("a hash ifMatch with no row creates the template (a dashboard delete is re-pushed)", async () => {
+    const r = await upsertTemplateFromCli(cli(), {
+      body: body(),
+      ifMatch: sha(SIMPLE_V2),
+    });
+    expect(r).toMatchObject({ created: true });
+    expect(r.conflict).toBeUndefined();
+    expect((await rowBySlug("welcome"))?.source).toBe(SIMPLE);
+  });
+
+  it("two concurrent pushes with the same ifMatch: one wins, one conflicts", async () => {
+    await upsertTemplateFromCli(cli(), { body: body() });
+    const third = SIMPLE.replace("Hello", "Hey");
+    const results = await Promise.all([
+      upsertTemplateFromCli(cli(), {
+        body: body({ source: SIMPLE_V2 }),
+        ifMatch: sha(SIMPLE),
+      }),
+      upsertTemplateFromCli(cli(), {
+        body: body({ source: third }),
+        ifMatch: sha(SIMPLE),
+      }),
+    ]);
+    expect(results.map((r) => r.conflict === true).sort()).toEqual([
+      false,
+      true,
+    ]);
+    const winner = results.find((r) => !r.conflict);
+    const loser = results.find((r) => r.conflict);
+    const stored = (await rowBySlug("welcome"))?.source;
+    expect(loser?.currentSourceHash).toBe(sha(stored as string));
+    expect(winner?.created).toBe(false);
+  });
+
+  it("two concurrent first pushes of one slug, no ifMatch: both succeed, one creates", async () => {
+    const results = await Promise.all([
+      upsertTemplateFromCli(cli(), { body: body() }),
+      upsertTemplateFromCli(cli(), { body: body({ source: SIMPLE_V2 }) }),
+    ]);
+    expect(results.map((r) => r.conflict ?? false)).toEqual([false, false]);
+    expect(results.map((r) => r.created).sort()).toEqual([false, true]);
+    expect(new Set(results.map((r) => r.id)).size).toBe(1);
+  });
+
+  it('two concurrent first pushes of one slug with ifMatch "empty": one creates, one conflicts', async () => {
+    const results = await Promise.all([
+      upsertTemplateFromCli(cli(), { body: body(), ifMatch: IF_MATCH_EMPTY }),
+      upsertTemplateFromCli(cli(), {
+        body: body({ source: SIMPLE_V2 }),
+        ifMatch: IF_MATCH_EMPTY,
+      }),
+    ]);
+    expect(results.map((r) => r.conflict === true).sort()).toEqual([
+      false,
+      true,
+    ]);
+    expect(results.find((r) => !r.conflict)?.created).toBe(true);
+  });
+});

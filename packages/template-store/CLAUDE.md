@@ -30,7 +30,7 @@ Create, save, patch, duplicate, restore and CLI push set it. `markPublished`/`ma
 
 ### 5. `ifMatch` lives in the UPDATE's WHERE
 
-Never pre-check it with a SELECT. Zero rows updated while the row exists is a conflict (`{ kind: "conflict", current }`); null or absent keeps last-write-wins. `IF_MATCH_EMPTY` (`"empty"`) matches only a row whose source IS NULL, so the first write to a template created without a source can't overwrite one written elsewhere; an empty-string source has a hash and is not "empty". `ifMatchPredicate` (`src/write-helpers.ts`) and the CLI's `isPushConflict` (`src/cli.ts`) both honour it. `upsertTemplateFromCli` accepts `ifMatch` in TypeScript, but the push routes don't expose it yet (plan 096), so pushes keep the old `lastEditedFrom` rule.
+Never pre-check it with a SELECT. Zero rows updated while the row exists is a conflict (`{ kind: "conflict", current }`); null or absent keeps last-write-wins. `IF_MATCH_EMPTY` (`"empty"`) matches only a row whose source IS NULL, so the first write to a template created without a source can't overwrite one written elsewhere; an empty-string source has a hash and is not "empty". `ifMatchPredicate` (`src/write-helpers.ts`) is the one implementation, and `upsertTemplateFromCli` puts it in its UPDATE's WHERE as well. The push routes take an optional `ifMatch` per template; without it, the old rule (a row last edited from the dashboard or the API refuses the push unless `force`) sits in the same WHERE. A push creates a missing row with `ON CONFLICT (organization_id, slug) DO NOTHING`, so two first pushes of one slug never hit the unique index. The library write (`putLibraryFile`) follows the same rule against its own table.
 
 ### 6. Store only `compiledHtml` from a compile that compiled
 
