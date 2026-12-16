@@ -27,6 +27,12 @@ import {
   CollapsibleTrigger,
 } from "@wraps/ui/components/ui/collapsible";
 import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogTitle,
+} from "@wraps/ui/components/ui/dialog";
+import {
   RadioGroup,
   RadioGroupItem,
 } from "@wraps/ui/components/ui/radio-group";
@@ -135,7 +141,7 @@ describe("Select", () => {
     await user.keyboard("{ArrowDown}");
     await user.keyboard(key);
     await waitFor(() => expect(onValueChange).toHaveBeenCalled());
-    expect(typeof onValueChange.mock.calls[0]?.[0]).toBe("string");
+    expect(onValueChange.mock.calls[0]?.[0]).toBe("pro");
   });
 
   it("closes with Escape and keeps the value", async () => {
@@ -174,12 +180,16 @@ describe("Select", () => {
     const onSubmit = vi.fn((event: { preventDefault: () => void }) =>
       event.preventDefault()
     );
-    render(
+    const { container } = render(
       <form onSubmit={onSubmit}>
         <PlanSelect />
       </form>
     );
     await user.click(screen.getByRole("combobox", { name: "Plan" }));
+    const listbox = await screen.findByRole("listbox");
+    // The open list renders outside the form, so it inherits neither the form
+    // nor its ancestors' styles.
+    expect(container.querySelector("form")).not.toContainElement(listbox);
     await user.click(await screen.findByRole("option", { name: "Pro" }));
     expect(onSubmit).not.toHaveBeenCalled();
   });
@@ -198,6 +208,77 @@ describe("Select", () => {
     onRowClick.mockClear();
     await user.click(await screen.findByRole("option", { name: "Pro" }));
     expect(onRowClick).not.toHaveBeenCalled();
+  });
+
+  it("shows nothing, not the raw value, when no item matches", async () => {
+    const { rerender } = render(<PlanSelect value="gone-account" />);
+    const trigger = screen.getByRole("combobox", { name: "Plan" });
+    // Radix showed the placeholder only for an empty value, and nothing for a
+    // value no item declares.
+    await waitFor(() => expect(trigger).toHaveTextContent(""));
+    expect(trigger).not.toHaveTextContent("gone-account");
+    expect(trigger).not.toHaveTextContent("Pick a plan");
+    rerender(<PlanSelect value="team" />);
+    await waitFor(() => expect(trigger).toHaveTextContent("Team"));
+  });
+
+  it("still shows the label when a helper component renders the items", async () => {
+    function Options() {
+      return (
+        <>
+          <SelectItem value="a">Alpha</SelectItem>
+          <SelectItem value="b">Beta</SelectItem>
+        </>
+      );
+    }
+    render(
+      <Select value="b">
+        <SelectTrigger aria-label="Letter">
+          <SelectValue placeholder="Pick" />
+        </SelectTrigger>
+        <SelectContent>
+          <Options />
+        </SelectContent>
+      </Select>
+    );
+    await waitFor(() =>
+      expect(
+        screen.getByRole("combobox", { name: "Letter" })
+      ).toHaveTextContent("Beta")
+    );
+  });
+
+  it("works inside a dialog: picks by mouse and by keyboard, and Escape closes only the list", async () => {
+    const user = userEvent.setup();
+    const onValueChange = vi.fn();
+    render(
+      <Dialog defaultOpen>
+        <DialogContent>
+          <DialogTitle>Invite</DialogTitle>
+          <DialogDescription>Pick a role</DialogDescription>
+          <PlanSelect onValueChange={onValueChange} />
+        </DialogContent>
+      </Dialog>
+    );
+    const trigger = screen.getByRole("combobox", { name: "Plan" });
+    await user.click(trigger);
+    await user.click(await screen.findByRole("option", { name: "Pro" }));
+    expect(onValueChange.mock.calls.at(-1)?.[0]).toBe("pro");
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+
+    trigger.focus();
+    await user.keyboard("{ArrowDown}");
+    await screen.findByRole("option", { name: "Team" });
+    await user.keyboard("{ArrowDown}{Enter}");
+    await waitFor(() => expect(onValueChange.mock.calls.length).toBe(2));
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+
+    await user.click(trigger);
+    await screen.findByRole("listbox");
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("listbox")).toBeNull());
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    expect(trigger).toHaveFocus();
   });
 });
 
@@ -369,6 +450,36 @@ describe("Toggle and ToggleGroup", () => {
     );
     await user.click(screen.getByRole("button", { name: "Table" }));
     expect(onValueChange).toHaveBeenLastCalledWith("");
+  });
+
+  it("single mode chooses with Enter and Space", async () => {
+    const user = userEvent.setup();
+    const onValueChange = vi.fn();
+    render(
+      <ToggleGroup
+        defaultValue="grid"
+        onValueChange={onValueChange}
+        type="single"
+      >
+        <ToggleGroupItem value="grid">Grid</ToggleGroupItem>
+        <ToggleGroupItem value="table">Table</ToggleGroupItem>
+        <ToggleGroupItem value="list">List</ToggleGroupItem>
+      </ToggleGroup>
+    );
+    screen.getByRole("button", { name: "Table" }).focus();
+    await user.keyboard("{Enter}");
+    expect(onValueChange.mock.calls.at(-1)?.[0]).toBe("table");
+    screen.getByRole("button", { name: "List" }).focus();
+    await user.keyboard(" ");
+    expect(onValueChange.mock.calls.at(-1)?.[0]).toBe("list");
+    expect(screen.getByRole("button", { name: "List" })).toHaveAttribute(
+      "aria-pressed",
+      "true"
+    );
+    expect(screen.getByRole("button", { name: "Table" })).toHaveAttribute(
+      "aria-pressed",
+      "false"
+    );
   });
 
   it("multiple mode gives an array, and Enter and Space press an item", async () => {
@@ -588,6 +699,59 @@ describe("server HTML for triggers that are not buttons", () => {
     );
     expect(select).not.toMatch(/<span[^>]*\sdisabled[=\s>]/);
     expect(select).not.toMatch(/<span[^>]*\stype=/);
+  });
+});
+
+describe("server HTML per trigger: span, link and Button", () => {
+  const html = (node: React.ReactElement) => renderToString(node);
+
+  it("RadioGroupItem", () => {
+    const radio = (render: React.ReactElement) =>
+      html(
+        <RadioGroup>
+          <RadioGroupItem render={render} value="a" />
+        </RadioGroup>
+      );
+    expect(radio(<span />)).not.toMatch(/<span[^>]*\stype=/);
+    expect(radio(<a href="/x" />)).not.toMatch(/<a[^>]*\stype=/);
+    expect(radio(<Button />)).toMatch(/<button[^>]*\stype="button"/);
+  });
+
+  it("ToggleGroupItem", () => {
+    const item = (render: React.ReactElement) =>
+      html(
+        <ToggleGroup type="single">
+          <ToggleGroupItem render={render} value="a">
+            A
+          </ToggleGroupItem>
+        </ToggleGroup>
+      );
+    expect(item(<span />)).not.toMatch(/<span[^>]*\stype=/);
+    expect(item(<a href="/x" />)).not.toMatch(/<a[^>]*\stype=/);
+    expect(item(<Button />)).toMatch(/<button[^>]*\stype="button"/);
+  });
+
+  it("TabsTrigger and SelectTrigger as a Button", () => {
+    expect(
+      html(
+        <Tabs defaultValue="a">
+          <TabsList>
+            <TabsTrigger render={<Button />} value="a">
+              A
+            </TabsTrigger>
+          </TabsList>
+        </Tabs>
+      )
+    ).toMatch(/<button[^>]*\stype="button"/);
+    expect(
+      html(
+        <Select>
+          <SelectTrigger render={<Button />}>
+            <SelectValue />
+          </SelectTrigger>
+        </Select>
+      )
+    ).toMatch(/<button[^>]*\stype="button"/);
   });
 });
 
