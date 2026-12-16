@@ -20,21 +20,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ContactWithMeta } from "@/lib/contacts";
 import type { TopicWithMeta } from "@/lib/topics";
 
-// Radix's Select/DropdownMenu content measures its trigger via
-// @radix-ui/react-use-size, which jsdom has no ResizeObserver for. Matches
-// emails-table's test setup.
-globalThis.ResizeObserver ??= class {
-  observe() {
-    // no layout in jsdom, so nothing to report
-  }
-  unobserve() {
-    // no-op
-  }
-  disconnect() {
-    // no-op
-  }
-} as unknown as typeof ResizeObserver;
-
 const capture = vi.fn();
 vi.mock("posthog-js", () => ({
   default: { capture: (...args: unknown[]) => capture(...args) },
