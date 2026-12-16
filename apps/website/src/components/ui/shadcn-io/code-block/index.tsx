@@ -71,7 +71,6 @@ import {
   SiVuedotjs,
   SiWebassembly,
 } from "@icons-pack/react-simple-icons";
-import { useControllableState } from "@radix-ui/react-use-controllable-state";
 import { Button } from "@wraps/ui/components/ui/button";
 import {
   Select,
@@ -82,7 +81,14 @@ import {
 } from "@wraps/ui/components/ui/select";
 import { CheckIcon, CopyIcon } from "lucide-react";
 import type { ComponentProps, HTMLAttributes, ReactNode } from "react";
-import { createContext, useContext, useEffect, useState } from "react";
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import { cn } from "@/lib/utils";
 
 export type BundledLanguage = string;
@@ -268,6 +274,38 @@ export function resolveDefaultCodeBlockValue(
   data: CodeBlockData[]
 ): string {
   return defaultValue ?? data[0]?.language ?? "";
+}
+
+/**
+ * State that is controlled when `prop` is given and local otherwise. A change
+ * calls `onChange` with the new value, in both modes, and only when it differs.
+ */
+export function useControllableState<T>({
+  prop,
+  defaultProp,
+  onChange,
+}: {
+  prop: T | undefined;
+  defaultProp: T;
+  onChange?: (value: T) => void;
+}): [T, (value: T) => void] {
+  const [uncontrolled, setUncontrolled] = useState(defaultProp);
+  const controlled = prop !== undefined;
+  const value = controlled ? prop : uncontrolled;
+  const latest = useRef({ value, controlled, onChange });
+  latest.current = { value, controlled, onChange };
+
+  const setValue = useCallback((next: T) => {
+    const current = latest.current;
+    if (!current.controlled) {
+      setUncontrolled(next);
+    }
+    if (next !== current.value) {
+      current.onChange?.(next);
+    }
+  }, []);
+
+  return [value, setValue];
 }
 
 export const CodeBlock = ({

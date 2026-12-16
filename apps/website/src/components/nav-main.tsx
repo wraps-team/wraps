@@ -76,27 +76,27 @@ export function NavMain({
                     {item.items?.map((subItem) => (
                       <SidebarMenuSubItem key={subItem.title}>
                         <SidebarMenuSubButton
-                          asChild
                           className="cursor-pointer"
                           isActive={pathname === subItem.url}
+                          render={
+                            <Link
+                              href={subItem.url}
+                              rel={
+                                item.title === "Auth Pages" ||
+                                item.title === "Errors"
+                                  ? "noopener noreferrer"
+                                  : undefined
+                              }
+                              target={
+                                item.title === "Auth Pages" ||
+                                item.title === "Errors"
+                                  ? "_blank"
+                                  : undefined
+                              }
+                            />
+                          }
                         >
-                          <Link
-                            href={subItem.url}
-                            rel={
-                              item.title === "Auth Pages" ||
-                              item.title === "Errors"
-                                ? "noopener noreferrer"
-                                : undefined
-                            }
-                            target={
-                              item.title === "Auth Pages" ||
-                              item.title === "Errors"
-                                ? "_blank"
-                                : undefined
-                            }
-                          >
-                            <span>{subItem.title}</span>
-                          </Link>
+                          <span>{subItem.title}</span>
                         </SidebarMenuSubButton>
                       </SidebarMenuSubItem>
                     ))}
@@ -105,15 +105,13 @@ export function NavMain({
               </>
             ) : (
               <SidebarMenuButton
-                asChild
                 className="cursor-pointer"
                 isActive={pathname === item.url}
+                render={<Link href={item.url} />}
                 tooltip={item.title}
               >
-                <Link href={item.url}>
-                  {item.icon && <item.icon />}
-                  <span>{item.title}</span>
-                </Link>
+                {item.icon && <item.icon />}
+                <span>{item.title}</span>
               </SidebarMenuButton>
             )}
           </Collapsible>

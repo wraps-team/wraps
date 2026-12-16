@@ -159,28 +159,24 @@ export function SMSRecentActivity({ orgSlug }: { orgSlug: string }) {
             const badgeConfig = getActivityBadgeConfig(activity.eventStatus);
             return (
               <Fragment key={activity.id}>
-                <Item asChild>
-                  <Link href={`/${orgSlug}/sms/${messageId}`}>
-                    <ItemMedia>
-                      {getActivityIcon(activity.eventStatus)}
-                    </ItemMedia>
-                    <ItemContent>
-                      <ItemTitle>
-                        {formatPhoneNumber(activity.destinationNumber)}
-                      </ItemTitle>
-                      <ItemDescription>
-                        {formatTimestamp(activity.timestamp)}
-                        {activity.segments && activity.segments > 1 && (
-                          <span className="ml-2">
-                            ({activity.segments} segments)
-                          </span>
-                        )}
-                      </ItemDescription>
-                    </ItemContent>
-                    <Badge className="ml-auto" variant={badgeConfig.variant}>
-                      {badgeConfig.label}
-                    </Badge>
-                  </Link>
+                <Item render={<Link href={`/${orgSlug}/sms/${messageId}`} />}>
+                  <ItemMedia>{getActivityIcon(activity.eventStatus)}</ItemMedia>
+                  <ItemContent>
+                    <ItemTitle>
+                      {formatPhoneNumber(activity.destinationNumber)}
+                    </ItemTitle>
+                    <ItemDescription>
+                      {formatTimestamp(activity.timestamp)}
+                      {activity.segments && activity.segments > 1 && (
+                        <span className="ml-2">
+                          ({activity.segments} segments)
+                        </span>
+                      )}
+                    </ItemDescription>
+                  </ItemContent>
+                  <Badge className="ml-auto" variant={badgeConfig.variant}>
+                    {badgeConfig.label}
+                  </Badge>
                 </Item>
                 {index !== activities.length - 1 && <ItemSeparator />}
               </Fragment>

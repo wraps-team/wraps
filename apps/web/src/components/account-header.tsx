@@ -26,10 +26,10 @@ export function AccountHeader({
       <Breadcrumb>
         <BreadcrumbList>
           <BreadcrumbItem>
-            <BreadcrumbLink asChild>
-              <Link href={`/${orgSlug}/settings/aws-accounts`}>
-                AWS Accounts
-              </Link>
+            <BreadcrumbLink
+              render={<Link href={`/${orgSlug}/settings/aws-accounts`} />}
+            >
+              AWS Accounts
             </BreadcrumbLink>
           </BreadcrumbItem>
           <BreadcrumbSeparator />

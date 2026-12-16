@@ -1,8 +1,13 @@
 "use client";
 
 import { Button } from "@wraps/ui/components/ui/button";
+import {
+  Tabs,
+  TabsContent,
+  TabsList,
+  TabsTrigger,
+} from "@wraps/ui/components/ui/tabs";
 import { Check, ClipboardCopy } from "lucide-react";
-import { Tabs } from "radix-ui";
 import { useState } from "react";
 import { AWS_NEW_ACCOUNT_CREDIT } from "@/lib/ses-cost";
 import { trackEvent } from "@/utils/analytics";
@@ -16,8 +21,11 @@ export type SetupAgentLinks = {
   prompt: string;
 };
 
+// The shared tabs bring their own pill styling; these classes undo it so the
+// two options read as the bordered cards they were. `data-selected` is UI SDK's
+// state attribute for the chosen tab.
 const TRIGGER =
-  "flex flex-1 cursor-pointer flex-col items-start gap-0.5 border border-border px-4 py-3 text-left text-foreground focus-visible:outline-2 focus-visible:outline-ring focus-visible:-outline-offset-2 data-[state=active]:border-foreground data-[state=active]:bg-foreground data-[state=active]:text-background";
+  "h-auto flex-1 cursor-pointer flex-col items-start justify-start gap-0.5 whitespace-normal rounded-none border border-border px-4 py-3 text-left font-normal text-base text-foreground transition-none focus-visible:border-border focus-visible:outline-2 focus-visible:outline-ring focus-visible:-outline-offset-2 focus-visible:ring-0 data-selected:border-foreground data-selected:bg-foreground data-selected:text-background dark:text-foreground dark:data-selected:border-foreground dark:data-selected:bg-foreground dark:data-selected:text-background";
 
 const TILE =
   "group flex w-full cursor-pointer items-center gap-3 border border-border bg-background px-4 py-3 text-left text-foreground hover:border-foreground focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2 motion-reduce:transition-none";
@@ -131,25 +139,26 @@ const ILLUSTRATION = [
 
 export function SetupPaths({ links }: { links: SetupAgentLinks }) {
   return (
-    <Tabs.Root defaultValue="browser">
-      <Tabs.List
+    <Tabs className="gap-0" defaultValue="browser">
+      <TabsList
         aria-label="How to connect your AWS account"
-        className="mb-8 grid gap-3 sm:grid-cols-2"
+        className="mb-8 grid h-auto w-full items-stretch justify-normal gap-3 rounded-none bg-transparent p-0 text-foreground sm:grid-cols-2"
       >
-        <Tabs.Trigger className={TRIGGER} value="browser">
+        <TabsTrigger className={TRIGGER} value="browser">
           <b className="font-semibold">In your browser</b>
           <span className="text-xs opacity-80">No terminal needed</span>
-        </Tabs.Trigger>
-        <Tabs.Trigger className={TRIGGER} value="agent">
+        </TabsTrigger>
+        <TabsTrigger className={TRIGGER} value="agent">
           <b className="font-semibold">With your AI agent</b>
           <span className="text-xs opacity-80">
             If you use Claude or Cursor
           </span>
-        </Tabs.Trigger>
-      </Tabs.List>
+        </TabsTrigger>
+      </TabsList>
 
-      <Tabs.Content
-        className="focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-4"
+      <TabsContent
+        className="focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring focus-visible:outline-offset-4"
+        tabIndex={0}
         value="browser"
       >
         <div className="grid items-start gap-8 lg:grid-cols-2">
@@ -210,10 +219,11 @@ export function SetupPaths({ links }: { links: SetupAgentLinks }) {
             />
           </FlowBox>
         </div>
-      </Tabs.Content>
+      </TabsContent>
 
-      <Tabs.Content
-        className="focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-4"
+      <TabsContent
+        className="focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring focus-visible:outline-offset-4"
+        tabIndex={0}
         value="agent"
       >
         <div className="grid items-start gap-8 lg:grid-cols-2">
@@ -309,7 +319,7 @@ export function SetupPaths({ links }: { links: SetupAgentLinks }) {
             </ol>
           </FlowBox>
         </div>
-      </Tabs.Content>
-    </Tabs.Root>
+      </TabsContent>
+    </Tabs>
   );
 }

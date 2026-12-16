@@ -185,14 +185,17 @@ export function NavMain({
                     const active = isSubItemActive(subItem.url, item.items);
                     return (
                       <SidebarMenuSubItem key={subItem.title}>
-                        <SidebarMenuSubButton asChild isActive={active}>
-                          <Link
-                            aria-current={active ? "page" : undefined}
-                            href={subItem.url}
-                            prefetch={false}
-                          >
-                            <span>{subItem.title}</span>
-                          </Link>
+                        <SidebarMenuSubButton
+                          isActive={active}
+                          render={
+                            <Link
+                              aria-current={active ? "page" : undefined}
+                              href={subItem.url}
+                              prefetch={false}
+                            />
+                          }
+                        >
+                          <span>{subItem.title}</span>
                         </SidebarMenuSubButton>
                       </SidebarMenuSubItem>
                     );
