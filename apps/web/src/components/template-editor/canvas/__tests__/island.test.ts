@@ -13,6 +13,7 @@ import {
   createIsland,
   type EditPayload,
   type IslandMessage,
+  SAVE_DEADLINE_MS,
 } from "../island/island";
 import { cleanPastedHTML } from "../island/paste";
 import { docToRuns, makeSchema, runsToDoc } from "../island/schema";
@@ -762,6 +763,126 @@ describe("answers name the commit they answer", () => {
     expect(bar().root.querySelector("[role=alert]")?.textContent).toBe(
       "Not saved: Couldn't save. Press Enter to try again, or Esc to discard."
     );
+  });
+});
+
+describe("a commit the dashboard doesn't answer", () => {
+  const ID = "0.1#aaaaaa";
+  const NOTE =
+    "Not saved: Couldn't save. Press Enter to try again, or Esc to discard.";
+  type Commit = Extract<IslandMessage, { type: "wraps-canvas:commit" }>;
+  const commitsOf = (sent: IslandMessage[]) =>
+    sent.filter((m): m is Commit => m.type === "wraps-canvas:commit");
+  const note = () => bar().root.querySelector("[role=alert]")?.textContent;
+
+  /** Mounts, types, presses Enter, and lets the save run out of time with no answer. */
+  function timedOut() {
+    vi.useFakeTimers();
+    const m = mount();
+    m.view.dispatch(m.view.state.tr.insertText("Please ", 0));
+    key(m.view, "Enter");
+    expect(m.view.editable).toBe(false);
+    vi.advanceTimersByTime(SAVE_DEADLINE_MS);
+    return { ...m, first: commitsOf(m.sent)[0] as Commit };
+  }
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("is saving until the deadline, then editable with the person's text and Couldn't save, and Enter sends it again", () => {
+    vi.useFakeTimers();
+    const m = mount();
+    m.view.dispatch(m.view.state.tr.insertText("Please ", 0));
+    key(m.view, "Enter");
+    vi.advanceTimersByTime(SAVE_DEADLINE_MS - 1);
+    expect(m.view.editable).toBe(false);
+    vi.advanceTimersByTime(1);
+    expect(m.island.active()).toBe(true);
+    expect(m.view.editable).toBe(true);
+    expect(m.view.state.doc.textContent).toBe("Please Read the guide now.");
+    expect(note()).toBe(NOTE);
+    key(m.view, "Enter");
+    const commits = commitsOf(m.sent);
+    expect(commits).toHaveLength(2);
+    expect(commits[1]?.runs).toEqual(commits[0]?.runs);
+    expect(commits[1]?.seq).not.toBe(commits[0]?.seq);
+  });
+
+  it("a commit answered in time doesn't run out of time later", () => {
+    vi.useFakeTimers();
+    const m = mount();
+    m.view.dispatch(m.view.state.tr.insertText("Please ", 0));
+    key(m.view, "Enter");
+    const seq = commitsOf(m.sent)[0]?.seq;
+    m.island.answer({
+      type: "wraps-canvas:refused",
+      id: ID,
+      nonce: "n",
+      reason: "Too many changes at once",
+      retry: true,
+      seq,
+    });
+    vi.advanceTimersByTime(SAVE_DEADLINE_MS);
+    expect(note()).toBe(
+      "Not saved: Too many changes at once. Press Enter to try again, or Esc to discard."
+    );
+  });
+
+  it("the dashboard's saved for that commit, arriving after the deadline, closes the island", () => {
+    const { island, first } = timedOut();
+    island.answer({
+      type: "wraps-canvas:saved",
+      id: ID,
+      nonce: "n",
+      seq: first.seq,
+    });
+    expect(island.active()).toBe(false);
+  });
+
+  it("a late saved for that commit after the text changed doesn't pass the new text off as saved", () => {
+    const { island, view, first } = timedOut();
+    view.dispatch(view.state.tr.insertText("Now ", 0));
+    island.answer({
+      type: "wraps-canvas:saved",
+      id: ID,
+      nonce: "n",
+      seq: first.seq,
+    });
+    expect(island.active()).toBe(true);
+    expect(view.state.doc.textContent).toBe("Now Please Read the guide now.");
+    expect(note()).toBe(
+      "Not saved: Couldn't save. Copy your text if you need it, then press Esc."
+    );
+  });
+
+  it("Enter after the deadline while the dashboard was still saving that commit: its answer to that commit is taken", () => {
+    const refusedLate = timedOut();
+    key(refusedLate.view, "Enter");
+    expect(refusedLate.view.editable).toBe(false);
+    // The dashboard dropped the second commit (it was saving the first), and refuses the first.
+    refusedLate.island.answer({
+      type: "wraps-canvas:refused",
+      id: ID,
+      nonce: "n",
+      reason: "Too many changes at once",
+      retry: true,
+      seq: refusedLate.first.seq,
+    });
+    expect(refusedLate.view.editable).toBe(true);
+    expect(note()).toBe(
+      "Not saved: Too many changes at once. Press Enter to try again, or Esc to discard."
+    );
+
+    const savedLate = timedOut();
+    key(savedLate.view, "Enter");
+    savedLate.island.answer({
+      type: "wraps-canvas:saved",
+      id: ID,
+      nonce: "n",
+      seq: savedLate.first.seq,
+    });
+    expect(savedLate.island.active()).toBe(false);
   });
 });
 

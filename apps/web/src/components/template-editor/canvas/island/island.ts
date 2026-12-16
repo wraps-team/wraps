@@ -217,7 +217,22 @@ type Session = {
   hadFocus: boolean;
   /** The dashboard refused the last commit: why, whether Enter may send it again, and the runs it refused. */
   refused: { reason: string; retry: boolean; runs: string } | null;
+  /** The last commit's runs. */
+  sent: string;
+  /** Ends the wait for the saving commit's answer (see `SAVE_DEADLINE_MS`). */
+  deadline?: ReturnType<typeof setTimeout>;
+  /** A commit that ran out of time: its answer may still come, until one is taken. */
+  late: { seq: number; runs: string } | null;
 };
+
+/**
+ * How long a commit waits, read-only, for the dashboard's answer. The dashboard bounds every step of a save
+ * (its queue, the op, a keep and the reads after a conflict), so past this the commit was dropped on the way
+ * or its answer lost: the island is editable again with the text and "Couldn't save", and Enter sends it again.
+ */
+export const SAVE_DEADLINE_MS = 60_000;
+
+const COULDNT_SAVE = "Couldn't save";
 
 const refusedNote = (reason: string, retry: boolean) =>
   retry
@@ -986,6 +1001,8 @@ export function createIsland(): IslandApi {
       seq: 0,
       hadFocus: false,
       refused: null,
+      sent: "",
+      late: null,
     };
     view.focus();
     const placed = at ? selectionAt(view, at) : null;
@@ -1000,6 +1017,7 @@ export function createIsland(): IslandApi {
       return;
     }
     const { view, el, saved, host } = cur;
+    clearTimeout(cur.deadline);
     const kept = keepDom ? copyChildren(el) : saved.nodes;
     view.destroy();
     replaceChildren.call(el, ...kept);
@@ -1037,40 +1055,78 @@ export function createIsland(): IslandApi {
       return;
     }
     commits += 1;
-    cur.seq = commits;
+    const seq = commits;
+    cur.seq = seq;
+    cur.sent = now;
     cur.saving = true;
     cur.hadFocus = view.hasFocus();
     cur.field = null;
     view.setProps({ editable: () => false });
     renderBar(view);
-    send({ type: "wraps-canvas:commit", id: payload.id, runs, seq: cur.seq });
+    send({ type: "wraps-canvas:commit", id: payload.id, runs, seq });
+    clearTimeout(cur.deadline);
+    cur.deadline = setTimeout(() => {
+      if (cur?.saving && cur.seq === seq) {
+        cur.late = { seq, runs: cur.sent };
+        refuse(COULDNT_SAVE, true);
+      }
+    }, SAVE_DEADLINE_MS);
   }
 
   /**
    * Takes an answer only for the commit that is saving (its `seq`), or a refusal for no commit while none is: a
    * timeout's refusal that crossed a late commit doesn't make the island editable under that commit's save.
+   * The answer to a commit that ran out of time is taken too: the dashboard was still saving it, so it dropped
+   * any commit sent since. Its `saved` closes the island only over the text it saved.
    */
   function answer(message: unknown) {
     const m = parseAnswer(message);
     if (!(m && cur) || m.id !== cur.payload.id) {
       return;
     }
-    const taken = cur.saving ? m.seq === cur.seq : m.seq === undefined;
+    const late = cur.late !== null && m.seq === cur.late.seq ? cur.late : null;
+    const taken =
+      late !== null || (cur.saving ? m.seq === cur.seq : m.seq === undefined);
     if (!taken) {
       return;
     }
+    clearTimeout(cur.deadline);
+    cur.late = null;
     if (m.type === "wraps-canvas:saved") {
-      teardown(true);
+      closeSaved(late);
       return;
     }
-    // Editable again with the person's text and the reason. Going read-only dropped the caret to the frame's
-    // body; it goes back only if it was in the block and is still there, so that Enter or Esc acts on the note.
-    // A refusal after a blur or a press in the dashboard doesn't pull the person back into the frame.
+    refuse(m.reason, m.retry);
+  }
+
+  /** The dashboard saved the commit; one that ran out of time (`late`) only if it is still the text shown. */
+  function closeSaved(late: { runs: string } | null) {
+    if (!cur) {
+      return;
+    }
+    const now = JSON.stringify(docToRuns(cur.view.state.doc, cur.hints));
+    if (late !== null && now !== late.runs) {
+      // Saved, but not this text, and the dashboard has ended the edit.
+      refuse(COULDNT_SAVE, false);
+      return;
+    }
+    teardown(true);
+  }
+
+  /**
+   * Editable again with the person's text and the reason. Going read-only dropped the caret to the frame's
+   * body; it goes back only if it was in the block and is still there, so that Enter or Esc acts on the note.
+   * A refusal after a blur or a press in the dashboard doesn't pull the person back into the frame.
+   */
+  function refuse(reason: string, retry: boolean) {
+    if (!cur) {
+      return;
+    }
     const { view, hints, hadFocus } = cur;
     cur.saving = false;
     cur.refused = {
-      reason: m.reason,
-      retry: m.retry,
+      reason,
+      retry,
       runs: JSON.stringify(docToRuns(view.state.doc, hints)),
     };
     view.setProps({ editable: () => true });
