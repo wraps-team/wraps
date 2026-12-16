@@ -1294,22 +1294,24 @@ function ContentStep({
 
           {/* Advanced Options - Collapsible */}
           <Collapsible onOpenChange={setShowAdvanced} open={showAdvanced}>
-            <CollapsibleTrigger asChild>
-              <Button
-                className="w-full justify-between"
-                type="button"
-                variant="ghost"
-              >
-                <span className="text-muted-foreground text-sm">
-                  Advanced options
-                </span>
-                <ChevronDown
-                  className={cn(
-                    "h-4 w-4 text-muted-foreground transition-transform",
-                    showAdvanced && "rotate-180"
-                  )}
+            <CollapsibleTrigger
+              render={
+                <Button
+                  className="w-full justify-between"
+                  type="button"
+                  variant="ghost"
                 />
-              </Button>
+              }
+            >
+              <span className="text-muted-foreground text-sm">
+                Advanced options
+              </span>
+              <ChevronDown
+                className={cn(
+                  "h-4 w-4 text-muted-foreground transition-transform",
+                  showAdvanced && "rotate-180"
+                )}
+              />
             </CollapsibleTrigger>
             <CollapsibleContent className="pt-2">
               <div className="border p-4">

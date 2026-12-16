@@ -290,18 +290,20 @@ function CDNSection({ settings }: { settings: CdnSettings }) {
           settings.certificate.validationRecords.length > 0 &&
           settings.certificate.status === "PENDING_VALIDATION" && (
             <Collapsible onOpenChange={setDnsOpen} open={dnsOpen}>
-              <CollapsibleTrigger asChild>
-                <Button className="w-full justify-between" variant="ghost">
-                  <span className="flex items-center gap-2">
-                    <AlertCircle className="h-4 w-4 text-yellow-500" />
-                    Certificate DNS Records Required
-                  </span>
-                  {dnsOpen ? (
-                    <span className="text-xs">Hide</span>
-                  ) : (
-                    <span className="text-xs">Show</span>
-                  )}
-                </Button>
+              <CollapsibleTrigger
+                render={
+                  <Button className="w-full justify-between" variant="ghost" />
+                }
+              >
+                <span className="flex items-center gap-2">
+                  <AlertCircle className="h-4 w-4 text-yellow-500" />
+                  Certificate DNS Records Required
+                </span>
+                {dnsOpen ? (
+                  <span className="text-xs">Hide</span>
+                ) : (
+                  <span className="text-xs">Show</span>
+                )}
               </CollapsibleTrigger>
               <CollapsibleContent className="mt-2 space-y-2">
                 <Alert>

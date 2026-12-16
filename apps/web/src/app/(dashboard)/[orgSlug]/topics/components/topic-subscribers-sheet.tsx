@@ -335,14 +335,14 @@ await client.POST("/v1/contacts/", {
 
   return (
     <Collapsible onOpenChange={setOpen} open={open}>
-      <CollapsibleTrigger asChild>
-        <Button className="gap-1.5" size="sm" variant="ghost">
-          <Code2 className="h-4 w-4" />
-          Quick start
-          <ChevronRight
-            className={`h-3.5 w-3.5 transition-transform ${open ? "rotate-90" : ""}`}
-          />
-        </Button>
+      <CollapsibleTrigger
+        render={<Button className="gap-1.5" size="sm" variant="ghost" />}
+      >
+        <Code2 className="h-4 w-4" />
+        Quick start
+        <ChevronRight
+          className={`h-3.5 w-3.5 transition-transform ${open ? "rotate-90" : ""}`}
+        />
       </CollapsibleTrigger>
       <CollapsibleContent className="space-y-2 pt-2">
         <CodeTabs codes={codes.typescript} lang="typescript" />

@@ -262,7 +262,18 @@ export function Toolbar({
                 value={nearestSwatch.family}
               >
                 <SelectTrigger className="w-36" id="accent-family" size="sm">
-                  <SelectValue />
+                  <SelectValue>
+                    <span
+                      className="mr-2 inline-block h-3 w-3 shrink-0 rounded-full"
+                      style={{
+                        backgroundColor:
+                          tailwindColors[
+                            nearestSwatch.family as keyof typeof tailwindColors
+                          ]?.[500],
+                      }}
+                    />
+                    <span className="capitalize">{nearestSwatch.family}</span>
+                  </SelectValue>
                 </SelectTrigger>
                 <SelectContent>
                   {Object.entries(tailwindColors).map(([family, shades]) => (
@@ -343,7 +354,17 @@ export function Toolbar({
             value={bodyFontId}
           >
             <SelectTrigger className="w-40" id="body-font-select" size="sm">
-              <SelectValue />
+              <SelectValue>
+                <span
+                  style={{
+                    fontFamily: PREFERENCE_FONTS.find(
+                      (f) => f.id === bodyFontId
+                    )?.fontFamily,
+                  }}
+                >
+                  {PREFERENCE_FONTS.find((f) => f.id === bodyFontId)?.label}
+                </span>
+              </SelectValue>
             </SelectTrigger>
             <SelectContent>
               {PREFERENCE_FONTS.map((font) => (
@@ -391,7 +412,17 @@ export function Toolbar({
             value={headingFontId}
           >
             <SelectTrigger className="w-40" id="heading-font-select" size="sm">
-              <SelectValue />
+              <SelectValue>
+                <span
+                  style={{
+                    fontFamily: PREFERENCE_FONTS.find(
+                      (f) => f.id === headingFontId
+                    )?.fontFamily,
+                  }}
+                >
+                  {PREFERENCE_FONTS.find((f) => f.id === headingFontId)?.label}
+                </span>
+              </SelectValue>
             </SelectTrigger>
             <SelectContent>
               {sortedHeadingFonts.map((font) => (

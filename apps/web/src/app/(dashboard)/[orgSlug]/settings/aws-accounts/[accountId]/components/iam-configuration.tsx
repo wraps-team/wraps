@@ -80,13 +80,13 @@ export function IAMConfiguration({
 
         {selfHosted ? null : (
           <Collapsible onOpenChange={setOpen} open={open}>
-            <CollapsibleTrigger asChild>
-              <Button className="gap-1" size="sm" variant="outline">
-                <ChevronDown
-                  className={`h-4 w-4 transition-transform ${open ? "rotate-180" : ""}`}
-                />
-                Repair this role
-              </Button>
+            <CollapsibleTrigger
+              render={<Button className="gap-1" size="sm" variant="outline" />}
+            >
+              <ChevronDown
+                className={`h-4 w-4 transition-transform ${open ? "rotate-180" : ""}`}
+              />
+              Repair this role
             </CollapsibleTrigger>
             <CollapsibleContent>
               <div className="space-y-4 border-t pt-4 mt-4">
