@@ -119,22 +119,32 @@ describe("POST /v1/templates/push/batch with the template corpus", () => {
     // budget of 5000 ms exceeded" failed four templates, and both whose slugs
     // were read were the first four. Compile one alone first, so that cost is
     // paid outside any concurrent deadline. Its CPU is counted below.
-    await prepareCliPushes(storeContext, templates.slice(0, 1));
+    const warmUp = await prepareCliPushes(storeContext, templates.slice(0, 1));
     const prepared = await prepareCliPushes(storeContext, templates);
     const compileCpu = process.cpuUsage(cpu0);
     const compileCpuMs = (compileCpu.user + compileCpu.system) / 1000;
     // Name what did not compile, and why: a bare `false` does not say whether a
-    // template broke or the engine ran out of its own time budget.
-    expect(
-      prepared
+    // template broke or the engine ran out of its own time budget. The warm-up
+    // is listed too, labelled, so a first compile that failed is not hidden by
+    // the second one succeeding.
+    const notCompiled = (
+      results: typeof prepared,
+      from: typeof templates,
+      label: string
+    ) =>
+      results
         .map((p, i) => ({
-          slug: templates[i]?.slug,
+          label,
+          slug: from[i]?.slug,
           ran: p.outcome.ran,
           compiled: p.outcome.ran && p.outcome.compiled,
           issues: p.outcome.ran ? p.outcome.issues : [],
         }))
-        .filter((r) => !r.compiled)
-    ).toEqual([]);
+        .filter((r) => !r.compiled);
+    expect([
+      ...notCompiled(warmUp, templates.slice(0, 1), "warm-up"),
+      ...notCompiled(prepared, templates, "batch"),
+    ]).toEqual([]);
 
     const { app } = createErrorHarness();
     const handler = app
