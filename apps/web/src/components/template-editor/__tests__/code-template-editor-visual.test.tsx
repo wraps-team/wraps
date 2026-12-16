@@ -841,9 +841,9 @@ describe("CodeTemplateEditor: the Visual view", () => {
     /**
      * A refused text edit that an exit stopped on ("Save failed"), then the
      * tab goes hidden: the draft is kept (keepalive) and the editor reloads
-     * the kept template.
+     * the kept template, which fails when `reloadFails`.
      */
-    async function keepWhileTextHeld() {
+    async function keepWhileTextHeld(reloadFails: boolean) {
       let opCalls = 0;
       const api = stubApi(editableTree, undefined, () => {
         opCalls += 1;
@@ -855,6 +855,15 @@ describe("CodeTemplateEditor: the Visual view", () => {
       });
       const reloads = () =>
         api.of((c) => c.url === "/api/acme/emails/templates/t1");
+      if (reloadFails) {
+        const stubbed = globalThis.fetch;
+        vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+          const response = await stubbed(url, init);
+          return url === "/api/acme/emails/templates/t1"
+            ? json(500, { error: "db timeout" })
+            : response;
+        });
+      }
       renderEditor();
       const frame = (await screen.findByTitle(
         "Template canvas"
@@ -912,15 +921,33 @@ describe("CodeTemplateEditor: the Visual view", () => {
           get: () => "visible",
         });
       }
-      return { api, frame };
+      return { api, frame, reloads };
     }
 
     it("the Save failed an exit showed stays through a keep made while the island still holds the refused text", async () => {
-      await keepWhileTextHeld();
+      await keepWhileTextHeld(false);
       // The keep's reload landed (it marks the last save), and still no "saved".
       await waitFor(() =>
         expect(screen.getByLabelText("last saved").textContent).toBe("set")
       );
+      expect(saveStatus()).toBe("error");
+    });
+
+    it("a kept template that couldn't be reloaded keeps Save failed after the refused text edit is discarded", async () => {
+      const { frame, reloads } = await keepWhileTextHeld(true);
+      // The next exit tries the reload again, so the first one was recorded as failed.
+      fireEvent.click(screen.getByText("tab code"));
+      await waitFor(() => expect(reloads()).toHaveLength(2));
+      await waitFor(() =>
+        expect(toast.error).toHaveBeenCalledWith(
+          "Saved, but couldn't load the saved version",
+          expect.anything()
+        )
+      );
+      expect(currentView()).toBe("visual");
+      // Escape in the island: the refused text is discarded, but the kept source still isn't loaded.
+      fromFrame(frame, { type: "wraps-canvas:cancelled", id: "0.0#h" });
+      await act(async () => {});
       expect(saveStatus()).toBe("error");
     });
 

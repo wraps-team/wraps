@@ -483,6 +483,9 @@ export function CodeTemplateEditor({
       return true;
     } catch {
       keptNotLoadedRef.current = true;
+      // This "Save failed" stands for the kept source, not a held text edit:
+      // the edit ending doesn't clear it.
+      textHeldErrorRef.current = false;
       setSaveStatus("error");
       return false;
     }
