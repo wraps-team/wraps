@@ -24,6 +24,12 @@ export {
 } from "./engine";
 export { IF_MATCH_EMPTY } from "./if-match";
 export {
+  type LibraryPathResult,
+  type LibraryPathRule,
+  MAX_LIBRARY_PATH_LENGTH,
+  validateLibraryPath,
+} from "./library-path";
+export {
   type ApplyTemplateOpsInput,
   type ApplyTemplateOpsResult,
   applyTemplateOps,

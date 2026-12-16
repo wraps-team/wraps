@@ -1,0 +1,181 @@
+{
+  "comment": "Shared by the store's and the CLI's validateLibraryPath tests: one table, two copies of the function. Each row is a path relative to the project's wraps/ directory and whether it is a valid library file path.",
+  "valid": [
+    {
+      "path": "components/footer.tsx",
+      "why": "a component under a folder"
+    },
+    {
+      "path": "footer.tsx",
+      "why": "a top-level file"
+    },
+    {
+      "path": "lib/format.ts",
+      "why": ".ts is allowed"
+    },
+    {
+      "path": "a/b/c/d/e.tsx",
+      "why": "nested folders"
+    },
+    {
+      "path": "_shared/Button_v2-final.tsx",
+      "why": "_ . - inside a segment"
+    },
+    {
+      "path": "templates/_shared.tsx",
+      "why": "an underscore file in templates/ is not a template (discoverTemplates skips it)"
+    },
+    {
+      "path": "templates/partials/header.tsx",
+      "why": "a file below templates/ is not discovered as a template"
+    },
+    {
+      "path": "Components/Footer.tsx",
+      "why": "upper case is allowed"
+    },
+    {
+      "path": "lib/wraps.config.ts",
+      "why": "only the top-level wraps.config.ts is reserved"
+    },
+    {
+      "path": "x.tsx",
+      "why": "a one-character name"
+    },
+    {
+      "path": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.tsx",
+      "why": "a 128-character segment, 256 characters in all"
+    }
+  ],
+  "invalid": [
+    {
+      "path": "",
+      "rule": "segment",
+      "why": "empty"
+    },
+    {
+      "path": "/components/footer.tsx",
+      "rule": "segment",
+      "why": "absolute (empty first segment)"
+    },
+    {
+      "path": "components//footer.tsx",
+      "rule": "segment",
+      "why": "empty segment"
+    },
+    {
+      "path": "components/footer.tsx/",
+      "rule": "segment",
+      "why": "trailing slash"
+    },
+    {
+      "path": "../footer.tsx",
+      "rule": "segment",
+      "why": "parent directory"
+    },
+    {
+      "path": "components/../footer.tsx",
+      "rule": "segment",
+      "why": "parent directory in the middle"
+    },
+    {
+      "path": "./footer.tsx",
+      "rule": "segment",
+      "why": "current directory"
+    },
+    {
+      "path": ".wraps/footer.tsx",
+      "rule": "segment",
+      "why": "a dot folder (the CLI's lockfile dir)"
+    },
+    {
+      "path": "components/.footer.tsx",
+      "rule": "segment",
+      "why": "a dot file"
+    },
+    {
+      "path": "components\\footer.tsx",
+      "rule": "segment",
+      "why": "a backslash"
+    },
+    {
+      "path": "components/foot er.tsx",
+      "rule": "segment",
+      "why": "a space"
+    },
+    {
+      "path": "components/föoter.tsx",
+      "rule": "segment",
+      "why": "non-ASCII"
+    },
+    {
+      "path": "components/footer.tsx\u0000",
+      "rule": "segment",
+      "why": "a NUL byte"
+    },
+    {
+      "path": "-flag/footer.tsx",
+      "rule": "segment",
+      "why": "a segment starting with -"
+    },
+    {
+      "path": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.tsx",
+      "rule": "segment",
+      "why": "a 129-character segment (over 128)"
+    },
+    {
+      "path": "node_modules/react/index.ts",
+      "rule": "node_modules",
+      "why": "a node_modules folder"
+    },
+    {
+      "path": "lib/node_modules/x.ts",
+      "rule": "node_modules",
+      "why": "a nested node_modules folder"
+    },
+    {
+      "path": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/c.tsx",
+      "rule": "length",
+      "why": "263 characters (over 256), each segment within 128"
+    },
+    {
+      "path": "components/footer.json",
+      "rule": "extension",
+      "why": "the engine parses every file as TSX"
+    },
+    {
+      "path": "components/footer.js",
+      "rule": "extension",
+      "why": "not .ts or .tsx"
+    },
+    {
+      "path": "components/footer",
+      "rule": "extension",
+      "why": "no extension"
+    },
+    {
+      "path": "components/footer.d.ts",
+      "rule": "extension",
+      "why": "a declaration file"
+    },
+    {
+      "path": "components/footer.TSX",
+      "rule": "extension",
+      "why": "the extension is case-sensitive"
+    },
+    {
+      "path": "wraps.config.ts",
+      "rule": "config",
+      "why": "the project config"
+    },
+    {
+      "path": "templates/welcome.tsx",
+      "rule": "template",
+      "why": "a template entry (discoverTemplates)"
+    },
+    {
+      "path": "templates/welcome.ts",
+      "rule": "template",
+      "why": "a .ts template entry"
+    }
+  ]
+}
