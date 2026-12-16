@@ -135,6 +135,32 @@ type ToolbarProps = {
   isDirty: boolean;
 };
 
+function FamilyLabel({
+  family,
+  swatch,
+}: {
+  family: string;
+  swatch: string | undefined;
+}) {
+  return (
+    <>
+      <span
+        className="mr-2 inline-block h-3 w-3 shrink-0 rounded-full"
+        style={{ backgroundColor: swatch }}
+      />
+      <span className="capitalize">{family}</span>
+    </>
+  );
+}
+
+function FontLabel({
+  font,
+}: {
+  font: { fontFamily: string; label: string } | undefined;
+}) {
+  return <span style={{ fontFamily: font?.fontFamily }}>{font?.label}</span>;
+}
+
 export function Toolbar({
   draft,
   setAccent,
@@ -263,26 +289,20 @@ export function Toolbar({
               >
                 <SelectTrigger className="w-36" id="accent-family" size="sm">
                   <SelectValue>
-                    <span
-                      className="mr-2 inline-block h-3 w-3 shrink-0 rounded-full"
-                      style={{
-                        backgroundColor:
-                          tailwindColors[
-                            nearestSwatch.family as keyof typeof tailwindColors
-                          ]?.[500],
-                      }}
+                    <FamilyLabel
+                      family={nearestSwatch.family}
+                      swatch={
+                        tailwindColors[
+                          nearestSwatch.family as keyof typeof tailwindColors
+                        ]?.[500]
+                      }
                     />
-                    <span className="capitalize">{nearestSwatch.family}</span>
                   </SelectValue>
                 </SelectTrigger>
                 <SelectContent>
                   {Object.entries(tailwindColors).map(([family, shades]) => (
                     <SelectItem key={family} value={family}>
-                      <span
-                        className="mr-2 inline-block h-3 w-3 shrink-0 rounded-full"
-                        style={{ backgroundColor: shades[500] }}
-                      />
-                      <span className="capitalize">{family}</span>
+                      <FamilyLabel family={family} swatch={shades[500]} />
                     </SelectItem>
                   ))}
                 </SelectContent>
@@ -355,23 +375,15 @@ export function Toolbar({
           >
             <SelectTrigger className="w-40" id="body-font-select" size="sm">
               <SelectValue>
-                <span
-                  style={{
-                    fontFamily: PREFERENCE_FONTS.find(
-                      (f) => f.id === bodyFontId
-                    )?.fontFamily,
-                  }}
-                >
-                  {PREFERENCE_FONTS.find((f) => f.id === bodyFontId)?.label}
-                </span>
+                <FontLabel
+                  font={PREFERENCE_FONTS.find((f) => f.id === bodyFontId)}
+                />
               </SelectValue>
             </SelectTrigger>
             <SelectContent>
               {PREFERENCE_FONTS.map((font) => (
                 <SelectItem key={font.id} value={font.id}>
-                  <span style={{ fontFamily: font.fontFamily }}>
-                    {font.label}
-                  </span>
+                  <FontLabel font={font} />
                 </SelectItem>
               ))}
             </SelectContent>
@@ -413,23 +425,15 @@ export function Toolbar({
           >
             <SelectTrigger className="w-40" id="heading-font-select" size="sm">
               <SelectValue>
-                <span
-                  style={{
-                    fontFamily: PREFERENCE_FONTS.find(
-                      (f) => f.id === headingFontId
-                    )?.fontFamily,
-                  }}
-                >
-                  {PREFERENCE_FONTS.find((f) => f.id === headingFontId)?.label}
-                </span>
+                <FontLabel
+                  font={PREFERENCE_FONTS.find((f) => f.id === headingFontId)}
+                />
               </SelectValue>
             </SelectTrigger>
             <SelectContent>
               {sortedHeadingFonts.map((font) => (
                 <SelectItem key={font.id} value={font.id}>
-                  <span style={{ fontFamily: font.fontFamily }}>
-                    {font.label}
-                  </span>
+                  <FontLabel font={font} />
                 </SelectItem>
               ))}
             </SelectContent>
