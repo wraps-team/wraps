@@ -140,6 +140,7 @@ vi.mock("../code-template-toolbar", () => ({
     view,
     views,
     saveStatus,
+    lastSavedAt,
     onViewChange,
     onPublish,
     onSendTest,
@@ -149,6 +150,7 @@ vi.mock("../code-template-toolbar", () => ({
     view: string;
     views?: string[];
     saveStatus: string;
+    lastSavedAt?: Date;
     onViewChange: (v: string) => void;
     onPublish: () => void;
     onSendTest: () => void;
@@ -158,6 +160,7 @@ vi.mock("../code-template-toolbar", () => ({
     <div>
       <output aria-label="current view">{view}</output>
       <output aria-label="save status">{saveStatus}</output>
+      <output aria-label="last saved">{lastSavedAt ? "set" : ""}</output>
       <button onClick={onPublish} type="button">
         publish
       </button>
@@ -835,7 +838,12 @@ describe("CodeTemplateEditor: the Visual view", () => {
       expect(saveStatus()).toBe("error");
     });
 
-    it("the Save failed an exit showed stays through a keep made while the island still holds the refused text", async () => {
+    /**
+     * A refused text edit that an exit stopped on ("Save failed"), then the
+     * tab goes hidden: the draft is kept (keepalive) and the editor reloads
+     * the kept template.
+     */
+    async function keepWhileTextHeld() {
       let opCalls = 0;
       const api = stubApi(editableTree, undefined, () => {
         opCalls += 1;
@@ -845,6 +853,8 @@ describe("CodeTemplateEditor: the Visual view", () => {
             )
           : REFUSAL();
       });
+      const reloads = () =>
+        api.of((c) => c.url === "/api/acme/emails/templates/t1");
       renderEditor();
       const frame = (await screen.findByTitle(
         "Template canvas"
@@ -886,9 +896,6 @@ describe("CodeTemplateEditor: the Visual view", () => {
       expect(saveStatus()).toBe("error");
       expect(currentView()).toBe("visual");
 
-      // The tab is hidden: the draft is kept (keepalive), and the editor reloads the kept template.
-      const reloads = () =>
-        api.of((c) => c.url === "/api/acme/emails/templates/t1");
       Object.defineProperty(document, "visibilityState", {
         configurable: true,
         get: () => "hidden",
@@ -899,14 +906,22 @@ describe("CodeTemplateEditor: the Visual view", () => {
         });
         await waitFor(() => expect(keepsOf(api)).toHaveLength(1));
         await waitFor(() => expect(reloads()).toHaveLength(1));
-        await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
-        expect(saveStatus()).toBe("error");
       } finally {
         Object.defineProperty(document, "visibilityState", {
           configurable: true,
           get: () => "visible",
         });
       }
+      return { api, frame };
+    }
+
+    it("the Save failed an exit showed stays through a keep made while the island still holds the refused text", async () => {
+      await keepWhileTextHeld();
+      // The keep's reload landed (it marks the last save), and still no "saved".
+      await waitFor(() =>
+        expect(screen.getByLabelText("last saved").textContent).toBe("set")
+      );
+      expect(saveStatus()).toBe("error");
     });
 
     it("Send test doesn't open the modal", async () => {
