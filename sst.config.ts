@@ -8,6 +8,7 @@
  * - SQS queues for batch processing
  * - DynamoDB for rate limiting
  * - EventBridge Scheduler for scheduled broadcasts
+ * - API Gateway WebSocket for the template editor's realtime channel
  */
 
 export default $config({
@@ -41,6 +42,7 @@ export default $config({
       "./infra/marketplace"
     );
     const { templateRenderer } = await import("./infra/renderer");
+    const { realtime } = await import("./infra/realtime");
     const { api } = await import("./infra/api");
     const { alertsTopic } = await import("./infra/alarms");
     const {
@@ -52,6 +54,8 @@ export default $config({
 
     return {
       apiUrl: api.url,
+      realtimeUrl: realtime.url,
+      realtimeManagementEndpoint: realtime.managementEndpoint,
       templateRendererName: templateRenderer.name,
       batchQueueUrl: batchQueue.url,
       batchDlqUrl: batchDlq.url,
