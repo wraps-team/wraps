@@ -286,6 +286,24 @@ describe("DropdownMenu", () => {
     expect(onRow).not.toHaveBeenCalled();
   });
 
+  it("still runs a caller's own onClick on the content", async () => {
+    const user = userEvent.setup();
+    const onContentClick = vi.fn();
+    render(
+      <DropdownMenu>
+        <DropdownMenuTrigger render={<Button>Actions</Button>} />
+        <DropdownMenuContent onClick={onContentClick}>
+          <DropdownMenuItem>Edit</DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
+    );
+    await openMenu(user);
+
+    await user.click(screen.getByRole("menuitem", { name: "Edit" }));
+
+    expect(onContentClick).toHaveBeenCalledTimes(1);
+  });
+
   it("keeps the menu open when onSelect calls preventDefault", async () => {
     const user = userEvent.setup();
     const onKeepOpen = vi.fn((event: Event) => event.preventDefault());
@@ -520,6 +538,37 @@ describe("ContextMenu", () => {
     await user.click(await screen.findByRole("menuitem", { name: "Rename" }));
 
     expect(onSelect).toHaveBeenCalledTimes(1);
+  });
+
+  it("is modal by default: the page behind is inert and scroll is locked", async () => {
+    const user = userEvent.setup();
+    render(
+      <div>
+        <p data-testid="page">Behind</p>
+        <ContextMenu>
+          <ContextMenuTrigger>
+            <div>Right-click area</div>
+          </ContextMenuTrigger>
+          <ContextMenuContent>
+            <ContextMenuItem>Rename</ContextMenuItem>
+          </ContextMenuContent>
+        </ContextMenu>
+      </div>
+    );
+
+    await user.pointer({
+      keys: "[MouseRight]",
+      target: screen.getByText("Right-click area"),
+    });
+    await screen.findByRole("menu");
+
+    // The lock lands after the menu's first paint, a frame after it appears.
+    await waitFor(() => {
+      expect(document.documentElement.style.overflow).toBe("hidden");
+      expect(
+        (screen.getByTestId("page") as HTMLElement & { inert?: boolean }).inert
+      ).toBe(true);
+    });
   });
 
   it("does not pass an item's click on to a clickable element around it", async () => {
