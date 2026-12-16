@@ -21,12 +21,6 @@ export type SetupAgentLinks = {
   prompt: string;
 };
 
-// The shared tabs bring their own pill styling; these classes undo it so the
-// two options read as the bordered cards they were. `data-selected` is UI SDK's
-// state attribute for the chosen tab.
-const TRIGGER =
-  "h-auto flex-1 cursor-pointer flex-col items-start justify-start gap-0.5 whitespace-normal rounded-none border border-border px-4 py-3 text-left font-normal text-base text-foreground transition-none focus-visible:border-border focus-visible:outline-2 focus-visible:outline-ring focus-visible:-outline-offset-2 focus-visible:ring-0 data-selected:border-foreground data-selected:bg-foreground data-selected:text-background dark:text-foreground dark:data-selected:border-foreground dark:data-selected:bg-foreground dark:data-selected:text-background";
-
 const TILE =
   "group flex w-full cursor-pointer items-center gap-3 border border-border bg-background px-4 py-3 text-left text-foreground hover:border-foreground focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2 motion-reduce:transition-none";
 
@@ -139,16 +133,17 @@ const ILLUSTRATION = [
 
 export function SetupPaths({ links }: { links: SetupAgentLinks }) {
   return (
-    <Tabs className="gap-0" defaultValue="browser">
+    <Tabs appearance="cards" defaultValue="browser">
       <TabsList
+        appearance="cards"
         aria-label="How to connect your AWS account"
-        className="mb-8 grid h-auto w-full items-stretch justify-normal gap-3 rounded-none bg-transparent p-0 text-foreground sm:grid-cols-2"
+        className="mb-8 gap-3 sm:grid-cols-2"
       >
-        <TabsTrigger className={TRIGGER} value="browser">
+        <TabsTrigger appearance="cards" value="browser">
           <b className="font-semibold">In your browser</b>
           <span className="text-xs opacity-80">No terminal needed</span>
         </TabsTrigger>
-        <TabsTrigger className={TRIGGER} value="agent">
+        <TabsTrigger appearance="cards" value="agent">
           <b className="font-semibold">With your AI agent</b>
           <span className="text-xs opacity-80">
             If you use Claude or Cursor
@@ -156,11 +151,7 @@ export function SetupPaths({ links }: { links: SetupAgentLinks }) {
         </TabsTrigger>
       </TabsList>
 
-      <TabsContent
-        className="focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring focus-visible:outline-offset-4"
-        tabIndex={0}
-        value="browser"
-      >
+      <TabsContent appearance="cards" tabIndex={0} value="browser">
         <div className="grid items-start gap-8 lg:grid-cols-2">
           <div>
             <h3 className="font-heading font-semibold text-foreground text-xl">
@@ -221,11 +212,7 @@ export function SetupPaths({ links }: { links: SetupAgentLinks }) {
         </div>
       </TabsContent>
 
-      <TabsContent
-        className="focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring focus-visible:outline-offset-4"
-        tabIndex={0}
-        value="agent"
-      >
+      <TabsContent appearance="cards" tabIndex={0} value="agent">
         <div className="grid items-start gap-8 lg:grid-cols-2">
           <div>
             <h3 className="font-heading font-semibold text-foreground text-xl">
