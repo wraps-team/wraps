@@ -10,12 +10,21 @@ import type * as React from "react";
 
 function Collapsible({
   render,
+  onOpenChange,
   ...props
 }: React.ComponentProps<typeof CollapsibleRoot>) {
   return (
     <CollapsibleRoot
       render={partRender({ slot: "collapsible", tag: "div", render })}
       {...props}
+      onOpenChange={
+        onOpenChange
+          ? (open, details) => {
+              // Block body: UI SDK would wait on a returned Promise.
+              onOpenChange(open, details);
+            }
+          : undefined
+      }
     />
   );
 }

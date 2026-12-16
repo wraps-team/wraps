@@ -6,7 +6,7 @@ import {
   CollapsibleTrigger,
 } from "@wraps/ui/components/ui/collapsible";
 import { Brain, ChevronDown } from "lucide-react";
-import { AnimatePresence, motion, useReducedMotion } from "motion/react";
+import { motion, useReducedMotion } from "motion/react";
 import {
   createContext,
   type ReactNode,
@@ -106,43 +106,23 @@ function ReasoningContent({
   children: ReactNode;
   className?: string;
 }) {
-  const { isOpen, isStreaming } = useReasoningContext();
-  const shouldReduceMotion = useReducedMotion();
+  const { isStreaming } = useReasoningContext();
 
   return (
-    <AnimatePresence initial={false}>
-      {isOpen && (
-        <CollapsibleContent
-          keepMounted
-          render={
-            <motion.div
-              animate={{ height: "auto", opacity: 1 }}
-              className="overflow-hidden"
-              exit={{ height: 0, opacity: 0 }}
-              initial={{ height: 0, opacity: 0 }}
-              transition={
-                shouldReduceMotion
-                  ? { duration: 0 }
-                  : { duration: 0.2, ease: "easeInOut" }
-              }
-            />
-          }
-        >
-          <div
-            className={cn(
-              "mt-1.5 max-h-48 overflow-y-auto rounded-md border border-border/50 bg-muted/30 p-2.5 text-muted-foreground text-xs leading-relaxed",
-              isStreaming && "border-primary/20",
-              className
-            )}
-          >
-            <div className="whitespace-pre-wrap">{children}</div>
-            {isStreaming && (
-              <span className="inline-block h-3 w-0.5 animate-pulse bg-primary" />
-            )}
-          </div>
-        </CollapsibleContent>
-      )}
-    </AnimatePresence>
+    <CollapsibleContent className="h-(--collapsible-panel-height) overflow-hidden transition-[height,opacity] duration-200 ease-in-out data-ending-style:h-0 data-starting-style:h-0 data-ending-style:opacity-0 data-starting-style:opacity-0 motion-reduce:transition-none">
+      <div
+        className={cn(
+          "mt-1.5 max-h-48 overflow-y-auto rounded-md border border-border/50 bg-muted/30 p-2.5 text-muted-foreground text-xs leading-relaxed",
+          isStreaming && "border-primary/20",
+          className
+        )}
+      >
+        <div className="whitespace-pre-wrap">{children}</div>
+        {isStreaming && (
+          <span className="inline-block h-3 w-0.5 animate-pulse bg-primary" />
+        )}
+      </div>
+    </CollapsibleContent>
   );
 }
 

@@ -14,12 +14,21 @@ import type * as React from "react";
 
 function Accordion<T extends string = string>({
   render,
+  onValueChange,
   ...props
 }: React.ComponentProps<typeof AccordionRoot<T>>) {
   return (
     <AccordionRoot<T>
       render={partRender({ slot: "accordion", tag: "div", render })}
       {...props}
+      onValueChange={
+        onValueChange
+          ? (value, details) => {
+              // Block body: UI SDK would wait on a returned Promise.
+              onValueChange(value, details);
+            }
+          : undefined
+      }
     />
   );
 }

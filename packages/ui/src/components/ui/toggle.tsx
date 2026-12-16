@@ -33,6 +33,7 @@ function Toggle({
   variant,
   size,
   render,
+  onPressedChange,
   ...props
 }: Omit<React.ComponentProps<typeof TogglePrimitive>, "className"> &
   VariantProps<typeof toggleVariants> & { className?: string }) {
@@ -46,6 +47,14 @@ function Toggle({
         button: true,
       })}
       {...props}
+      onPressedChange={
+        onPressedChange
+          ? (pressed, details) => {
+              // Block body: UI SDK would wait on a returned Promise.
+              onPressedChange(pressed, details);
+            }
+          : undefined
+      }
     />
   );
 }

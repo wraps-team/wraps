@@ -59,7 +59,11 @@ function Select({
         : { defaultValue: defaultValue === "" ? null : defaultValue })}
       onValueChange={
         onValueChange
-          ? (next, details) => onValueChange(next ?? "", details)
+          ? (next, details) => {
+              // A block body: a Promise returned by the caller must not
+              // reach UI SDK, which would hold the popup pending on it.
+              onValueChange(next ?? "", details);
+            }
           : undefined
       }
     />
@@ -94,6 +98,10 @@ function SelectValue({
   );
 }
 
+// UI SDK renders the closed content and a hidden form input after the
+// trigger. A parent's `space-y-*` (`:not(:last-child)`) would then add a
+// bottom margin Radix's lone trigger never got, so drop it while only those
+// two follow the trigger.
 function SelectTrigger({
   className,
   size = "default",
@@ -112,7 +120,7 @@ function SelectTrigger({
   return (
     <SelectTriggerPrimitive
       className={cn(
-        "flex w-fit items-center justify-between gap-2 whitespace-nowrap rounded-md border border-input bg-transparent px-3 py-2 text-sm outline-none transition-[color,box-shadow] focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50 aria-invalid:border-destructive aria-invalid:ring-destructive/20 data-[size=default]:h-9 data-[size=sm]:h-8 data-[size=touch]:h-10 md:data-[size=touch]:h-9 data-[placeholder]:text-muted-foreground *:data-[slot=select-value]:line-clamp-1 *:data-[slot=select-value]:flex *:data-[slot=select-value]:items-center *:data-[slot=select-value]:gap-2 dark:bg-input/30 dark:aria-invalid:ring-destructive/40 dark:hover:bg-input/50 [&_svg:not([class*='size-'])]:size-4 [&_svg:not([class*='text-'])]:text-muted-foreground [&_svg]:pointer-events-none [&_svg]:shrink-0",
+        "flex w-fit items-center justify-between gap-2 whitespace-nowrap rounded-md border border-input bg-transparent px-3 py-2 text-sm outline-none transition-[color,box-shadow] focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50 aria-invalid:border-destructive aria-invalid:ring-destructive/20 data-[size=default]:h-9 data-[size=sm]:h-8 data-[size=touch]:h-10 md:data-[size=touch]:h-9 data-[placeholder]:text-muted-foreground *:data-[slot=select-value]:line-clamp-1 *:data-[slot=select-value]:flex *:data-[slot=select-value]:items-center *:data-[slot=select-value]:gap-2 dark:bg-input/30 dark:aria-invalid:ring-destructive/40 dark:hover:bg-input/50 [&_svg:not([class*='size-'])]:size-4 [&_svg:not([class*='text-'])]:text-muted-foreground [&_svg]:pointer-events-none [&_svg]:shrink-0 [&:not(:has(~:not([data-slot=select-content],[data-slot=select-form-input])))]:mb-0",
         className
       )}
       data-size={size}

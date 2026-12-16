@@ -59,7 +59,11 @@ function RadioGroup({
         : { defaultValue: defaultValue === "" ? null : defaultValue })}
       onValueChange={
         onValueChange
-          ? (next, details) => onValueChange(next ?? "", details)
+          ? (next, details) => {
+              // A block body: a Promise returned by the caller must not
+              // reach UI SDK, which would hold the popup pending on it.
+              onValueChange(next ?? "", details);
+            }
           : undefined
       }
     />
