@@ -7,6 +7,7 @@ import {
   SelectItemIndicator,
   SelectItem as SelectItemPrimitive,
   SelectItemText,
+  SelectList,
   Select as SelectRoot,
   type SelectProps as SelectRootProps,
   SelectScrollDownArrow,
@@ -147,7 +148,7 @@ function SelectContent({
       align={align}
       alignItemWithTrigger={alignItemWithTrigger}
       className={cn(
-        "data-closed:fade-out-0 data-open:fade-in-0 data-closed:zoom-out-95 data-open:zoom-in-95 data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 relative z-50 max-h-(--available-height) min-w-[max(8rem,var(--anchor-width))] origin-(--transform-origin) overflow-y-auto overflow-x-hidden rounded-md border bg-popover p-1 text-popover-foreground shadow-md data-closed:animate-out data-open:animate-in",
+        "data-closed:fade-out-0 data-open:fade-in-0 data-closed:zoom-out-95 data-open:zoom-in-95 data-[side=bottom]:slide-in-from-top-2 data-[side=left]:slide-in-from-right-2 data-[side=right]:slide-in-from-left-2 data-[side=top]:slide-in-from-bottom-2 relative z-50 flex max-h-(--available-height) min-w-[max(8rem,calc(var(--anchor-width)+2px))] origin-(--transform-origin) flex-col overflow-hidden rounded-md border bg-popover text-popover-foreground shadow-md data-closed:animate-out data-open:animate-in",
         !alignItemWithTrigger &&
           "data-[side=left]:-translate-x-1 data-[side=top]:-translate-y-1 data-[side=right]:translate-x-1 data-[side=bottom]:translate-y-1",
         className
@@ -161,7 +162,11 @@ function SelectContent({
       sideOffset={sideOffset}
       {...props}
     >
-      {children}
+      <SelectScrollUpButton />
+      <SelectList className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden p-1">
+        {children}
+      </SelectList>
+      <SelectScrollDownButton />
     </SelectContentPrimitive>
   );
 }
