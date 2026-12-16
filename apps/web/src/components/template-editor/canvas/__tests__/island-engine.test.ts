@@ -90,6 +90,7 @@ function corpus(): { entry: string; ms: ModuleSet }[] {
   const all = files(CORPUS);
   return Object.keys(all)
     .filter((p) => /^templates\/[^_/][^/]*\.tsx$/.test(p))
+    .sort()
     .map((entry) => ({ entry, ms: { entry, files: all } }));
 }
 
@@ -456,24 +457,23 @@ describe("the island's runs and the engine", () => {
       ctx.skip();
     }
     // The floors were set for the whole corpus. A sample holds no floor but "it
-    // happened at all", and none for what exists only where a string-only mark
-    // or block does: the sample may hold no such block (the corpus has 9).
-    const floor = (whole: number, needsStringOnly = false) => {
-      if (FULL) {
-        return whole;
-      }
-      return needsStringOnly ? -1 : 0;
-    };
+    // happened at all". The two counts of what exists only where a string-only
+    // mark or block does are skipped in sample mode, by name below: the sample
+    // may hold no such block (the corpus has 9), and a floor of -1 would pass
+    // whatever the data was.
+    const floor = (whole: number) => (FULL ? whole : 0);
     // Where a new link is an <A>, the island turns down bold on it, and a link on bold of the same reach.
     expect(turnedDown.get("link+bold") ?? 0).toBeGreaterThan(floor(50));
     expect(turnedDown.get("bold+link") ?? 0).toBeGreaterThan(floor(50));
-    // No variable goes inside a string-only mark, kept or new.
-    expect(turnedDown.get("var-in-string-only") ?? 0).toBeGreaterThan(
-      floor(20, true)
-    );
+    // No variable goes inside a string-only mark, kept or new. (Full walk only.)
+    if (FULL) {
+      expect(turnedDown.get("var-in-string-only") ?? 0).toBeGreaterThan(20);
+    }
     expect(turnedDown.get("link+var") ?? 0).toBeGreaterThan(floor(50));
     // Nor in a string-only block, which takes no marks either.
-    expect(stringOnlyBlocks).toBeGreaterThan(floor(5, true));
+    if (FULL) {
+      expect(stringOnlyBlocks).toBeGreaterThan(5);
+    }
     expect(turnedDown.get("bold") ?? 0).toBeGreaterThanOrEqual(
       stringOnlyBlocks
     );
