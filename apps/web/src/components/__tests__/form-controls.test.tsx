@@ -248,6 +248,32 @@ describe("Select", () => {
     );
   });
 
+  it("shows the label when a helper item mounts late and its label equals its value", async () => {
+    function Options() {
+      return (
+        <>
+          <SelectItem value="10">10</SelectItem>
+          <SelectItem value="25">25</SelectItem>
+        </>
+      );
+    }
+    render(
+      <Select value="25">
+        <SelectTrigger aria-label="Page size">
+          <SelectValue placeholder="Size" />
+        </SelectTrigger>
+        <SelectContent>
+          <Options />
+        </SelectContent>
+      </Select>
+    );
+    await waitFor(() =>
+      expect(
+        screen.getByRole("combobox", { name: "Page size" })
+      ).toHaveTextContent("25")
+    );
+  });
+
   it("works inside a dialog: picks by mouse and by keyboard, and Escape closes only the list", async () => {
     const user = userEvent.setup();
     const onValueChange = vi.fn();
@@ -271,6 +297,7 @@ describe("Select", () => {
     await screen.findByRole("option", { name: "Team" });
     await user.keyboard("{ArrowDown}{Enter}");
     await waitFor(() => expect(onValueChange.mock.calls.length).toBe(2));
+    expect(onValueChange.mock.calls.at(-1)?.[0]).toBe("team");
     expect(screen.getByRole("dialog")).toBeInTheDocument();
 
     await user.click(trigger);

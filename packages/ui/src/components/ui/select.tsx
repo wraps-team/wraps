@@ -43,7 +43,12 @@ type SelectBaseProps = Omit<
 // children, the way UI SDK finds labels before anything mounts; `mounted` is
 // the items that reached the DOM at any point, for items a helper component
 // renders (kept after unmount, since UI SDK remembers their labels).
-type KnownValues = { scanned: Set<string>; mounted: Set<string> };
+type KnownValues = {
+  scanned: Set<string>;
+  mounted: Set<string>;
+  version: number;
+  listeners: Set<() => void>;
+};
 
 const KnownValuesContext = React.createContext<KnownValues | null>(null);
 
@@ -80,6 +85,8 @@ function Select({
   const known = React.useRef<KnownValues>({
     scanned: new Set(),
     mounted: new Set(),
+    version: 0,
+    listeners: new Set(),
   }).current;
   known.scanned = new Set();
   collectItemValues(children, known.scanned);
@@ -130,6 +137,18 @@ function SelectValue({
   placeholder?: string | number;
 }) {
   const known = React.useContext(KnownValuesContext);
+  // A late-mounting item fills `known.mounted`; re-render when it does, since
+  // a label equal to its value gives UI SDK no label change to re-render on.
+  React.useSyncExternalStore(
+    (listener) => {
+      known?.listeners.add(listener);
+      return () => {
+        known?.listeners.delete(listener);
+      };
+    },
+    () => known?.version ?? 0,
+    () => 0
+  );
   const text = placeholder === undefined ? undefined : String(placeholder);
   return (
     <SelectValuePrimitive
@@ -272,8 +291,12 @@ function SelectItem({
   const known = React.useContext(KnownValuesContext);
   const { value } = props;
   React.useEffect(() => {
-    if (known && typeof value === "string") {
+    if (known && typeof value === "string" && !known.mounted.has(value)) {
       known.mounted.add(value);
+      known.version += 1;
+      for (const listener of known.listeners) {
+        listener();
+      }
     }
   }, [known, value]);
   return (
