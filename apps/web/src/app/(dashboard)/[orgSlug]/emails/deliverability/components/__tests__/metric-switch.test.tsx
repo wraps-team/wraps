@@ -28,11 +28,13 @@ describe("MetricSwitch", () => {
     });
     expect(
       within(group)
-        .getAllByRole("radio")
+        .getAllByRole("button")
         .map((r) => r.textContent)
     ).toEqual(["Bounces", "Complaints", "Suppressed"]);
     expect(screen.getByText("Showing")).toBeInTheDocument();
-    expect(within(group).getByRole("radio", { name: "Bounces" })).toBeChecked();
+    expect(
+      within(group).getByRole("button", { name: "Bounces" })
+    ).toHaveAttribute("aria-pressed", "true");
   });
 
   it("writes metric to the URL when another metric is chosen", async () => {
@@ -42,7 +44,7 @@ describe("MetricSwitch", () => {
         <MetricSwitch />
       </NuqsTestingAdapter>
     );
-    await userEvent.click(screen.getByRole("radio", { name: "Complaints" }));
+    await userEvent.click(screen.getByRole("button", { name: "Complaints" }));
     expect(onUrlUpdate.mock.calls.at(-1)?.[0].searchParams.get("metric")).toBe(
       "complaint"
     );
@@ -54,6 +56,9 @@ describe("MetricSwitch", () => {
         <MetricSwitch />
       </NuqsTestingAdapter>
     );
-    expect(screen.getByRole("radio", { name: "Suppressed" })).toBeChecked();
+    expect(screen.getByRole("button", { name: "Suppressed" })).toHaveAttribute(
+      "aria-pressed",
+      "true"
+    );
   });
 });

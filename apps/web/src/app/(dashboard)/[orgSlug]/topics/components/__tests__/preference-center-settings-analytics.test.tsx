@@ -158,9 +158,9 @@ afterEach(cleanup);
  * the simplest real edit that does.
  */
 async function dirtyTheDraft() {
-  // A type="single" Radix ToggleGroup exposes role="radio" on its items
-  // (`role: "radiogroup"` on the root), not role="button".
-  await userEvent.click(screen.getByRole("radio", { name: "Dark" }));
+  // A single-mode UI SDK ToggleGroup exposes its items as buttons with
+  // aria-pressed.
+  await userEvent.click(screen.getByRole("button", { name: "Dark" }));
 }
 
 describe("preview button dead click (F16)", () => {
