@@ -89,20 +89,44 @@ const LINKS = INFRA.flatMap(({ path, text }) =>
   }))
 );
 
-/** `{ actions: [...], resources: [...] }` grants in a `permissions: [...]` array. */
+/** The quoted strings, or else the bare expressions, of a `[ ... ]` literal. */
+function listItems(list: string): string[] {
+  return list
+    .slice(1, -1)
+    .split(",")
+    .map((r) => r.trim())
+    .filter(Boolean)
+    .map((r) => (/^"[^"]*"$/.test(r) ? r.slice(1, -1) : r));
+}
+
+/**
+ * The grants in a `permissions: [...]` array, one `{ actions, resources }` per
+ * object literal, whatever order its keys are in. Every object must hold
+ * exactly those two keys, so a grant can't hide from the parse.
+ */
 function grants(block: string) {
   const at = block.search(/\bpermissions:\s*\[/);
   expect(at, "permissions").toBeGreaterThan(-1);
   const list = arrayAt(block, at);
-  return [
-    ...list.matchAll(/actions:\s*\[([^\]]*)\],\s*resources:\s*\[([^\]]*)\]/g),
-  ].map((m) => ({
-    actions: [...(m[1] ?? "").matchAll(/"([^"]+)"/g)].map((a) => a[1]),
-    resources: (m[2] ?? "")
-      .split(",")
-      .map((r) => r.trim())
-      .filter(Boolean),
-  }));
+  const found: { actions: string[]; resources: string[] }[] = [];
+  let from = 1;
+  while (list.indexOf("{", from) > -1) {
+    const grant = objectAt(list, from);
+    const keys = [...grant.text.matchAll(/(?:^\{|,)\s*(\w+):/g)].map(
+      (m) => m[1]
+    );
+    expect(keys.sort(), grant.text).toEqual(["actions", "resources"]);
+    found.push({
+      actions: listItems(arrayAt(grant.text, grant.text.indexOf("actions:"))),
+      resources: listItems(
+        arrayAt(grant.text, grant.text.indexOf("resources:"))
+      ),
+    });
+    from = grant.end;
+  }
+  // As many grants parsed as `actions:` keys in the array.
+  expect(found).toHaveLength((list.match(/\bactions:/g) ?? []).length);
+  return found;
 }
 
 describe("realtime gateway grants", () => {
