@@ -23,8 +23,8 @@ export type RolloutGate = { ok: true } | { ok: false; body: ApiErrorBody };
  * caller gets a 403 that reveals the route. Schema validation (422) and
  * authentication (401) run before any handler, so the 404 hides the route
  * only from authenticated callers that send valid input; a refused org can
- * still see those statuses where an unknown path gives 404. Two more
- * pre-handler differences (`templates-ops-db.test.ts` pins both):
+ * still see those statuses where an unknown path gives 404. Other
+ * differences (`templates-ops-db.test.ts` pins the first two):
  * - a malformed JSON body gets Elysia's 400 `MALFORMED_REQUEST` on a real
  *   route, where an unknown path gets 404;
  * - on a route group that uses `rateLimitMiddleware`, a refused 404 carries
@@ -32,7 +32,11 @@ export type RolloutGate = { ok: true } | { ok: false; body: ApiErrorBody };
  *   unknown path has none;
  * - the same middleware answers 429 (`middleware/rate-limit.ts`, the minute
  *   and daily checks) to a refused org over its plan limit, before the
- *   handler runs, where an unknown path is still 404.
+ *   handler runs, where an unknown path is still 404;
+ * - `GET /v1/templates/library` used to fall to `GET /v1/templates/:id` and
+ *   answer `Template not found`; a refused org now gets the unknown-route
+ *   `Not found`, so it can tell the route exists (a route name, no data;
+ *   `templates-library-db.test.ts` pins it).
  */
 export function requireRollout(ctx: unknown, rollout: Rollout): RolloutGate {
   if (orgInRollout(getAuth(ctx).organizationId, rollout)) {

@@ -3,7 +3,8 @@
  * out the routes that must have no SDK counterpart in wraps-js or wraps-py.
  * Plan 097: POST /v1/templates/compile is the dashboard's private path to
  * the template renderer. Plan 089a: the template ops routes (and plan 089b's
- * render) are hidden until the editor reaches GA.
+ * render) are hidden until the editor reaches GA, and so are the template
+ * library routes.
  */
 import { describe, expect, it, vi } from "vitest";
 
@@ -54,5 +55,29 @@ describe("the real OpenAPI document", () => {
     expect(JSON.stringify(spec)).not.toMatch(
       /\/v1\/templates\/[^"]*\/(tree|inline|ops|drafts|render)/
     );
+  });
+
+  it("leaves out the template library routes", async () => {
+    // Mounted: unauthenticated requests reach auth, not the unknown-route 404.
+    for (const [method, path] of [
+      ["GET", "/v1/templates/library"],
+      ["GET", "/v1/templates/library/file?path=a.ts"],
+      ["PUT", "/v1/templates/library/file"],
+    ] as const) {
+      const res = await app.handle(
+        new Request(`http://localhost${path}`, { method })
+      );
+      expect({ method, path, status: res.status }).toEqual({
+        method,
+        path,
+        status: 401,
+      });
+    }
+
+    const res = await app.handle(new Request("http://localhost/swagger/json"));
+    const spec = (await res.json()) as { paths: Record<string, unknown> };
+    expect(spec.paths["/v1/templates/library"]).toBeUndefined();
+    expect(spec.paths["/v1/templates/library/file"]).toBeUndefined();
+    expect(JSON.stringify(spec)).not.toContain("/v1/templates/library");
   });
 });

@@ -85,7 +85,8 @@ export type ListedLibraryFile = Omit<LibraryFile, "source"> & {
 /** Max version of a library file, read through its org-scoped file row. */
 // Table names are spelled out: drizzle leaves a single-table query's columns
 // unqualified, so `id` here would bind to the version table's own column.
-const maxVersion = sqlExpr<number>`(
+// Built per query, not at import: tests that mock `@wraps/db` import the store.
+const maxVersion = () => sqlExpr<number>`(
   select coalesce(max(v.version), 0)::int
   from template_library_file_version v
   where v.library_file_id = "template_library_file"."id"
@@ -99,7 +100,7 @@ async function currentOf(
   const [row] = await tx
     .select({
       sourceHash: templateLibraryFile.sourceHash,
-      version: maxVersion,
+      version: maxVersion(),
     })
     .from(templateLibraryFile)
     .where(
@@ -321,7 +322,7 @@ export async function getLibraryFile(
       path: templateLibraryFile.path,
       source: templateLibraryFile.source,
       sourceHash: templateLibraryFile.sourceHash,
-      version: maxVersion,
+      version: maxVersion(),
       updatedAt: templateLibraryFile.updatedAt,
       lastEditedFrom: templateLibraryFile.lastEditedFrom,
     })
@@ -344,7 +345,7 @@ export function listLibraryFiles(
     .select({
       path: templateLibraryFile.path,
       sourceHash: templateLibraryFile.sourceHash,
-      version: maxVersion,
+      version: maxVersion(),
       updatedAt: templateLibraryFile.updatedAt,
       lastEditedFrom: templateLibraryFile.lastEditedFrom,
       usedBy: sqlExpr<number>`(
