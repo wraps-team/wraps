@@ -110,8 +110,8 @@ const TOO_MANY_CHANGES = "Too many changes at once";
 /** The open-drafts cap: other drafts of this template are open, and a keep of this one can't help. */
 const TOO_MANY_DRAFTS = "Too many unsaved edits are open on this template";
 /**
- * A 422 `invalid_op` naming no op: the template, or the template with the
- * runs in it, didn't parse or hash.
+ * A 422 `invalid_op` naming no op (the template, or the template with the
+ * runs in it, didn't parse or hash), or an op the op schema turned down.
  */
 const CANT_TAKE_EDIT = "The template can't take this edit";
 
@@ -290,6 +290,8 @@ export type FlushResult = "saved" | "text" | "lost" | "keep";
 const newTurnId = () => crypto.randomUUID();
 
 const OP_PREFIX = /^op \d+ \([^)]*\): /;
+/** The route's own check of an op against the op schema: its text is the schema's, not for the person. */
+const OP_SCHEMA = /^op \d+ is invalid: /;
 
 /**
  * The engine's reason when it refused an op (422 `invalid_op` naming the op;
@@ -303,7 +305,11 @@ function refusalOf(r: ApiResult): string | null {
   if (typeof opIndex !== "number") {
     return null;
   }
-  return (messageOf(r.body) ?? "").replace(OP_PREFIX, "") || "refused";
+  const message = messageOf(r.body) ?? "";
+  if (OP_SCHEMA.test(message)) {
+    return CANT_TAKE_EDIT;
+  }
+  return message.replace(OP_PREFIX, "") || "refused";
 }
 
 /** The API's inline read (`GET /v1/templates/:id/inline`). */

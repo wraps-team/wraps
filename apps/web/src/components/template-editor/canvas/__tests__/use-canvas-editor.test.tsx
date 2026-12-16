@@ -2795,6 +2795,21 @@ describe("useCanvasEditor text edits", () => {
       true,
     ],
     [
+      // The route's own check of the op, before the engine: its text is the schema's.
+      "a 422 invalid_op whose op didn't pass the op schema",
+      {
+        status: 422,
+        body: {
+          error: "invalid_op",
+          message:
+            "op 0 is invalid: Invalid input; Too big: expected string to have <=2048 characters",
+          opIndex: 0,
+        },
+      },
+      "The template can't take this edit",
+      true,
+    ],
+    [
       "a 422 draft_limit with no draft open",
       {
         status: 422,
