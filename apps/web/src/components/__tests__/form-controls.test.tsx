@@ -387,6 +387,37 @@ describe("Toggle and ToggleGroup", () => {
     await user.keyboard(" ");
     expect(onValueChange.mock.calls.at(-1)?.[0]).toEqual(["a", "b"]);
   });
+
+  it("focuses a disabled tab with the arrow keys but never selects it", async () => {
+    const user = userEvent.setup();
+    render(
+      <Tabs defaultValue="one">
+        <TabsList>
+          <TabsTrigger value="one">One</TabsTrigger>
+          <TabsTrigger disabled value="two">
+            Two
+          </TabsTrigger>
+        </TabsList>
+        <TabsContent value="one">First panel</TabsContent>
+        <TabsContent value="two">Second panel</TabsContent>
+      </Tabs>
+    );
+    screen.getByRole("tab", { name: "One" }).focus();
+    await user.keyboard("{ArrowRight}");
+    expect(screen.getByRole("tab", { name: "Two" })).toHaveFocus();
+    await user.keyboard("{Enter}");
+    await user.keyboard(" ");
+    expect(screen.getByRole("tab", { name: "One" })).toHaveAttribute(
+      "aria-selected",
+      "true"
+    );
+    expect(screen.getByRole("tab", { name: "Two" })).toHaveAttribute(
+      "aria-selected",
+      "false"
+    );
+    expect(screen.getByText("First panel")).toBeVisible();
+    expect(screen.queryByText("Second panel")).toBeNull();
+  });
 });
 
 describe("Accordion", () => {
@@ -424,6 +455,20 @@ describe("Accordion", () => {
     expect(first).toHaveAttribute("aria-expanded", "false");
     await user.click(second);
     expect(second).toHaveAttribute("aria-expanded", "false");
+  });
+
+  it("moves between triggers with Tab and leaves focus alone on the arrow keys", async () => {
+    const user = userEvent.setup();
+    render(<Faq />);
+    const first = screen.getByRole("button", { name: "First question" });
+    const second = screen.getByRole("button", { name: "Second question" });
+    first.focus();
+    await user.keyboard("{ArrowDown}");
+    expect(first).toHaveFocus();
+    await user.tab();
+    expect(second).toHaveFocus();
+    await user.keyboard("{Enter}");
+    expect(second).toHaveAttribute("aria-expanded", "true");
   });
 
   it("opens with Enter and Space without submitting a form", async () => {
