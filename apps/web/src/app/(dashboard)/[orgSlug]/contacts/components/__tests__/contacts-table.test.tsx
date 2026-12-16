@@ -20,7 +20,6 @@ import {
   fireEvent,
   render,
   screen,
-  waitFor,
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactElement } from "react";
@@ -188,6 +187,33 @@ describe("search is debounced and minimum-length gated (F8)", () => {
     advance(1);
     expect(replace).toHaveBeenCalledTimes(1);
     expect(push).not.toHaveBeenCalled();
+  });
+
+  // Typed the way a person types: a pause between keys that is shorter than the
+  // debounce. The delay counts from the LAST keystroke, so the commit lands at
+  // 400 ms after it, not 400 ms after the first (that would be 100 ms earlier
+  // here), and the three keys make one request, not three.
+  it("waits the full delay after the last keystroke, not the first", () => {
+    renderTable(
+      <ContactsTable {...baseProps} contacts={[makeContact()]} total={1} />
+    );
+    const box = screen.getByPlaceholderText(/search by email/i);
+
+    fireEvent.change(box, { target: { value: "a" } });
+    advance(300);
+    fireEvent.change(box, { target: { value: "ad" } });
+    advance(300);
+    fireEvent.change(box, { target: { value: "ada" } });
+
+    // 600 ms after the first keystroke, 0 after the last.
+    expect(replace).not.toHaveBeenCalled();
+    advance(SEARCH_DEBOUNCE_MS - 1);
+    expect(replace).not.toHaveBeenCalled();
+    advance(1);
+    expect(replace).toHaveBeenCalledTimes(1);
+    expect(replace).toHaveBeenCalledWith("/acme/contacts?search=ada&page=1", {
+      scroll: false,
+    });
   });
 
   it("commits the settled term to the URL via replace, not push", () => {
