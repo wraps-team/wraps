@@ -2639,6 +2639,77 @@ describe("useCanvasEditor text edits", () => {
     });
   });
 
+  /**
+   * A keep that 429ed as the session opened retries while it is open, and its
+   * 409 takes in the template as another editor left it, before Enter: the
+   * block's id still resolves, with `runs` as its text there.
+   */
+  async function keepConflictWhileOpen(h: Hook, runs: unknown[]) {
+    const frame = bindFrame(h);
+    await selectHeading(h);
+    await styleSelected(h, "padding", "8px");
+    await tick(RENDER_DEBOUNCE_MS);
+    let answerKeep: (reply: Reply) => void = () => undefined;
+    api.s.override = (c) =>
+      c.path.endsWith("/keep")
+        ? new Promise<Reply>((resolve) => {
+            answerKeep = resolve;
+          })
+        : undefined;
+    await tick(IDLE_KEEP_MS);
+    await act(async () => {
+      h.result.current.requestEdit(block());
+    });
+    await act(async () => {
+      answerKeep({ status: 429, body: { error: "rate_limited" } });
+    });
+    await tick();
+    expect(h.result.current.textEdit?.phase).toBe("open");
+    const id = block();
+    await tick(KEEP_RETRY_MS);
+    expect(api.keeps()).toHaveLength(2);
+    api.s.override = refreshedTo(id, elsewhere(id), runs);
+    await act(async () => {
+      answerKeep(CONFLICT);
+    });
+    await tick();
+    expect(h.result.current.textEdit).toEqual({ phase: "open", id });
+    return { frame, id };
+  }
+
+  it("a changed template taken in while the island is open, with the block's text changed elsewhere: Enter is refused without retry and sends nothing", async () => {
+    const h = await mount();
+    const { frame, id } = await keepConflictWhileOpen(h, [
+      { type: "text", text: "Hello from elsewhere", marks: [] },
+    ]);
+    frame.enter(RUNS);
+    await tick();
+    expect(setInlines()).toHaveLength(0);
+    expect(frame.answers()).toEqual([
+      expect.objectContaining({
+        type: "wraps-canvas:refused",
+        id,
+        reason: CHANGED_ELSEWHERE,
+        retry: false,
+      }),
+    ]);
+    expect(h.result.current.textEdit).toEqual({ phase: "refused", id });
+  });
+
+  it("a changed template taken in while the island is open, with the block's text unchanged: Enter saves at the new bundleHash", async () => {
+    const h = await mount();
+    const { frame, id } = await keepConflictWhileOpen(h, HELLO);
+    frame.enter(RUNS);
+    await tick();
+    expect(setInlines()).toHaveLength(1);
+    expect(api.ops().at(-1)?.body).toMatchObject({
+      bundleHash: "hash-elsewhere",
+    });
+    expect(frame.answers()).toEqual([
+      { type: "wraps-canvas:saved", id, seq: expect.any(Number) },
+    ]);
+  });
+
   it("refused, Enter, refused again, then Escape: each refusal keeps the island open, and Escape ends the session so exits go ahead", async () => {
     const h = await mount();
     const frame = bindFrame(h);

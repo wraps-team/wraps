@@ -341,6 +341,8 @@ type TextSession = {
   id: string | null;
   /** The block's runs the edit started from, once open. */
   runs: InlineRun[] | null;
+  /** The bundleHash those runs were read at, or last found unchanged at (see `textUnchanged`). */
+  hash?: string;
   /** Waiting for the session to save or end: true when nothing typed is left unsaved, false on a refusal. */
   waiters: Array<(saved: boolean) => void>;
   /** The wait for the frame's answer to `finish`, while one is out. */
@@ -1131,10 +1133,11 @@ function createSession(queryClient: QueryClient, initial: Options) {
   }
 
   /**
-   * After a save took in a changed tree: whether the session's block still
-   * has the text the edit started from, at the bundleHash now held. Only then may Enter send the edit again; a block's id covers its
-   * tag and literal props, not its text, so another editor may have changed
-   * the text under the same id.
+   * After a changed tree was taken in: whether the session's block still has
+   * the text the edit started from, at the bundleHash now held. Only then may
+   * the edit be sent; a block's id covers its tag and literal props, not its
+   * text, so another editor may have changed the text under the same id.
+   * When it has, the session's hash moves to the one held now.
    */
   async function textUnchanged(session: TextSession, id: string) {
     if (!state.tree?.nodes.some((n) => n.id === id)) {
@@ -1143,12 +1146,15 @@ function createSession(queryClient: QueryClient, initial: Options) {
     const r = await readInline(id);
     const parsed = inlineReadSchema.safeParse(r.status === 200 ? r.body : null);
     const read = parsed.success && parsed.data.ok ? parsed.data : null;
-    return (
+    const same =
       read !== null &&
       read.blockId === id &&
       read.bundleHash === bundleHash &&
-      JSON.stringify(read.runs) === JSON.stringify(session.runs)
-    );
+      JSON.stringify(read.runs) === JSON.stringify(session.runs);
+    if (same) {
+      session.hash = read.bundleHash;
+    }
+    return same;
   }
 
   async function openText(session: TextSession, requested: string) {
@@ -1219,6 +1225,7 @@ function createSession(queryClient: QueryClient, initial: Options) {
     session.phase = "open";
     session.id = read.blockId;
     session.runs = read.runs;
+    session.hash = read.bundleHash;
     set({ textEdit: { phase: "open", id: read.blockId } });
     channel.focus();
     channel.post({
@@ -1316,6 +1323,16 @@ function createSession(queryClient: QueryClient, initial: Options) {
       // After a changed tree was taken in, whether the block's text is still the session's.
       let unchanged = false;
       try {
+        // A changed tree taken in since the text was read (a keep's or a
+        // retry's conflict): send only over the text the edit started from.
+        if (
+          !target.dropped &&
+          session.hash !== bundleHash &&
+          !(await textUnchanged(session, id))
+        ) {
+          failure = failed(CHANGED_ELSEWHERE, "unchanged");
+          return;
+        }
         failure = await editTask(build, target, false, true);
         if (failure?.retry === "unchanged" && text === session) {
           unchanged = await textUnchanged(session, id);
