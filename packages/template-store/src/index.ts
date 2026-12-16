@@ -48,6 +48,7 @@ export {
   type DiscardDraftResult,
   discardDraft,
   type KeepDraftResult,
+  type KeepUnparseable,
   keepDraft,
   type ListedOp,
   type ListOpenDraftsResult,

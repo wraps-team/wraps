@@ -39,6 +39,7 @@ beforeEach(() => {
     kept: 1,
     discarded: 0,
     skipped: 0,
+    left: 2,
     failed: 0,
   });
 });
@@ -65,7 +66,7 @@ describe("canvas-draft-reaper handler", () => {
     expect(mocks.reapIdleCanvasDrafts).toHaveBeenCalledTimes(1);
     expect(mocks.log.info).toHaveBeenCalledWith(
       "[canvas-draft-reaper] Run complete",
-      { kept: 1, discarded: 0, skipped: 0, failed: 0 }
+      { kept: 1, discarded: 0, skipped: 0, left: 2, failed: 0 }
     );
   });
 });

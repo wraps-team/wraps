@@ -1,25 +1,40 @@
 /**
  * The library write path against the real DB (the worktree's wt-* branch):
- * `putLibraryFile`'s `ifMatch` modes, races, caps and version rows, and the
- * org-scoped reads.
+ * `putLibraryFile`'s `ifMatch` modes, races, caps and version rows, the
+ * org-scoped reads, and what a library write means for open drafts: none is
+ * rewritten, and each stays keepable and undoable (store rule 7).
  */
 import {
   and,
   db,
   eq,
+  template,
+  templateDraft,
   templateLibraryFile,
   templateLibraryFileVersion,
+  templateOp,
 } from "@wraps/db";
-import { sourceHash } from "@wraps/template-engine";
+import {
+  type ModuleSet,
+  type Op,
+  parse,
+  sourceHash,
+} from "@wraps/template-engine";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import {
+  applyTemplateOps,
   createTemplate,
   getLibraryFile,
   IF_MATCH_EMPTY,
+  keepDraft,
   LIBRARY_MAX_BYTES,
   LIBRARY_MAX_FILES,
   listLibraryFiles,
+  listOpenDrafts,
+  loadTemplateModuleSet,
   putLibraryFile,
+  saveTemplateSource,
+  undoDraftChange,
 } from "../index";
 import {
   addLibraryFile,
@@ -29,6 +44,7 @@ import {
   FOOTER_PATH,
   fixtureIds,
   resetOrg,
+  SYNTAX_ERROR,
   seed,
   WITH_FOOTER,
 } from "./fixtures";
@@ -428,5 +444,416 @@ describe("listLibraryFiles", () => {
       lastEditedFrom: "api",
     });
     expect(files[1]?.updatedAt).toBeInstanceOf(Date);
+  });
+});
+
+// ── open drafts across library writes ─────────────────────────────────────
+
+/** Imports the footer; two plain text lines to edit. */
+const ENTRY = `import { Html, Text } from "@react-email/components";
+import { Footer } from "./_components/footer";
+export default function Welcome() {
+  return (
+    <Html>
+      <Text>First line</Text>
+      <Text>Second line</Text>
+      <Footer />
+    </Html>
+  );
+}
+`;
+/** The same template without the footer import. */
+const NO_FOOTER = ENTRY.replace(
+  'import { Footer } from "./_components/footer";\n',
+  ""
+).replace("      <Footer />\n", "");
+
+async function createWith(
+  c: ReturnType<typeof ctx>,
+  source: string
+): Promise<string> {
+  const t = await createTemplate(c, {
+    name: "T",
+    slug: `t-${crypto.randomUUID().slice(0, 8)}`,
+    content: {},
+    source,
+  });
+  return t.id;
+}
+
+/** The template's module set and live hash, or its open draft's. */
+async function state(
+  id: string,
+  turnId?: string,
+  c: ReturnType<typeof ctx> = ctx()
+) {
+  let loaded = await loadTemplateModuleSet(c, id, { turnId });
+  if (loaded.kind === "not_found" && turnId !== undefined) {
+    loaded = await loadTemplateModuleSet(c, id);
+  }
+  if (loaded.kind !== "ok") {
+    throw new Error(`load: ${loaded.kind}`);
+  }
+  return loaded;
+}
+
+function textId(ms: ModuleSet, value: string): string {
+  for (const node of parse(ms).nodes.values()) {
+    if (node.kind === "text" && node.value.trim() === value) {
+      return node.id;
+    }
+  }
+  throw new Error(`no text node "${value}"`);
+}
+
+/** Stage `ops(moduleSet, entryPath)` into the draft for `turnId`; returns its seq. */
+async function stage(
+  id: string,
+  turnId: string,
+  ops: (ms: ModuleSet, entryPath: string) => Op[],
+  c: ReturnType<typeof ctx> = ctx()
+): Promise<number> {
+  const at = await state(id, turnId, c);
+  const r = await applyTemplateOps(c, {
+    id,
+    ops: ops(at.moduleSet, at.entryPath),
+    bundleHash: at.bundleHash,
+    turnId,
+    commit: false,
+    source: "api",
+  });
+  if (r.kind !== "ok") {
+    throw new Error(`stage: ${JSON.stringify(r)}`);
+  }
+  expect(r.stale).toBe(false);
+  return r.seq;
+}
+
+const setText =
+  (from: string, to: string) =>
+  (ms: ModuleSet): Op[] => [{ op: "setText", id: textId(ms, from), text: to }];
+
+const replaceEntry =
+  (text: string) =>
+  (_ms: ModuleSet, entryPath: string): Op[] => [
+    { op: "replaceSource", path: entryPath, text },
+  ];
+
+async function draftRow(
+  organizationId: string,
+  templateId: string,
+  turnId: string
+) {
+  const [row] = await db
+    .select()
+    .from(templateDraft)
+    .where(
+      and(
+        eq(templateDraft.organizationId, organizationId),
+        eq(templateDraft.templateId, templateId),
+        eq(templateDraft.turnId, turnId)
+      )
+    );
+  if (!row) {
+    throw new Error("no draft");
+  }
+  return row;
+}
+
+async function opRows(organizationId: string, templateId: string) {
+  return db
+    .select()
+    .from(templateOp)
+    .where(
+      and(
+        eq(templateOp.organizationId, organizationId),
+        eq(templateOp.templateId, templateId)
+      )
+    )
+    .orderBy(templateOp.seq);
+}
+
+async function templateRow(organizationId: string, id: string) {
+  const [row] = await db
+    .select()
+    .from(template)
+    .where(
+      and(eq(template.organizationId, organizationId), eq(template.id, id))
+    );
+  return row;
+}
+
+/** Change the footer through the store (still parseable). */
+async function changeFooter(
+  source = FOOTER_V2,
+  c: ReturnType<typeof ctx> = ctx()
+) {
+  const r = await putLibraryFile(c, { path: FOOTER_PATH, source });
+  expect(r).toMatchObject({ kind: "ok", unchanged: false });
+}
+
+async function undo(id: string, turnId: string, seq: number) {
+  return undoDraftChange(ctx(), { id, turnId, seq });
+}
+
+describe("open drafts across library writes", () => {
+  beforeEach(async () => {
+    await putLibraryFile(ctx(), { path: FOOTER_PATH, source: FOOTER });
+  });
+
+  it("a draft on an importing template stays keepable, and not stale, after the footer changes", async () => {
+    const id = await createWith(ctx(), ENTRY);
+    await stage(id, "turn-a", setText("First line", "Edited"));
+    await changeFooter();
+
+    const listed = await listOpenDrafts(ctx(), { id });
+    expect(listed.kind === "ok" && listed.drafts.map((d) => d.stale)).toEqual([
+      false,
+    ]);
+    // The next edit, sent with the live hash, reports stale: false.
+    await stage(id, "turn-a", setText("Second line", "Also edited"));
+
+    const kept = await keepDraft(ctx(), { id, turnId: "turn-a" });
+    expect(kept).toMatchObject({ kind: "ok", keptSeqs: [1, 2] });
+    const row = await templateRow(ids.org, id);
+    expect(row?.source).toContain("Edited");
+    expect(row?.source).toContain("Also edited");
+    expect(kept.kind === "ok" && kept.bundleHash).toBe(
+      (await state(id)).bundleHash
+    );
+  });
+
+  it("three staged changes undo in turn after a library change, and the returned hash applies", async () => {
+    const id = await createWith(ctx(), ENTRY);
+    await stage(id, "turn-u", setText("First line", "One"));
+    await stage(id, "turn-u", setText("One", "Two"));
+    await stage(id, "turn-u", setText("Second line", "Three"));
+    await changeFooter();
+
+    let last: Awaited<ReturnType<typeof undo>> | null = null;
+    for (const seq of [3, 2, 1]) {
+      last = await undo(id, "turn-u", seq);
+      expect(last).toMatchObject({ kind: "ok", seq });
+    }
+    expect((await draftRow(ids.org, id, "turn-u")).entry).toBe(ENTRY);
+    const at = await state(id, "turn-u");
+    expect(last?.kind === "ok" && last.bundleHash).toBe(at.bundleHash);
+    const next = await applyTemplateOps(ctx(), {
+      id,
+      ops: setText("First line", "Again")(at.moduleSet),
+      bundleHash: last?.kind === "ok" ? last.bundleHash : "",
+      turnId: "turn-u",
+      commit: false,
+      source: "api",
+    });
+    expect(next).toMatchObject({ kind: "ok", stale: false });
+  });
+
+  it("stage, stage, undo, stage, then a library change: both staged changes undo", async () => {
+    const id = await createWith(ctx(), ENTRY);
+    await stage(id, "turn-s", setText("First line", "A"));
+    await stage(id, "turn-s", setText("Second line", "B"));
+    expect(await undo(id, "turn-s", 2)).toMatchObject({ kind: "ok" });
+    await stage(id, "turn-s", setText("A", "C"));
+    await changeFooter();
+
+    expect(await undo(id, "turn-s", 3)).toMatchObject({ kind: "ok" });
+    expect(await undo(id, "turn-s", 1)).toMatchObject({
+      kind: "ok",
+      lastSeq: null,
+    });
+    expect((await draftRow(ids.org, id, "turn-s")).entry).toBe(ENTRY);
+  });
+
+  it.each([
+    ["a no-op change (empty inverse)", setText("First line", "First line")],
+    ["a replaceSource change", replaceEntry(ENTRY.replace("Second", "2nd"))],
+    [
+      "a setInline change (restore ops in the inverse)",
+      (ms: ModuleSet): Op[] => {
+        const node = [...parse(ms).nodes.values()].find(
+          (n) =>
+            n.kind === "element" &&
+            n.tag === "Text" &&
+            n.children.some(
+              (ch) => ch.kind === "text" && ch.value.trim() === "First line"
+            )
+        );
+        return [
+          {
+            op: "setInline",
+            id: node?.id ?? "",
+            runs: [
+              { type: "text", text: "First ", marks: [] },
+              {
+                type: "text",
+                text: "line",
+                marks: [{ type: "link", href: "https://wraps.dev/x" }],
+              },
+            ],
+          },
+        ];
+      },
+    ],
+  ])("%s undoes across a library change", async (_name, ops) => {
+    const id = await createWith(ctx(), ENTRY);
+    await stage(id, "turn-k", ops);
+    await changeFooter();
+    expect(await undo(id, "turn-k", 1)).toMatchObject({ kind: "ok" });
+    expect((await draftRow(ids.org, id, "turn-k")).entry).toBe(ENTRY);
+  });
+
+  it("a draft whose stored hashes describe an older library still keeps and undoes", async () => {
+    const id = await createWith(ctx(), ENTRY);
+    await stage(id, "turn-o", setText("First line", "One"));
+    await stage(id, "turn-o", setText("Second line", "Two"));
+    await db
+      .update(templateDraft)
+      .set({ baseBundleHash: "old-library", bundleHash: "old-library" })
+      .where(
+        and(
+          eq(templateDraft.organizationId, ids.org),
+          eq(templateDraft.templateId, id)
+        )
+      );
+    await db
+      .update(templateOp)
+      .set({ baseBundleHash: "old-library", resultBundleHash: "old-library" })
+      .where(
+        and(
+          eq(templateOp.organizationId, ids.org),
+          eq(templateOp.templateId, id)
+        )
+      );
+
+    expect(await undo(id, "turn-o", 2)).toMatchObject({ kind: "ok" });
+    expect(await keepDraft(ctx(), { id, turnId: "turn-o" })).toMatchObject({
+      kind: "ok",
+      keptSeqs: [1],
+    });
+    expect((await templateRow(ids.org, id))?.source).toContain("One");
+  });
+
+  it("undoes through an intermediate entry that imports the changed file when neither end does", async () => {
+    const id = await createWith(ctx(), NO_FOOTER);
+    await stage(id, "turn-i", replaceEntry(ENTRY));
+    await stage(
+      id,
+      "turn-i",
+      replaceEntry(NO_FOOTER.replace("Second line", "Final"))
+    );
+    await changeFooter();
+
+    expect(await undo(id, "turn-i", 2)).toMatchObject({ kind: "ok" });
+    expect((await draftRow(ids.org, id, "turn-i")).entry).toBe(ENTRY);
+    expect(await undo(id, "turn-i", 1)).toMatchObject({ kind: "ok" });
+    expect((await draftRow(ids.org, id, "turn-i")).entry).toBe(NO_FOOTER);
+  });
+
+  it("keep refuses a draft whose template's entry moved, with the template's hash; undo still works", async () => {
+    const id = await createWith(ctx(), ENTRY);
+    await stage(id, "turn-m", setText("First line", "Draft"));
+    const saved = await saveTemplateSource(ctx(), {
+      id,
+      source: ENTRY.replace("Second line", "Saved elsewhere"),
+    });
+    expect(saved.kind).toBe("ok");
+    await changeFooter();
+
+    expect(await keepDraft(ctx(), { id, turnId: "turn-m" })).toEqual({
+      kind: "conflict",
+      reason: "bundleHash",
+      opIndex: null,
+      currentBundleHash: (await state(id)).bundleHash,
+    });
+    const listed = await listOpenDrafts(ctx(), { id });
+    expect(listed.kind === "ok" && listed.drafts[0]?.stale).toBe(true);
+    expect(await undo(id, "turn-m", 1)).toMatchObject({ kind: "ok" });
+  });
+
+  it("keep answers unparseable when a library file breaks the draft (and the template), changes nothing, and keeps once fixed", async () => {
+    const id = await createWith(ctx(), ENTRY);
+    await stage(id, "turn-b", setText("First line", "Kept later"));
+    await changeFooter(SYNTAX_ERROR);
+    const draftBefore = await draftRow(ids.org, id, "turn-b");
+    const opsBefore = await opRows(ids.org, id);
+
+    const refused = await keepDraft(ctx(), { id, turnId: "turn-b" });
+    expect(refused).toMatchObject({ kind: "unparseable" });
+    expect(await draftRow(ids.org, id, "turn-b")).toEqual(draftBefore);
+    expect(await opRows(ids.org, id)).toEqual(opsBefore);
+    expect(draftBefore.status).toBe("open");
+
+    await changeFooter(FOOTER_V2);
+    expect(await keepDraft(ctx(), { id, turnId: "turn-b" })).toMatchObject({
+      kind: "ok",
+    });
+    expect((await templateRow(ids.org, id))?.source).toContain("Kept later");
+  });
+
+  it("keep answers unparseable when only the draft's entry imports the broken file", async () => {
+    const id = await createWith(ctx(), NO_FOOTER);
+    await stage(id, "turn-d", replaceEntry(ENTRY));
+    await changeFooter(SYNTAX_ERROR);
+
+    expect(await keepDraft(ctx(), { id, turnId: "turn-d" })).toMatchObject({
+      kind: "unparseable",
+    });
+    expect((await draftRow(ids.org, id, "turn-d")).status).toBe("open");
+    expect((await templateRow(ids.org, id))?.source).toBe(NO_FOOTER);
+  });
+
+  it("keep succeeds when the broken file breaks the template but the draft dropped its import", async () => {
+    const id = await createWith(ctx(), ENTRY);
+    await stage(id, "turn-r", replaceEntry(NO_FOOTER));
+    await changeFooter(SYNTAX_ERROR);
+
+    expect(await keepDraft(ctx(), { id, turnId: "turn-r" })).toMatchObject({
+      kind: "ok",
+    });
+    expect((await templateRow(ids.org, id))?.source).toBe(NO_FOOTER);
+  });
+
+  it("another org's draft on a template importing the same path is untouched and still keeps and undoes", async () => {
+    await putLibraryFile(otherCtx(), { path: FOOTER_PATH, source: FOOTER });
+    const theirs = await createWith(otherCtx(), ENTRY);
+    await stage(theirs, "turn-x", setText("First line", "Theirs"), otherCtx());
+    await stage(theirs, "turn-x", setText("Second line", "Also"), otherCtx());
+    const draftBefore = await draftRow(ids.otherOrg, theirs, "turn-x");
+    const opsBefore = await opRows(ids.otherOrg, theirs);
+
+    await changeFooter();
+
+    expect(await draftRow(ids.otherOrg, theirs, "turn-x")).toEqual(draftBefore);
+    expect(await opRows(ids.otherOrg, theirs)).toEqual(opsBefore);
+    expect(
+      await undoDraftChange(otherCtx(), {
+        id: theirs,
+        turnId: "turn-x",
+        seq: 2,
+      })
+    ).toMatchObject({ kind: "ok" });
+    expect(
+      await keepDraft(otherCtx(), { id: theirs, turnId: "turn-x" })
+    ).toMatchObject({ kind: "ok", keptSeqs: [1] });
+  });
+
+  it("a library write writes no template, draft or op row", async () => {
+    const id = await createWith(ctx(), ENTRY);
+    await stage(id, "turn-w", setText("First line", "Staged"));
+    const before = {
+      template: await templateRow(ids.org, id),
+      draft: await draftRow(ids.org, id, "turn-w"),
+      ops: await opRows(ids.org, id),
+    };
+
+    await changeFooter();
+    await changeFooter(SYNTAX_ERROR);
+
+    expect({
+      template: await templateRow(ids.org, id),
+      draft: await draftRow(ids.org, id, "turn-w"),
+      ops: await opRows(ids.org, id),
+    }).toEqual(before);
   });
 });

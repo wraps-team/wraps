@@ -308,7 +308,7 @@ export type ApplyTemplateOpsResult =
       committed: boolean;
       bundleHash: string;
       diffs: FileDiff[];
-      /** The draft's base is no longer the template's current bundleHash. */
+      /** The draft's base entry is no longer the template's source, or the template doesn't parse. */
       stale: boolean;
       opCount: number;
     }
@@ -575,7 +575,9 @@ async function writeTarget(
       kind: "ok",
       draftId: draft.id,
       turnId: draft.turnId,
-      stale: draft.baseBundleHash !== templateHash(row, library),
+      stale:
+        templateHash(row, library) === null ||
+        draft.baseEntry !== (row.source as string),
     };
   }
   const turnId = input.turnId ?? crypto.randomUUID();
@@ -645,6 +647,13 @@ function stagedOf(organizationId: string, draftId: string) {
   );
 }
 
+/**
+ * Keep found the template's entry where the draft started, but the draft's
+ * entry no longer parses against the current library (a library file broke
+ * it). Not the same shape as `LoadedTemplate`'s `unparseable`.
+ */
+export type KeepUnparseable = { kind: "unparseable"; message: string };
+
 export type KeepDraftResult =
   | {
       kind: "ok";
@@ -658,15 +667,19 @@ export type KeepDraftResult =
   | Unsupported
   | OpsConflict
   | OpsInvalid
-  | NotIdle;
+  | NotIdle
+  | KeepUnparseable;
 
 /**
  * Save the draft's entry to the template and mark its staged changes kept.
- * Refused as a `bundleHash` conflict when the draft's base is no longer the
- * template's current bundleHash, and as `invalid` when it has no staged
- * change left (all undone). v1 keeps the whole draft: `through` is
- * reserved and refused. With `idleBefore`, a draft updated at or after it
- * is `not_idle`, checked under the template lock.
+ * Refused as a `bundleHash` conflict when the draft's base entry is no longer
+ * the template's source (`currentBundleHash` is the template's hash, or null
+ * when it doesn't parse), as `invalid` when it has no staged change left (all
+ * undone), and as `unparseable` when the draft's entry no longer parses
+ * against the current library. Entries are compared, not stored hashes, so a
+ * library write alone never makes a draft unkeepable. v1 keeps the whole
+ * draft: `through` is reserved and refused. With `idleBefore`, a draft
+ * updated at or after it is `not_idle`, checked under the template lock.
  */
 export function keepDraft(
   ctx: StoreContext,
@@ -698,25 +711,23 @@ export function keepDraft(
         opIndex: null,
       };
     }
-    const current = tryBundleHash(
-      moduleSetOf(entryPathFor(row), library, row.source as string)
-    );
-    if (!current.ok) {
-      return { kind: "invalid", message: current.message, opIndex: null };
-    }
-    if (draft.baseBundleHash !== current.hash) {
+    // The template's own parse only feeds `currentBundleHash`.
+    const current = templateHash(row, library);
+    if (draft.baseEntry !== (row.source as string)) {
       return {
         kind: "conflict",
         reason: "bundleHash",
         opIndex: null,
-        currentBundleHash: current.hash,
+        currentBundleHash: current,
       };
     }
+    // The entry didn't move and parsed when it was written, so only the
+    // library can break it now.
     const draftHash = tryBundleHash(
       moduleSetOf(entryPathFor(row), library, draft.entry)
     );
     if (!draftHash.ok) {
-      return { kind: "invalid", message: draftHash.message, opIndex: null };
+      return { kind: "unparseable", message: draftHash.message };
     }
     const saved = await saveTemplateSource(storeCtxIn(ctx, tx), {
       id: row.id,
@@ -770,8 +781,12 @@ export type UndoDraftChangeResult =
 
 /**
  * Undo the draft's most recent staged change by applying its stored inverse
- * (decision 3: last in, first out). Any other `seq` of the draft is
- * `not_last`; a `seq` the draft doesn't hold is `not_found`.
+ * (decision 3: last in, first out) against the draft's current hash. Any
+ * other `seq` of the draft is `not_last`; a `seq` the draft doesn't hold is
+ * `not_found`. Stored hashes are not compared: after a library write they
+ * differ from the live ones while the inverse still applies. An undo that
+ * leaves no staged change logs a warning (ids only) when the entry isn't the
+ * draft's base entry, and still answers.
  */
 export function undoDraftChange(
   ctx: StoreContext,
@@ -808,14 +823,6 @@ export function undoDraftChange(
     if (!hash.ok) {
       return { kind: "invalid", message: hash.message, opIndex: null };
     }
-    if (hash.hash !== change.resultBundleHash) {
-      return {
-        kind: "conflict",
-        reason: "bundleHash",
-        opIndex: null,
-        currentBundleHash: hash.hash,
-      };
-    }
     let undone: ReturnType<typeof apply>;
     try {
       undone = apply(draftSet, change.inverse, {
@@ -829,10 +836,11 @@ export function undoDraftChange(
     if (!newHash.ok) {
       return { kind: "invalid", message: newHash.message, opIndex: null };
     }
+    const newEntry = undone.moduleSet.files[entryPath] as string;
     await tx
       .update(templateDraft)
       .set({
-        entry: undone.moduleSet.files[entryPath] as string,
+        entry: newEntry,
         bundleHash: newHash.hash,
         updatedAt: new Date(),
       })
@@ -848,13 +856,44 @@ export function undoDraftChange(
       .where(
         and(eq(templateOp.id, change.id), eq(templateOp.organizationId, org))
       );
+    const remaining = await lastStagedSeq(tx, org, draft.id);
+    if (remaining === null) {
+      checkBackAtBase(ctx, draft, newEntry, change.seq);
+    }
     return {
       kind: "ok",
       seq: change.seq,
       bundleHash: newHash.hash,
-      lastSeq: await lastStagedSeq(tx, org, draft.id),
+      lastSeq: remaining,
     };
   });
+}
+
+/**
+ * With no staged change left, the entry must be the draft's base: it is
+ * always the base plus the staged changes. Detection only (ids, never
+ * source): keep refuses an all-undone draft, and the canvas treats an undo
+ * 409 as a no-op, so refusing the undo would help nobody.
+ */
+function checkBackAtBase(
+  ctx: StoreContext,
+  draft: TemplateDraft,
+  entry: string,
+  seq: number
+): void {
+  if (entry === draft.baseEntry) {
+    return;
+  }
+  ctx.log?.warn(
+    "template-store: an undo left no staged change but the entry is not the draft's base",
+    {
+      organizationId: draft.organizationId,
+      templateId: draft.templateId,
+      draftId: draft.id,
+      turnId: draft.turnId,
+      seq,
+    }
+  );
 }
 
 async function lastStagedSeq(
@@ -1152,7 +1191,7 @@ export type OpenDraft = {
   client: string | null;
   baseBundleHash: string;
   bundleHash: string;
-  /** The base is no longer the template's current bundleHash (or it doesn't parse). */
+  /** The draft's base entry is no longer the template's source, or the template doesn't parse. */
   stale: boolean;
   createdAt: Date;
   updatedAt: Date;
@@ -1230,7 +1269,7 @@ export async function listOpenDrafts(
       client: d.client,
       baseBundleHash: d.baseBundleHash,
       bundleHash: d.bundleHash,
-      stale: current === null || d.baseBundleHash !== current,
+      stale: current === null || d.baseEntry !== (row.source as string),
       createdAt: d.createdAt,
       updatedAt: d.updatedAt,
       changes: changes
