@@ -594,6 +594,7 @@ export function BatchTable({
           return (
             <DropdownMenu>
               <DropdownMenuTrigger
+                onClick={(e) => e.stopPropagation()}
                 render={<Button size="icon-sm" variant="ghost" />}
               >
                 <span className="sr-only">Open menu</span>
@@ -870,6 +871,11 @@ export function BatchTable({
                     onKeyDown={(event) => {
                       // Rows used to open on click only, so keyboard users had to
                       // route through the overflow menu to reach a broadcast.
+                      // Keys from inside the row (its "..." menu and the
+                      // menu's items) belong to that control, not the row.
+                      if (event.target !== event.currentTarget) {
+                        return;
+                      }
                       if (event.key === "Enter" || event.key === " ") {
                         event.preventDefault();
                         router.push(href);
