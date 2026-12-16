@@ -9,6 +9,7 @@ import { and, db, eq, template } from "@wraps/db";
 import { sourceHash } from "@wraps/template-engine";
 import { inArray } from "drizzle-orm";
 import { Elysia } from "elysia";
+import { Client } from "pg";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import {
   cleanupBaseOrg,
@@ -137,6 +138,49 @@ describe("push with ifMatch", () => {
     ]);
     expect(results.map((r) => r.status).sort()).toEqual([200, 409]);
   });
+
+  it("two pushes with the same ifMatch queued on one row lock: one 200, one 409", async () => {
+    const s = slug("queued");
+    await post("/push", pushBody(s, saying("One")));
+    const ifMatch = sourceHash(saying("One"));
+    const holder = new Client({ connectionString: process.env.DATABASE_URL });
+    const watcher = new Client({ connectionString: process.env.DATABASE_URL });
+    await holder.connect();
+    await watcher.connect();
+    try {
+      // Hold the row so both pushes reach their write before either commits.
+      await holder.query("BEGIN");
+      await holder.query(
+        "SELECT id FROM template WHERE organization_id = $1 AND slug = $2 FOR UPDATE",
+        [ids.org, s]
+      );
+      const pushes = Promise.all([
+        post("/push", pushBody(s, saying("A"), { ifMatch })),
+        post("/push", pushBody(s, saying("B"), { ifMatch })),
+      ]);
+      let waiting = 0;
+      const deadline = Date.now() + 20_000;
+      while (waiting < 2 && Date.now() < deadline) {
+        const { rows } = await watcher.query<{ n: number }>(
+          `SELECT count(*)::int AS n FROM pg_stat_activity
+            WHERE datname = current_database() AND wait_event_type = 'Lock'
+              AND query ILIKE 'update "template"%'`
+        );
+        waiting = rows[0]?.n ?? 0;
+        if (waiting < 2) {
+          await new Promise((resolve) => setTimeout(resolve, 50));
+        }
+      }
+      await holder.query("COMMIT");
+      expect(waiting).toBe(2);
+      const results = await pushes;
+      expect(results.map((r) => r.status).sort()).toEqual([200, 409]);
+    } finally {
+      await holder.query("ROLLBACK").catch(() => undefined);
+      await holder.end();
+      await watcher.end();
+    }
+  }, 60_000);
 
   it("two concurrent first pushes of one slug through /push/batch: no 500", async () => {
     const s = slug("first");

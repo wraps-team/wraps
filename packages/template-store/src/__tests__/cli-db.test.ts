@@ -109,7 +109,7 @@ describe("upsertTemplateFromCli: conflict rule (old clients, no ifMatch)", () =>
     });
   }
 
-  it("ifMatch (typescript input only in 088): conflicts on a moved hash, passes on the current one", async () => {
+  it("ifMatch: conflicts on a moved hash, passes on the current one", async () => {
     await upsertTemplateFromCli(cli(), { body: body() });
     await setLastEditedFrom("welcome", "dashboard");
     const stale = await upsertTemplateFromCli(cli(), {

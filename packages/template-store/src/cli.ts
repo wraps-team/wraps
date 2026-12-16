@@ -337,12 +337,9 @@ export async function upsertTemplateFromCli(
     if (updated) {
       return updated;
     }
-    // Zero rows: refused by the WHERE, or no such row yet.
-    const refused = await pushConflict(tx, ctx.organizationId, body.slug);
-    if (refused) {
-      return refused;
-    }
-
+    // Zero rows: refused by the WHERE, or no such row yet. Try the create
+    // before reading the row, so a row a concurrent push commits in between
+    // can't turn a push without ifMatch into a conflict.
     const id = crypto.randomUUID();
     const [created] = await tx
       .insert(template)
@@ -368,7 +365,8 @@ export async function upsertTemplateFromCli(
         created: true,
       };
     }
-    // A concurrent push created it first.
+    // The row exists: refused by the WHERE, or a concurrent push created it
+    // after our UPDATE. Without ifMatch the update path runs once more.
     if (input.ifMatch === undefined) {
       const retried = await update();
       if (retried) {
@@ -378,7 +376,7 @@ export async function upsertTemplateFromCli(
     const lost = await pushConflict(tx, ctx.organizationId, body.slug);
     if (!lost) {
       throw new Error(
-        "template-store: a concurrent push created the template, but it is gone"
+        "template-store: the push found the template's slug taken, but no row"
       );
     }
     return lost;
