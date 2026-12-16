@@ -95,7 +95,7 @@ function AccordionContent({
 }) {
   return (
     <AccordionPanel
-      className="h-(--accordion-panel-height) overflow-hidden text-sm transition-[height] duration-200 ease-out data-ending-style:h-0 data-starting-style:h-0"
+      className="h-(--accordion-panel-height) overflow-hidden text-sm transition-[height] duration-200 ease-out data-ending-style:h-0 data-starting-style:h-0 motion-reduce:transition-none"
       render={partRender({ slot: "accordion-content", tag: "div", render })}
       {...props}
     >

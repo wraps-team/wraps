@@ -38,7 +38,7 @@ function Tabs({
       render={partRender({
         slot: "tabs",
         tag: "div",
-        render: render as never,
+        render,
       })}
       {...props}
       {...(value === undefined ? {} : { value: value === "" ? null : value })}

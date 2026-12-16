@@ -21,7 +21,7 @@ import { usePopupContainer } from "@wraps/ui/lib/popup-container";
 import { partRender } from "@wraps/ui/lib/render";
 import { cn } from "@wraps/ui/lib/utils";
 import { CheckIcon, ChevronDownIcon, ChevronUpIcon } from "lucide-react";
-import type * as React from "react";
+import * as React from "react";
 
 type SelectValueDetails = Parameters<
   NonNullable<SelectRootProps<string, false>["onValueChange"]>
@@ -37,10 +37,39 @@ type SelectBaseProps = Omit<
 // after a form reset or a controller clear. The wrapper keeps Radix's string
 // contract in both directions, so a reset still reaches a controlled caller as
 // `""`.
+// UI SDK labels a value no item matches with the raw value. Radix showed
+// nothing there (a saved id that has since left the list), so SelectValue asks
+// which values the items declare. `scanned` is the items found among the
+// children, the way UI SDK finds labels before anything mounts; `mounted` is
+// the items that reached the DOM at any point, for items a helper component
+// renders (kept after unmount, since UI SDK remembers their labels).
+type KnownValues = { scanned: Set<string>; mounted: Set<string> };
+
+const KnownValuesContext = React.createContext<KnownValues | null>(null);
+
+function collectItemValues(node: React.ReactNode, into: Set<string>) {
+  if (Array.isArray(node)) {
+    for (const child of node) {
+      collectItemValues(child, into);
+    }
+    return;
+  }
+  if (
+    !React.isValidElement<{ value?: unknown; children?: React.ReactNode }>(node)
+  ) {
+    return;
+  }
+  if (typeof node.type !== "string" && typeof node.props.value === "string") {
+    into.add(node.props.value);
+  }
+  collectItemValues(node.props.children, into);
+}
+
 function Select({
   value,
   defaultValue,
   onValueChange,
+  children,
   ...props
 }: SelectBaseProps & {
   value?: string | null;
@@ -48,25 +77,35 @@ function Select({
   onValueChange?: (value: string, details: SelectValueDetails) => void;
 }) {
   const container = usePopupContainer();
+  const known = React.useRef<KnownValues>({
+    scanned: new Set(),
+    mounted: new Set(),
+  }).current;
+  known.scanned = new Set();
+  collectItemValues(children, known.scanned);
   return (
-    <SelectRoot<string, false>
-      container={container}
-      modal
-      {...props}
-      {...(value === undefined ? {} : { value: value === "" ? null : value })}
-      {...(defaultValue === undefined
-        ? {}
-        : { defaultValue: defaultValue === "" ? null : defaultValue })}
-      onValueChange={
-        onValueChange
-          ? (next, details) => {
-              // A block body: a Promise returned by the caller must not
-              // reach UI SDK, which would hold the popup pending on it.
-              onValueChange(next ?? "", details);
-            }
-          : undefined
-      }
-    />
+    <KnownValuesContext.Provider value={known}>
+      <SelectRoot<string, false>
+        container={container}
+        modal
+        {...props}
+        {...(value === undefined ? {} : { value: value === "" ? null : value })}
+        {...(defaultValue === undefined
+          ? {}
+          : { defaultValue: defaultValue === "" ? null : defaultValue })}
+        onValueChange={
+          onValueChange
+            ? (next, details) => {
+                // A block body: a Promise returned by the caller must not
+                // reach UI SDK, which would hold the popup pending on it.
+                onValueChange(next ?? "", details);
+              }
+            : undefined
+        }
+      >
+        {children}
+      </SelectRoot>
+    </KnownValuesContext.Provider>
   );
 }
 
@@ -85,23 +124,46 @@ function SelectGroup({
 function SelectValue({
   render,
   placeholder,
+  children,
   ...props
 }: Omit<React.ComponentProps<typeof SelectValuePrimitive>, "placeholder"> & {
   placeholder?: string | number;
 }) {
+  const known = React.useContext(KnownValuesContext);
+  const text = placeholder === undefined ? undefined : String(placeholder);
   return (
     <SelectValuePrimitive
-      placeholder={placeholder === undefined ? undefined : String(placeholder)}
+      placeholder={text}
       render={partRender({ slot: "select-value", tag: "span", render })}
       {...props}
-    />
+    >
+      {children !== undefined
+        ? children
+        : (state) => {
+            // Read the label first: UI SDK re-renders the part only for the
+            // state it read, and the label is what changes when items mount.
+            const label = state.label;
+            if (state.placeholder) {
+              return text ?? null;
+            }
+            // No item declares the value: show nothing, as Radix did.
+            const value = state.value;
+            const declared =
+              typeof value !== "string" ||
+              !known ||
+              known.scanned.has(value) ||
+              known.mounted.has(value);
+            return declared ? label : null;
+          }}
+    </SelectValuePrimitive>
   );
 }
 
-// UI SDK renders the closed content and a hidden form input after the
-// trigger. A parent's `space-y-*` (`:not(:last-child)`) would then add a
-// bottom margin Radix's lone trigger never got, so drop it while only those
-// two follow the trigger.
+// UI SDK always renders the closed content and a hidden form input after the
+// trigger. A parent's `space-y-*` / `space-x-*` (`:not(:last-child)`) would
+// then add a trailing margin Radix's lone trigger never got. Radix rendered
+// its hidden input only inside a form, so outside one drop the margin on both
+// axes while only those two follow the trigger; inside a form keep it.
 function SelectTrigger({
   className,
   size = "default",
@@ -120,7 +182,7 @@ function SelectTrigger({
   return (
     <SelectTriggerPrimitive
       className={cn(
-        "flex w-fit items-center justify-between gap-2 whitespace-nowrap rounded-md border border-input bg-transparent px-3 py-2 text-sm outline-none transition-[color,box-shadow] focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50 aria-invalid:border-destructive aria-invalid:ring-destructive/20 data-[size=default]:h-9 data-[size=sm]:h-8 data-[size=touch]:h-10 md:data-[size=touch]:h-9 data-[placeholder]:text-muted-foreground *:data-[slot=select-value]:line-clamp-1 *:data-[slot=select-value]:flex *:data-[slot=select-value]:items-center *:data-[slot=select-value]:gap-2 dark:bg-input/30 dark:aria-invalid:ring-destructive/40 dark:hover:bg-input/50 [&_svg:not([class*='size-'])]:size-4 [&_svg:not([class*='text-'])]:text-muted-foreground [&_svg]:pointer-events-none [&_svg]:shrink-0 [&:not(:has(~:not([data-slot=select-content],[data-slot=select-form-input])))]:mb-0",
+        "flex w-fit items-center justify-between gap-2 whitespace-nowrap rounded-md border border-input bg-transparent px-3 py-2 text-sm outline-none transition-[color,box-shadow] focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50 aria-invalid:border-destructive aria-invalid:ring-destructive/20 data-[size=default]:h-9 data-[size=sm]:h-8 data-[size=touch]:h-10 md:data-[size=touch]:h-9 data-[placeholder]:text-muted-foreground *:data-[slot=select-value]:line-clamp-1 *:data-[slot=select-value]:flex *:data-[slot=select-value]:items-center *:data-[slot=select-value]:gap-2 dark:bg-input/30 dark:aria-invalid:ring-destructive/40 dark:hover:bg-input/50 [&_svg:not([class*='size-'])]:size-4 [&_svg:not([class*='text-'])]:text-muted-foreground [&_svg]:pointer-events-none [&_svg]:shrink-0 [&:not(form_*):not(:has(~:not([data-slot=select-content],[data-slot=select-form-input])))]:mb-0 [&:not(form_*):not(:has(~:not([data-slot=select-content],[data-slot=select-form-input])))]:me-0",
         className
       )}
       data-size={size}
@@ -207,6 +269,13 @@ function SelectItem({
   children?: React.ReactNode;
   className?: string;
 }) {
+  const known = React.useContext(KnownValuesContext);
+  const { value } = props;
+  React.useEffect(() => {
+    if (known && typeof value === "string") {
+      known.mounted.add(value);
+    }
+  }, [known, value]);
   return (
     <SelectItemPrimitive<string>
       className={cn(
