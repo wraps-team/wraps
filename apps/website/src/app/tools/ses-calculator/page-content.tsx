@@ -535,8 +535,8 @@ function SESCalculatorInner() {
                   <div className="space-y-2">
                     <Label htmlFor="retention">Retention Period</Label>
                     <Select
-                      onValueChange={(value: RetentionPeriod) => {
-                        setState({ retention: value });
+                      onValueChange={(value) => {
+                        setState({ retention: value as RetentionPeriod });
                       }}
                       value={retention}
                     >
@@ -749,7 +749,7 @@ function SESCalculatorInner() {
 
             {/* Collapsible AWS service breakdown */}
             <Collapsible className="mt-4">
-              <CollapsibleTrigger className="flex w-full items-center justify-between [&[data-state=open]>svg]:rotate-180">
+              <CollapsibleTrigger className="flex w-full items-center justify-between [&[data-open]>svg]:rotate-180">
                 View AWS breakdown
                 <ChevronDown
                   aria-hidden="true"

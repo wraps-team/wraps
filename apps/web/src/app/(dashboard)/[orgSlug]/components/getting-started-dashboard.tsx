@@ -249,26 +249,28 @@ function ExpandableChecklistItem({
           isNext && "border-primary/40 ring-1 ring-primary/20"
         )}
       >
-        <CollapsibleTrigger asChild>
-          <button
-            className="flex w-full items-start gap-4 p-4 text-left hover:bg-accent/50 transition-colors rounded-t-lg"
-            type="button"
-          >
-            <ChecklistItemContent
-              description={description}
-              icon={icon}
-              isComplete={isComplete}
-              isNext={isNext}
-              isOptional={isOptional}
-              title={title}
+        <CollapsibleTrigger
+          render={
+            <button
+              className="flex w-full items-start gap-4 p-4 text-left hover:bg-accent/50 transition-colors rounded-t-lg"
+              type="button"
             />
-            <ChevronDownIcon
-              className={cn(
-                "h-5 w-5 text-muted-foreground shrink-0 transition-transform",
-                isOpen && "rotate-180"
-              )}
-            />
-          </button>
+          }
+        >
+          <ChecklistItemContent
+            description={description}
+            icon={icon}
+            isComplete={isComplete}
+            isNext={isNext}
+            isOptional={isOptional}
+            title={title}
+          />
+          <ChevronDownIcon
+            className={cn(
+              "h-5 w-5 text-muted-foreground shrink-0 transition-transform",
+              isOpen && "rotate-180"
+            )}
+          />
         </CollapsibleTrigger>
         <CollapsibleContent>
           <div className="border-t px-4 py-4">{children}</div>
@@ -673,19 +675,21 @@ function RealInboxSection({
 
   return (
     <Collapsible onOpenChange={handleOpenChange} open={isOpen}>
-      <CollapsibleTrigger asChild>
-        <button
-          className="flex items-center gap-1 text-primary text-sm underline underline-offset-4"
-          type="button"
-        >
-          Send to my real inbox instead
-          <ChevronDownIcon
-            className={cn(
-              "h-3.5 w-3.5 transition-transform",
-              isOpen && "rotate-180"
-            )}
+      <CollapsibleTrigger
+        render={
+          <button
+            className="flex items-center gap-1 text-primary text-sm underline underline-offset-4"
+            type="button"
           />
-        </button>
+        }
+      >
+        Send to my real inbox instead
+        <ChevronDownIcon
+          className={cn(
+            "h-3.5 w-3.5 transition-transform",
+            isOpen && "rotate-180"
+          )}
+        />
       </CollapsibleTrigger>
       <CollapsibleContent className="pt-3">
         <div className="space-y-3 rounded-lg border p-3">

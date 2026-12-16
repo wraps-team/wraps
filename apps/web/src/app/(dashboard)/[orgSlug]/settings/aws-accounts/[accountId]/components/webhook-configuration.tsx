@@ -194,13 +194,13 @@ export function WebhookConfiguration({
 
             {/* Advanced: Manual Webhook Input */}
             <Collapsible onOpenChange={setAdvancedOpen} open={advancedOpen}>
-              <CollapsibleTrigger asChild>
-                <Button className="gap-1" size="sm" variant="ghost">
-                  <ChevronDown
-                    className={`h-4 w-4 transition-transform ${advancedOpen ? "rotate-180" : ""}`}
-                  />
-                  Advanced: set webhook secret manually
-                </Button>
+              <CollapsibleTrigger
+                render={<Button className="gap-1" size="sm" variant="ghost" />}
+              >
+                <ChevronDown
+                  className={`h-4 w-4 transition-transform ${advancedOpen ? "rotate-180" : ""}`}
+                />
+                Advanced: set webhook secret manually
               </CollapsibleTrigger>
               <CollapsibleContent className="mt-2 space-y-4">
                 <div className="space-y-2">

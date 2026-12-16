@@ -73,7 +73,7 @@ export function FaqSection() {
         kicker="04 · Questions"
         title="Questions your team will ask"
       />
-      <Accordion collapsible type="single">
+      <Accordion>
         {faqItems.map((item) => (
           <AccordionItem key={item.id} value={item.id}>
             <AccordionTrigger className="text-left">

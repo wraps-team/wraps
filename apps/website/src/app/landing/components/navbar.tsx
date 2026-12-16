@@ -311,19 +311,21 @@ export function LandingNavbar() {
                           }
                           open={openGroup === menu.name}
                         >
-                          <CollapsibleTrigger asChild>
-                            <button
-                              className="flex w-full cursor-pointer items-center justify-between px-4 py-3 font-medium text-base focus-visible:ring-2 focus-visible:ring-ring"
-                              type="button"
-                            >
-                              {menu.name}
-                              <ChevronDown
-                                aria-hidden="true"
-                                className={`h-4 w-4 transition-transform motion-reduce:transition-none ${
-                                  openGroup === menu.name ? "rotate-180" : ""
-                                }`}
+                          <CollapsibleTrigger
+                            render={
+                              <button
+                                className="flex w-full cursor-pointer items-center justify-between px-4 py-3 font-medium text-base focus-visible:ring-2 focus-visible:ring-ring"
+                                type="button"
                               />
-                            </button>
+                            }
+                          >
+                            {menu.name}
+                            <ChevronDown
+                              aria-hidden="true"
+                              className={`h-4 w-4 transition-transform motion-reduce:transition-none ${
+                                openGroup === menu.name ? "rotate-180" : ""
+                              }`}
+                            />
                           </CollapsibleTrigger>
                           <CollapsibleContent className="space-y-1 pl-4">
                             {(menu.groups ?? []).map((group) => (

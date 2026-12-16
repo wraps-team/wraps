@@ -106,10 +106,10 @@ export const SnippetTabsContent = ({
   ...props
 }: SnippetTabsContentProps) => (
   <TabsContent
-    asChild
     className={cn("mt-0 bg-background p-4 text-sm", className)}
     {...(props as any)}
+    render={<pre className="truncate" />}
   >
-    <pre className="truncate">{children}</pre>
+    {children}
   </TabsContent>
 );

@@ -509,19 +509,21 @@ export function ImageOptimizeDialog({
           {/* Options (Collapsible) */}
           {optimizeEnabled && canOptimize && (
             <Collapsible onOpenChange={setShowOptions} open={showOptions}>
-              <CollapsibleTrigger asChild>
-                <Button
-                  className="w-full justify-start"
-                  size="sm"
-                  variant="ghost"
-                >
-                  {showOptions ? (
-                    <ChevronDown className="mr-2 h-4 w-4" />
-                  ) : (
-                    <ChevronRight className="mr-2 h-4 w-4" />
-                  )}
-                  Options
-                </Button>
+              <CollapsibleTrigger
+                render={
+                  <Button
+                    className="w-full justify-start"
+                    size="sm"
+                    variant="ghost"
+                  />
+                }
+              >
+                {showOptions ? (
+                  <ChevronDown className="mr-2 h-4 w-4" />
+                ) : (
+                  <ChevronRight className="mr-2 h-4 w-4" />
+                )}
+                Options
               </CollapsibleTrigger>
               <CollapsibleContent className="space-y-4 pt-2">
                 {/* Format and Quality Row */}
@@ -593,7 +595,21 @@ export function ImageOptimizeDialog({
                         value={widthPreset}
                       >
                         <SelectTrigger className="h-9">
-                          <SelectValue />
+                          <SelectValue>
+                            {(() => {
+                              const preset = WIDTH_PRESETS.find(
+                                (p) => p.value === widthPreset
+                              );
+                              return preset ? (
+                                <div className="flex flex-col">
+                                  <span>{preset.label}</span>
+                                  <span className="text-muted-foreground text-xs">
+                                    {preset.description}
+                                  </span>
+                                </div>
+                              ) : null;
+                            })()}
+                          </SelectValue>
                         </SelectTrigger>
                         <SelectContent>
                           {WIDTH_PRESETS.map((preset) => (
@@ -619,7 +635,21 @@ export function ImageOptimizeDialog({
                         value={String(pixelDensity)}
                       >
                         <SelectTrigger className="h-9">
-                          <SelectValue />
+                          <SelectValue>
+                            {(() => {
+                              const opt = PIXEL_DENSITY_OPTIONS.find(
+                                (o) => o.value === pixelDensity
+                              );
+                              return opt ? (
+                                <div className="flex flex-col">
+                                  <span>{opt.label}</span>
+                                  <span className="text-muted-foreground text-xs">
+                                    {opt.description}
+                                  </span>
+                                </div>
+                              ) : null;
+                            })()}
+                          </SelectValue>
                         </SelectTrigger>
                         <SelectContent>
                           {PIXEL_DENSITY_OPTIONS.map((opt) => (

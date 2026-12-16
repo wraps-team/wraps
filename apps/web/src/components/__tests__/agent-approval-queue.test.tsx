@@ -253,7 +253,7 @@ describe("AgentApprovalQueue", () => {
     await user.click(screen.getByRole("button", { name: /review/i }));
 
     const previewTab = await screen.findByRole("tab", { name: "Preview" });
-    expect(previewTab).toHaveAttribute("data-state", "active");
+    expect(previewTab).toHaveAttribute("aria-selected", "true");
     expect(screen.getByTitle("Message preview")).toBeInTheDocument();
   });
 });

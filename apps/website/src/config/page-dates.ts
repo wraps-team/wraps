@@ -6,7 +6,7 @@
 // <lastmod>, which cannot be derived at build time: see the script header.
 
 export const PAGE_DATES: Record<string, string> = {
-  "/": "2026-12-16T08:43:23-07:00",
+  "/": "2026-12-16T09:48:29-07:00",
   "/about": "2026-12-16T08:41:43-07:00",
   "/agents": "2026-12-16T08:41:43-07:00",
   "/alternatives": "2026-12-16T08:41:43-07:00",
@@ -49,7 +49,7 @@ export const PAGE_DATES: Record<string, string> = {
   "/blog/why-email-providers-cost-more-than-ses": "2026-12-16T08:41:43-07:00",
   "/blog/yc-w26-email-security-audit": "2026-11-25T11:15:34-07:00",
   "/blog/your-dmarc-policy-is-useless": "2026-12-16T08:41:43-07:00",
-  "/byoc": "2026-12-16T08:43:20-07:00",
+  "/byoc": "2026-12-16T09:47:35-07:00",
   "/changelog": "2026-12-02T23:54:23-07:00",
   "/cli": "2026-12-16T08:41:43-07:00",
   "/compare": "2026-12-16T08:41:43-07:00",
@@ -210,7 +210,7 @@ export const PAGE_DATES: Record<string, string> = {
   "/tools/dmarc-checker": "2026-11-25T11:15:34-07:00",
   "/tools/email-header-analyzer": "2026-11-25T11:15:34-07:00",
   "/tools/mx-lookup": "2026-11-25T11:15:34-07:00",
-  "/tools/ses-calculator": "2026-12-16T08:41:43-07:00",
+  "/tools/ses-calculator": "2026-12-16T09:48:29-07:00",
   "/tools/ses-production-access": "2026-12-16T08:41:43-07:00",
   "/tools/spf-builder": "2026-12-05T13:43:22-07:00",
   "/versus": "2026-11-25T11:15:34-07:00",
@@ -264,5 +264,5 @@ export const PAGE_DATES: Record<string, string> = {
   "/versus/postmark-vs-smtp2go": "2026-09-16T19:03:19-06:00",
   "/versus/resend-vs-sendgrid": "2026-09-16T16:57:31-06:00",
   "/versus/resend-vs-smtp2go": "2026-09-16T19:03:19-06:00",
-  "/why-wraps": "2026-11-25T11:15:34-07:00",
+  "/why-wraps": "2026-12-16T09:48:29-07:00",
 };

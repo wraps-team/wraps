@@ -204,19 +204,21 @@ function DkimSection({ identity }: { identity?: EmailIdentityDetails }) {
 
       {dkim.tokens && dkim.tokens.length > 0 && (
         <Collapsible onOpenChange={setIsOpen} open={isOpen}>
-          <CollapsibleTrigger asChild>
-            <Button
-              className="h-auto w-full justify-between"
-              size="sm"
-              variant="ghost"
-            >
-              <p className="font-medium text-sm">DNS Records (CNAME)</p>
-              {isOpen ? (
-                <ChevronUp className="h-4 w-4" />
-              ) : (
-                <ChevronDown className="h-4 w-4" />
-              )}
-            </Button>
+          <CollapsibleTrigger
+            render={
+              <Button
+                className="h-auto w-full justify-between"
+                size="sm"
+                variant="ghost"
+              />
+            }
+          >
+            <p className="font-medium text-sm">DNS Records (CNAME)</p>
+            {isOpen ? (
+              <ChevronUp className="h-4 w-4" />
+            ) : (
+              <ChevronDown className="h-4 w-4" />
+            )}
           </CollapsibleTrigger>
           <CollapsibleContent className="mt-2 space-y-2">
             {dkim.tokens.map((token) => (
@@ -268,19 +270,21 @@ function MailFromSection({ identity }: { identity?: EmailIdentityDetails }) {
           </div>
 
           <Collapsible onOpenChange={setIsOpen} open={isOpen}>
-            <CollapsibleTrigger asChild>
-              <Button
-                className="h-auto w-full justify-between"
-                size="sm"
-                variant="ghost"
-              >
-                <p className="font-medium text-sm">DNS Record (MX)</p>
-                {isOpen ? (
-                  <ChevronUp className="h-4 w-4" />
-                ) : (
-                  <ChevronDown className="h-4 w-4" />
-                )}
-              </Button>
+            <CollapsibleTrigger
+              render={
+                <Button
+                  className="h-auto w-full justify-between"
+                  size="sm"
+                  variant="ghost"
+                />
+              }
+            >
+              <p className="font-medium text-sm">DNS Record (MX)</p>
+              {isOpen ? (
+                <ChevronUp className="h-4 w-4" />
+              ) : (
+                <ChevronDown className="h-4 w-4" />
+              )}
             </CollapsibleTrigger>
             <CollapsibleContent className="mt-2">
               <div className="rounded-md border bg-muted/50 p-3">
@@ -403,19 +407,21 @@ function DmarcSection({ identity }: { identity?: EmailIdentityDetails }) {
       </div>
 
       <Collapsible onOpenChange={setIsOpen} open={isOpen}>
-        <CollapsibleTrigger asChild>
-          <Button
-            className="h-auto w-full justify-between"
-            size="sm"
-            variant="ghost"
-          >
-            <p className="font-medium text-sm">DNS Record (TXT)</p>
-            {isOpen ? (
-              <ChevronUp className="h-4 w-4" />
-            ) : (
-              <ChevronDown className="h-4 w-4" />
-            )}
-          </Button>
+        <CollapsibleTrigger
+          render={
+            <Button
+              className="h-auto w-full justify-between"
+              size="sm"
+              variant="ghost"
+            />
+          }
+        >
+          <p className="font-medium text-sm">DNS Record (TXT)</p>
+          {isOpen ? (
+            <ChevronUp className="h-4 w-4" />
+          ) : (
+            <ChevronDown className="h-4 w-4" />
+          )}
         </CollapsibleTrigger>
         <CollapsibleContent className="mt-2">
           <div className="rounded-md border bg-muted/50 p-3">
@@ -623,21 +629,23 @@ function TrackingDomainSection({
             </div>
 
             <Collapsible onOpenChange={setIsOpen} open={isOpen}>
-              <CollapsibleTrigger asChild>
-                <Button
-                  className="h-auto w-full justify-between"
-                  size="sm"
-                  variant="ghost"
-                >
-                  <p className="font-medium text-sm">
-                    Required DNS Record (CNAME)
-                  </p>
-                  {isOpen ? (
-                    <ChevronUp className="h-4 w-4" />
-                  ) : (
-                    <ChevronDown className="h-4 w-4" />
-                  )}
-                </Button>
+              <CollapsibleTrigger
+                render={
+                  <Button
+                    className="h-auto w-full justify-between"
+                    size="sm"
+                    variant="ghost"
+                  />
+                }
+              >
+                <p className="font-medium text-sm">
+                  Required DNS Record (CNAME)
+                </p>
+                {isOpen ? (
+                  <ChevronUp className="h-4 w-4" />
+                ) : (
+                  <ChevronDown className="h-4 w-4" />
+                )}
               </CollapsibleTrigger>
               <CollapsibleContent className="mt-2">
                 <div className="rounded-md border bg-muted/50 p-3">
