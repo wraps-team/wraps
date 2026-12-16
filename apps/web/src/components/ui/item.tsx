@@ -1,5 +1,5 @@
-import { Slot } from "@radix-ui/react-slot";
 import { Separator } from "@wraps/ui/components/ui/separator";
+import { type RenderProp, renderElement } from "@wraps/ui/lib/render";
 import { cva, type VariantProps } from "class-variance-authority";
 import type * as React from "react";
 import { cn } from "@/lib/utils";
@@ -54,19 +54,20 @@ function Item({
   className,
   variant = "default",
   size = "default",
-  asChild = false,
+  render,
   ...props
 }: React.ComponentProps<"div"> &
-  VariantProps<typeof itemVariants> & { asChild?: boolean }) {
-  const Comp = asChild ? Slot : "div";
-  return (
-    <Comp
-      className={cn(itemVariants({ variant, size, className }))}
-      data-size={size}
-      data-slot="item"
-      data-variant={variant}
-      {...props}
-    />
+  VariantProps<typeof itemVariants> & { render?: RenderProp }) {
+  return renderElement(
+    "div",
+    {
+      className: cn(itemVariants({ variant, size, className })),
+      "data-size": size,
+      "data-slot": "item",
+      "data-variant": variant,
+      ...props,
+    },
+    render
   );
 }
 

@@ -1,4 +1,4 @@
-import { Slot } from "@radix-ui/react-slot";
+import { type RenderProp, renderElement } from "@wraps/ui/lib/render";
 import { cn } from "@wraps/ui/lib/utils";
 import type * as React from "react";
 
@@ -29,25 +29,25 @@ function CardHeader({ className, ...props }: React.ComponentProps<"div">) {
 }
 
 /**
- * `asChild` so a card that is a real section of the page can render its title
+ * `render` so a card that is a real section of the page can render its title
  * as a real heading. The default <div> keeps a card out of the document
  * outline, which is right for a card that is only a container - but a card the
  * page is actually made of was reaching for `role="heading" aria-level={2}`
  * instead, which is the same outline entry with none of the semantics.
  */
 function CardTitle({
-  asChild = false,
+  render,
   className,
   ...props
-}: React.ComponentProps<"div"> & { asChild?: boolean }) {
-  const Comp = asChild ? Slot : "div";
-
-  return (
-    <Comp
-      className={cn("font-semibold leading-none", className)}
-      data-slot="card-title"
-      {...props}
-    />
+}: React.ComponentProps<"div"> & { render?: RenderProp }) {
+  return renderElement(
+    "div",
+    {
+      className: cn("font-semibold leading-none", className),
+      "data-slot": "card-title",
+      ...props,
+    },
+    render
   );
 }
 

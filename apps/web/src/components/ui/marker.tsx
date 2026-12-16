@@ -1,5 +1,5 @@
+import { type RenderProp, renderElement } from "@wraps/ui/lib/render";
 import { cva, type VariantProps } from "class-variance-authority";
-import { Slot } from "radix-ui";
 import type * as React from "react";
 
 import { cn } from "@/lib/utils";
@@ -21,21 +21,21 @@ const markerVariants = cva(
 function Marker({
   className,
   variant = "default",
-  asChild = false,
+  render,
   ...props
 }: React.ComponentProps<"div"> &
   VariantProps<typeof markerVariants> & {
-    asChild?: boolean;
+    render?: RenderProp;
   }) {
-  const Comp = asChild ? Slot.Root : "div";
-
-  return (
-    <Comp
-      className={cn(markerVariants({ variant, className }))}
-      data-slot="marker"
-      data-variant={variant}
-      {...props}
-    />
+  return renderElement(
+    "div",
+    {
+      className: cn(markerVariants({ variant, className })),
+      "data-slot": "marker",
+      "data-variant": variant,
+      ...props,
+    },
+    render
   );
 }
 

@@ -3,6 +3,7 @@
 import { Button } from "@wraps/ui/components/ui/button";
 import { Input } from "@wraps/ui/components/ui/input";
 import { Textarea } from "@wraps/ui/components/ui/textarea";
+import { markButtonComponent } from "@wraps/ui/lib/render";
 import { cn } from "@wraps/ui/lib/utils";
 import { cva, type VariantProps } from "class-variance-authority";
 import type * as React from "react";
@@ -114,6 +115,9 @@ function InputGroupButton({
     />
   );
 }
+
+// Lets a trigger part keep type="button" on this wrapper.
+markButtonComponent(InputGroupButton);
 
 function InputGroupText({ className, ...props }: React.ComponentProps<"span">) {
   return (
