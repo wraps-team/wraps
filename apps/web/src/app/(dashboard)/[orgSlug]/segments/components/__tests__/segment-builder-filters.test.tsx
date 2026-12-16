@@ -77,12 +77,12 @@ describe("list operators emit an array", () => {
     const group = screen.getByRole("group", { name: "Email Status values" });
     expect(group).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Bounced" })).toHaveAttribute(
-      "data-state",
-      "on"
+      "aria-pressed",
+      "true"
     );
     expect(screen.getByRole("button", { name: "Complained" })).toHaveAttribute(
-      "data-state",
-      "off"
+      "aria-pressed",
+      "false"
     );
   });
 
@@ -119,8 +119,8 @@ describe("list operators emit an array", () => {
     );
 
     expect(screen.getByRole("button", { name: "Active" })).toHaveAttribute(
-      "data-state",
-      "on"
+      "aria-pressed",
+      "true"
     );
   });
 });
