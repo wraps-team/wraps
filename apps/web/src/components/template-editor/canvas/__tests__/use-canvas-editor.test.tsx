@@ -2748,18 +2748,19 @@ describe("useCanvasEditor text edits", () => {
       true,
     ],
     [
-      "a 422 the route turned down (an open draft under the turnId)",
+      // The template with the runs in it didn't parse or hash: other text may
+      // go in, so Enter may send again.
+      "a 422 invalid_op naming no op (the template with the runs didn't parse)",
       {
         status: 422,
         body: {
           error: "invalid_op",
-          message:
-            "turn t has an open draft: use POST /v1/templates/t/drafts/t/keep",
+          message: 'Unexpected token, expected "}" (12:4)',
           opIndex: null,
         },
       },
       "The template can't take this edit",
-      false,
+      true,
     ],
     [
       "a 422 draft_limit with no draft open",

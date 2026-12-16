@@ -109,7 +109,10 @@ const BLOCK_CHANGED = "That block changed elsewhere";
 const TOO_MANY_CHANGES = "Too many changes at once";
 /** The open-drafts cap: other drafts of this template are open, and a keep of this one can't help. */
 const TOO_MANY_DRAFTS = "Too many unsaved edits are open on this template";
-/** The route turned the request down, not the op (an unparseable template, an open draft under a commit). */
+/**
+ * A 422 `invalid_op` naming no op: the template, or the template with the
+ * runs in it, didn't parse or hash.
+ */
 const CANT_TAKE_EDIT = "The template can't take this edit";
 
 /**
@@ -119,7 +122,8 @@ const CANT_TAKE_EDIT = "The template can't take this edit";
  *   the block is still in the tree;
  * - `unchanged`: a changed tree was taken in, so only if the block still has
  *   the text the edit started from (see `textUnchanged`);
- * - `never`: sending the same request again gets the same answer.
+ * - `never`: no text can be saved until something else changes (the
+ *   open-drafts cap).
  */
 type Failure = { reason: string; retry: "resolves" | "unchanged" | "never" };
 
@@ -960,7 +964,8 @@ function createSession(queryClient: QueryClient, initial: Options) {
       return failed(TOO_MANY_DRAFTS, "never");
     }
     if (r.status === 422 && errorCodeOf(r.body) === "invalid_op") {
-      return failed(CANT_TAKE_EDIT, "never");
+      // Other text may go in, so the person may fix the text and send again.
+      return failed(CANT_TAKE_EDIT);
     }
     if (r.status === 429) {
       return failed(TOO_MANY_CHANGES);
