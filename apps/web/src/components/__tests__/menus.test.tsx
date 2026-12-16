@@ -218,6 +218,74 @@ describe("DropdownMenu", () => {
     );
   });
 
+  it("closes the menu when a client-side link item cancels the click", async () => {
+    // Next's <Link> cancels the click to navigate on the client.
+    const user = userEvent.setup();
+    const onNavigate = vi.fn((event: { preventDefault: () => void }) =>
+      event.preventDefault()
+    );
+    render(
+      <DropdownMenu>
+        <DropdownMenuTrigger render={<Button>Actions</Button>} />
+        <DropdownMenuContent>
+          <DropdownMenuItem render={<a href="/docs" onClick={onNavigate} />}>
+            Docs
+          </DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
+    );
+    await openMenu(user);
+
+    await user.click(screen.getByRole("menuitem", { name: "Docs" }));
+
+    expect(onNavigate).toHaveBeenCalledTimes(1);
+    await waitFor(() =>
+      expect(screen.queryByRole("menu")).not.toBeInTheDocument()
+    );
+  });
+
+  it("does not pass an item's click or Enter on to a clickable row around the menu", async () => {
+    const user = userEvent.setup();
+    const onRow = vi.fn();
+    const onEdit = vi.fn();
+    render(
+      <table>
+        <tbody>
+          <tr onClick={onRow}>
+            <td>
+              <DropdownMenu>
+                <DropdownMenuTrigger
+                  render={
+                    <Button onClick={(event) => event.stopPropagation()}>
+                      Actions
+                    </Button>
+                  }
+                />
+                <DropdownMenuContent>
+                  <DropdownMenuItem onSelect={onEdit}>Edit</DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            </td>
+          </tr>
+        </tbody>
+      </table>
+    );
+
+    await openMenu(user);
+    await user.click(screen.getByRole("menuitem", { name: "Edit" }));
+    await waitFor(() =>
+      expect(screen.queryByRole("menu")).not.toBeInTheDocument()
+    );
+
+    screen.getByRole("button", { name: "Actions" }).focus();
+    await user.keyboard("{Enter}");
+    await screen.findByRole("menu");
+    await user.keyboard("{Enter}");
+
+    expect(onEdit).toHaveBeenCalledTimes(2);
+    expect(onRow).not.toHaveBeenCalled();
+  });
+
   it("keeps the menu open when onSelect calls preventDefault", async () => {
     const user = userEvent.setup();
     const onKeepOpen = vi.fn((event: Event) => event.preventDefault());
@@ -452,6 +520,39 @@ describe("ContextMenu", () => {
     await user.click(await screen.findByRole("menuitem", { name: "Rename" }));
 
     expect(onSelect).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not pass an item's click on to a clickable element around it", async () => {
+    const user = userEvent.setup();
+    const onCard = vi.fn();
+    const onSelect = vi.fn();
+    render(
+      <table>
+        <tbody>
+          <tr onClick={onCard}>
+            <td>
+              <ContextMenu>
+                <ContextMenuTrigger>
+                  <div>Right-click area</div>
+                </ContextMenuTrigger>
+                <ContextMenuContent>
+                  <ContextMenuItem onSelect={onSelect}>Rename</ContextMenuItem>
+                </ContextMenuContent>
+              </ContextMenu>
+            </td>
+          </tr>
+        </tbody>
+      </table>
+    );
+
+    await user.pointer({
+      keys: "[MouseRight]",
+      target: screen.getByText("Right-click area"),
+    });
+    await user.click(await screen.findByRole("menuitem", { name: "Rename" }));
+
+    expect(onSelect).toHaveBeenCalledTimes(1);
+    expect(onCard).not.toHaveBeenCalled();
   });
 });
 

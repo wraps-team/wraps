@@ -5,7 +5,6 @@
 import "@testing-library/jest-dom/vitest";
 import { cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { cloneElement, type ReactElement, type ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { WorkflowWithMeta } from "@/actions/(ee)/workflows";
 
@@ -44,42 +43,19 @@ vi.mock("../create-workflow-dialog", () => ({
   CreateWorkflowDialog: () => null,
 }));
 
-vi.mock("@wraps/ui/components/ui/dropdown-menu", () => ({
-  DropdownMenu: ({ children }: { children: ReactNode }) => (
-    <div>{children}</div>
-  ),
-  DropdownMenuTrigger: ({
-    children,
-    render,
-  }: {
-    children?: ReactNode;
-    render?: ReactElement;
-  }) => (render ? cloneElement(render, undefined, children) : children),
-  DropdownMenuContent: ({ children }: { children: ReactNode }) => (
-    <div>{children}</div>
-  ),
-  DropdownMenuItem: ({
-    children,
-    className,
-    disabled,
-    onClick,
-  }: {
-    children: ReactNode;
-    className?: string;
-    disabled?: boolean;
-    onClick?: (event: React.MouseEvent<HTMLButtonElement>) => void;
-  }) => (
-    <button
-      className={className}
-      disabled={disabled}
-      onClick={onClick}
-      type="button"
-    >
-      {children}
-    </button>
-  ),
-  DropdownMenuSeparator: () => <hr />,
-}));
+// jsdom has no ResizeObserver, which the menu measures its trigger with.
+globalThis.ResizeObserver ??= class {
+  observe() {
+    // no layout in jsdom
+  }
+  unobserve() {
+    // no-op
+  }
+  disconnect() {
+    // no-op
+  }
+} as unknown as typeof ResizeObserver;
+Element.prototype.scrollIntoView ??= () => undefined;
 
 import { WorkflowsTable } from "../workflows-table";
 
@@ -197,7 +173,10 @@ describe("WorkflowsTable", () => {
       />
     );
 
-    await user.click(screen.getByRole("button", { name: /edit workflow/i }));
+    await user.click(screen.getByRole("button", { name: /open menu/i }));
+    await user.click(
+      await screen.findByRole("menuitem", { name: /edit workflow/i })
+    );
 
     expect(mockPush.mock.calls).toEqual([["/acme/automations/workflow-1"]]);
   });
@@ -215,7 +194,10 @@ describe("WorkflowsTable", () => {
       />
     );
 
-    await user.click(screen.getByRole("button", { name: /view executions/i }));
+    await user.click(screen.getByRole("button", { name: /open menu/i }));
+    await user.click(
+      await screen.findByRole("menuitem", { name: /view executions/i })
+    );
 
     expect(mockPush.mock.calls).toEqual([
       ["/acme/automations/workflow-1/executions"],

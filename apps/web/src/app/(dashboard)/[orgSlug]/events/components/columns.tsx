@@ -200,8 +200,7 @@ export function createColumns(
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end">
               <DropdownMenuItem
-                onSelect={(e) => {
-                  e.stopPropagation();
+                onSelect={() => {
                   actions.onViewDetails(event);
                 }}
               >

@@ -12,6 +12,7 @@
     "./lib/utils": "./src/lib/utils.ts",
     "./lib/agent-setup": "./src/lib/agent-setup.ts",
     "./lib/popup-container": "./src/lib/popup-container.ts",
+    "./lib/menu-click": "./src/lib/menu-click.ts",
     "./lib/render": "./src/lib/render.ts",
     "./hooks/use-theme": "./src/hooks/use-theme.ts",
     "./hooks/use-circular-transition": "./src/hooks/use-circular-transition.ts",

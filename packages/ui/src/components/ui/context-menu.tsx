@@ -15,6 +15,7 @@ import {
   MenuSubContent,
   MenuSubTrigger,
 } from "@ui-sdk/react/menu";
+import { stopMenuClick } from "@wraps/ui/lib/menu-click";
 import { usePopupContainer } from "@wraps/ui/lib/popup-container";
 import { partRender } from "@wraps/ui/lib/render";
 import { cn } from "@wraps/ui/lib/utils";
@@ -49,6 +50,7 @@ function ContextMenuContent({
   className,
   collisionPadding = 0,
   render,
+  onClick,
   ...props
 }: Omit<React.ComponentProps<typeof MenuContent>, "className"> & {
   className?: string;
@@ -60,6 +62,10 @@ function ContextMenuContent({
         className
       )}
       collisionPadding={collisionPadding}
+      onClick={(event) => {
+        stopMenuClick(event);
+        onClick?.(event);
+      }}
       render={partRender({ slot: "context-menu-content", tag: "div", render })}
       {...props}
     />

@@ -16,6 +16,7 @@ import {
   MenuTrigger,
 } from "@ui-sdk/react/menu";
 import { Menubar as MenubarRoot } from "@ui-sdk/react/menubar";
+import { stopMenuClick } from "@wraps/ui/lib/menu-click";
 import { usePopupContainer } from "@wraps/ui/lib/popup-container";
 import { partRender } from "@wraps/ui/lib/render";
 import { cn } from "@wraps/ui/lib/utils";
@@ -78,6 +79,7 @@ function MenubarContent({
   alignOffset = -4,
   sideOffset = 8,
   render,
+  onClick,
   ...props
 }: Omit<React.ComponentProps<typeof MenuContent>, "className"> & {
   className?: string;
@@ -91,6 +93,10 @@ function MenubarContent({
         className
       )}
       collisionPadding={collisionPadding}
+      onClick={(event) => {
+        stopMenuClick(event);
+        onClick?.(event);
+      }}
       render={partRender({ slot: "menubar-content", tag: "div", render })}
       sideOffset={sideOffset}
       {...props}

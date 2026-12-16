@@ -106,8 +106,7 @@ export function createColumns(
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end">
               <DropdownMenuItem
-                onSelect={(e) => {
-                  e.stopPropagation();
+                onSelect={() => {
                   actions.onEdit(segment);
                 }}
               >
@@ -115,8 +114,7 @@ export function createColumns(
                 Edit
               </DropdownMenuItem>
               <DropdownMenuItem
-                onSelect={(e) => {
-                  e.stopPropagation();
+                onSelect={() => {
                   actions.onSplit(segment);
                 }}
               >
@@ -125,8 +123,7 @@ export function createColumns(
               </DropdownMenuItem>
               <DropdownMenuSeparator />
               <DropdownMenuItem
-                onSelect={(e) => {
-                  e.stopPropagation();
+                onSelect={() => {
                   actions.onDelete(segment);
                 }}
                 variant="destructive"
