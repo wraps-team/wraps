@@ -1591,6 +1591,19 @@ describe("inspector details", () => {
     expect(described(width)).toBe("Widths can be set for up to 4 columns.");
   });
 
+  it("a refused value that applies without changing the tree doesn't stay in the field", async () => {
+    const { settle } = mountDeferred(inline(["padding", "8px"]));
+    focus(field("Padding"));
+    for (const typed of ["24", "8", "wide"]) {
+      type(field("Padding"), typed);
+      enter(field("Padding"));
+    }
+    blur(field("Padding"));
+    await settle(0, false);
+    await settle(1);
+    expect(field("Padding").value).toBe("8px");
+  });
+
   it("the lock's reason changes inside a region that was already there", () => {
     const { rerender } = mount("0.0.2#btn");
     const region = screen.getByRole("status");

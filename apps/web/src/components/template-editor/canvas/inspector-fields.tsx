@@ -104,8 +104,9 @@ function useCommitField<E extends HTMLInputElement | HTMLTextAreaElement>(
     inFlight.current = null;
     if (!applied) {
       shown.current = tree.current;
-      showTree();
     }
+    // Applied or not: what applied may not change the tree's value.
+    showTree();
   };
   const commit = (typed: string) => {
     // Untouched: compared as written, before anything normalises it.
