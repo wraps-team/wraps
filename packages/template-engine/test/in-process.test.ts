@@ -1096,15 +1096,22 @@ describe("migrateVariables is linear (guarantee (c))", () => {
       `f("{{x}}");`
     );
 
+  // The last two do little work per prop, so their bound is the check: a
+  // copy or a search per prop cost 3 s and 13 s here, and now costs under 1 s.
   it.each([
-    ["many sites in nested callbacks", sites],
-    ["a destructure that renames every prop", renamed],
-    ["many parameters", parameters],
+    ["many sites in nested callbacks", sites, BOUND_MS],
+    ["a destructure that renames every prop", renamed, 2000],
+    ["many parameters", parameters, 2000],
   ])(
     "%s",
-    (_name, source) => {
+    (_name, source, bound) => {
       expect(source(1).length).toBeLessThanOrEqual(LIMITS.sourceBytes);
-      const out = scales(source, (s) => migrateVariables(s));
+      const out = scales(
+        source,
+        (s) => migrateVariables(s, { path: "templates/t.tsx" }),
+        24,
+        bound
+      );
       expect(out.migrated.length).toBeGreaterThan(0);
     },
     WALL_ALLOWANCE_MS

@@ -1,16 +1,19 @@
 // biome-ignore-all lint/suspicious/noMisplacedAssertion: the helpers are only called inside tests.
 // biome-ignore-all lint/suspicious/noTemplateCurlyInString: the strings are template source.
-// `migrateVariables(source)`: hand-written `{{name}}` strings rewritten as
+// `migrate(source)`: hand-written `{{name}}` strings rewritten as
 // JSX over props. A rewrite is only worth anything if it compiles to what the
 // original did, so most cases compile both.
 import { describe, expect, it } from "vitest";
+import table from "../../template-store/src/__tests__/library-paths.json" with {
+  type: "json",
+};
 import {
   compile,
   LIMITS,
   migrateVariables,
   TemplateParseError,
 } from "../src/index";
-import { CORPUS, loadFiles } from "./helpers";
+import { CORPUS, esbuildReference, loadFiles } from "./helpers";
 
 const ENTRY = "templates/t.tsx";
 
@@ -45,31 +48,64 @@ const compiled = async (source: string, symbolic = false) => {
   return { html: out.compiledHtml, text: out.compiledText };
 };
 
+/** `migrateVariables` on a template entry. */
+const migrate = (
+  source: string,
+  options: { engineOnly?: boolean; path?: string } = {}
+) => migrateVariables(source, { path: ENTRY, ...options });
+
+/** What the CLI's push renders for `source`. */
+const pushed = async (source: string) => {
+  const ref = await esbuildReference(
+    { entry: ENTRY, files: { [ENTRY]: source } },
+    CORPUS
+  );
+  return { html: ref.html, text: ref.text };
+};
+
+const required = async (source: string, symbolic: boolean) => {
+  const out = await compile(
+    { entry: ENTRY, files: { [ENTRY]: source } },
+    { symbolic }
+  );
+  return out.variableSchema
+    .filter((v) => v.required)
+    .map((v) => v.name)
+    .sort();
+};
+
 /**
  * Migrate `source` and check both proofs: what may be written compiles as the
  * original in default mode, and the full rewrite compiles in symbolic mode as
  * the original does.
  */
 async function proven(source: string) {
-  const full = migrateVariables(source);
-  const writable = migrateVariables(source, { engineOnly: false });
+  const full = migrate(source);
+  const writable = migrate(source, { engineOnly: false });
   expect(await compiled(writable.source)).toEqual(await compiled(source));
+  expect(await pushed(writable.source)).toEqual(await pushed(source));
+  expect(await required(writable.source, false)).toEqual(
+    await required(source, false)
+  );
   expect(await compiled(full.source, true)).toEqual(
     await compiled(source, true)
+  );
+  expect(await required(full.source, true)).toEqual(
+    await required(source, true)
   );
   return full;
 }
 
 const signature = (source: string) =>
   /export default function T\((.*)\) \{/s.exec(source)?.[1];
-const reasons = (out: ReturnType<typeof migrateVariables>) =>
+const reasons = (out: ReturnType<typeof migrate>) =>
   out.skipped.map((s) => s.reason);
-const kinds = (out: ReturnType<typeof migrateVariables>) =>
+const kinds = (out: ReturnType<typeof migrate>) =>
   out.migrated.map((m) => m.kind);
 
 /** Skipped for `reason`, and the source left as it was. */
 function skips(source: string, reason: string) {
-  const out = migrateVariables(source);
+  const out = migrate(source);
   expect(out.source).toBe(source);
   expect(out.migrated).toEqual([]);
   expect(reasons(out)).toEqual([reason]);
@@ -96,7 +132,7 @@ describe("bare variables", () => {
     const source = template(`<Text>{"{{name}}"}</Text>`);
     const lines = source.split("\n");
     const line = lines.findIndex((l) => l.includes("{{name}}"));
-    expect(migrateVariables(source).migrated).toEqual([
+    expect(migrate(source).migrated).toEqual([
       {
         site: {
           line: line + 1,
@@ -129,7 +165,7 @@ describe("bare variables", () => {
 
   it("leaves a source with no site byte for byte", () => {
     const source = template("<Text>{keep}</Text>");
-    expect(migrateVariables(source)).toEqual({
+    expect(migrate(source)).toEqual({
       source,
       migrated: [],
       skipped: [],
@@ -227,7 +263,7 @@ describe("fallbacks and conditionals", () => {
       `<Text>{"{{name|x}}"}</Text><Text>{"{{contact.firstName}}"}</Text>
     <Section>{"{{#if u}}"}<Link href="{{u}}">a</Link>{"{{/if}}"}</Section>`
     );
-    const out = migrateVariables(source, { engineOnly: false });
+    const out = migrate(source, { engineOnly: false });
     expect(kinds(out)).toEqual(["bare"]);
     expect(reasons(out)).toEqual(["engine-only", "engine-only", "engine-only"]);
     expect(signature(out.source)).toBe("{ keep, u }: Props");
@@ -267,7 +303,7 @@ describe("the Props type", () => {
   const site = `<Text>{"{{name}} {{keep}}"}</Text>`;
 
   it("never edits an existing member", () => {
-    const out = migrateVariables(
+    const out = migrate(
       template(site, { props: "keep?: string;\n  name: number" })
     );
     expect(out.source).toContain("keep?: string;\n  name: number\n};");
@@ -277,17 +313,17 @@ describe("the Props type", () => {
     const body = `return <Html>{"{{b}}"}</Html>;`;
     const head = `import { Html } from "@react-email/components";\n`;
     expect(
-      migrateVariables(
+      migrate(
         `${head}interface Props { a?: string }\nexport default function T({ a }: Props) { ${body} }`
       ).source
     ).toContain("interface Props { a?: string; b?: string }");
     expect(
-      migrateVariables(
+      migrate(
         `${head}export default function T({ a }: { a?: string }) { ${body} }`
       ).source
     ).toContain("T({ a, b }: { a?: string; b?: string })");
     expect(
-      migrateVariables(
+      migrate(
         `${head}type P = {};\nexport default function T({}: P) { ${body} }`
       ).source
     ).toContain(
@@ -296,7 +332,7 @@ describe("the Props type", () => {
   });
 
   it("creates no Props type where there is none", () => {
-    const out = migrateVariables(
+    const out = migrate(
       `import { Html } from "@react-email/components";
 export default function T({ a }) { return <Html>{"{{b}}"}</Html>; }`
     );
@@ -304,7 +340,7 @@ export default function T({ a }) { return <Html>{"{{b}}"}</Html>; }`
   });
 
   it("keeps an added member optional, so nothing becomes required", async () => {
-    const out = migrateVariables(template(`<Text>{"{{name}}"}</Text>`));
+    const out = migrate(template(`<Text>{"{{name}}"}</Text>`));
     const result = await compile({
       entry: ENTRY,
       files: { [ENTRY]: out.source },
@@ -441,9 +477,9 @@ export function Unsubscribe() { return <Link href="{{unsubscribeUrl}}">x</Link>;
       template(text("{{x}}"), { params }),
       "props destructure has a rest element"
     );
-    expect(
-      kinds(migrateVariables(template(text("{{keep}}"), { params })))
-    ).toEqual(["bare"]);
+    expect(kinds(migrate(template(text("{{keep}}"), { params })))).toEqual([
+      "bare",
+    ]);
   });
 
   it("a parameter default", () => {
@@ -462,7 +498,7 @@ export function Unsubscribe() { return <Link href="{{unsubscribeUrl}}">x</Link>;
     "{{x}}}",
     "{{! note }}",
   ])("a form it doesn't rewrite: %s", (literal) => {
-    const out = migrateVariables(template(text(literal)));
+    const out = migrate(template(text(literal)));
     expect(out.migrated).toEqual([]);
     expect(reasons(out)).toEqual(["not a form the codemod rewrites"]);
   });
@@ -478,7 +514,7 @@ export function Unsubscribe() { return <Link href="{{unsubscribeUrl}}">x</Link>;
   );
 
   it("block tags that aren't matching siblings", () => {
-    const out = migrateVariables(
+    const out = migrate(
       template(
         `<Section>{"{{#if x}}"}<Text>a</Text></Section><Section>{"{{/if}}"}</Section>`
       )
@@ -491,7 +527,7 @@ export function Unsubscribe() { return <Link href="{{unsubscribeUrl}}">x</Link>;
   });
 
   it("a split block around a stray tag", () => {
-    const out = migrateVariables(
+    const out = migrate(
       template(`<Section>{"{{#if x}}"}{"a {{else}} b"}{"{{/if}}"}</Section>`)
     );
     expect(out.migrated).toEqual([]);
@@ -506,7 +542,7 @@ export function Unsubscribe() { return <Link href="{{unsubscribeUrl}}">x</Link>;
   });
 
   it("a split block in <Preview>", () => {
-    const out = migrateVariables(
+    const out = migrate(
       template(`<Preview>{"{{#if x}}"}a{"{{/if}}"}</Preview>`)
     );
     expect(out.migrated).toEqual([]);
@@ -531,7 +567,7 @@ export function Unsubscribe() { return <Link href="{{unsubscribeUrl}}">x</Link>;
     const source = template("<Text>{keep}</Text>", {
       preamble: `const m: Record<"{{t}}", string> = { "{{k}}": "v" };`,
     });
-    expect(migrateVariables(source)).toEqual({
+    expect(migrate(source)).toEqual({
       source,
       migrated: [],
       skipped: [],
@@ -541,16 +577,231 @@ export function Unsubscribe() { return <Link href="{{unsubscribeUrl}}">x</Link>;
 
 describe("refused sources", () => {
   it("over the size cap, before parsing", () => {
-    expect(() => migrateVariables("(".repeat(LIMITS.sourceBytes + 1))).toThrow(
+    expect(() => migrate("(".repeat(LIMITS.sourceBytes + 1))).toThrow(
       /characters/
     );
   });
 
   it("that don't parse, or pass a JSX cap", () => {
-    expect(() => migrateVariables("export default (")).toThrow(
-      TemplateParseError
-    );
+    expect(() => migrate("export default (")).toThrow(TemplateParseError);
     const deep = `${"<a>".repeat(200)}${"</a>".repeat(200)}`;
-    expect(() => migrateVariables(template(deep))).toThrow(/nests deeper/);
+    expect(() => migrate(template(deep))).toThrow(/nests deeper/);
+  });
+});
+
+describe("which file it is", () => {
+  const source = `import { Link, Section } from "@react-email/components";
+export default function Footer({ year }: { year: string }) {
+  return <Section>{year} <Link href="{{unsubscribeUrl}}">Unsubscribe</Link></Section>;
+}
+`;
+  const scope = "outside the template's default-export component";
+
+  it("skips every site of a library file with a default export", () => {
+    const out = migrate(source, { path: "templates/_components/footer.tsx" });
+    expect(out.source).toBe(source);
+    expect(out.migrated).toEqual([]);
+    expect(reasons(out)).toEqual([scope]);
+  });
+
+  it("gives that reason for every site, whatever else is wrong with it", () => {
+    const out = migrate(
+      template(
+        `<Text>{"{{{raw}}}"}</Text><Text>{"{{a b}}"}</Text><Section>{"{{/if}}"}</Section><Section>{"{{#if x}}"}<Text>a</Text>{"{{/if}}"}</Section>`
+      ),
+      { path: "components/footer.tsx" }
+    );
+    expect(out.migrated).toEqual([]);
+    expect(new Set(reasons(out))).toEqual(new Set([scope]));
+  });
+
+  const entries = table.invalid.filter((r) => r.rule === "template");
+
+  it.each(entries)("rewrites a template entry: $path", ({ path }) => {
+    expect(kinds(migrate(source, { path }))).toEqual(["bare"]);
+  });
+
+  it.each([
+    ...table.valid,
+    { path: "wraps.config.ts" },
+    { path: "templates/welcome.d.ts" },
+    { path: "wraps/templates/welcome.tsx" },
+  ])("leaves a file that isn't one: $path", ({ path }) => {
+    const out = migrate(source, { path });
+    expect(out.source).toBe(source);
+    expect(reasons(out)).toEqual([scope]);
+  });
+});
+
+describe("a name the component assigns", () => {
+  const assigned = "name is shadowed at this site";
+  const site = `<Text>{"{{title}}"}</Text>`;
+
+  it.each([
+    "title = `${title} | Acme`;",
+    'title += "!";',
+    "title++;",
+    '[title] = ["a"];',
+    '({ title } = { title: "a" });',
+    '({ a: title = "d" } = {});',
+    "title! = 'a';",
+    'for (title of ["a"]) {}',
+    "for (title in { a: 1 }) {}",
+    'if (keep) { title = "a"; }',
+  ])("%s", (preamble) => {
+    skips(
+      template(site, { params: "{ keep, title }: Props", preamble }),
+      assigned
+    );
+    skips(template(site, { preamble }), assigned);
+  });
+
+  it("in a split block's condition", () => {
+    const out = migrate(
+      template(
+        `<Section>{"{{#if title}}"}<Text>a</Text>{"{{/if}}"}</Section>`,
+        {
+          params: "{ title }: Props",
+          preamble: 'title = "a";',
+        }
+      )
+    );
+    expect(out.migrated).toEqual([]);
+    expect(reasons(out)).toEqual([assigned]);
+  });
+});
+
+describe("a fallback on a prop that isn't optional", () => {
+  it("is skipped, so the prop doesn't become required", async () => {
+    const source = template(
+      `<Text>{"Hi {{name|there}}"}</Text><Text>{"Account: {{name}}"}</Text>`,
+      { params: "{ name }: Props", props: "name: string;" }
+    );
+    const out = await proven(source);
+    expect(reasons(out)).toEqual(["a fallback on a required prop"]);
+    expect(out.source).toContain('{"Hi {{name|there}}"}');
+    expect(kinds(out)).toEqual(["bare"]);
+  });
+});
+
+describe("bare only where the value goes straight into the markup", () => {
+  const kindsOf = async (source: string) => {
+    const out = await proven(source);
+    return kinds(out);
+  };
+  const own = {
+    top: `function Panel({ label, children }: { label?: string; children?: unknown }) {
+  return <Section title={label}>{children ? <Text>set</Text> : null}</Section>;
+}`,
+  };
+
+  it.each([
+    ["a child", `<Text>{"{{x}}"}</Text>`],
+    ["a child of a fragment", `<><>{"{{x}}"}</></>`],
+    ["an attribute", `<Text title="{{x}}">t</Text>`],
+    ["a braced attribute", `<Text title={"{{x}}"}>t</Text>`],
+    ["a style value", `<Text style={{ width: "{{x}}" }}>t</Text>`],
+    ["an HTML tag", `<div title="{{x}}">{"{{x}}"}</div>`],
+  ])("bare: %s", async (_what, body) => {
+    for (const kind of await kindsOf(template(body))) {
+      expect(kind).toBe("bare");
+    }
+  });
+
+  it.each([
+    ["a constant", "<Text>{p}</Text>", { preamble: `const p = "{{x}}";` }],
+    [
+      "a return value",
+      "<Text>{f()}</Text>",
+      { preamble: `const f = () => "{{x}}";` },
+    ],
+    [
+      "a function argument",
+      `<Text>{[1].map(() => "").concat("{{x}}")}</Text>`,
+      {},
+    ],
+    ["a prop of the template's own component", `<Panel label="{{x}}" />`, own],
+    [
+      "a child of the template's own component",
+      `<Panel>{"{{x}}"}</Panel>`,
+      own,
+    ],
+    ["a part of an expression", `<Text>{"a " + "{{x}}"}</Text>`, {}],
+    [
+      "a prop's object that isn't a style",
+      `<Panel label={{ a: "{{x}}" }.a} />`,
+      own,
+    ],
+  ])("engine-only: %s", async (_what, body, options) => {
+    const source = template(body, options);
+    expect(kinds(migrate(source))).toEqual(["engine-only"]);
+    expect(migrate(source, { engineOnly: false }).source).toBe(source);
+  });
+});
+
+describe("the output parses", () => {
+  it.each([
+    [`return"{{x}}"`, "return x"],
+    [`switch (keep) { case"{{x}}": break; }`, "case x:"],
+    [`"{{x}}"in{};`, "x in{}"],
+    [`const y = typeof"{{x}}";`, "typeof x"],
+    [`const é = "a"in{}; const z = "{{x}}"as string;`, "x as string"],
+  ])("never joins a neighbouring word: %s", (preamble, expected) => {
+    const out = migrate(template("<Text>t</Text>", { preamble }));
+    expect(out.source).toContain(expected);
+  });
+
+  it("gives back the source, every site skipped, when it wouldn't", () => {
+    // `delete name` is a syntax error where `delete "…"` isn't.
+    const source = template(`<Text>{"{{y}}"}</Text>`, {
+      preamble: `delete "{{x}}";`,
+    });
+    const out = migrate(source);
+    expect(out.source).toBe(source);
+    expect(out.migrated).toEqual([]);
+    expect(reasons(out)).toEqual([
+      "the rewrite would not parse",
+      "the rewrite would not parse",
+    ]);
+  });
+});
+
+describe("what surrounds a site is kept", () => {
+  const head = `import { Html } from "@react-email/components";\n`;
+  const body = `return <Html>{"{{b}}"}</Html>;`;
+
+  it("comments in an empty destructure and an empty Props type", async () => {
+    const source = `${head}type P = {
+  // filled in by marketing
+};
+export default function T({ /* none yet */ }: P) { ${body} }
+`;
+    const out = await proven(source);
+    expect(out.source).toContain("// filled in by marketing\n};");
+    expect(out.source).toContain("/* none yet */");
+    expect(kinds(out)).toEqual(["bare"]);
+  });
+
+  it("CRLF line endings, added lines included", async () => {
+    const source = template(
+      `\n      <Text>{"{{x}}"}</Text>\n      <Text title="a\n  {{y}}">t</Text><Text>{"a\\n{{z}}"}</Text>\n    `
+    ).replaceAll("\n", "\r\n");
+    const out = await proven(source);
+    expect(out.source.replaceAll("\r\n", "")).not.toContain("\n");
+    expect(out.source).toContain(
+      "x?: string;\r\n  y?: string;\r\n  z?: string;\r\n};"
+    );
+  });
+
+  it("multi-byte characters around a site", async () => {
+    const out = await proven(
+      template(`<Text title="é 👋 {{x}} 日本">{"👋 {{y}} 👋"}</Text>`)
+    );
+    expect(out.source).toContain("title={`é 👋 ${x} 日本`}");
+    expect(out.source).toContain("{`👋 ${y} 👋`}");
+  });
+
+  it("a line break in an attribute", async () => {
+    await proven(template(`<Text title="a\n    {{x}}\n\nb">t</Text>`));
   });
 });

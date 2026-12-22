@@ -154,8 +154,11 @@ describe("migrateVariables over the corpus", () => {
     const added = (text: string) =>
       new Set(destructured(text).filter((n) => !before.has(n)));
 
-    const full = migrateVariables(original);
-    const writable = migrateVariables(original, { engineOnly: false });
+    const full = migrateVariables(original, { path: entry });
+    const writable = migrateVariables(original, {
+      path: entry,
+      engineOnly: false,
+    });
     expect(count(writable, "engine-only")).toBe(0);
     expect(count(writable, "bare")).toBe(count(full, "bare"));
     for (const [result, text] of [
@@ -199,7 +202,10 @@ describe("migrateVariables over the corpus", () => {
   // The CLI's push pipeline over what may be written, restated as in
   // corpus.test.ts: a written template must push to what is published today.
   it.each(templates)("%s pushes to the golden once written", async (entry) => {
-    const writable = migrateVariables(source(entry), { engineOnly: false });
+    const writable = migrateVariables(source(entry), {
+      path: entry,
+      engineOnly: false,
+    });
     const ref = await esbuildReference(
       withSource(entry, writable.source),
       CORPUS
@@ -220,8 +226,10 @@ describe("migrateVariables over the corpus", () => {
 
   it("leaves the sites it must, on the real templates", () => {
     const left = (name: string) =>
-      migrateVariables(source(`templates/${name}.tsx`), { engineOnly: false })
-        .source;
+      migrateVariables(source(`templates/${name}.tsx`), {
+        path: `templates/${name}.tsx`,
+        engineOnly: false,
+      }).source;
     expect(left("kitchen-sink")).toContain(
       '{"{{contact.firstName}} at {{organization.name}}"}'
     );
@@ -236,6 +244,6 @@ describe("migrateVariables over the corpus", () => {
     // An identity codemod would pass every equality above.
     const total = (key: "bare" | "engineOnly") =>
       Object.values(table).reduce((sum, row) => sum + row[key], 0);
-    expect([total("bare"), total("engineOnly")]).toEqual([11, 43]);
+    expect([total("bare"), total("engineOnly")]).toEqual([10, 44]);
   });
 });

@@ -28,11 +28,25 @@ export type MigrationResult = {
 };
 
 export type MigrateOptions = {
+  /**
+   * The file's path relative to the project's `wraps/` directory. Only a
+   * template entry is rewritten: a library file's callers would not pass the
+   * props a rewrite adds to it.
+   */
+  path: string;
   /** `false` leaves every `engine-only` site unrewritten. */
   engineOnly?: boolean;
 };
 
 const PATH = "template.tsx";
+const LOWERCASE = /^[a-z]/;
+
+// A top-level `templates/<name>.ts(x)` without a leading `_`: what the CLI's
+// `discoverTemplates` pushes. The template store's `validateLibraryPath`
+// refuses the same paths as library files; the tests here run its table.
+const TEMPLATE_ENTRY = /^templates\/(?!_)[^/]+\.tsx?$/;
+const isTemplateEntry = (path: string): boolean =>
+  TEMPLATE_ENTRY.test(path) && !path.endsWith(".d.ts");
 
 const OUTSIDE = "outside the template's default-export component";
 const MODULE_EXPORT = "module export";
@@ -47,6 +61,8 @@ const RESERVED_NAME = "the name is a JavaScript reserved word";
 const BLOCKED_NAME = "the name is not allowed";
 const SHADOWED = "name is shadowed at this site";
 const REST = "props destructure has a rest element";
+const REQUIRED_FALLBACK = "a fallback on a required prop";
+const UNPARSEABLE = "the rewrite would not parse";
 const URL_CONDITIONAL = "a conditional can't go in a URL attribute";
 const PREVIEW = "a conditional in <Preview> must hold text";
 const EXPRESSIONS = "template literal with expressions";
@@ -79,6 +95,8 @@ type Literal = {
   names: string[];
   /** The names tested by a block, or by a fallback. */
   conditions: string[];
+  /** The names written with a `|fallback`. */
+  fallbacks: string[];
 };
 
 const SEGMENT = "[A-Za-z_][A-Za-z0-9_]*";
@@ -97,6 +115,7 @@ function readLiteral(value: string): Literal | string {
   const parts: Part[] = [];
   const names: string[] = [];
   const conditions: string[] = [];
+  const fallbacks: string[] = [];
   const open: Frame[] = [];
   let into = parts;
   let from = 0;
@@ -164,6 +183,7 @@ function readLiteral(value: string): Literal | string {
       }
       if (trimmed !== undefined) {
         conditions.push(name as string);
+        fallbacks.push(name as string);
       }
       into.push({ type: "var", name: name as string, fallback: trimmed });
     }
@@ -172,7 +192,7 @@ function readLiteral(value: string): Literal | string {
     return SHARED;
   }
   flush(value.length);
-  return { parts, names, conditions };
+  return { parts, names, conditions, fallbacks };
 }
 
 /** Why a name can't become a prop read, whatever the site. */
@@ -204,11 +224,15 @@ function literalProblem(literal: Literal): string | null {
 // Writing JavaScript.
 
 function templateText(text: string): string {
-  return text
-    .replaceAll("\\", "\\\\")
-    .replaceAll("`", "\\`")
-    .replaceAll("${", "\\${")
-    .replaceAll("\r", "\\r");
+  return (
+    text
+      .replaceAll("\\", "\\\\")
+      .replaceAll("`", "\\`")
+      .replaceAll("${", "\\${")
+      // As escapes: a line break written raw would not match the file's.
+      .replaceAll("\r", "\\r")
+      .replaceAll("\n", "\\n")
+  );
 }
 
 /** The parts as one expression, and whether it needs parentheses inside another. */
@@ -279,7 +303,8 @@ function patternNames(pattern: t.Node | null | undefined): string[] {
   const names: string[] = [];
   const stack = pattern ? [pattern] : [];
   while (stack.length > 0) {
-    const p = stack.pop() as t.Node;
+    // `x! = …` and `(x as string) = …` assign to `x`.
+    const p = unwrap(stack.pop() as t.Node);
     if (p.type === "Identifier") {
       names.push(p.name);
     } else if (p.type === "AssignmentPattern") {
@@ -299,6 +324,20 @@ function patternNames(pattern: t.Node | null | undefined): string[] {
     }
   }
   return names;
+}
+
+/** The names a node assigns to after they are bound. */
+function assignedNames(node: t.Node): string[] {
+  if (node.type === "AssignmentExpression") {
+    return patternNames(node.left);
+  }
+  if (node.type === "UpdateExpression") {
+    return patternNames(node.argument);
+  }
+  const loop = node.type === "ForOfStatement" || node.type === "ForInStatement";
+  return loop && node.left.type !== "VariableDeclaration"
+    ? patternNames(node.left)
+    : [];
 }
 
 /** The names a statement list declares for itself. */
@@ -461,6 +500,12 @@ type Context = {
   parameter: boolean;
   url: boolean;
   preview: boolean;
+  /** The element these nodes belong to is an HTML tag, a React Email component or a fragment. */
+  native: boolean;
+  /** A string here goes straight into the markup. */
+  direct: boolean;
+  /** Inside a native element's `style` attribute. */
+  style: boolean;
 };
 
 type Candidate = {
@@ -478,6 +523,12 @@ type Walk = {
   scope: Map<string, number>;
   /** Names the component reads that nothing in the file binds. */
   globals: Set<string>;
+  /** Names assigned anywhere in the component: a read may not be the prop. */
+  assigned: Set<string>;
+  isEntry: boolean;
+  /** The components imported from React Email. */
+  reactEmail: Set<string>;
+  isRequired(name: string): boolean;
   isNumber(name: string): boolean;
   candidates: Candidate[];
   skipped: Array<{ at: number; site: MigrationSite; reason: string }>;
@@ -496,6 +547,9 @@ function skip(walk: Walk, node: t.Node, reason: string): void {
 
 /** Why nothing at this place can read a prop. */
 function placeProblem(walk: Walk, ctx: Context): string | null {
+  if (!walk.isEntry) {
+    return OUTSIDE;
+  }
   if (!ctx.component) {
     return !ctx.inFunction && ctx.exported ? MODULE_EXPORT : OUTSIDE;
   }
@@ -526,7 +580,7 @@ function visitLiteral(
   ctx: Context
 ): void {
   const literal = readLiteral(value);
-  if (literal === RAW) {
+  if (literal === RAW && walk.isEntry) {
     skip(walk, node, RAW);
     return;
   }
@@ -543,7 +597,10 @@ function visitLiteral(
   const problem =
     literalProblem(literal) ??
     (literal.names.some((n) => isShadowed(walk, n)) ? SHADOWED : null) ??
-    (conditional && ctx.url ? URL_CONDITIONAL : null);
+    (conditional && ctx.url ? URL_CONDITIONAL : null) ??
+    (literal.fallbacks.some((n) => walk.isRequired(n))
+      ? REQUIRED_FALLBACK
+      : null);
   if (problem !== null) {
     skip(walk, node, problem);
     return;
@@ -558,7 +615,10 @@ function visitLiteral(
     at: start(node),
     site: siteOf(node),
     names: literal.names,
-    engineOnly: conditional || literal.names.some((n) => n.includes(".")),
+    // A value read by code first (a constant, another component's prop) is a
+    // truthy string in default mode and a variable in the other.
+    engineOnly:
+      !ctx.direct || conditional || literal.names.some((n) => n.includes(".")),
     patches: [{ start: start(node), end: end(node), text }],
   });
 }
@@ -715,7 +775,7 @@ function isKey(node: t.Node, parent: t.Node | null): boolean {
 
 /** Look at one node, and return the context its children are in. */
 function visit(walk: Walk, node: t.Node, ctx: Context): Context {
-  const inside: Context = { ...ctx, parent: node };
+  const inside: Context = { ...ctx, parent: node, direct: false };
   const value = literalValue(node);
   if (value !== null) {
     if (
@@ -743,13 +803,33 @@ function visit(walk: Walk, node: t.Node, ctx: Context): Context {
         skip(walk, node, placeProblem(walk, ctx) ?? REFERENCES);
       }
       break;
-    case "JSXAttribute":
-      inside.url =
-        node.name.type === "JSXIdentifier" && URL_PROPS.has(node.name.name);
+    case "JSXAttribute": {
+      const name = node.name.type === "JSXIdentifier" ? node.name.name : "";
+      inside.url = URL_PROPS.has(name);
+      inside.direct = ctx.native;
+      inside.style = ctx.native && name === "style";
+      break;
+    }
+    case "JSXExpressionContainer":
+      inside.direct =
+        ctx.parent?.type === "JSXElement" || ctx.parent?.type === "JSXFragment"
+          ? ctx.native
+          : ctx.direct;
+      break;
+    case "ObjectExpression":
+      inside.direct = ctx.direct && ctx.style;
+      break;
+    case "ObjectProperty":
+      inside.direct = ctx.direct;
+      // Only the style record's own values: a nested one is not a style.
+      inside.style = false;
       break;
     case "JSXElement":
     case "JSXFragment":
       inside.url = false;
+      inside.style = false;
+      inside.native =
+        node.type === "JSXFragment" || isNative(walk, node.openingElement.name);
       if (
         node.type === "JSXElement" &&
         node.openingElement.name.type === "JSXIdentifier" &&
@@ -769,6 +849,13 @@ function visit(walk: Walk, node: t.Node, ctx: Context): Context {
   return inside;
 }
 
+function isNative(walk: Walk, name: t.JSXOpeningElement["name"]): boolean {
+  return (
+    name.type === "JSXIdentifier" &&
+    (LOWERCASE.test(name.name) || walk.reactEmail.has(name.name))
+  );
+}
+
 function walkProgram(
   walk: Walk,
   program: t.Program,
@@ -783,6 +870,9 @@ function walkProgram(
     parameter: false,
     url: false,
     preview: false,
+    native: false,
+    direct: false,
+    style: false,
   };
   const stack: Step[] = [{ node: program, ctx: top }];
   const count = (name: string, by: number) =>
@@ -823,6 +913,11 @@ function walkProgram(
         count(name, 1);
       }
       stack.push({ leave: names });
+    }
+    if (ctx.component) {
+      for (const name of assignedNames(node)) {
+        walk.assigned.add(name);
+      }
     }
     const inside = visit(walk, node, ctx);
     if (isFunction(node)) {
@@ -875,7 +970,6 @@ function shapeOf(names: readonly string[]): Shape {
 }
 
 function patternPatch(
-  source: string,
   pattern: t.ObjectPattern,
   names: readonly string[]
 ): Patch {
@@ -883,16 +977,9 @@ function patternPatch(
   if (last) {
     return { start: end(last), end: end(last), text: `, ${names.join(", ")}` };
   }
-  // The pattern's own range runs on over its type annotation.
-  const annotation = pattern.typeAnnotation;
-  const brace = annotation
-    ? source.lastIndexOf("}", start(annotation))
-    : end(pattern) - 1;
-  return {
-    start: start(pattern) + 1,
-    end: brace,
-    text: ` ${names.join(", ")} `,
-  };
+  // After the brace, so a comment inside the braces stays.
+  const at = start(pattern) + 1;
+  return { start: at, end: at, text: ` ${names.join(", ")} ` };
 }
 
 /** The literal type or interface body that declares the props, if there is one. */
@@ -958,19 +1045,17 @@ function typePatch(
   }
   const last = type.members.at(-1);
   if (!last) {
-    return {
-      start: start(type.node) + 1,
-      end: end(type.node) - 1,
-      text: ` ${added.join("; ")} `,
-    };
+    const at = start(type.node) + 1;
+    return { start: at, end: at, text: ` ${added.join("; ")} ` };
   }
   const closed = ";,".includes(source.charAt(end(last) - 1));
   const lineStart = source.lastIndexOf("\n", start(last)) + 1;
   const indent = source.slice(lineStart, start(last));
+  const eol = source.includes("\r\n") ? "\r\n" : "\n";
   let text: string;
   if (lineStart > start(type.node) && indent.trim() === "") {
-    const lines = added.join(`;\n${indent}`);
-    text = `${closed ? "" : ";"}\n${indent}${lines}${closed ? ";" : ""}`;
+    const lines = added.join(`;${eol}${indent}`);
+    text = `${closed ? "" : ";"}${eol}${indent}${lines}${closed ? ";" : ""}`;
   } else {
     text = `${closed ? " " : "; "}${added.join("; ")}${closed ? ";" : ""}`;
   }
@@ -979,15 +1064,48 @@ function typePatch(
 
 // ---------------------------------------------------------------------------
 
+const WORD_BEFORE = /(?:[$\p{ID_Continue}]|\u200c|\u200d)$/u;
+const WORD_AFTER = /^(?:[$\p{ID_Continue}]|\u200c|\u200d)/u;
+
+/** `return"…"` must not become `returnx`: keep the words apart. */
+function spaced(source: string, { start: from, end: to, text }: Patch): Patch {
+  const before =
+    WORD_BEFORE.test(source.slice(Math.max(0, from - 2), from)) &&
+    WORD_AFTER.test(text);
+  const after =
+    WORD_BEFORE.test(text) && WORD_AFTER.test(source.slice(to, to + 2));
+  return {
+    start: from,
+    end: to,
+    text: `${before ? " " : ""}${text}${after ? " " : ""}`,
+  };
+}
+
+function parses(source: string): boolean {
+  try {
+    parseEntryTree({ [PATH]: source }, PATH, source, false);
+    return true;
+  } catch (err) {
+    if (err instanceof TemplateParseError) {
+      return false;
+    }
+    throw err;
+  }
+}
+
 /**
  * Rewrite the template's hand-written `{{name}}` strings as JSX over its
  * default export's props. Everything outside the rewritten sites is returned
  * byte for byte. Throws `TemplateParseError` for a source over the size or
  * JSX caps, or one that doesn't parse.
+ *
+ * A template that another template imports is not seen from here: it is
+ * rewritten as an entry, and its importer would not pass the added props. A
+ * caller that has the other files must refuse it.
  */
 export function migrateVariables(
   source: string,
-  options: MigrateOptions = {}
+  options: MigrateOptions
 ): MigrationResult {
   if (source.length > LIMITS.sourceBytes) {
     throw new TemplateParseError(
@@ -1002,6 +1120,14 @@ export function migrateVariables(
     props,
     scope: new Map(),
     globals: new Set(),
+    assigned: new Set(),
+    isEntry: isTemplateEntry(options.path),
+    reactEmail: new Set(
+      [...entry.file.imports]
+        .filter(([, from]) => from.from === "@react-email/components")
+        .map(([local]) => local)
+    ),
+    isRequired: (name) => members?.get(name)?.optional === false,
     isNumber: (name) => members?.get(name)?.mayBeNumber === true,
     candidates: [],
     skipped: [],
@@ -1017,7 +1143,10 @@ export function migrateVariables(
       .map((n) => n.split(".")[0] as string)
       .filter((n) => !props.bound.has(n));
     let reason: string | null = null;
-    if (missing.some((n) => walk.globals.has(n))) {
+    if (
+      c.names.some((n) => walk.assigned.has(n.split(".")[0] as string)) ||
+      missing.some((n) => walk.globals.has(n))
+    ) {
       reason = SHADOWED;
     } else if (missing.length > 0 && props.rest) {
       reason = REST;
@@ -1040,7 +1169,7 @@ export function migrateVariables(
   const patches = migrated.flatMap((c) => c.patches);
   if (added.size > 0 && props.pattern) {
     const names = [...added];
-    patches.push(patternPatch(source, props.pattern, names));
+    patches.push(patternPatch(props.pattern, names));
     const type = typePatch(
       source,
       entry.file.ast,
@@ -1052,12 +1181,24 @@ export function migrateVariables(
       patches.push(type);
     }
   }
+  const out = applyPatches(
+    source,
+    patches.map((p) => spaced(source, p))
+  );
+  const broken = patches.length > 0 && !parses(out);
+  if (broken) {
+    for (const { at, site } of migrated) {
+      walk.skipped.push({ at, site, reason: UNPARSEABLE });
+    }
+  }
   return {
-    source: applyPatches(source, patches),
-    migrated: migrated.map((c) => ({
-      site: c.site,
-      kind: c.engineOnly ? "engine-only" : "bare",
-    })),
+    source: broken ? source : out,
+    migrated: broken
+      ? []
+      : migrated.map((c) => ({
+          site: c.site,
+          kind: c.engineOnly ? "engine-only" : "bare",
+        })),
     skipped: walk.skipped
       .sort((a, b) => a.at - b.at)
       .map(({ site, reason }) => ({ site, reason })),

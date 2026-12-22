@@ -60,6 +60,8 @@ const { templatesMigrateRoutes } = await import("../routes/templates-migrate");
 
 const ORG = "org_migrate_route";
 
+const PATH = "templates/t.tsx";
+
 const SOURCE = `import { Html, Link, Text } from "@react-email/components";
 export default function T({}) {
   return (<Html><Link href="{{url}}">go</Link><Text>{"Hi {{name|there}}"}</Text></Html>);
@@ -68,7 +70,7 @@ export default function T({}) {
 
 function post(
   body: unknown,
-  { org = ORG, apiKeyId = null as string | null, raw = false } = {}
+  { org = ORG, apiKeyId = null as string | null } = {}
 ) {
   return new Elysia()
     .derive(() => ({
@@ -79,7 +81,7 @@ function post(
       new Request("http://localhost/v1/templates/migrate-variables", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: raw ? (body as string) : JSON.stringify(body),
+        body: JSON.stringify(body),
       })
     );
 }
@@ -101,7 +103,7 @@ afterEach(() => {
 
 describe("POST /v1/templates/migrate-variables", () => {
   it("returns the rewritten source and its sites, and reads no rows", async () => {
-    const res = await post({ source: SOURCE });
+    const res = await post({ source: SOURCE, path: PATH });
     expect(res.status).toBe(200);
     const body = await res.json();
     expect(body.source).toContain("<Link href={url}>");
@@ -118,7 +120,7 @@ describe("POST /v1/templates/migrate-variables", () => {
   });
 
   it("leaves engine-only sites alone when asked", async () => {
-    const res = await post({ source: SOURCE, engineOnly: false });
+    const res = await post({ source: SOURCE, path: PATH, engineOnly: false });
     const body = await res.json();
     expect(body.source).toContain('{"Hi {{name|there}}"}');
     expect(body.source).toContain("T({ url })");
@@ -127,13 +129,27 @@ describe("POST /v1/templates/migrate-variables", () => {
     ]);
   });
 
+  it("rewrites nothing in a file that isn't a template entry", async () => {
+    const res = await post({
+      source: SOURCE,
+      path: "templates/_components/footer.tsx",
+    });
+    const body = await res.json();
+    expect(body.source).toBe(SOURCE);
+    expect(body.migrated).toEqual([]);
+    expect(body.skipped).toHaveLength(2);
+  });
+
   it("answers an API key", async () => {
-    const res = await post({ source: SOURCE }, { apiKeyId: "key_1" });
+    const res = await post(
+      { source: SOURCE, path: PATH },
+      { apiKeyId: "key_1" }
+    );
     expect(res.status).toBe(200);
   });
 
   it.each([
-    ["a valid body", { source: SOURCE }],
+    ["a valid body", { source: SOURCE, path: PATH }],
     ["an invalid body", { nope: 1 }],
   ])(
     "answers an org outside the rollout with the unknown-route 404, for %s",
@@ -152,11 +168,20 @@ describe("POST /v1/templates/migrate-variables", () => {
   });
 
   it.each([
-    ["no source", {}],
-    ["a source that isn't a string", { source: 1 }],
-    ["a source over the cap", { source: "a".repeat(LIMITS.sourceBytes + 1) }],
-    ["engineOnly that isn't a boolean", { source: "", engineOnly: "no" }],
-    ["an unknown key", { source: "", write: true }],
+    ["no source", { path: PATH }],
+    ["no path", { source: "" }],
+    ["a path that isn't a string", { source: "", path: 1 }],
+    ["a path over the cap", { source: "", path: "a".repeat(257) }],
+    ["a source that isn't a string", { source: 1, path: PATH }],
+    [
+      "a source over the cap",
+      { source: "a".repeat(LIMITS.sourceBytes + 1), path: PATH },
+    ],
+    [
+      "engineOnly that isn't a boolean",
+      { source: "", path: PATH, engineOnly: "no" },
+    ],
+    ["an unknown key", { source: "", path: PATH, write: true }],
   ])("refuses %s with 400", async (_what, body) => {
     const res = await post(body);
     expect(res.status).toBe(400);
@@ -170,13 +195,12 @@ describe("POST /v1/templates/migrate-variables", () => {
     // The parse error names the identifier, so a log of it would hold it.
     const res = await post({
       source: "const secretCustomerWord = 1;\nconst secretCustomerWord = 2;",
+      path: "templates/secretCustomerPath.tsx",
     });
     expect(res.status).toBe(422);
     expect((await res.json()).error).toContain("secretCustomerWord");
     for (const spy of spies) {
-      expect(JSON.stringify(spy.mock.calls)).not.toContain(
-        "secretCustomerWord"
-      );
+      expect(JSON.stringify(spy.mock.calls)).not.toContain("secretCustomer");
     }
   });
 });

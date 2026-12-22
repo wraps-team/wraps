@@ -4,7 +4,7 @@
  * `migrateVariables`, so the CLI needs no parser of its own.
  *
  * It reads no rows and runs no template code: the codemod only reads the
- * syntax tree. The source is the caller's and is never logged. Hidden from
+ * syntax tree. The source and its path are the caller's and are never logged. Hidden from
  * OpenAPI while the template editor is in rollout.
  */
 import {
@@ -21,6 +21,8 @@ import { rateLimitMiddleware } from "../middleware/rate-limit";
 const bodySchema = z
   .object({
     source: z.string().max(LIMITS.sourceBytes),
+    // Where the file is under `wraps/`: only a template entry is rewritten.
+    path: z.string().max(256),
     engineOnly: z.boolean().optional(),
   })
   .strict();
@@ -47,6 +49,7 @@ export const templatesMigrateRoutes = createAuthenticatedRoutes("/v1/templates")
       }
       try {
         return migrateVariables(parsed.data.source, {
+          path: parsed.data.path,
           engineOnly: parsed.data.engineOnly,
         });
       } catch (err) {
