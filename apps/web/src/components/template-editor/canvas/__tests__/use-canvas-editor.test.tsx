@@ -3019,6 +3019,57 @@ describe("useCanvasEditor text edits", () => {
     expect(h.result.current.textEdit).toEqual({ phase: "refused", id });
   });
 
+  /** A flush whose finish wait runs out; resolves its outcome. */
+  async function flushTimedOut(h: Hook) {
+    let flushed: Promise<FlushResult> = Promise.resolve("keep");
+    await act(async () => {
+      flushed = h.result.current.flush();
+    });
+    await tick(FINISH_TIMEOUT_MS);
+    return flushed;
+  }
+
+  it("each finish the frame never answers refuses again, so an island still waiting on a dropped commit hears back", async () => {
+    const h = await mount();
+    const frame = bindFrame(h, "silent");
+    await openEdit(h);
+    const refusal = {
+      type: "wraps-canvas:refused",
+      id: block(),
+      reason: COULDNT_SAVE,
+      retry: true,
+    };
+    await expect(flushTimedOut(h)).resolves.toBe("text");
+    expect(frame.answers()).toEqual([refusal]);
+    await expect(flushTimedOut(h)).resolves.toBe("text");
+    expect(frame.answers()).toEqual([refusal, refusal]);
+  });
+
+  it("a finish the frame never answers after a refusal without retry refuses again without retry, for the same reason", async () => {
+    const h = await mount();
+    const frame = bindFrame(h, "silent");
+    const id = await conflictedCommit(h, () => elsewhere("0.1#gone"));
+    expect(frame.answers()).toHaveLength(1);
+    await expect(flushTimedOut(h)).resolves.toBe("text");
+    expect(frame.answers().slice(1)).toEqual([
+      {
+        type: "wraps-canvas:refused",
+        id,
+        reason: CHANGED_ELSEWHERE,
+        retry: false,
+      },
+    ]);
+  });
+
+  it("a finish the frame answers held isn't refused again", async () => {
+    const h = await mount();
+    const frame = bindFrame(h);
+    await refusedCommit(h);
+    expect(frame.answers()).toHaveLength(1);
+    await expect(flushTimedOut(h)).resolves.toBe("text");
+    expect(frame.answers()).toHaveLength(1);
+  });
+
   it("an answer names the commit it answers: a refusal echoes its seq", async () => {
     const h = await mount();
     const frame = bindFrame(h);
