@@ -9,6 +9,8 @@ import {
   type ModuleSet,
   render,
 } from "../src/index";
+import { clearFileCache } from "../src/parse";
+import { CORPUS, loadFiles } from "./helpers";
 import { guardIntrinsics } from "./intrinsics";
 
 guardIntrinsics();
@@ -677,4 +679,34 @@ describe("the variables a symbolic compile lists", () => {
       "contact.firstName",
     ]);
   });
+});
+
+describe("a warm renderer", () => {
+  // Parsed files and the marker sets outlive a call, and one environment
+  // serves calls in both modes.
+  it.each([
+    ["conditionals", entry("<Text>{x ? <b>a</b> : (y || 'b')}</Text>")],
+    [
+      "a corpus template whose modes differ",
+      { entry: "templates/welcome-series-tips.tsx", files: loadFiles(CORPUS) },
+    ],
+  ])(
+    "compiles %s the same as a cold one, in any order of modes",
+    async (_n, ms) => {
+      clearFileCache();
+      const coldSymbolic = await compile(ms, { symbolic: true });
+      clearFileCache();
+      const coldDefault = await compile(ms);
+      expect(coldSymbolic.compiledHtml).not.toBe(coldDefault.compiledHtml);
+
+      clearFileCache();
+      expect(await compile(ms, { symbolic: true })).toEqual(coldSymbolic);
+      expect(await compile(ms)).toEqual(coldDefault);
+      expect(await compile(ms, { symbolic: true })).toEqual(coldSymbolic);
+      // And at the same time.
+      expect(
+        await Promise.all([compile(ms), compile(ms, { symbolic: true })])
+      ).toEqual([coldDefault, coldSymbolic]);
+    }
+  );
 });

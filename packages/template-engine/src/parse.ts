@@ -885,6 +885,12 @@ const FILE_CACHE_ENTRIES = 512;
 const fileCache = new Map<string, FileInfo>();
 let fileCacheBytes = 0;
 
+/** Empties the shared cache, so a test can compare a warm run with a cold one. */
+export function clearFileCache(): void {
+  fileCache.clear();
+  fileCacheBytes = 0;
+}
+
 /** The parsed file. `cache: false` parses without reading or filling the shared cache. */
 export function fileInfo(path: string, source: string, cache = true): FileInfo {
   if (!cache || source.length > FILE_CACHE_MAX_FILE) {
