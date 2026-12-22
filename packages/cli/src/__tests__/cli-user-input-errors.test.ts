@@ -413,7 +413,7 @@ const EXPECTED_REJECTIONS = [
   'missingInput("--domain", "wraps email domains get-dkim --domain yourapp.com")',
   'missingInput("--domain", "wraps email domains remove --domain yourapp.com --force")',
   'unknownCommand("domains command", domainsSubCommand, "Available commands: add, list, verify, get-dkim, remove, config")',
-  'unknownCommand("templates command", templatesSubCommand, "Available commands: init, push, preview, list, get, pull, publish, duplicate, delete")',
+  'unknownCommand("templates command", templatesSubCommand, "Available commands: init, push, preview, list, get, pull, publish, duplicate, delete, migrate-variables")',
   'unknownCommand("workflows command", workflowsSubCommand, "Available commands: init, validate, push")',
   'unknownCommand("suppressions command", suppressionsSubCommand, "Available commands: list, add <email...>, remove <email>")',
   'missingInput("<message-id>", "wraps email logs get <message-id>")',

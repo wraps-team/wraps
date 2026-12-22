@@ -771,6 +771,61 @@ const CLI_ERROR_SECTIONS: ErrorSection[] = [
           "Use --force to overwrite: wraps email templates init --force",
       },
       {
+        code: "NOT_AVAILABLE",
+        message:
+          "Migrating template variables is not available for this account",
+        solution:
+          "Raised by wraps email templates migrate-variables. If you belong to several organizations, check org in wraps/wraps.config.ts; an API key uses its own organization",
+      },
+      {
+        code: "MIGRATION_INCOMPLETE",
+        message: "<n> file(s) had a problem, or could not be migrated",
+        solution:
+          "Read each file's reason in the output (error in data.files with --json). With --write, the message names which files were written and which were not",
+      },
+      {
+        code: "UNSUPPORTED_TEMPLATES_DIR",
+        message: 'A templatesDir other than "./templates" isn\'t supported',
+        solution:
+          'wraps email templates migrate-variables needs templatesDir to be "./templates" in wraps/wraps.config.ts',
+      },
+      {
+        code: "IMPORTS_UNREADABLE",
+        message: "Could not read the imports of <files>",
+        solution:
+          "Fix the imports or syntax errors in the named files, then run wraps email templates migrate-variables again",
+      },
+      {
+        code: "FORBIDDEN",
+        message: "You are not allowed to read templates (403)",
+        solution:
+          "Use a session or API key that can read templates (API key scope campaigns:read)",
+      },
+      {
+        code: "RATE_LIMITED",
+        message: "Too many requests (429)",
+        solution:
+          "Wait a minute, then run the command again. If it happens again, name fewer files",
+      },
+      {
+        code: "NETWORK_ERROR",
+        message: "Could not reach the Wraps API",
+        solution:
+          "Check your network connection and WRAPS_API_URL, then run the command again",
+      },
+      {
+        code: "SERVER_ERROR",
+        message: "The API failed (<status>)",
+        solution: "Run the command again. If it keeps failing, contact support",
+      },
+      {
+        code: "API_ERROR",
+        message:
+          "The API refused the request, or sent a response the CLI could not read",
+        solution:
+          "Update the CLI and run the command again. If it keeps failing, contact support",
+      },
+      {
         code: "LIBRARY_CONFLICT",
         message: "<path> was changed since your last push or pull",
         solution:

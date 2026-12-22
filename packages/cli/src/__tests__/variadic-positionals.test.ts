@@ -12,6 +12,7 @@ import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
+import { parseCliArgs } from "../utils/shared/arg-parser.js";
 
 const PKG_ROOT = join(import.meta.dirname, "../..");
 
@@ -74,6 +75,54 @@ describe("variadic positionals reach the handler", () => {
     for (const id of ["tpl_a", "tpl_b", "tpl_c"]) {
       expect(JSON.stringify(json)).toContain(id);
     }
+  }, 60_000);
+
+  // `--write` must be a known boolean: as an unknown flag it would take the
+  // first file as its value, and no files means every template.
+  it("email templates migrate-variables takes --write before every file", () => {
+    const parsed = parseCliArgs([
+      "node",
+      "wraps",
+      "email",
+      "templates",
+      "migrate-variables",
+      "--write",
+      "a.tsx",
+      "b.tsx",
+    ]);
+    expect(parsed.flags.write).toBe(true);
+    expect(parsed.sub.slice(3)).toEqual(["a.tsx", "b.tsx"]);
+
+    // No project here, so it stops at the config: past the positional guard.
+    const { status, json } = runCli([
+      "email",
+      "templates",
+      "migrate-variables",
+      "--write",
+      "a.tsx",
+      "b.tsx",
+      "c.tsx",
+      "--json",
+    ]);
+    expect(status).toBe(1);
+    expect(json).toMatchObject({
+      command: "email.templates.migrate-variables",
+      error: { code: "WRAPS_CONFIG_NOT_FOUND" },
+    });
+  }, 60_000);
+
+  it("email templates migrate-variables refuses a flag it doesn't take", () => {
+    const { status, json } = runCli([
+      "email",
+      "templates",
+      "migrate-variables",
+      "--write",
+      "--wirte",
+      "a.tsx",
+      "--json",
+    ]);
+    expect(status).toBe(1);
+    expect(json).toMatchObject({ error: { code: "INVALID_FLAG_USAGE" } });
   }, 60_000);
 
   it("email suppressions add takes every address", () => {
