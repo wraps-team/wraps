@@ -508,7 +508,10 @@ function createSession(queryClient: QueryClient, initial: Options) {
     adoptHash: boolean;
     keepPaths?: boolean;
     after?: SelectAfter;
-    /** Read after this session's own op or undo landed (the bundleHash already moved on). */
+    /**
+     * Read after this session's own op or undo, once it landed or found its
+     * draft gone: ids held before it may name other blocks now.
+     */
     afterOp?: boolean;
   }): Promise<CanvasTree | null> {
     const readTurn = open ? turnId : null;
@@ -539,7 +542,7 @@ function createSession(queryClient: QueryClient, initial: Options) {
     if (adoptHash) {
       bundleHash = tree.bundleHash;
     }
-    adoptTree(tree, keepPaths, after);
+    adoptTree(tree, { keepPaths, after, afterOp });
     return tree;
   }
 
@@ -561,8 +564,11 @@ function createSession(queryClient: QueryClient, initial: Options) {
    */
   function adoptTree(
     tree: CanvasTree,
-    keepPaths: boolean,
-    after?: SelectAfter
+    {
+      keepPaths,
+      after,
+      afterOp,
+    }: { keepPaths: boolean; after?: SelectAfter; afterOp: boolean }
   ) {
     clearTimeout(treeRetryTimer);
     treeRetries = 0;
@@ -595,10 +601,10 @@ function createSession(queryClient: QueryClient, initial: Options) {
       selectedId = unchanged ? state.selectedId : null;
     }
     const shifted = !(keepPaths || unchanged);
-    // Also an own move that reads unchanged (two identical blocks swapped), and
-    // the first read after one that failed.
-    const relaid =
-      shifted || (!keepPaths && (after !== undefined || state.treeStale));
+    // Also an own move or undo that reads unchanged (two look-alike blocks
+    // swapped, or a draft thrown away), and the first read after one that
+    // failed, whatever it follows.
+    const relaid = shifted || state.treeStale || (afterOp && !keepPaths);
     if (!unchanged) {
       treeRev += 1;
       renderFailures = 0;
@@ -1043,7 +1049,7 @@ function createSession(queryClient: QueryClient, initial: Options) {
     }
     if (r.status === 404) {
       endTurn();
-      await refreshTree({ adoptHash: true });
+      await refreshTree({ adoptHash: true, afterOp: true });
       return;
     }
     set({ opError: messageOf(r.body) ?? "Couldn't undo" });

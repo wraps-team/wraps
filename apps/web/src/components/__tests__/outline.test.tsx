@@ -63,6 +63,7 @@ function ui({
         }
       </Outline>
       <button type="button">Elsewhere</button>
+      <iframe title="Frame" />
     </>
   );
 }
@@ -78,6 +79,25 @@ function moveDown(name: string) {
   press(name, " ");
   press(name, "ArrowDown");
   press(name, " ");
+}
+
+const grabbed = () =>
+  screen.getAllByRole("treeitem").filter((el) => el.dataset.grabbed === "");
+
+/** Picks `name` up and moves it one step down. */
+async function lift(name: string) {
+  item(name).focus();
+  press(name, " ");
+  press(name, "ArrowDown");
+  await flush();
+}
+
+/** Types into whatever has focus, a key at a time. */
+function type(text: string) {
+  for (const key of text) {
+    fireEvent.keyDown(document.activeElement as Element, { key });
+    fireEvent.keyUp(document.activeElement as Element, { key });
+  }
 }
 
 /** A promise the test settles. */
@@ -281,5 +301,119 @@ describe("Outline", () => {
     view.rerender(ui({ list: renamed, value: "Date" }));
     await flush();
     expect(document.activeElement).toBe(elsewhere);
+  });
+
+  it("puts a picked-up row back when focus goes to another control", async () => {
+    const onMove = vi.fn(() => true);
+    render(ui({ onMove }));
+    await lift("Apple");
+    expect(shown()).toEqual(MOVED);
+    const elsewhere = screen.getByRole("button", { name: "Elsewhere" });
+    act(() => elsewhere.focus());
+    await flush();
+    expect(shown()).toEqual(START);
+    expect(grabbed()).toEqual([]);
+    expect(document.activeElement).toBe(elsewhere);
+    moveDown("Banana");
+    await flush();
+    expect(onMove).toHaveBeenCalledTimes(1);
+  });
+
+  it("puts it back when focus goes into a frame", async () => {
+    render(ui({}));
+    await lift("Apple");
+    const frame = screen.getByTitle("Frame");
+    act(() => frame.focus());
+    await flush();
+    expect(shown()).toEqual(START);
+    expect(document.activeElement).toBe(frame);
+  });
+
+  it("puts it back when the row just loses focus, and leaves focus there", async () => {
+    render(ui({}));
+    await lift("Apple");
+    act(() => item("Apple").blur());
+    await flush();
+    expect(shown()).toEqual(START);
+    expect(document.activeElement).toBe(document.body);
+  });
+
+  it("keeps the row picked up when its move in the page blurs it for a moment", async () => {
+    render(ui({}));
+    await lift("Apple");
+    act(() => {
+      item("Apple").blur();
+      item("Apple").focus();
+    });
+    await flush();
+    expect(grabbed()).toEqual([item("Apple")]);
+    expect(shown()).toEqual(MOVED);
+  });
+
+  it("puts it back on a press of another row, so Enter there moves nothing else", async () => {
+    const onMove = vi.fn(() => true);
+    render(ui({ onMove }));
+    await lift("Apple");
+    fireEvent.pointerDown(item("Cherry"), { button: 0 });
+    fireEvent.click(item("Cherry"));
+    await flush();
+    expect(shown()).toEqual(START);
+    expect(grabbed()).toEqual([]);
+    act(() => item("Cherry").focus());
+    press("Cherry", "Enter");
+    await flush();
+    expect(onMove).not.toHaveBeenCalled();
+    expect(grabbed()).toEqual([item("Cherry")]);
+  });
+
+  it("goes quietly when it leaves the page with a row picked up", async () => {
+    const onMove = vi.fn(() => true);
+    const view = render(ui({ onMove }));
+    await lift("Apple");
+    view.unmount();
+    await flush();
+    expect(onMove).not.toHaveBeenCalled();
+  });
+
+  it("lets a typed name hold a space, picking nothing up", async () => {
+    const onMove = vi.fn(() => true);
+    const onValueChange = vi.fn();
+    const list = rows(
+      ["Body", 0],
+      ["Apple", 1],
+      ["Banana cake", 1],
+      ["Banana split", 1]
+    );
+    render(ui({ list, onMove, onValueChange }));
+    act(() => item("Apple").focus());
+    type("banana split");
+    await flush();
+    expect(grabbed()).toEqual([]);
+    expect(document.activeElement).toBe(item("Banana split"));
+    expect(onValueChange).toHaveBeenLastCalledWith("Banana split");
+    expect(onMove).not.toHaveBeenCalled();
+  });
+
+  it("drops a picked-up row on Space, even just after typing", async () => {
+    const onMove = vi.fn(() => true);
+    render(ui({ onMove }));
+    act(() => item("Banana").focus());
+    type("a");
+    await flush();
+    press("Apple", "Enter");
+    press("Apple", "ArrowDown");
+    press("Apple", " ");
+    await flush();
+    expect(onMove).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the panel still on a space that matches no name", () => {
+    render(ui({}));
+    act(() => item("Apple").focus());
+    type("q");
+    expect(
+      fireEvent.keyDown(document.activeElement as Element, { key: " " })
+    ).toBe(false);
+    expect(grabbed()).toEqual([]);
   });
 });

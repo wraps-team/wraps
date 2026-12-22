@@ -6,7 +6,8 @@ import {
   type OutlineMove,
   type OutlineRow,
 } from "@wraps/ui/components/ui/outline";
-import { useMemo } from "react";
+import { cn } from "@wraps/ui/lib/utils";
+import { useId, useMemo } from "react";
 import { type CanvasTree, pathOf } from "./canvas-api";
 import { moveOp, outlineRows, pinned } from "./outline-model";
 import type { EditBuilder, EditOptions } from "./use-canvas-editor";
@@ -38,6 +39,7 @@ export function CanvasOutline({
   edit,
 }: CanvasOutlineProps) {
   const blocks = useMemo(() => outlineRows(tree), [tree]);
+  const hintId = useId();
   // A row's key is its block's path, not its id, which an edit of the block
   // changes: a drag or a move still out lasts through such an edit.
   const keyOf = (id: string) => `${layoutRev}/${pathOf(id)}`;
@@ -99,8 +101,14 @@ export function CanvasOutline({
   };
 
   return (
-    <div className="h-full overflow-y-auto p-2">
+    <div className={cn("h-full overflow-y-auto p-2", stale && "opacity-50")}>
+      <span className="sr-only" id={hintId}>
+        Press Space to pick up a block, arrow keys to move it, Space to drop it,
+        Escape to cancel.
+      </span>
       <Outline
+        aria-describedby={hintId}
+        aria-disabled={stale || undefined}
         aria-label="Outline"
         labels={Object.fromEntries(
           [...byKey].map(([key, block]) => [key, block.label])

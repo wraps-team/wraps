@@ -160,8 +160,29 @@ const outline = definePrimitive({
         })),
       move: (key: string, before: string | null, depth: number) =>
         tree.move(key, before, depth),
+      /**
+       * Puts back a row picked up with the keyboard and leaves focus where it
+       * is. The reorder's own `cancel()` pulls focus back to the row; only its
+       * Tab doesn't, so this is a Tab.
+       */
+      putBack() {
+        const { moving } = context.store.get();
+        if (moving && !moving.pointer) {
+          tree.keydown(
+            new KeyboardEvent("keydown", { key: "Tab" }),
+            moving.key
+          );
+        }
+      },
       keydown(event: KeyboardEvent, el: HTMLElement, key: string) {
-        if (tree.keydown(event, key)) {
+        // A space after typed letters is part of the name, not a pick-up.
+        const joins =
+          event.key === " " &&
+          typeahead.active() &&
+          !context.store.get().moving;
+        if (joins) {
+          event.preventDefault();
+        } else if (tree.keydown(event, key)) {
           return;
         }
         if (
@@ -202,6 +223,21 @@ const outline = definePrimitive({
       keys: {
         none: "Each treeitem handles its own keys through roving focus.",
       },
+      on: {
+        // A pick-up ends when focus leaves the tree. Looked at a turn later:
+        // a keyboard step moves the focused row in the page, which blurs it,
+        // and a click into a frame names no target for the focus.
+        focusout: (_event, { el, api }) => {
+          setTimeout(() => {
+            if (
+              el?.isConnected &&
+              !el.contains(el.ownerDocument.activeElement)
+            ) {
+              api.putBack();
+            }
+          });
+        },
+      },
     }),
     item: slot<{ value: string; depth: number }>({
       props: { value: "string", depth: "number" },
@@ -226,7 +262,11 @@ const outline = definePrimitive({
             api.keydown(event, el, key);
           }
         },
-        pointerdown: (event, { api, key }) => api.tree.pointerdown(event, key),
+        pointerdown: (event, { api, key }) => {
+          // A press ends a keyboard pick-up: no drag starts while one is up.
+          api.putBack();
+          api.tree.pointerdown(event, key);
+        },
       },
       bind: (el, part) => {
         const leaveFocus = part.api.roving.bind(el, part);
@@ -269,6 +309,8 @@ type OutlineProps = {
   children: (order: OutlineRow[]) => React.ReactNode;
   className?: string;
   "aria-label"?: string;
+  "aria-describedby"?: string;
+  "aria-disabled"?: boolean;
 };
 
 function Outline({

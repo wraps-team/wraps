@@ -38,6 +38,16 @@ function engineApi(start: ModuleSet) {
   let seq = 0;
   let held: Promise<Reply | undefined> | null = null;
   let treeFails = 0;
+  let treeDownUntil = 0;
+  let opsSeen = 0;
+  /** The next call of this kind finds the draft gone, and the template as it was. */
+  let gone: "read" | "undo" | null = null;
+  const discard = (): Reply => {
+    gone = null;
+    ms = start;
+    staged.length = 0;
+    return { status: 404, body: {} };
+  };
   const calls: Call[] = [];
   const ok = (body: unknown): Reply => ({ status: 200, body });
 
@@ -63,7 +73,10 @@ function engineApi(start: ModuleSet) {
 
   const answer = async ({ path, body }: Call): Promise<Reply> => {
     if (path.startsWith("/tree")) {
-      if (treeFails > 0) {
+      if (gone === "read" && path.includes("turnId")) {
+        return discard();
+      }
+      if (treeDownUntil > opsSeen || treeFails > 0) {
         treeFails -= 1;
         return { status: 500, body: {} };
       }
@@ -72,10 +85,14 @@ function engineApi(start: ModuleSet) {
     if (path === "/ops") {
       const wait = held;
       held = null;
+      opsSeen += 1;
       // A held op either goes through or gets the reply the test gave.
       return (await wait) ?? ops(body as Record<string, unknown>);
     }
     if (path.endsWith("/undo")) {
+      if (gone === "undo") {
+        return discard();
+      }
       const top = staged.pop();
       ms = top?.before ?? ms;
       return ok({
@@ -115,6 +132,13 @@ function engineApi(start: ModuleSet) {
         .filter((c) => c.path === "/ops")
         .flatMap((c) => c.body?.ops as Record<string, unknown>[]),
     undos: () => calls.filter((c) => c.path.endsWith("/undo")).length,
+    /** Fails every read of the tree until the `n`th op arrives. */
+    failTreeUntilOp(n: number) {
+      treeDownUntil = n;
+    },
+    dropDraftOn(call: "read" | "undo") {
+      gone = call;
+    },
     /** Fails the next `n` reads of the tree. */
     failTree(n: number) {
       treeFails = n;
@@ -165,6 +189,47 @@ async function mount(ms: ModuleSet = template(BLOCKS)) {
 }
 
 const tree = () => screen.getByRole("tree", { name: "Outline" });
+/** The `nth` block inside the Container. */
+const block = (nth: number) =>
+  within(tree()).getAllByRole("treeitem")[4 + nth] as HTMLElement;
+const grabbed = () =>
+  within(tree())
+    .getAllByRole("treeitem")
+    .some((el) => el.hasAttribute("data-grabbed"));
+const key = (name: string) =>
+  fireEvent.keyDown(document.activeElement as Element, { key: name });
+/** A click on a block in the canvas, as the frame reports it. */
+function clickCanvas(id: string) {
+  const frame = screen.getByTitle("Template canvas") as HTMLIFrameElement;
+  const nonce = /var NONCE = "([^"]+)"/.exec(
+    frame.getAttribute("srcdoc") ?? ""
+  )?.[1];
+  act(() => {
+    window.dispatchEvent(
+      new MessageEvent("message", {
+        data: { type: "wraps-canvas:select", id, nonce },
+        source: frame.contentWindow,
+      })
+    );
+  });
+}
+/** Two blocks with the same tag and literal props, so the same hash. */
+const LOOKALIKES = `<Img src={x} />
+<Img src={s} />`;
+const xBeforeS = (source: string) =>
+  source.indexOf("src={x}") < source.indexOf("src={s}");
+/** Swaps the look-alikes, then picks the first one up. */
+async function swapThenPickUp(api: ReturnType<typeof engineApi>) {
+  block(0).focus();
+  key(" ");
+  key("ArrowDown");
+  key(" ");
+  await landed();
+  expect(xBeforeS(api.source())).toBe(false);
+  block(0).focus();
+  key(" ");
+  expect(grabbed()).toBe(true);
+}
 const item = (name: string) => within(tree()).getByRole("treeitem", { name });
 /** The blocks inside the Container, as the outline reads. */
 const shown = () =>
@@ -359,6 +424,7 @@ describe("the outline panel", () => {
     await screen.findByText(/Couldn't reload the template/);
     // The move landed, so the order shown stays.
     expect(shown()).toEqual(ONE_DOWN);
+    expect(tree().getAttribute("aria-disabled")).toBe("true");
     fireEvent.click(item("Text two"));
     await keyMove("Button go", "ArrowUp");
     expect(selected()).toBeNull();
@@ -371,9 +437,77 @@ describe("the outline panel", () => {
         expect(screen.queryByText(/Couldn't reload the template/)).toBeNull(),
       { timeout: 3000 }
     );
+    expect(tree().hasAttribute("aria-disabled")).toBe(false);
     fireEvent.click(item("Text two"));
     await flush();
     expect(selected()).toBe("Text two");
+  });
+
+  it("reads the order afresh when the first good read after a failed one follows an edit that moves nothing", async () => {
+    const api = await mount();
+    api.failTreeUntilOp(2);
+    await keyMove("Text one");
+    await screen.findByText(/Couldn't reload the template/);
+    const button = byTag(canvasTree(api.ms()), "Button").id;
+    // The canvas takes clicks again once a render of the moved template lands.
+    await waitFor(() => {
+      clickCanvas(button);
+      expect(screen.getByLabelText("Link")).toBeTruthy();
+    });
+    const link = screen.getByLabelText("Link");
+    fireEvent.change(link, { target: { value: "https://b.dev" } });
+    fireEvent.keyDown(link, { key: "Enter" });
+    await waitFor(() => expect(api.sent()).toHaveLength(2));
+    await waitFor(() =>
+      expect(screen.queryByText(/Couldn't reload the template/)).toBeNull()
+    );
+    await flush();
+    expect(api.source().indexOf(">two<")).toBeLessThan(
+      api.source().indexOf(">one<")
+    );
+    expect(shown()).toEqual(ONE_DOWN);
+  });
+
+  it("shows the template's order when the draft is gone by the read after a move", async () => {
+    const api = await mount();
+    api.dropDraftOn("read");
+    await keyMove("Text one");
+    await waitFor(() => expect(api.sent()).toHaveLength(1));
+    await waitFor(() => expect(shown()).toEqual(START));
+  });
+
+  it("ends a pick-up when an undo swaps two blocks that look alike", async () => {
+    const api = await mount(template(LOOKALIKES));
+    await swapThenPickUp(api);
+    cmdZ();
+    await waitFor(() => expect(xBeforeS(api.source())).toBe(true));
+    await waitFor(() => expect(grabbed()).toBe(false));
+    key("ArrowDown");
+    key(" ");
+    await flush();
+    expect(api.sent()).toHaveLength(1);
+    expect(xBeforeS(api.source())).toBe(true);
+  });
+
+  it("ends a pick-up when an undo finds the draft gone", async () => {
+    const api = await mount(template(LOOKALIKES));
+    await swapThenPickUp(api);
+    api.dropDraftOn("undo");
+    cmdZ();
+    await waitFor(() => expect(api.undos()).toBe(1));
+    await waitFor(() => expect(grabbed()).toBe(false));
+    key("ArrowDown");
+    key(" ");
+    await flush();
+    expect(api.sent()).toHaveLength(1);
+  });
+
+  it("says how to move a block with the keyboard", async () => {
+    await mount();
+    const id = tree().getAttribute("aria-describedby") ?? "";
+    expect(document.getElementById(id)?.textContent).toBe(
+      "Press Space to pick up a block, arrow keys to move it, Space to drop it, Escape to cancel."
+    );
   });
 
   it("takes no focus after the inspector's Move down", async () => {
