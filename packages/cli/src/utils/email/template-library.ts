@@ -119,7 +119,10 @@ type TemplateImporters = {
   importers: Map<string, string[]>;
   /** Templates, relative to `wraps/`, whose imports couldn't be read. */
   unreadable: string[];
-  /** Imports by the project's own package name, which the graph can't follow. */
+  /**
+   * Imports the graph can't follow: the project's own package name, and a path
+   * built from a variable (esbuild's pattern for it, such as `./**\/*.tsx`).
+   */
   unfollowed: Array<{ importer: string; specifier: string }>;
 };
 
@@ -186,7 +189,12 @@ export async function templateImporters(input: {
     }
     for (const [importer, { imports }] of Object.entries(graph)) {
       for (const { path, external } of imports) {
-        if (external && own && (path === own || path.startsWith(`${own}/`))) {
+        // A relative `*` pattern is what esbuild makes of a computed `import()`
+        // or `require()`. A literal relative import can be external too (one
+        // that is only a type), so the `*` is what tells them apart.
+        const byName = own && (path === own || path.startsWith(`${own}/`));
+        const byPattern = path.startsWith(".") && path.includes("*");
+        if (external && (byName || byPattern)) {
           unfollowed.set(`${importer} ${path}`, { importer, specifier: path });
         }
         const files = byKey.get(path.toLowerCase()) ?? [];

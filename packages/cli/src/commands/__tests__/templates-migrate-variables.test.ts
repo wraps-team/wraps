@@ -1352,7 +1352,11 @@ describe("an import path built from a variable", () => {
     ["a template literal", "import(`./${name}.tsx`)", "./**/*.tsx"],
     ["concatenation", 'import("./" + name + ".tsx")', "./**/*.tsx"],
     ["require", "require(`./${name}.tsx`)", "./**/*.tsx"],
-    ["a ../ pattern", "import(`../templates/${name}.tsx`)", "../**/*.tsx"],
+    [
+      "a ../ pattern",
+      "import(`../templates/${name}.tsx`)",
+      "../templates/**/*.tsx",
+    ],
   ])("sends nothing for %s", async (_form, expression, pattern) => {
     await write({
       "templates/welcome.tsx": template(BARE),
@@ -1397,11 +1401,17 @@ describe("an import path built from a variable", () => {
       "templates/welcome.tsx": template(BARE),
       "templates/_components/header.ts": "export const header = 1;\n",
       "templates/_components/footer.ts": "export const footer = 2;\n",
+      "templates/_components/types.ts": "export type Props = { a: string };\n",
       "templates/digest.tsx": [
         'import { join } from "node:path";',
         'import { Html } from "acme-ui";',
         'import { footer } from "#lib/footer";',
         'import { header } from "./_components/header";',
+        // Used only as a type, and never used: with the project's own
+        // compiler settings esbuild lists both as external.
+        'import { Props } from "./_components/types";',
+        'import unused from "./_components/footer";',
+        "export type DigestProps = Props;",
         'export const lazy = () => import("./_components/header");',
         "export default function Digest() {",
         "  return <Html>{join(header, footer)}</Html>;",

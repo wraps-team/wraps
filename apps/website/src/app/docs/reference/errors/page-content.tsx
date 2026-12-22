@@ -792,9 +792,9 @@ const CLI_ERROR_SECTIONS: ErrorSection[] = [
       {
         code: "IMPORTS_UNREADABLE",
         message:
-          "Could not read the imports of <files>, or a file imports by the project's own package name",
+          "Could not read the imports of <files>, or a file imports by the project's own package name or by a path built from a variable",
         solution:
-          "Fix the imports or syntax errors in the named files, or import by a relative path, then run wraps email templates migrate-variables again",
+          "Fix the imports or syntax errors in the named files, or import each file by a literal relative path, then run wraps email templates migrate-variables again",
       },
       {
         code: "INTERRUPTED",

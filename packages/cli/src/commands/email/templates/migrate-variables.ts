@@ -718,12 +718,16 @@ async function migrate(
     }
     if (unfollowed.length > 0) {
       const found = unfollowed
-        .map((u) => `${label(u.importer)} imports "${u.specifier}"`)
+        .map(({ importer, specifier }) =>
+          specifier.startsWith(".")
+            ? `${label(importer)} builds an import path from a variable (${specifier})`
+            : `${label(importer)} imports "${specifier}" by this project's own package name`
+        )
         .join("; ");
       throw new WrapsError(
-        `${found}, by this project's own package name. This command can't follow that, so there is no telling which templates are safe to rewrite. Nothing was sent or written.`,
+        `${found}. This command can't tell which files that loads, so there is no telling which templates are safe to rewrite. Nothing was sent or written.`,
         "IMPORTS_UNREADABLE",
-        "Import by a relative path instead, then run the command again."
+        "Import each file by a literal relative path instead, then run the command again."
       );
     }
     for (const job of selected) {
