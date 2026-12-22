@@ -120,6 +120,7 @@ export async function templatesPush(options: TemplatesPushOptions) {
     }
     lockfile.templates = {};
     lockfile.workflows = {};
+    lockfile.library = {};
   }
   const remoteTemplateSlugs = await fetchRemoteTemplateSlugs(
     target,
