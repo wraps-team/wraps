@@ -1168,7 +1168,7 @@ function planPullFiles(
  * would be lost: it differs from the server's and from what the lockfile says
  * was last pushed or pulled (`lastSynced`). A file edited here whose server
  * copy is still the last synced one has nothing to bring in: unless
- * `overwrite`, it is kept and doesn't count.
+ * `overwrite`, it is kept and doesn't block.
  */
 async function findLocalChanges<T extends PlannedFile>(
   files: T[],
@@ -1190,8 +1190,8 @@ async function findLocalChanges<T extends PlannedFile>(
     if (file.identical || (local !== null && sha256Hex(local) === synced)) {
       continue;
     }
-    if (local !== null && sha256Hex(file.source) === synced) {
-      file.keep = !overwrite;
+    if (!overwrite && local !== null && sha256Hex(file.source) === synced) {
+      file.keep = true;
     } else {
       changed.push(file);
     }
@@ -1425,6 +1425,16 @@ async function recordPull(
   return editedElsewhere;
 }
 
+/** A file that differs from the server's and was edited here, or has no record to tell. */
+type LocalEdit = {
+  path: string;
+  /** `refuse` stops a pull without `--yes`; `keep` is left as it is without it. */
+  action: "refuse" | "keep" | "overwrite";
+};
+
+const pathList = (files: Array<{ path: string }>) =>
+  files.map((f) => f.path).join(", ");
+
 /** What pull did, for a person. */
 function printPulled(input: {
   dryRun: boolean;
@@ -1432,8 +1442,11 @@ function printPulled(input: {
   wrapsDir: string;
   templates: PlannedFile[];
   library: PlannedFile[];
+  localEdits: LocalEdit[];
 }): void {
-  const { dryRun, outDir, wrapsDir, templates, library } = input;
+  const { dryRun, outDir, wrapsDir, templates, library, localEdits } = input;
+  const edited = (action: LocalEdit["action"]) =>
+    localEdits.filter((e) => e.action === action);
   const writes = (f: PlannedFile) => !(f.identical || f.keep);
   const toWrite = templates.filter(writes).length;
   const libraryToWrite = library.filter(writes).length;
@@ -1452,10 +1465,22 @@ function printPulled(input: {
   if (same > 0) {
     log.info(`${same} file(s) already match the server.`);
   }
-  const kept = all.filter((f) => f.keep).length;
-  if (kept > 0) {
+  const refused = edited("refuse");
+  if (dryRun && refused.length > 0) {
     log.info(
-      `${kept} file(s) with local edits left as they are: the server has nothing new for them. Use --yes to replace them.`
+      `Without --yes this pull would be refused: ${refused.length} file(s) have local changes it would overwrite: ${pathList(refused)}.`
+    );
+  }
+  const overwritten = edited("overwrite");
+  if (dryRun && overwritten.length > 0) {
+    log.info(
+      `--yes would replace ${overwritten.length} file(s) with local edits: ${pathList(overwritten)}.`
+    );
+  }
+  const kept = edited("keep");
+  if (kept.length > 0) {
+    log.info(
+      `${kept.length} file(s) with local edits left as they are: the server has nothing new for them. Use --yes to replace them: ${pathList(kept)}.`
     );
   }
 }
@@ -1524,15 +1549,26 @@ export async function templatesPull(
       options.yes === true
     )),
   ];
+  // `--yes` replaces the kept files too, so whatever offers it names them.
+  const kept = [...files, ...library.files].filter((f) => f.keep);
+  const localEdits: LocalEdit[] = [
+    ...changed.map((f) => ({
+      path: f.path,
+      action: options.yes ? ("overwrite" as const) : ("refuse" as const),
+    })),
+    ...kept.map((f) => ({ path: f.path, action: "keep" as const })),
+  ];
   const dryRun = options.dryRun === true;
   if (!dryRun && changed.length > 0 && !options.yes) {
+    const also =
+      kept.length > 0
+        ? ` --yes would also replace ${kept.length} file(s) with local edits the server has nothing new for, which are otherwise left as they are: ${pathList(kept)}.`
+        : "";
     fail(command, {
       code: "WOULD_OVERWRITE",
-      message: `${changed.length} local file(s) have changes that would be overwritten. Nothing was written: ${changed
-        .map((f) => f.path)
-        .join(", ")}.`,
+      message: `${changed.length} local file(s) have changes that would be overwritten. Nothing was written: ${pathList(changed)}.${also}`,
       suggestion:
-        "Re-run with --yes to overwrite them, --out-dir to write templates somewhere else, or --dry-run to preview.",
+        "Copy any edit you want to keep elsewhere, then re-run with --yes to replace the files named above. --out-dir writes templates somewhere else, and --dry-run previews.",
     });
     return;
   }
@@ -1566,6 +1602,7 @@ export async function templatesPull(
       editedElsewhere: files
         .filter((f) => writtenElsewhere(f.lastEditedFrom))
         .map(({ slug, lastEditedFrom }) => ({ slug, lastEditedFrom })),
+      localEdits,
       library: {
         files: library.files.map(({ libraryPath, exists, written }) => ({
           path: libraryPath,
@@ -1584,6 +1621,7 @@ export async function templatesPull(
     wrapsDir,
     templates: files,
     library: library.files,
+    localEdits,
   });
   if (!pullsLibrary) {
     log.info(

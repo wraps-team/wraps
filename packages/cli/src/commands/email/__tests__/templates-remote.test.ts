@@ -702,6 +702,7 @@ describe("templatesPull", () => {
       "editedElsewhere",
       "files",
       "library",
+      "localEdits",
       "outDir",
       "skipped",
     ]);
@@ -1090,6 +1091,7 @@ describe("templatesPull in a project, with shared library files", () => {
     files: Array<{ slug: string; written: boolean }>;
     skipped: Array<{ slug: string; reason: string }>;
     editedElsewhere: Array<{ slug: string; lastEditedFrom: string }>;
+    localEdits: Array<{ path: string; action: string }>;
     library: {
       files: Array<{ path: string; exists: boolean; written: boolean }>;
       skipped: Array<{ path: string; reason: string }>;
@@ -1400,6 +1402,102 @@ describe("templatesPull in a project, with shared library files", () => {
 
     expect(api.templates.get("welcome")?.subject).toBe("Retitled");
     expect(process.exitCode).toBe(1);
+  });
+
+  describe("a refusal with a second file edited only here", () => {
+    const WELCOME = "templates/welcome.tsx";
+    const printed = (level: "error" | "info") =>
+      vi
+        .mocked(log[level])
+        .mock.calls.map(([m]) => String(m))
+        .join("\n");
+
+    /** The footer changed on both sides; `welcome` changed only here. */
+    beforeEach(async () => {
+      await pull();
+      await push();
+      api.library.set(FOOTER, {
+        source: footer("server"),
+        lastEditedFrom: "dashboard",
+      });
+      await project.write(FOOTER, footer("mine"));
+      await project.write(WELCOME, welcome("mine"));
+      vi.mocked(log.error).mockClear();
+      vi.mocked(log.info).mockClear();
+    });
+
+    const BLOCKS =
+      /1 local file\(s\) have changes that would be overwritten\. Nothing was written: \S+components\/footer\.tsx\./;
+    const ALSO =
+      /--yes would also replace 1 file\(s\) with local edits the server has nothing new for, which are otherwise left as they are: \S+templates\/welcome\.tsx\./;
+
+    it("names both files in --json", async () => {
+      const env = await pull();
+
+      expect(env.error?.code).toBe("WOULD_OVERWRITE");
+      expect(env.error?.message).toMatch(BLOCKS);
+      expect(env.error?.message).toMatch(ALSO);
+      expect(env.error?.suggestion).toContain("replace the files named above");
+      expect(await project.read(WELCOME)).toBe(welcome("mine"));
+    });
+
+    it("names both files in text", async () => {
+      process.exitCode = undefined;
+      setJsonMode(false);
+
+      await templatesPull({});
+
+      expect(printed("error")).toMatch(BLOCKS);
+      expect(printed("error")).toMatch(ALSO);
+      expect(process.exitCode).toBe(1);
+    });
+
+    it("still keeps the second file in a plain pull once nothing blocks", async () => {
+      await project.write(FOOTER, footer("v1"));
+
+      const env = await pull();
+
+      expect(env.success).toBe(true);
+      expect(await project.read(WELCOME)).toBe(welcome("mine"));
+      expect(await project.read(FOOTER)).toBe(footer("server"));
+      expect(env.data.localEdits).toEqual([
+        { path: expect.stringContaining(WELCOME), action: "keep" },
+      ]);
+    });
+
+    for (const yes of [false, true]) {
+      it(`names the edited files in a dry run${yes ? " with --yes" : ""}`, async () => {
+        const env = await pull({ dryRun: true, yes });
+
+        expect(env.data.localEdits).toEqual(
+          yes
+            ? [
+                { path: expect.stringContaining(WELCOME), action: "overwrite" },
+                { path: expect.stringContaining(FOOTER), action: "overwrite" },
+              ]
+            : [
+                { path: expect.stringContaining(FOOTER), action: "refuse" },
+                { path: expect.stringContaining(WELCOME), action: "keep" },
+              ]
+        );
+        setJsonMode(false);
+
+        await templatesPull({ dryRun: true, yes });
+
+        const said = printed("info");
+        if (yes) {
+          expect(said).toMatch(
+            /--yes would replace 2 file\(s\) with local edits: \S+welcome\.tsx, \S+footer\.tsx\./
+          );
+        } else {
+          expect(said).toMatch(
+            /Without --yes this pull would be refused: 1 file\(s\) have local changes it would overwrite: \S+footer\.tsx\./
+          );
+          expect(said).toMatch(/Use --yes to replace them: \S+welcome\.tsx\./);
+        }
+        expect(await project.read(FOOTER)).toBe(footer("mine"));
+      });
+    }
   });
 
   it("needs --yes for a file that exists, differs and has no lockfile record", async () => {
