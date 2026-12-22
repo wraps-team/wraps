@@ -1262,6 +1262,62 @@ describe("templatesPull in a project, with shared library files", () => {
     expect(api.templates.get("welcome")?.source).toBe(welcome("server"));
   });
 
+  it("after a refused push, pull keeps the local edit and the next push goes through", async () => {
+    await pull();
+    await push();
+    api.retitle("welcome", "Retitled");
+    await project.write("templates/welcome.tsx", welcome("mine"));
+    await push();
+    expect(process.exitCode).toBe(1);
+
+    const env = await pull();
+
+    expect(env.success).toBe(true);
+    expect(env.data.files).toMatchObject([{ written: false }]);
+    expect(await project.read("templates/welcome.tsx")).toBe(welcome("mine"));
+    await push();
+    expect(process.exitCode).toBeUndefined();
+    expect(api.templates.get("welcome")?.source).toBe(welcome("mine"));
+  });
+
+  it("keeps a library file edited here when the server's copy is unchanged, unless --yes", async () => {
+    await pull();
+    await project.write(FOOTER, footer("mine"));
+
+    const kept = await pull();
+
+    expect(kept.success).toBe(true);
+    expect(kept.data.library.files).toMatchObject([{ written: false }]);
+    expect(await project.read(FOOTER)).toBe(footer("mine"));
+    expect((await project.lockfile()).library[FOOTER]).toEqual({
+      remoteHash: sha(footer("v1")),
+      localHash: sha(footer("v1")),
+    });
+
+    await pull({ yes: true });
+
+    expect(await project.read(FOOTER)).toBe(footer("v1"));
+  });
+
+  it("names the templates edited on the dashboard since the last sync, once", async () => {
+    const warned = () => vi.mocked(log.warn).mock.calls.map(([m]) => String(m));
+    await pull();
+    await push();
+    api.retitle("welcome", "Retitled");
+    vi.mocked(log.warn).mockClear();
+
+    setJsonMode(false);
+    await templatesPull({});
+
+    expect(warned()).toEqual([
+      expect.stringContaining("your next push replaces"),
+    ]);
+    expect(warned()[0]).toContain("welcome");
+    vi.mocked(log.warn).mockClear();
+    await templatesPull({});
+    expect(warned()).toEqual([]);
+  });
+
   it("needs --yes for a file that exists, differs and has no lockfile record", async () => {
     await project.write(FOOTER, footer("local"));
 

@@ -133,6 +133,7 @@ type PullRow = {
   slug?: string | null;
   source?: string | null;
   updatedAt?: string;
+  lastEditedFrom?: string | null;
 };
 
 type Failure = { code: string; message: string; suggestion: string };
@@ -1068,6 +1069,8 @@ type PlannedFile = {
   exists: boolean;
   /** The local file already has the server's content, so it isn't written. */
   identical: boolean;
+  /** Edited here while the server's copy didn't change: left as it is. */
+  keep: boolean;
   written: boolean;
 };
 
@@ -1075,6 +1078,7 @@ type PulledFile = PlannedFile & {
   id: string;
   slug: string;
   updatedAt?: string;
+  lastEditedFrom?: string | null;
 };
 
 type LibraryPulledFile = PlannedFile & {
@@ -1089,6 +1093,7 @@ const newPlannedFile = (path: string, source: string): PlannedFile => ({
   source,
   exists: existsSync(path),
   identical: false,
+  keep: false,
   written: false,
 });
 
@@ -1135,6 +1140,7 @@ function planPullFiles(
       id: row.id,
       slug,
       updatedAt: row.updatedAt,
+      lastEditedFrom: row.lastEditedFrom,
     });
   }
   return { files, skipped };
@@ -1143,11 +1149,14 @@ function planPullFiles(
 /**
  * Marks the files that already match, and returns those whose local content
  * would be lost: it differs from the server's and from what the lockfile says
- * was last pushed or pulled (`lastSynced`).
+ * was last pushed or pulled (`lastSynced`). A file edited here whose server
+ * copy is still the last synced one has nothing to bring in: unless
+ * `overwrite`, it is kept and doesn't count.
  */
 async function findLocalChanges<T extends PlannedFile>(
   files: T[],
-  lastSynced: (file: T) => string | undefined
+  lastSynced: (file: T) => string | undefined,
+  overwrite: boolean
 ): Promise<T[]> {
   const changed: T[] = [];
   for (const file of files) {
@@ -1160,8 +1169,13 @@ async function findLocalChanges<T extends PlannedFile>(
       // baseline:allow-next-line no-swallowed-errors — unreadable counts as changed, so it isn't overwritten
     } catch {}
     file.identical = local === file.source;
-    const untouched = local !== null && sha256Hex(local) === lastSynced(file);
-    if (!(file.identical || untouched)) {
+    const synced = lastSynced(file);
+    if (file.identical || (local !== null && sha256Hex(local) === synced)) {
+      continue;
+    }
+    if (local !== null && sha256Hex(file.source) === synced) {
+      file.keep = !overwrite;
+    } else {
       changed.push(file);
     }
   }
@@ -1174,7 +1188,7 @@ async function writePulledFiles(
   files: PlannedFile[]
 ): Promise<boolean> {
   for (const file of files) {
-    if (file.identical) {
+    if (file.identical || file.keep) {
       continue;
     }
     try {
@@ -1339,27 +1353,39 @@ async function planLibraryPull(
   return { files, skipped };
 }
 
-/** Records what the server holds, so the next push replaces exactly that. */
+/**
+ * Records what the server holds, so the next push replaces exactly that.
+ * Returns the templates the dashboard or the API wrote since the last record:
+ * pull brought back their source, and the next push replaces the rest.
+ */
 async function recordPull(
   wrapsDir: string,
   outDir: string,
   record: NonNullable<PullProject["record"]>,
   files: PulledFile[],
   library: LibraryPulledFile[]
-): Promise<void> {
+): Promise<string[]> {
+  const editedElsewhere: string[] = [];
   if (files.length === 0 && library.length === 0) {
-    return;
+    return editedElsewhere;
   }
   const { lockfile } = record;
   // A hash recorded for a file push doesn't read would let push overwrite the
   // server with a copy that never saw this content.
   if (record.templatesDir === outDir) {
-    for (const { slug, source, updatedAt } of files) {
+    for (const file of files) {
+      const { slug, source, updatedAt, lastEditedFrom } = file;
       if (existsSync(join(outDir, `${slug}.ts`))) {
         continue;
       }
       const remoteHash = sha256Hex(source);
       const entry = lockfile.templates[slug];
+      if (
+        (lastEditedFrom === "dashboard" || lastEditedFrom === "api") &&
+        entry?.updatedAt !== updatedAt
+      ) {
+        editedElsewhere.push(slug);
+      }
       // `localHash` is what SES holds, which a pull doesn't change.
       lockfile.templates[slug] = entry
         ? { ...entry, remoteHash, updatedAt }
@@ -1379,6 +1405,7 @@ async function recordPull(
   lockfile.org = record.org;
   lockfile.lastSync = new Date().toISOString();
   await saveLockfile(wrapsDir, lockfile);
+  return editedElsewhere;
 }
 
 /** What pull did, for a person. */
@@ -1390,8 +1417,9 @@ function printPulled(input: {
   library: PlannedFile[];
 }): void {
   const { dryRun, outDir, wrapsDir, templates, library } = input;
-  const toWrite = templates.filter((f) => !f.identical).length;
-  const libraryToWrite = library.filter((f) => !f.identical).length;
+  const writes = (f: PlannedFile) => !(f.identical || f.keep);
+  const toWrite = templates.filter(writes).length;
+  const libraryToWrite = library.filter(writes).length;
   if (dryRun) {
     log.info(
       `Dry run: ${toWrite} template(s) would be written to ${outDir} and ${libraryToWrite} library file(s) under ${wrapsDir}. Nothing was written.`
@@ -1402,9 +1430,16 @@ function printPulled(input: {
       log.success(`Wrote ${libraryToWrite} library file(s) under ${wrapsDir}.`);
     }
   }
-  const same = templates.length + library.length - toWrite - libraryToWrite;
+  const all = [...templates, ...library];
+  const same = all.filter((f) => f.identical).length;
   if (same > 0) {
     log.info(`${same} file(s) already match the server.`);
+  }
+  const kept = all.filter((f) => f.keep).length;
+  if (kept > 0) {
+    log.info(
+      `${kept} file(s) with local edits left as they are: the server has nothing new for them. Use --yes to replace them.`
+    );
   }
 }
 
@@ -1458,14 +1493,18 @@ export async function templatesPull(
   // A lockfile describes the files in this project's folders, not another one.
   const record = pullsLibrary ? project.record : null;
   const changed: PlannedFile[] = [
-    ...(await findLocalChanges(files, (f) =>
-      record?.templatesDir === outDir
-        ? record.lockfile.templates[f.slug]?.remoteHash
-        : undefined
+    ...(await findLocalChanges(
+      files,
+      (f) =>
+        record?.templatesDir === outDir
+          ? record.lockfile.templates[f.slug]?.remoteHash
+          : undefined,
+      options.yes === true
     )),
     ...(await findLocalChanges(
       library.files,
-      (f) => record?.lockfile.library[f.libraryPath]?.localHash
+      (f) => record?.lockfile.library[f.libraryPath]?.localHash,
+      options.yes === true
     )),
   ];
   const dryRun = options.dryRun === true;
@@ -1484,8 +1523,13 @@ export async function templatesPull(
     if (!(await writePulledFiles(command, [...files, ...library.files]))) {
       return;
     }
-    if (record) {
-      await recordPull(wrapsDir, outDir, record, files, library.files);
+    const editedElsewhere = record
+      ? await recordPull(wrapsDir, outDir, record, files, library.files)
+      : [];
+    if (editedElsewhere.length > 0 && !isJsonMode()) {
+      log.warn(
+        `Last edited on the dashboard or through the API: ${editedElsewhere.join(", ")}. A pull brings back the source only, so check the subject and preview text there: your next push replaces them with your file's.`
+      );
     }
   }
 

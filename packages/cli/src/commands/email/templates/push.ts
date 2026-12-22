@@ -929,7 +929,7 @@ function refusedMessage(
   const from = refusal.lastEditedFrom;
   if (from === "dashboard" || from === "api") {
     const where = from === "api" ? "through the API" : "on the dashboard";
-    return `${pc.cyan(t.slug)} was edited ${where}. Pull first, or use ${pc.bold("--force")} to overwrite. A pull brings back the source only, so check the subject and preview text on the dashboard.`;
+    return `${pc.cyan(t.slug)} was edited ${where}. Pull first, or use ${pc.bold("--force")} to overwrite. A pull brings back the source only: copy a changed subject or preview text into your file, or the next push replaces it.`;
   }
   return t.ifMatch === undefined
     ? undefined

@@ -1305,7 +1305,7 @@ describe("templatesPush with shared library files", () => {
         });
         expect(printed()).toContain("welcome was edited on the dashboard");
         expect(printed()).toContain("Pull first, or use --force");
-        expect(printed()).toContain("check the subject and preview text");
+        expect(printed()).toContain("or the next push replaces it");
         expect(printed()).not.toContain("was changed since");
         expect(sentToSes()).toEqual(count === 2 ? ["receipt"] : []);
         expect((await project.lockfile()).templates.welcome).toEqual(before);
