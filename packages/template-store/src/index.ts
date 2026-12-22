@@ -24,12 +24,31 @@ export {
 } from "./engine";
 export { IF_MATCH_EMPTY } from "./if-match";
 export {
+  getLibraryFile,
+  LIBRARY_MAX_BYTES,
+  LIBRARY_MAX_FILES,
+  type LibraryFile,
+  type LibraryFileCurrent,
+  type ListedLibraryFile,
+  listLibraryFiles,
+  type PutLibraryFileInput,
+  type PutLibraryFileResult,
+  putLibraryFile,
+} from "./library";
+export {
+  type LibraryPathResult,
+  type LibraryPathRule,
+  MAX_LIBRARY_PATH_LENGTH,
+  validateLibraryPath,
+} from "./library-path";
+export {
   type ApplyTemplateOpsInput,
   type ApplyTemplateOpsResult,
   applyTemplateOps,
   type DiscardDraftResult,
   discardDraft,
   type KeepDraftResult,
+  type KeepUnparseable,
   keepDraft,
   type ListedOp,
   type ListOpenDraftsResult,

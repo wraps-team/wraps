@@ -231,3 +231,114 @@ describe("POST /v1/templates/push/batch", () => {
     });
   });
 });
+
+describe("ifMatch on push", () => {
+  const HASH = "a".repeat(64);
+  const okResult = (slug: string) => ({
+    id: `id-${slug}`,
+    slug,
+    updatedAt: "u",
+    created: false,
+  });
+
+  it("/push passes ifMatch to the store, and omits it when the body has none", async () => {
+    store.upsertTemplateFromCli.mockResolvedValue(okResult("welcome"));
+    await post("/push", { ...pushBody(), ifMatch: HASH });
+    await post("/push", pushBody());
+    const inputs = store.upsertTemplateFromCli.mock.calls.map(
+      (c) => (c[1] as { ifMatch?: string }).ifMatch
+    );
+    expect(inputs).toEqual([HASH, undefined]);
+  });
+
+  it("/push/batch passes each template's own ifMatch", async () => {
+    store.prepareCliPushes.mockImplementation(async (_ctx, list: unknown[]) =>
+      list.map((body) => ({ body, outcome: { ran: false } }))
+    );
+    store.upsertTemplateFromCli.mockImplementation(
+      async (_ctx, input: { body: { slug: string } }) =>
+        okResult(input.body.slug)
+    );
+    const res = await post("/push/batch", {
+      templates: [{ ...pushBody("a"), ifMatch: "empty" }, pushBody("b")],
+    });
+    expect(res.status).toBe(200);
+    expect(
+      store.upsertTemplateFromCli.mock.calls.map((c) => [
+        (c[1] as { body: { slug: string } }).body.slug,
+        (c[1] as { ifMatch?: string }).ifMatch,
+      ])
+    ).toEqual([
+      ["a", "empty"],
+      ["b", undefined],
+    ]);
+  });
+
+  it.each([
+    ["/push", (ifMatch: string) => ({ ...pushBody(), ifMatch })],
+    [
+      "/push/batch",
+      (ifMatch: string) => ({ templates: [{ ...pushBody(), ifMatch }] }),
+    ],
+  ])(
+    "%s refuses an ifMatch that is neither a 64-hex hash nor empty",
+    async (path, make) => {
+      const res = await post(path, make("not-a-hash"));
+      expect(res.status).toBe(422);
+      expect(store.upsertTemplateFromCli).not.toHaveBeenCalled();
+    }
+  );
+
+  it("/push accepts a body with an unknown field", async () => {
+    store.upsertTemplateFromCli.mockResolvedValue(okResult("welcome"));
+    const res = await post("/push", { ...pushBody(), fromTheFuture: 1 });
+    expect(res.status).toBe(200);
+  });
+
+  it("a hash conflict on a row last pushed by the CLI says it came from another machine, with currentSourceHash", async () => {
+    store.upsertTemplateFromCli.mockResolvedValue({
+      id: "t-1",
+      slug: "welcome",
+      updatedAt: "2026-12-01T00:00:00.000Z",
+      created: false,
+      conflict: true,
+      lastEditedFrom: "cli",
+      currentSourceHash: HASH,
+    });
+    const res = await post("/push", { ...pushBody(), ifMatch: "b".repeat(64) });
+    expect(res.status).toBe(409);
+    expect(await res.json()).toEqual({
+      error: "conflict",
+      message:
+        "Template was pushed from another machine since your last push or pull",
+      lastEditedFrom: "cli",
+      updatedAt: "2026-12-01T00:00:00.000Z",
+      currentSourceHash: HASH,
+    });
+  });
+
+  it("/push/batch conflicts carry currentSourceHash", async () => {
+    store.prepareCliPushes.mockImplementation(async (_ctx, list: unknown[]) =>
+      list.map((body) => ({ body, outcome: { ran: false } }))
+    );
+    store.upsertTemplateFromCli.mockResolvedValue({
+      id: "id-a",
+      slug: "a",
+      updatedAt: "u",
+      created: false,
+      conflict: true,
+      lastEditedFrom: "dashboard",
+      currentSourceHash: null,
+    });
+    const res = await post("/push/batch", { templates: [pushBody("a")] });
+    expect(res.status).toBe(409);
+    expect((await res.json()).conflicts).toEqual([
+      {
+        slug: "a",
+        message: "Template was edited on the dashboard since last push",
+        updatedAt: "u",
+        currentSourceHash: null,
+      },
+    ]);
+  });
+});

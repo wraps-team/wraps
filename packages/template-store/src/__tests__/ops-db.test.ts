@@ -15,7 +15,11 @@ import {
 } from "@wraps/db";
 import {
   bundleHash,
+  type ElementNode,
+  internalOpSchema,
   type ModuleSet,
+  type Op,
+  opSchema,
   parse,
   sourceHash,
 } from "@wraps/template-engine";
@@ -29,6 +33,7 @@ import {
   listTemplateOps,
   loadTemplateModuleSet,
   MAX_OPEN_DRAFTS,
+  putLibraryFile,
   saveTemplateSource,
   templateOpsHead,
   undoDraftChange,
@@ -40,6 +45,7 @@ import {
   FOOTER,
   FOOTER_PATH,
   fixtureIds,
+  recordingLogger,
   resetOrg,
   SYNTAX_ERROR,
   seed,
@@ -700,7 +706,7 @@ describe("reads", () => {
       (await loadTemplateModuleSet(ctx(), t.id, { turnId: "turn-b" })).kind
     ).toBe("unparseable");
     expect((await keepDraft(ctx(), { id: t.id, turnId: "turn-b" })).kind).toBe(
-      "invalid"
+      "unparseable"
     );
   });
 
@@ -951,5 +957,373 @@ describe("org scope", () => {
     const after = await draftOf(a.id, "turn-y");
     expect(after?.status).toBe("open");
     expect(after?.entry).toBe(draftA?.entry);
+  });
+});
+
+// ── undo round trip ─────────────────────────────────────────────────────
+// Undo applies the stored inverse and nothing re-checks that it restored the
+// previous entry (store rule 7), so this is the check: every public op kind,
+// staged and undone through the store, gives back the entry byte for byte,
+// with and without a library write in between.
+
+const ROUND_TRIP = `import { Button, Column, Html, Row, Section, Text } from "@react-email/components";
+import { Footer } from "./_components/footer";
+export default function Welcome() {
+  return (
+    <Html>
+      <Section>
+        <Text>First line</Text>
+        <Text>Second line</Text>
+      </Section>
+      <Section>
+        <Text>Third line</Text>
+      </Section>
+      <Row>
+        <Column style={{ width: "50%" }}>
+          <Text>Left</Text>
+        </Column>
+        <Column style={{ width: "50%" }}>
+          <Text>Right</Text>
+        </Column>
+      </Row>
+      <Button href="https://x.test">Go</Button>
+      <Footer />
+    </Html>
+  );
+}
+`;
+const FOOTER_V2 = FOOTER.replace("Sent by Acme", "Sent by Acme Inc");
+
+function elementOf(ms: ModuleSet, tag: string, nth = 0): ElementNode {
+  const hits = [...parse(ms).nodes.values()].filter(
+    (n): n is ElementNode =>
+      (n.kind === "element" || n.kind === "libraryComponent") && n.tag === tag
+  );
+  const hit = hits[nth];
+  if (!hit) {
+    throw new Error(`no <${tag}> #${nth}`);
+  }
+  return hit;
+}
+
+type RoundTripCase = {
+  name: string;
+  ops: (ms: ModuleSet, entryPath: string) => Op[];
+};
+
+const linkRuns = (marks: Array<{ type: "link"; href: string }>) => [
+  { type: "text" as const, text: "First ", marks: [] },
+  { type: "text" as const, text: "line", marks },
+];
+
+/** One or more cases per public op kind; the key set is checked against `opSchema`. */
+const ROUND_TRIP_CASES: Record<Op["op"], RoundTripCase[]> = {
+  setText: [
+    {
+      name: "setText",
+      ops: (ms) => [
+        { op: "setText", id: textId(ms, "First line"), text: "Edited" },
+      ],
+    },
+    {
+      name: "a no-op setText",
+      ops: (ms) => [
+        { op: "setText", id: textId(ms, "First line"), text: "First line" },
+      ],
+    },
+  ],
+  setProp: [
+    {
+      name: "setProp",
+      ops: (ms) => [
+        {
+          op: "setProp",
+          id: elementOf(ms, "Button").id,
+          name: "href",
+          value: "https://y.test",
+        },
+      ],
+    },
+  ],
+  setStyle: [
+    {
+      name: "setStyle",
+      ops: (ms) => [
+        {
+          op: "setStyle",
+          id: elementOf(ms, "Button").id,
+          key: "color",
+          value: "red",
+        },
+      ],
+    },
+  ],
+  insert: [
+    {
+      name: "an insert that adds an import",
+      ops: (ms) => [
+        {
+          op: "insert",
+          parentId: elementOf(ms, "Section").id,
+          index: 1,
+          node: { palette: "Divider" },
+        },
+      ],
+    },
+    {
+      name: "an insert that adds no import",
+      ops: (ms) => [
+        {
+          op: "insert",
+          parentId: elementOf(ms, "Section").id,
+          index: 1,
+          node: { palette: "Text" },
+        },
+      ],
+    },
+  ],
+  remove: [
+    {
+      name: "remove",
+      ops: (ms) => [{ op: "remove", id: textId(ms, "Second line") }],
+    },
+  ],
+  setColumns: [
+    {
+      name: "setColumns",
+      ops: (ms) => [
+        { op: "setColumns", id: elementOf(ms, "Row").id, widths: [30, 70] },
+      ],
+    },
+  ],
+  move: [
+    {
+      name: "a same-parent move",
+      ops: (ms) => [
+        {
+          op: "move",
+          id: elementOf(ms, "Text", 1).id,
+          parentId: elementOf(ms, "Section").id,
+          index: 0,
+        },
+      ],
+    },
+    {
+      name: "a cross-parent move",
+      ops: (ms) => [
+        {
+          op: "move",
+          id: elementOf(ms, "Text", 0).id,
+          parentId: elementOf(ms, "Section", 1).id,
+          index: 1,
+        },
+      ],
+    },
+  ],
+  setComponentProp: [
+    {
+      name: "setComponentProp on the library footer",
+      ops: (ms) => [
+        {
+          op: "setComponentProp",
+          id: elementOf(ms, "Footer").id,
+          name: "tone",
+          value: "dark",
+        },
+      ],
+    },
+  ],
+  setInline: [
+    {
+      name: "a setInline that adds a Link import",
+      ops: (ms) => [
+        {
+          op: "setInline",
+          id: elementOf(ms, "Text", 0).id,
+          runs: linkRuns([{ type: "link", href: "https://wraps.dev/x" }]),
+        },
+      ],
+    },
+    {
+      name: "a setInline that adds no import",
+      ops: (ms) => [
+        {
+          op: "setInline",
+          id: elementOf(ms, "Text", 0).id,
+          runs: [
+            { type: "text", text: "First ", marks: [] },
+            { type: "text", text: "line", marks: [{ type: "bold" }] },
+          ],
+        },
+      ],
+    },
+  ],
+  replaceSource: [
+    {
+      name: "replaceSource of the entry",
+      ops: (_ms, entryPath) => [
+        {
+          op: "replaceSource",
+          path: entryPath,
+          text: ROUND_TRIP.replace("Third line", "Replaced"),
+        },
+      ],
+    },
+  ],
+};
+
+const MULTI_OP_CASE: RoundTripCase = {
+  name: "one change of insert, setText on a sibling and move",
+  ops: (ms) => [
+    {
+      op: "insert",
+      parentId: elementOf(ms, "Section").id,
+      index: 2,
+      node: { palette: "Text" },
+    },
+    { op: "setText", id: textId(ms, "Second line"), text: "Sibling edited" },
+    {
+      op: "move",
+      id: elementOf(ms, "Text", 0).id,
+      parentId: elementOf(ms, "Section", 1).id,
+      index: 0,
+    },
+  ],
+};
+
+/** `inverse[].op` of every change the round-trip cases stored. */
+const storedInverseKinds = new Set<string>();
+
+describe("undo round trip: a stored inverse restores the entry byte for byte", () => {
+  it("has a case for every public op kind", () => {
+    expect(Object.keys(ROUND_TRIP_CASES).sort()).toEqual(
+      opSchema.options.map((o) => o.shape.op.value).sort()
+    );
+  });
+
+  const cases = [...Object.values(ROUND_TRIP_CASES).flat(), MULTI_OP_CASE];
+
+  describe.each([
+    { run: "as is", libraryWrite: false },
+    { run: "with a library write between stage and undo", libraryWrite: true },
+  ])("$run", ({ libraryWrite }) => {
+    it.each(cases)("$name", async (c) => {
+      expect(
+        await putLibraryFile(ctx(), { path: FOOTER_PATH, source: FOOTER })
+      ).toMatchObject({ kind: "ok" });
+      const t = await create(ROUND_TRIP);
+      const turnId = `rt-${crypto.randomUUID().slice(0, 8)}`;
+      const at = await state(t.id);
+      const staged = await applyTemplateOps(ctx(), {
+        id: t.id,
+        ops: c.ops(at.moduleSet, at.entryPath),
+        bundleHash: at.bundleHash,
+        turnId,
+        commit: false,
+        source: "api",
+      });
+      if (staged.kind !== "ok") {
+        throw new Error(`stage: ${JSON.stringify(staged)}`);
+      }
+      const [stored] = await opsOf(t.id);
+      for (const inv of (stored?.inverse ?? []) as Array<{ op: string }>) {
+        storedInverseKinds.add(inv.op);
+      }
+      if (libraryWrite) {
+        expect(
+          await putLibraryFile(ctx(), {
+            path: FOOTER_PATH,
+            source: FOOTER_V2,
+            ifMatch: sourceHash(FOOTER),
+          })
+        ).toMatchObject({ kind: "ok", unchanged: false });
+      }
+
+      const undone = await undoDraftChange(ctx(), {
+        id: t.id,
+        turnId,
+        seq: staged.seq,
+      });
+
+      expect(undone).toMatchObject({ kind: "ok", lastSeq: null });
+      expect((await draftOf(t.id, turnId))?.entry).toBe(ROUND_TRIP);
+      // The hash of the pre-change entry under the library current at the undo.
+      expect(undone.kind === "ok" && undone.bundleHash).toBe(
+        (await state(t.id)).bundleHash
+      );
+    });
+  });
+
+  it("the stored inverses cover every internal op kind", () => {
+    expect([...storedInverseKinds].sort()).toEqual(
+      internalOpSchema.options.map((o) => o.shape.op.value).sort()
+    );
+  });
+});
+
+describe("undo canary: an undo that leaves no staged change checks the base entry", () => {
+  async function stageOne() {
+    const t = await create(TWO_LINES);
+    const r = await setText(t.id, "First line", "Edited", { turnId: "turn-c" });
+    if (r.kind !== "ok") {
+      throw new Error(r.kind);
+    }
+    return { id: t.id, seq: r.seq };
+  }
+
+  it("logs one warning with ids only when the entry differs from the base, and still answers ok", async () => {
+    const { id, seq } = await stageOne();
+    const [stored] = await opsOf(id);
+    const inverse = (stored?.inverse ?? []) as Array<Record<string, unknown>>;
+    expect(inverse.map((i) => i.op)).toEqual(["setText"]);
+    // Still applies, but restores the wrong bytes.
+    await db
+      .update(templateOp)
+      .set({
+        inverse: inverse.map((i) => ({
+          ...i,
+          text: "Corrupted",
+          raw: "Corrupted",
+        })),
+      })
+      .where(
+        and(
+          eq(templateOp.organizationId, ids.org),
+          eq(templateOp.templateId, id)
+        )
+      );
+    const { log, warns } = recordingLogger();
+
+    const r = await undoDraftChange(ctxFor(ids, "api", { log }), {
+      id,
+      turnId: "turn-c",
+      seq,
+    });
+
+    expect(r).toMatchObject({ kind: "ok", seq, lastSeq: null });
+    expect((await draftOf(id, "turn-c"))?.entry).toContain("Corrupted");
+    expect(warns).toHaveLength(1);
+    const data = warns[0]?.data ?? {};
+    expect(Object.keys(data).sort()).toEqual(
+      ["draftId", "organizationId", "seq", "templateId", "turnId"].sort()
+    );
+    const logged = JSON.stringify(warns[0]);
+    expect(logged).not.toContain("Corrupted");
+    expect(logged).not.toContain("First line");
+  });
+
+  it("logs nothing when the inverse restores the base", async () => {
+    const { id, seq } = await stageOne();
+    const { log, warns } = recordingLogger();
+
+    const r = await undoDraftChange(ctxFor(ids, "api", { log }), {
+      id,
+      turnId: "turn-c",
+      seq,
+    });
+
+    expect(r).toMatchObject({ kind: "ok", lastSeq: null });
+    expect((await draftOf(id, "turn-c"))?.entry).toBe(TWO_LINES);
+    expect(warns).toEqual([]);
   });
 });

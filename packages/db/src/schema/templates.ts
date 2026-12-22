@@ -118,6 +118,10 @@ export const template = pgTable(
     >(),
 
     // Template editor (design §1.3-1.4, written by @wraps/template-store).
+    // bundleHash, libraryImports, visualEditable and engineIssues describe the
+    // last compile, not the current library: a library write rewrites no
+    // template row, so they go stale on purpose. The ops path computes the
+    // current hash and never reads this column.
     // sha256 over the entry's sourceHash plus the sorted path:sourceHash of
     // every library file it imports; null when the engine could not compile
     // the template ("unknown", never "behind").

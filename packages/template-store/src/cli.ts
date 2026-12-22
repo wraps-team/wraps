@@ -1,4 +1,12 @@
-import { and, eq, type TemplateEngineIssue, template } from "@wraps/db";
+import {
+  and,
+  type DbOrTx,
+  eq,
+  isNull,
+  or,
+  type TemplateEngineIssue,
+  template,
+} from "@wraps/db";
 import { sourceHash } from "@wraps/template-engine";
 import type { StoreContext } from "./context";
 import {
@@ -8,9 +16,9 @@ import {
   runEngine,
   skipsEngine,
 } from "./engine";
-import { IF_MATCH_EMPTY } from "./if-match";
 import {
   hashOf,
+  ifMatchPredicate,
   inTransaction,
   writeVersionIfSourceChanged,
 } from "./write-helpers";
@@ -48,6 +56,8 @@ export type CliUpsertResult = {
   conflict?: boolean;
   /** On a conflict: the row's real lastEditedFrom. */
   lastEditedFrom?: string | null;
+  /** On a conflict: the stored source's hash (null when it has none). */
+  currentSourceHash?: string | null;
 };
 
 type CompileCtx = Pick<
@@ -175,28 +185,59 @@ function cliEngineColumns(outcome: EngineOutcome, cliHtml: string) {
 }
 
 /**
- * The old-client rule (no ifMatch): a dashboard or API edit blocks the push.
- * With ifMatch: the stored source moved since the CLI last saw it, or, for
- * `IF_MATCH_EMPTY`, the template has a source now.
+ * Which existing row a push may overwrite, as a WHERE clause so the check
+ * and the write are one statement (store rule 5). `force` overwrites
+ * anything. With `ifMatch`, the stored source must still be the one the CLI
+ * last saw (`IF_MATCH_EMPTY`: still none). Without it, the old-client rule:
+ * only a row last written by a push (or never edited) is overwritten, so a
+ * dashboard or API edit blocks the push.
  */
-function isPushConflict(
-  existing: { source: string | null; lastEditedFrom: string | null },
+function pushMayOverwrite(
   force: boolean | undefined,
   ifMatch: string | undefined
-): boolean {
+) {
   if (force) {
-    return false;
+    return;
   }
-  if (ifMatch === undefined) {
-    return (
-      existing.lastEditedFrom === "dashboard" ||
-      existing.lastEditedFrom === "api"
-    );
+  if (ifMatch !== undefined) {
+    return ifMatchPredicate(ifMatch);
   }
-  if (ifMatch === IF_MATCH_EMPTY) {
-    return existing.source !== null;
+  return or(
+    isNull(template.lastEditedFrom),
+    eq(template.lastEditedFrom, "cli")
+  );
+}
+
+/** The push's conflict answer when the org has a template with this slug, else null. */
+async function pushConflict(
+  tx: DbOrTx,
+  organizationId: string,
+  slug: string
+): Promise<CliUpsertResult | null> {
+  const [existing] = await tx
+    .select({
+      id: template.id,
+      source: template.source,
+      lastEditedFrom: template.lastEditedFrom,
+      updatedAt: template.updatedAt,
+    })
+    .from(template)
+    .where(
+      and(eq(template.organizationId, organizationId), eq(template.slug, slug))
+    )
+    .limit(1);
+  if (!existing) {
+    return null;
   }
-  return hashOf(existing.source) !== ifMatch;
+  return {
+    id: existing.id,
+    slug,
+    updatedAt: existing.updatedAt.toISOString(),
+    created: false,
+    conflict: true,
+    lastEditedFrom: existing.lastEditedFrom,
+    currentSourceHash: hashOf(existing.source),
+  };
 }
 
 /**
@@ -204,10 +245,13 @@ function isPushConflict(
  * (design §5.4): it sets status PUBLISHED, publishedAt, publishedBundleHash
  * and writes a version row when the source changed.
  *
- * Conflicts: with no `ifMatch` (every client today) the old rule holds
- * exactly: a row last edited from the dashboard or the API refuses the push
- * unless `force`. With `ifMatch`, the push is refused when the stored
- * source's hash differs from it.
+ * Conflicts: with no `ifMatch` the old rule holds exactly: a row last
+ * edited from the dashboard or the API refuses the push unless `force`.
+ * With `ifMatch` (a hash or `IF_MATCH_EMPTY`), the push is refused when the
+ * stored source moved. Both live in the UPDATE's WHERE, so two concurrent
+ * pushes with one `ifMatch` can't both win. A missing row is created
+ * (`ON CONFLICT DO NOTHING`), whatever `ifMatch` says; losing a concurrent
+ * create is a conflict when `ifMatch` was sent, else the update runs once.
  */
 export async function upsertTemplateFromCli(
   ctx: StoreContext,
@@ -228,24 +272,8 @@ export async function upsertTemplateFromCli(
   }
   const cols = cliEngineColumns(outcome, body.compiledHtml);
 
-  return inTransaction(ctx.db, async (tx) => {
+  return inTransaction(ctx.db, async (tx): Promise<CliUpsertResult> => {
     const now = new Date();
-    const [existing] = await tx
-      .select({
-        id: template.id,
-        source: template.source,
-        lastEditedFrom: template.lastEditedFrom,
-        updatedAt: template.updatedAt,
-      })
-      .from(template)
-      .where(
-        and(
-          eq(template.organizationId, ctx.organizationId),
-          eq(template.slug, body.slug)
-        )
-      )
-      .limit(1);
-
     const written = {
       source: body.source,
       sourceFormat: "react-email" as const,
@@ -268,68 +296,89 @@ export async function upsertTemplateFromCli(
       lastEditedFrom: ctx.origin,
       ...cols,
     };
-
-    if (existing) {
-      if (isPushConflict(existing, body.force, input.ifMatch)) {
-        return {
-          id: existing.id,
-          slug: body.slug,
-          updatedAt: existing.updatedAt.toISOString(),
-          created: false,
-          conflict: true,
-          lastEditedFrom: existing.lastEditedFrom,
-        };
-      }
-      const [row] = await tx
-        .update(template)
-        .set({ ...written, updatedAt: now })
-        .where(
-          and(
-            eq(template.id, existing.id),
-            eq(template.organizationId, ctx.organizationId)
-          )
-        )
-        .returning({ id: template.id, content: template.content });
-      await writeVersionIfSourceChanged(tx, {
+    const version = (templateId: string, content: Record<string, unknown>) =>
+      writeVersionIfSourceChanged(tx, {
         organizationId: ctx.organizationId,
-        templateId: existing.id,
+        templateId,
         source: body.source,
-        content: row?.content ?? {},
+        content,
         compiledHtml: body.compiledHtml,
         userId: ctx.userId,
         origin: ctx.origin,
         libraryHashes: outcome.ran ? outcome.libraryHashes : null,
         variableSchema: cols.variableSchema,
       });
+
+    const update = async (): Promise<CliUpsertResult | null> => {
+      const [row] = await tx
+        .update(template)
+        .set({ ...written, updatedAt: now })
+        .where(
+          and(
+            eq(template.organizationId, ctx.organizationId),
+            eq(template.slug, body.slug),
+            pushMayOverwrite(body.force, input.ifMatch)
+          )
+        )
+        .returning({ id: template.id, content: template.content });
+      if (!row) {
+        return null;
+      }
+      await version(row.id, row.content ?? {});
       return {
-        id: existing.id,
+        id: row.id,
         slug: body.slug,
         updatedAt: now.toISOString(),
         created: false,
       };
-    }
+    };
 
+    const updated = await update();
+    if (updated) {
+      return updated;
+    }
+    // Zero rows: refused by the WHERE, or no such row yet. Try the create
+    // before reading the row, so a row a concurrent push commits in between
+    // can't turn a push without ifMatch into a conflict.
     const id = crypto.randomUUID();
-    await tx.insert(template).values({
-      ...written,
-      id,
-      organizationId: ctx.organizationId,
-      name: body.slug,
-      slug: body.slug,
-      content: {}, // Code-pushed templates have no editor content
-      createdBy: ctx.userId,
-    });
-    await writeVersionIfSourceChanged(tx, {
-      organizationId: ctx.organizationId,
-      templateId: id,
-      source: body.source,
-      content: {},
-      compiledHtml: body.compiledHtml,
-      userId: ctx.userId,
-      origin: ctx.origin,
-      libraryHashes: outcome.ran ? outcome.libraryHashes : null,
-      variableSchema: cols.variableSchema,
-    });
-    return { id, slug: body.slug, updatedAt: now.toISOString(), created: true };
+    const [created] = await tx
+      .insert(template)
+      .values({
+        ...written,
+        id,
+        organizationId: ctx.organizationId,
+        name: body.slug,
+        slug: body.slug,
+        content: {}, // Code-pushed templates have no editor content
+        createdBy: ctx.userId,
+      })
+      .onConflictDoNothing({
+        target: [template.organizationId, template.slug],
+      })
+      .returning({ id: template.id });
+    if (created) {
+      await version(id, {});
+      return {
+        id,
+        slug: body.slug,
+        updatedAt: now.toISOString(),
+        created: true,
+      };
+    }
+    // The row exists: refused by the WHERE, or a concurrent push created it
+    // after our UPDATE. Without ifMatch the update path runs once more.
+    if (input.ifMatch === undefined) {
+      const retried = await update();
+      if (retried) {
+        return retried;
+      }
+    }
+    const lost = await pushConflict(tx, ctx.organizationId, body.slug);
+    if (!lost) {
+      throw new Error(
+        "template-store: the push found the template's slug taken, but no row"
+      );
+    }
+    return lost;
   });
 }

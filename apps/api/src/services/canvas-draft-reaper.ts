@@ -4,13 +4,14 @@
  * those land (a crash, a lost keepalive) the draft stays open and counts
  * against the template's open-draft cap. After an hour idle the reaper does
  * what the auto-keep would have done: keep the draft if it can be kept, else
- * discard it. MCP and API-key drafts are never touched: an agent may stage
- * one on purpose.
+ * discard it. A draft that a broken library file leaves unparseable is left
+ * open: a later run keeps it once the file is fixed. MCP and API-key drafts
+ * are never touched: an agent may stage one on purpose.
  */
 import { captureException } from "@sentry/aws-serverless";
 import { and, db, eq, member, template, templateDraft } from "@wraps/db";
 import { discardDraft } from "@wraps/template-store";
-import { asc, isNotNull, isNull, lt } from "drizzle-orm";
+import { asc, isNotNull, isNull, lt, sql } from "drizzle-orm";
 import { log } from "../lib/logger";
 import { roleAllows } from "../lib/require-permission";
 import { templateStoreContext } from "../lib/template-compiler";
@@ -22,12 +23,22 @@ export const IDLE_WINDOW_MS = 60 * 60 * 1000;
 /** At most this many drafts per run. */
 export const MAX_DRAFTS_PER_RUN = 50;
 
-export type IdleDraft = {
+/** What reaping one draft needs. */
+export type DraftRef = {
   organizationId: string;
   templateId: string;
   turnId: string;
   createdBy: string | null;
 };
+
+/** Where the next page starts: after this `(updated_at, id)`. */
+export type IdleCursor = {
+  /** `updated_at` as Postgres text: full microsecond precision, unlike a JS `Date`. */
+  updatedAt: string;
+  id: string;
+};
+
+export type IdleDraft = DraftRef & IdleCursor;
 
 export type ReapOutcome = "kept" | "discarded" | "skipped" | "left" | "failed";
 
@@ -35,12 +46,18 @@ export type ReapCounts = {
   kept: number;
   discarded: number;
   skipped: number;
+  /** Left open on purpose: unparseable against the library, or unsupported. */
+  left: number;
   failed: number;
 };
 
 /**
  * Open dashboard canvas drafts last updated before `idleBefore`, oldest
- * first, on templates the ops path can edit.
+ * first by `(updated_at, id)`, on templates the ops path can edit. With
+ * `after`, only rows past that cursor (keyset paging: drafts the reaper
+ * leaves open stay in the result, so an offset-free cursor is what moves
+ * past them). The cursor is compared as `timestamptz` in SQL because a
+ * draft's `updated_at` has microseconds and a JS `Date` would truncate it.
  *
  * This is the one cross-org read: it finds candidates across every org, and
  * each later query (the member check, the keep, the discard) is scoped by the
@@ -50,12 +67,15 @@ export type ReapCounts = {
  * caller-supplied, which is fine for a selector (a caller can only put its
  * own org's drafts in scope).
  */
-function findIdleCanvasDrafts(
+export function findIdleCanvasDrafts(
   idleBefore: Date,
-  limit: number
+  limit: number,
+  after?: IdleCursor
 ): Promise<IdleDraft[]> {
   return db
     .select({
+      id: templateDraft.id,
+      updatedAt: sql<string>`${templateDraft.updatedAt}::text`,
       organizationId: templateDraft.organizationId,
       templateId: templateDraft.templateId,
       turnId: templateDraft.turnId,
@@ -78,15 +98,18 @@ function findIdleCanvasDrafts(
         lt(templateDraft.updatedAt, idleBefore),
         eq(template.channel, "email"),
         eq(template.sourceFormat, "react-email"),
-        isNotNull(template.source)
+        isNotNull(template.source),
+        after === undefined
+          ? undefined
+          : sql`(${templateDraft.updatedAt}, ${templateDraft.id}) > (${after.updatedAt}::timestamptz, ${after.id})`
       )
     )
-    .orderBy(asc(templateDraft.updatedAt))
+    .orderBy(asc(templateDraft.updatedAt), asc(templateDraft.id))
     .limit(limit);
 }
 
 /** True when the draft's creator is still a member who may write templates. */
-async function creatorMayKeep(row: IdleDraft): Promise<boolean> {
+async function creatorMayKeep(row: DraftRef): Promise<boolean> {
   if (row.createdBy === null) {
     return false;
   }
@@ -103,7 +126,7 @@ async function creatorMayKeep(row: IdleDraft): Promise<boolean> {
   return m !== undefined && roleAllows(m.role, "templates", ["write"]);
 }
 
-async function discard(row: IdleDraft, idleBefore: Date): Promise<ReapOutcome> {
+async function discard(row: DraftRef, idleBefore: Date): Promise<ReapOutcome> {
   const r = await discardDraft(
     templateStoreContext(
       {
@@ -128,10 +151,7 @@ async function discard(row: IdleDraft, idleBefore: Date): Promise<ReapOutcome> {
   }
 }
 
-async function reapOnce(
-  row: IdleDraft,
-  idleBefore: Date
-): Promise<ReapOutcome> {
+async function reapOnce(row: DraftRef, idleBefore: Date): Promise<ReapOutcome> {
   if (!(await creatorMayKeep(row))) {
     return discard(row, idleBefore);
   }
@@ -157,6 +177,9 @@ async function reapOnce(
     case "not_idle":
       return "skipped";
     case "unsupported":
+    // A library file breaks the draft's entry: a later run keeps it once
+    // the file is fixed.
+    case "unparseable":
       return "left";
     default:
       return kept satisfies never;
@@ -166,12 +189,13 @@ async function reapOnce(
 /**
  * Keep one idle draft as its creator, or discard it when it can't be kept
  * (the template moved on, nothing left to keep, or the creator is gone or
- * may no longer write templates). Both store calls re-check `idleBefore`
+ * may no longer write templates). A draft whose entry no longer parses
+ * against the library is left open. Both store calls re-check `idleBefore`
  * under the template lock, so a draft edited since it was selected is
  * skipped. A thrown error leaves the draft for the next run.
  */
 export async function reapDraft(
-  row: IdleDraft,
+  row: DraftRef,
   idleBefore: Date
 ): Promise<ReapOutcome> {
   try {
@@ -195,23 +219,45 @@ export async function reapDraft(
 
 /**
  * Reap up to `MAX_DRAFTS_PER_RUN` canvas drafts idle since before
- * `now - IDLE_WINDOW_MS`, one at a time. Takes no new draft once `Date.now()`
- * passes `deadline`.
+ * `now - IDLE_WINDOW_MS`, one at a time, a page of `MAX_DRAFTS_PER_RUN` rows
+ * at a time. Drafts left open (`left`) don't count toward the limit, so a
+ * pile of them can't stall the drafts behind it; the run pages on until it
+ * has handled the limit, a page comes back short, or `Date.now()` passes
+ * `deadline`.
  */
 export async function reapIdleCanvasDrafts(opts: {
   now: Date;
   deadline: number;
 }): Promise<ReapCounts> {
   const idleBefore = new Date(opts.now.getTime() - IDLE_WINDOW_MS);
-  const rows = await findIdleCanvasDrafts(idleBefore, MAX_DRAFTS_PER_RUN);
-  const counts: ReapCounts = { kept: 0, discarded: 0, skipped: 0, failed: 0 };
-  for (const row of rows) {
-    if (Date.now() >= opts.deadline) {
-      break;
-    }
-    const outcome = await reapDraft(row, idleBefore);
-    if (outcome !== "left") {
+  const counts: ReapCounts = {
+    kept: 0,
+    discarded: 0,
+    skipped: 0,
+    left: 0,
+    failed: 0,
+  };
+  let handled = 0;
+  let after: IdleCursor | undefined;
+  while (handled < MAX_DRAFTS_PER_RUN && Date.now() < opts.deadline) {
+    const rows = await findIdleCanvasDrafts(
+      idleBefore,
+      MAX_DRAFTS_PER_RUN,
+      after
+    );
+    for (const row of rows) {
+      if (handled >= MAX_DRAFTS_PER_RUN || Date.now() >= opts.deadline) {
+        return counts;
+      }
+      const outcome = await reapDraft(row, idleBefore);
       counts[outcome] += 1;
+      if (outcome !== "left") {
+        handled += 1;
+      }
+      after = { updatedAt: row.updatedAt, id: row.id };
+    }
+    if (rows.length < MAX_DRAFTS_PER_RUN) {
+      break;
     }
   }
   return counts;

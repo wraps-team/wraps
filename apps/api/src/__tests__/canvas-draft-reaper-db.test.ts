@@ -19,11 +19,13 @@ import {
   member,
   template,
   templateDraft,
+  templateLibraryFile,
   templateOp,
   user,
 } from "@wraps/db";
-import { loadTemplateModuleSet } from "@wraps/template-store";
-import { inArray } from "drizzle-orm";
+import { sourceHash } from "@wraps/template-engine";
+import { loadTemplateModuleSet, putLibraryFile } from "@wraps/template-store";
+import { inArray, sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import {
   cleanupBaseOrg,
@@ -32,7 +34,9 @@ import {
 import { templateStoreContext } from "../lib/template-compiler";
 import { FULL_ACCESS_PERMISSIONS } from "../services/api-keys";
 import {
+  findIdleCanvasDrafts,
   IDLE_WINDOW_MS,
+  MAX_DRAFTS_PER_RUN,
   reapDraft,
   reapIdleCanvasDrafts,
 } from "../services/canvas-draft-reaper";
@@ -69,10 +73,66 @@ export default function T() {
 `;
 const sourceSaying = (text: string) => BASE.replace("Base", text);
 
+const FOOTER_PATH = "templates/_components/footer.tsx";
+const FOOTER = `import { Text } from "@react-email/components";
+export function Footer() {
+  return <Text>Sent by Acme</Text>;
+}
+`;
+/** A template entry that imports the org's library footer. */
+const WITH_FOOTER = `import { Html, Text } from "@react-email/components";
+import { Footer } from "./_components/footer";
+export default function T() {
+  return (
+    <Html>
+      <Text>Base</Text>
+      <Footer />
+    </Html>
+  );
+}
+`;
+const footerSaying = (text: string) => WITH_FOOTER.replace("Base", text);
+
+/** Write the org's footer straight to the table, as a broken or fixed file. */
+async function setFooter(organizationId: string, source: string) {
+  await db
+    .insert(templateLibraryFile)
+    .values({
+      organizationId,
+      path: FOOTER_PATH,
+      source,
+      sourceHash: sourceHash(source),
+    })
+    .onConflictDoUpdate({
+      target: [templateLibraryFile.organizationId, templateLibraryFile.path],
+      set: { source, sourceHash: sourceHash(source) },
+    });
+}
+
+async function dropLibrary(organizationId: string) {
+  await db
+    .delete(templateLibraryFile)
+    .where(eq(templateLibraryFile.organizationId, organizationId));
+}
+
+async function dropTemplates(organizationId: string, templateIds: string[]) {
+  await db
+    .delete(template)
+    .where(
+      and(
+        eq(template.organizationId, organizationId),
+        inArray(template.id, templateIds)
+      )
+    );
+}
+
 const HOUR = 60 * 60 * 1000;
 
 let templateSeq = 0;
-async function seedTemplate(organizationId: string): Promise<string> {
+async function seedTemplate(
+  organizationId: string,
+  source = BASE
+): Promise<string> {
   templateSeq += 1;
   const id = `${PREFIX}-t${templateSeq}`;
   await db.insert(template).values({
@@ -81,7 +141,7 @@ async function seedTemplate(organizationId: string): Promise<string> {
     name: `Template ${templateSeq}`,
     slug: id,
     content: {},
-    source: BASE,
+    source,
     sourceFormat: "react-email",
     channel: "email",
   } as typeof template.$inferInsert);
@@ -147,11 +207,11 @@ function actor(
   };
 }
 
-/** Stage `text` as the template's whole entry into a new draft. */
+/** Stage `text` (or a whole `entry`) as the template's entry into a new draft. */
 async function stage(
   templateId: string,
   by: OpsActor,
-  opts: { client: string | null; text: string; source?: string }
+  opts: { client: string | null; text: string; source?: string; entry?: string }
 ): Promise<string> {
   const loaded = await loadTemplateModuleSet(
     templateStoreContext(by.auth, "dashboard"),
@@ -168,7 +228,7 @@ async function stage(
       {
         op: "replaceSource",
         path: loaded.entryPath,
-        text: sourceSaying(opts.text),
+        text: opts.entry ?? sourceSaying(opts.text),
       },
     ],
     commit: false,
@@ -494,5 +554,147 @@ describe("the canvas draft reaper", () => {
 
     expect((await draftOf(ids.org, templateId))?.status).toBe("discarded");
     expect(await sourceOf(ids.org, templateId)).toBe(BASE);
+  });
+});
+
+describe("the canvas draft reaper and the template library", () => {
+  it("leaves an idle draft whose keep is unparseable, counts it, and keeps it once the file is fixed", async () => {
+    await setFooter(ids.org, FOOTER);
+    const templateId = await seedTemplate(ids.org, WITH_FOOTER);
+    await stage(templateId, actor(ids.org, ids.user), {
+      client: "canvas",
+      text: "",
+      entry: footerSaying("Staged"),
+    });
+    await age(ids.org, templateId, 2 * HOUR);
+    await setFooter(ids.org, "export function Footer( {");
+
+    const counts = await reap();
+
+    expect(counts.left).toBe(1);
+    expect((await draftOf(ids.org, templateId))?.status).toBe("open");
+    expect(await opStatuses(ids.org, templateId)).toEqual(["staged"]);
+    expect(await sourceOf(ids.org, templateId)).toBe(WITH_FOOTER);
+
+    await setFooter(ids.org, FOOTER);
+    await reap();
+
+    expect((await draftOf(ids.org, templateId))?.status).toBe("kept");
+    expect(await sourceOf(ids.org, templateId)).toBe(footerSaying("Staged"));
+    await dropLibrary(ids.org);
+  });
+
+  it("keeps an idle draft staged before a library write", async () => {
+    const ctx = templateStoreContext(
+      { organizationId: ids.org, userId: ids.user, apiKeyId: null },
+      "dashboard"
+    );
+    await putLibraryFile(ctx, { path: FOOTER_PATH, source: FOOTER });
+    const templateId = await seedTemplate(ids.org, WITH_FOOTER);
+    await stage(templateId, actor(ids.org, ids.user), {
+      client: "canvas",
+      text: "",
+      entry: footerSaying("Staged"),
+    });
+    expect(
+      await putLibraryFile(ctx, {
+        path: FOOTER_PATH,
+        source: FOOTER.replace("Acme", "Acme Inc"),
+      })
+    ).toMatchObject({ kind: "ok", unchanged: false });
+    await age(ids.org, templateId, 2 * HOUR);
+
+    await reap();
+
+    expect((await draftOf(ids.org, templateId))?.status).toBe("kept");
+    expect(await sourceOf(ids.org, templateId)).toBe(footerSaying("Staged"));
+    await dropLibrary(ids.org);
+  });
+
+  it(
+    `pages past ${MAX_DRAFTS_PER_RUN + 1} left drafts to keep a younger healthy one`,
+    { timeout: 180_000 },
+    async () => {
+      await setFooter(ids.org, FOOTER);
+      const by = actor(ids.org, ids.user);
+      const stuck: string[] = [];
+      // At most 20 open drafts per template.
+      for (let i = 0; i < MAX_DRAFTS_PER_RUN + 1; i += 1) {
+        if (i % 17 === 0) {
+          stuck.push(await seedTemplate(ids.org, WITH_FOOTER));
+        }
+        await stage(stuck.at(-1) as string, by, {
+          client: "canvas",
+          text: "",
+          entry: footerSaying(`Stuck ${i}`),
+        });
+      }
+      for (const id of stuck) {
+        await age(ids.org, id, 3 * HOUR);
+      }
+      const healthy = await canvasDraft(ids.org, ids.user, 2 * HOUR);
+      await setFooter(ids.org, "export function Footer( {");
+
+      const counts = await reap();
+
+      expect((await draftOf(ids.org, healthy.templateId))?.status).toBe("kept");
+      expect(counts.left).toBeGreaterThanOrEqual(MAX_DRAFTS_PER_RUN + 1);
+      const statuses = await db
+        .select({ status: templateDraft.status })
+        .from(templateDraft)
+        .where(
+          and(
+            eq(templateDraft.organizationId, ids.org),
+            inArray(templateDraft.templateId, stuck)
+          )
+        );
+      expect(statuses).toHaveLength(MAX_DRAFTS_PER_RUN + 1);
+      expect(new Set(statuses.map((r) => r.status))).toEqual(new Set(["open"]));
+      await dropTemplates(ids.org, stuck);
+      await dropLibrary(ids.org);
+    }
+  );
+
+  it("pages through equal updatedAt values, one with sub-millisecond digits, without repeating or skipping", async () => {
+    const templateId = await seedTemplate(ids.org);
+    const by = actor(ids.org, ids.user);
+    const turns: string[] = [];
+    for (let i = 0; i < 4; i += 1) {
+      turns.push(
+        await stage(templateId, by, { client: "canvas", text: `Tie ${i}` })
+      );
+    }
+    // Older than anything else in the table: these four come first.
+    const at = [
+      "2000-01-01 00:00:00.123+00",
+      "2000-01-01 00:00:00.123456+00",
+      "2000-01-01 00:00:00.123456+00",
+      "2000-01-01 00:00:00.123456+00",
+    ];
+    for (const [i, turnId] of turns.entries()) {
+      await db.execute(
+        sql`update template_draft set updated_at = ${at[i]}::timestamptz
+            where organization_id = ${ids.org} and template_id = ${templateId}
+              and turn_id = ${turnId}`
+      );
+    }
+    const idleBefore = new Date("2000-01-02T00:00:00Z");
+
+    const seen: string[] = [];
+    let after: { updatedAt: string; id: string } | undefined;
+    for (let page = 0; page < 10; page += 1) {
+      const rows = await findIdleCanvasDrafts(idleBefore, 2, after);
+      seen.push(...rows.map((r) => r.turnId));
+      const last = rows.at(-1);
+      if (rows.length < 2 || !last) {
+        break;
+      }
+      after = { updatedAt: last.updatedAt, id: last.id };
+    }
+
+    expect(seen).toHaveLength(4);
+    expect(new Set(seen)).toEqual(new Set(turns));
+    expect(seen[0]).toBe(turns[0]);
+    await dropTemplates(ids.org, [templateId]);
   });
 });
