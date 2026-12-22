@@ -10,3 +10,7 @@ export const sentryEnv = {
     ? { SENTRY_RELEASE: process.env.SENTRY_RELEASE }
     : {}),
 };
+
+// Signs the realtime connect tickets (HS256). No placeholder: an unset secret
+// fails the deploy. Never reuse UNSUBSCRIBE_SECRET for this.
+export const realtimeTicketSecret = new sst.Secret("RealtimeTicketSecret");

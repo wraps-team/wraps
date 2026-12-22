@@ -16,9 +16,10 @@
 
 import { execSync } from "node:child_process";
 import { batchQueue, workflowQueue } from "./queues";
+import { realtime } from "./realtime";
 import { templateRenderer } from "./renderer";
 import { schedulerGroup, schedulerRole } from "./scheduler";
-import { axiomToken, sentryEnv } from "./secrets";
+import { axiomToken, realtimeTicketSecret, sentryEnv } from "./secrets";
 import { rateLimitTable } from "./tables";
 
 // API Gateway with Elysia Lambda handler
@@ -115,6 +116,11 @@ export const apiHandler = new sst.aws.Function("ApiHandler", {
     // copy from the Vercel project env.
     WRAPS_ROLLOUT_TEMPLATE_EDITOR_ORGS:
       process.env.WRAPS_ROLLOUT_TEMPLATE_EDITOR_ORGS ?? "",
+    // Realtime connect tickets (POST /v1/realtime/tickets): the socket URL
+    // handed to the browser, and the key the tickets are signed with. The
+    // API needs nothing else from the gateway (infra/realtime.ts).
+    REALTIME_URL: realtime.url,
+    REALTIME_TICKET_SECRET: realtimeTicketSecret.value,
     // No AI provider config here on purpose: all inference lives in the three
     // apps/web routes, so the keys belong on the web function. This lambda
     // carried ANTHROPIC_API_KEY for a workflow generator that never existed.

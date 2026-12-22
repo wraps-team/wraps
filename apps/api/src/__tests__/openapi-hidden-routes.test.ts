@@ -4,7 +4,7 @@
  * Plan 097: POST /v1/templates/compile is the dashboard's private path to
  * the template renderer. Plan 089a: the template ops routes (and plan 089b's
  * render) are hidden until the editor reaches GA, and so are the template
- * library routes.
+ * library routes and the realtime connect-ticket route.
  */
 import { describe, expect, it, vi } from "vitest";
 
@@ -55,6 +55,19 @@ describe("the real OpenAPI document", () => {
     expect(JSON.stringify(spec)).not.toMatch(
       /\/v1\/templates\/[^"]*\/(tree|inline|ops|drafts|render)/
     );
+  });
+
+  it("leaves out the realtime ticket route", async () => {
+    // Prove it is mounted, so its absence below means hidden.
+    const mounted = await app.handle(
+      new Request("http://localhost/v1/realtime/tickets", { method: "POST" })
+    );
+    expect(mounted.status).toBe(401);
+
+    const res = await app.handle(new Request("http://localhost/swagger/json"));
+    const spec = (await res.json()) as { paths: Record<string, unknown> };
+    expect(spec.paths["/v1/realtime/tickets"]).toBeUndefined();
+    expect(JSON.stringify(spec)).not.toContain("/v1/realtime");
   });
 
   it("leaves out the template library routes", async () => {

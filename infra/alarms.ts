@@ -14,6 +14,11 @@ import {
   workflowDlq,
   workflowQueue,
 } from "./queues";
+import {
+  realtimeConnectRoute,
+  realtimeDefaultRoute,
+  realtimeDisconnectRoute,
+} from "./realtime";
 import { templateRenderer } from "./renderer";
 
 // SNS topic for alarm notifications
@@ -315,3 +320,34 @@ new aws.cloudwatch.MetricAlarm("EventsRouteLatencyAlarm", {
     Service: "wraps-api",
   },
 });
+
+// Alarms: a realtime WebSocket handler threw. $connect throws only on a
+// DynamoDB error (refusals are returned), which rejects the connect; clients
+// fall back to polling, so the editor keeps working while this fires.
+for (const [route, kind, Name] of [
+  [realtimeConnectRoute, "connect", "Connect"],
+  [realtimeDisconnectRoute, "disconnect", "Disconnect"],
+  [realtimeDefaultRoute, "default", "Default"],
+] as const) {
+  new aws.cloudwatch.MetricAlarm(`Realtime${Name}ErrorsAlarm`, {
+    name: $interpolate`wraps-realtime-${kind}-errors-${$app.stage}`,
+    alarmDescription: `The realtime WebSocket $${kind} handler threw (infra/realtime.ts)`,
+    namespace: "AWS/Lambda",
+    metricName: "Errors",
+    dimensions: {
+      FunctionName: route.nodes.function.name,
+    },
+    statistic: "Sum",
+    period: 300,
+    evaluationPeriods: 1,
+    threshold: 0,
+    comparisonOperator: "GreaterThanThreshold",
+    treatMissingData: "notBreaching",
+    alarmActions: [alertsTopic.arn],
+    okActions: [alertsTopic.arn],
+    tags: {
+      ManagedBy: "sst",
+      Service: "wraps-api",
+    },
+  });
+}

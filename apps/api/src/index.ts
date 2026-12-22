@@ -45,6 +45,7 @@ import { inboundEmailsRoutes } from "./routes/inbound-emails";
 import { createMcpRoutes } from "./routes/mcp";
 import { metricsRoutes } from "./routes/metrics";
 import { preferenceEventsRoutes } from "./routes/preference-events";
+import { realtimeRoutes } from "./routes/realtime";
 import { segmentsRoutes } from "./routes/segments";
 import { suppressionsRoutes } from "./routes/suppressions";
 import { templatesRoutes } from "./routes/templates";
@@ -330,6 +331,7 @@ export const app = new Elysia()
   .use(agentsRoutes)
   .use(auditLogsRoutes)
   .use(agentsWebhookRoutes)
+  .use(realtimeRoutes)
   // Hosted MCP stays last: its tool calls re-enter this app through
   // app.handle, and nothing it mounts may set `auth` for a later group.
   .use(
