@@ -81,14 +81,15 @@ const VARIABLE = /\{\{([a-zA-Z0-9_.]+)(?:\|([^}]{0,256}))?\}\}/g;
 /**
  * The CLI's `extractVariables` + `mergeVariables` (packages/cli push.ts),
  * plus the SES name of every variable with a `|fallback` at any occurrence
- * (the variable schema's `required` rule).
+ * (the variable schema's `required` rule). Names in `skip` aren't reported.
  */
 function mergeVariables(
   html: string,
-  accessed: string[]
+  accessed: string[],
+  skip: ReadonlySet<string>
 ): { vars: TemplateVariable[]; fallbackSesNames: Set<string> } {
   const vars: TemplateVariable[] = [];
-  const seen = new Set<string>();
+  const seen = new Set<string>(skip);
   const fallbackSesNames = new Set<string>();
   for (const m of html.matchAll(VARIABLE)) {
     const name = m[1] as string;
@@ -109,6 +110,13 @@ function mergeVariables(
   }
   return { vars, fallbackSesNames };
 }
+
+const NONE: ReadonlySet<string> = new Set();
+/**
+ * Handlebars keywords, which `VARIABLE` reads as names (`{{else}}`). Default
+ * mode reports them, as the CLI's push does; symbolic mode doesn't.
+ */
+const KEYWORDS: ReadonlySet<string> = new Set(["else", "if", "this", "each"]);
 
 function slugOf(entry: string): string {
   const base = entry.slice(entry.lastIndexOf("/") + 1);
@@ -247,7 +255,11 @@ async function compileOrThrow(
     rendered.text,
     cliCanonicalVars(html, ev.accessed)
   );
-  const merged = mergeVariables(html, rendered.variables);
+  const merged = mergeVariables(
+    html,
+    rendered.variables,
+    symbolic ? KEYWORDS : NONE
+  );
   let variables = merged.vars;
   const longName = variables.find((v) => v.name.length > LIMITS.variableName);
   if (variables.length > LIMITS.variables || longName) {

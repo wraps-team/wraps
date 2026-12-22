@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { toSesVariableName } from "@wraps/template-render";
 import { describe, expect, it } from "vitest";
 import { compileParts } from "../src/compile";
@@ -8,6 +9,12 @@ import {
   type ModuleSet,
   type VariableSchemaEntry,
 } from "../src/index";
+import {
+  type CorpusGolden,
+  corpusSymbolicSchemas,
+  GOLDEN_PATH,
+  SYMBOLIC_SCHEMA_PATH,
+} from "./corpus-golden";
 import { CORPUS, corpusTemplates, loadFiles } from "./helpers";
 
 const HEAD = `import { Html, Text } from "@react-email/components";\n`;
@@ -485,10 +492,8 @@ describe("the corpus's variable schemas", () => {
     return out;
   }
 
-  it("requires exactly the 23 (template, name) pairs in the plan", async () => {
-    const schemas = await corpusSchemas();
-    expect(Object.keys(schemas)).toHaveLength(46);
-    const pairs = Object.entries(schemas)
+  const requiredPairs = (schemas: Record<string, VariableSchemaEntry[]>) =>
+    Object.entries(schemas)
       .flatMap(([entry, schema]) =>
         schema
           .filter((e) => e.required)
@@ -499,9 +504,42 @@ describe("the corpus's variable schemas", () => {
       )
       .map((p) => p.join("\t"))
       .sort();
+
+  it("requires exactly the 23 (template, name) pairs in the plan", async () => {
+    const schemas = await corpusSchemas();
+    expect(Object.keys(schemas)).toHaveLength(46);
     expect(EXPECTED_REQUIRED).toHaveLength(23);
-    expect(pairs).toEqual(EXPECTED_REQUIRED.map((p) => p.join("\t")).sort());
+    expect(requiredPairs(schemas)).toEqual(
+      EXPECTED_REQUIRED.map((p) => p.join("\t")).sort()
+    );
   }, 120_000);
+
+  it("requires the same pairs in symbolic mode, whose schemas are frozen", async () => {
+    const schemas = await corpusSymbolicSchemas();
+    expect(requiredPairs(schemas)).toEqual(
+      EXPECTED_REQUIRED.map((p) => p.join("\t")).sort()
+    );
+    // Read from disk, so `vitest -u` can't rewrite it.
+    expect(schemas).toEqual(
+      JSON.parse(readFileSync(SYMBOLIC_SCHEMA_PATH, "utf8"))
+    );
+  }, 120_000);
+
+  it("differs in symbolic mode only by the 35 `else` entries default mode lists", () => {
+    const golden = JSON.parse(
+      readFileSync(GOLDEN_PATH, "utf8")
+    ) as CorpusGolden;
+    const symbolic = JSON.parse(readFileSync(SYMBOLIC_SCHEMA_PATH, "utf8"));
+    let dropped = 0;
+    for (const [entry, { variableSchema }] of Object.entries(golden)) {
+      const schema = variableSchema as VariableSchemaEntry[];
+      const kept = schema.filter((e) => e.name !== "else");
+      dropped += schema.length - kept.length;
+      expect(symbolic[entry], entry).toEqual(kept);
+    }
+    expect(Object.keys(symbolic)).toEqual(Object.keys(golden));
+    expect(dropped).toBe(35);
+  });
 
   it("matches the committed snapshot (update with vitest -u after a deliberate change)", async () => {
     const schemas = await corpusSchemas();

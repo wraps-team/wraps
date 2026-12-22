@@ -617,3 +617,64 @@ describe("a prop typed number or boolean", () => {
     expect(await issues(count("number", "string"))).toEqual([]);
   });
 });
+
+describe("the variables a symbolic compile lists", () => {
+  const names = async (ms: ModuleSet) => {
+    const out = await symbolic(ms);
+    const listed = out.variables.map((v) => v.name);
+    if (
+      out.issues.length > 0 ||
+      out.variableSchema.map((v) => v.name).join() !== listed.join()
+    ) {
+      throw new Error(JSON.stringify([out.issues, out.variableSchema]));
+    }
+    return listed;
+  };
+  const contact = "{ contact }: { contact: { firstName: string } }";
+
+  it("lists a variable read only in a condition", async () => {
+    expect(await names(entry("<b>{x ? 'a' : 'b'}</b>"))).toEqual(["x", "y"]);
+  });
+
+  it("doesn't list the else of a block", async () => {
+    const ms = entry("<b>{'{{#if x}}a{{else}}b{{/if}}'}</b>");
+    expect((await compile(ms)).variables.map((v) => v.name)).toEqual([
+      "else",
+      "x",
+      "y",
+    ]);
+    expect(await names(ms)).toEqual(["x", "y"]);
+  });
+
+  it.each([
+    ["a member", "<b>{contact.firstName}</b>", ""],
+    [
+      "a destructured member",
+      "<b>{f}</b>",
+      "const { firstName: f } = contact;",
+    ],
+    ["a member read by a component", "<Hi contact={contact} />", ""],
+  ])(
+    "lists a dotted name without its parent: %s",
+    async (_n, body, preamble) => {
+      const ms = entry(body, {
+        props: contact,
+        preamble,
+        top: "const Hi = ({ contact: c }: { contact: { firstName: string } }) => <b>{c.firstName}</b>;",
+      });
+      expect(await names(ms)).toEqual(["contact.firstName"]);
+    }
+  );
+
+  it.each([
+    ["shown", "<b>{contact.firstName}{contact}</b>"],
+    ["in text", "<b>{contact.firstName}{`${contact}`}</b>"],
+    ["tested", "<b>{contact.firstName}{contact ? 'a' : 'b'}</b>"],
+    ["tested, with elements", "<b>{contact.firstName}{contact && <i />}</b>"],
+  ])("lists the parent too when it is %s itself", async (_name, body) => {
+    expect((await names(entry(body, { props: contact }))).sort()).toEqual([
+      "contact",
+      "contact.firstName",
+    ]);
+  });
+});

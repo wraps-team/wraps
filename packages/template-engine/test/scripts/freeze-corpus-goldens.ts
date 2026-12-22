@@ -3,6 +3,10 @@
 //
 //   ../../node_modules/.bin/tsx test/scripts/freeze-corpus-goldens.ts
 //
+// With `--symbolic` it writes test/__snapshots__/corpus-variable-schema-symbolic.json
+// instead (the variable schemas `compile` derives in symbolic mode), and
+// leaves the golden alone.
+//
 // The golden is a reference for later work, so it is written only from
 // unmigrated fixtures: the script refuses when anything under
 // test/fixtures/corpus differs from HEAD, and refuses to replace an existing
@@ -12,14 +16,21 @@ import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
-import { buildCorpusGolden, GOLDEN_PATH } from "../corpus-golden";
+import {
+  buildCorpusGolden,
+  corpusSymbolicSchemas,
+  GOLDEN_PATH,
+  SYMBOLIC_SCHEMA_PATH,
+} from "../corpus-golden";
 import { CORPUS } from "../helpers";
 
 const replace = process.argv.includes("--replace");
+const symbolic = process.argv.includes("--symbolic");
+const path = symbolic ? SYMBOLIC_SCHEMA_PATH : GOLDEN_PATH;
 
-if (existsSync(GOLDEN_PATH) && !replace) {
+if (existsSync(path) && !replace) {
   console.error(
-    `${GOLDEN_PATH} exists. Pass --replace only for a reviewed change to today's compile output.`
+    `${path} exists. Pass --replace only for a reviewed change to today's compile output.`
   );
   process.exit(1);
 }
@@ -34,10 +45,12 @@ if (dirty) {
   process.exit(1);
 }
 
-const golden = await buildCorpusGolden();
+const golden = symbolic
+  ? await corpusSymbolicSchemas()
+  : await buildCorpusGolden();
 const json = `${JSON.stringify(golden, null, 2)}\n`;
-mkdirSync(dirname(GOLDEN_PATH), { recursive: true });
-writeFileSync(GOLDEN_PATH, json);
+mkdirSync(dirname(path), { recursive: true });
+writeFileSync(path, json);
 console.log(
-  `${GOLDEN_PATH}: ${Object.keys(golden).length} templates, sha256 ${createHash("sha256").update(json).digest("hex")}`
+  `${path}: ${Object.keys(golden).length} templates, sha256 ${createHash("sha256").update(json).digest("hex")}`
 );

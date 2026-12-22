@@ -81,19 +81,25 @@ export const INTERNAL_PROPS = new Set([
 /** A prop name worth reporting as a variable; longer names and later ones past the cap are counted, not kept. */
 const VARIABLE_NAME = /^[A-Za-z_$][\w$.]*$/;
 
+/** Symbolic mode's side of the props Proxy. */
+type SymbolicProps = {
+  /** The members of the entry's `Props` type. */
+  members: ReturnType<typeof propsMembers>;
+  /** One value per name kept in `accessed`. */
+  vars: Map<string, object>;
+};
+
 function trackingProps(
   accessed: Set<string>,
   provided: Record<string, unknown> | undefined,
   dropped: { count: number },
-  /** Symbolic mode: the members of the entry's `Props` type. */
-  symbolic: { members: ReturnType<typeof propsMembers> } | null
+  symbolic: SymbolicProps | null
 ): Record<string, unknown> {
   // Test data enters the closed value domain (values.ts) once, here.
   const data =
     provided === undefined
       ? undefined
       : (toDomain(provided) as Record<string, unknown>);
-  const vars = new Map<string, object>();
   const proxy = new Proxy(nullObject(), {
     get: (_target, prop) => {
       if (typeof prop === "symbol") {
@@ -112,7 +118,7 @@ function trackingProps(
         }
       }
       if (symbolic !== null) {
-        let v = vars.get(name);
+        let v = symbolic.vars.get(name);
         if (v === undefined) {
           const member = symbolic.members?.get(name);
           v = symbolicValue({
@@ -120,10 +126,12 @@ function trackingProps(
             name,
             mayBeNumber: member?.mayBeNumber === true,
             mayBeBoolean: member?.mayBeBoolean === true,
+            shown: false,
+            readForMember: false,
           });
           // The names kept in `accessed` are bounded; the others aren't.
           if (accessed.has(name)) {
-            vars.set(name, v);
+            symbolic.vars.set(name, v);
           }
         }
         return v;
@@ -163,6 +171,9 @@ export function evaluate(
   );
   runtime.issues.push(...parsed.issues);
   const accessed = new Set<string>();
+  const symbolic: SymbolicProps | null = runtime.symbolic
+    ? { members: propsMembers(parsed), vars: new Map() }
+    : null;
   const dropped = { count: 0 };
   const result: Evaluated = {
     parsed,
@@ -179,12 +190,7 @@ export function evaluate(
     const moduleScope = runtime.module(moduleSet.entry).scope;
     result.moduleScope = moduleScope;
     const fnScope = new Scope(moduleScope);
-    const props = trackingProps(
-      accessed,
-      options.props,
-      dropped,
-      runtime.symbolic ? { members: propsMembers(parsed) } : null
-    );
+    const props = trackingProps(accessed, options.props, dropped, symbolic);
     parsed.params.forEach((p, i) => {
       bindPattern(runtime, p as t.Node, i === 0 ? props : undefined, fnScope);
     });
@@ -206,6 +212,12 @@ export function evaluate(
         ? err.message
         : (issueMessage(err) ?? `render failed: ${String(err)}`);
     runtime.issues.push({ at: "root", message });
+  }
+  for (const [name, v] of symbolic?.vars ?? []) {
+    const s = symbolicInfo(v);
+    if (s?.kind === "var" && s.readForMember && !s.shown) {
+      accessed.delete(name);
+    }
   }
   return result;
 }

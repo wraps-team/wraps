@@ -178,6 +178,7 @@ export function conditional(
   otherwise: unknown
 ): unknown {
   checkTest(test);
+  test.shown = true;
   const a = textBranch(whenSet);
   const b = textBranch(otherwise);
   let depth = 1;

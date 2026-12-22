@@ -184,7 +184,7 @@ This is guarantee (c) in practice.
 - `compiledHtml` and `compiledText` must equal the CLI push pipeline's.
 - Ops round-trip through their inverse on a sample of nodes per template; `test:corpus-full` runs every node, in 2-3 minutes.
 
-When `wraps/templates` changes, re-copy it and keep the gate green. That includes `EXPECTED_REQUIRED` (the 23 required pairs) and the `toHaveLength(46)` in `test/variable-schema.test.ts`, the corpus schema snapshot `test/__snapshots__/corpus-variable-schema.json` (`vitest -u`), and the frozen golden `test/__snapshots__/corpus-compiled.json`: update all of them in the same change. `vitest -u` doesn't touch the golden. Commit the re-copied fixtures, then rewrite it from this folder with `../../node_modules/.bin/tsx test/scripts/freeze-corpus-goldens.ts --replace` and review its diff.
+When `wraps/templates` changes, re-copy it and keep the gate green. That includes `EXPECTED_REQUIRED` (the 23 required pairs) and the `toHaveLength(46)` in `test/variable-schema.test.ts`, the corpus schema snapshot `test/__snapshots__/corpus-variable-schema.json` (`vitest -u`), and the frozen golden `test/__snapshots__/corpus-compiled.json`: update all of them in the same change. `vitest -u` doesn't touch the golden. Commit the re-copied fixtures, then rewrite it from this folder with `../../node_modules/.bin/tsx test/scripts/freeze-corpus-goldens.ts --replace` and review its diff; the same command with `--symbolic` added rewrites `test/__snapshots__/corpus-variable-schema-symbolic.json`.
 
 ## Commands
 
