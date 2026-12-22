@@ -216,3 +216,76 @@ describe("push with ifMatch", () => {
     ).toBe(200);
   });
 });
+
+describe("push with ifUpdatedAt", () => {
+  async function rowOf(name: string) {
+    const [row] = await db
+      .select()
+      .from(template)
+      .where(
+        and(eq(template.organizationId, ids.org), eq(template.slug, name))
+      );
+    return row;
+  }
+
+  /** What a dashboard subject edit leaves on the row. */
+  async function retitleOnDashboard(name: string) {
+    await db
+      .update(template)
+      .set({
+        subject: "Retitled",
+        lastEditedFrom: "dashboard",
+        updatedAt: new Date(),
+      })
+      .where(
+        and(eq(template.organizationId, ids.org), eq(template.slug, name))
+      );
+  }
+
+  for (const path of ["/push", "/push/batch"] as const) {
+    const send = (body: object) =>
+      post(path, path === "/push" ? body : { templates: [body] });
+    const first = (res: Awaited<ReturnType<typeof post>>) =>
+      path === "/push" ? res.body : res.body.results[0];
+    const refusal = (res: Awaited<ReturnType<typeof post>>) =>
+      path === "/push" ? res.body : res.body.conflicts[0];
+
+    it(`${path} refuses a push over a dashboard subject edit, then takes it once seen`, async () => {
+      const s = slug(`seen-${path.length}`);
+      const synced = await send(pushBody(s, saying("One")));
+      expect(first(synced).updatedAt).toBe(
+        (await rowOf(s))?.updatedAt.toISOString()
+      );
+      const guard = {
+        ifMatch: sourceHash(saying("One")),
+        ifUpdatedAt: first(synced).updatedAt,
+      };
+      await retitleOnDashboard(s);
+
+      const refused = await send(pushBody(s, saying("Two"), guard));
+
+      expect(refused.status).toBe(409);
+      expect(refusal(refused)).toMatchObject({
+        lastEditedFrom: "dashboard",
+        currentSourceHash: sourceHash(saying("One")),
+      });
+      expect((await rowOf(s))?.subject).toBe("Retitled");
+
+      const seen = await send(
+        pushBody(s, saying("Two"), {
+          ...guard,
+          ifUpdatedAt: refusal(refused).updatedAt,
+        })
+      );
+      expect(seen.status).toBeLessThan(300);
+      expect(await sourceOf(s)).toBe(saying("Two"));
+    });
+
+    it(`${path} rejects an ifUpdatedAt that is not a time`, async () => {
+      const res = await send(
+        pushBody(slug("badtime"), saying("One"), { ifUpdatedAt: "yesterday" })
+      );
+      expect(res.status).toBe(422);
+    });
+  }
+});

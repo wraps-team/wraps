@@ -180,8 +180,8 @@ describe("POST /v1/templates/push/batch", () => {
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({
       results: [
-        { slug: "a", id: "id-a", status: "PUBLISHED" },
-        { slug: "b", id: "id-b", status: "PUBLISHED" },
+        { slug: "a", id: "id-a", status: "PUBLISHED", updatedAt: "x" },
+        { slug: "b", id: "id-b", status: "PUBLISHED", updatedAt: "x" },
       ],
     });
     expect(calls.order).toEqual([
@@ -224,10 +224,13 @@ describe("POST /v1/templates/push/batch", () => {
         {
           slug: "a",
           message: "Template was edited through the API since last push",
+          lastEditedFrom: "api",
           updatedAt: "u",
         },
       ],
-      results: [{ slug: "b", id: "id-b", status: "PUBLISHED" }],
+      results: [
+        { slug: "b", id: "id-b", status: "PUBLISHED", updatedAt: "u" },
+      ],
     });
   });
 });
@@ -336,6 +339,7 @@ describe("ifMatch on push", () => {
       {
         slug: "a",
         message: "Template was edited on the dashboard since last push",
+        lastEditedFrom: "dashboard",
         updatedAt: "u",
         currentSourceHash: null,
       },

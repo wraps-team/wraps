@@ -5,11 +5,13 @@
  */
 import { createHash } from "node:crypto";
 import { and, db, desc, eq, template, templateVersion } from "@wraps/db";
+import { sql } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import {
   type CliPushBody,
   DEFAULT_COMPILE_CONCURRENCY,
   IF_MATCH_EMPTY,
+  patchTemplate,
   prepareCliPushes,
   type StoreContext,
   upsertTemplateFromCli,
@@ -394,5 +396,115 @@ describe("upsertTemplateFromCli: ifMatch in the UPDATE's WHERE", () => {
     expect(results.map((r) => r.conflict ?? false)).toEqual([false, false]);
     expect(results.map((r) => r.created).sort()).toEqual([false, true]);
     expect(new Set(results.map((r) => r.id)).size).toBe(1);
+  });
+});
+
+describe("upsertTemplateFromCli: ifUpdatedAt guards what the source hash can't see", () => {
+  /** A first push, returning what the CLI would record. */
+  async function synced() {
+    await upsertTemplateFromCli(cli(), { body: body() });
+    const row = await rowBySlug("welcome");
+    return {
+      id: row?.id as string,
+      ifMatch: sha(SIMPLE),
+      ifUpdatedAt: row?.updatedAt.toISOString() as string,
+    };
+  }
+  const retitle = (id: string, origin: "dashboard" | "api") =>
+    patchTemplate(ctxFor(ids, origin), {
+      id,
+      fields: { subject: "Retitled" },
+    });
+  const push = (guard: { ifMatch: string; ifUpdatedAt: string }) =>
+    upsertTemplateFromCli(cli(), {
+      body: body({ source: SIMPLE_V2 }),
+      ...guard,
+    });
+
+  for (const origin of ["dashboard", "api"] as const) {
+    it(`refuses a push over a subject edited from the ${origin} since the last sync`, async () => {
+      const { id, ...guard } = await synced();
+      await retitle(id, origin);
+
+      const r = await push(guard);
+
+      expect(r).toMatchObject({
+        conflict: true,
+        lastEditedFrom: origin,
+        currentSourceHash: sha(SIMPLE),
+      });
+      expect(await rowBySlug("welcome")).toMatchObject({
+        subject: "Retitled",
+        source: SIMPLE,
+      });
+    });
+  }
+
+  it("accepts a push that has seen the dashboard edit", async () => {
+    const { id, ifMatch } = await synced();
+    await retitle(id, "dashboard");
+    const seen = (await rowBySlug("welcome"))?.updatedAt.toISOString();
+
+    const r = await push({ ifMatch, ifUpdatedAt: seen as string });
+
+    expect(r.conflict).toBeUndefined();
+    expect((await rowBySlug("welcome"))?.source).toBe(SIMPLE_V2);
+  });
+
+  it("compares at millisecond precision", async () => {
+    const { ifMatch } = await synced();
+    await db
+      .update(template)
+      .set({
+        lastEditedFrom: "dashboard",
+        updatedAt: sql`timestamp '2026-03-04 05:06:07.123987'`,
+      })
+      .where(
+        and(eq(template.organizationId, ids.org), eq(template.slug, "welcome"))
+      );
+
+    const r = await push({
+      ifMatch,
+      ifUpdatedAt: "2026-03-04T05:06:07.123Z",
+    });
+
+    expect(r.conflict).toBeUndefined();
+  });
+
+  it("accepts a row a push wrote last, whatever time was recorded", async () => {
+    const { ifMatch } = await synced();
+
+    const r = await push({ ifMatch, ifUpdatedAt: "2000-01-01T00:00:00.000Z" });
+
+    expect(r.conflict).toBeUndefined();
+  });
+
+  it("still refuses a moved source when the time matches", async () => {
+    const { ifUpdatedAt } = await synced();
+
+    const r = await push({ ifMatch: sha(SIMPLE_V2), ifUpdatedAt });
+
+    expect(r).toMatchObject({ conflict: true });
+  });
+
+  it("force overwrites a dashboard edit", async () => {
+    const { id, ...guard } = await synced();
+    await retitle(id, "dashboard");
+
+    const r = await upsertTemplateFromCli(cli(), {
+      body: body({ source: SIMPLE_V2, force: true }),
+      ...guard,
+    });
+
+    expect(r.conflict).toBeUndefined();
+    expect((await rowBySlug("welcome"))?.subject).toBe("Welcome");
+  });
+
+  it("answers a create with the time it stored", async () => {
+    const r = await upsertTemplateFromCli(cli(), { body: body() });
+
+    expect(r.updatedAt).toBe(
+      (await rowBySlug("welcome"))?.updatedAt.toISOString()
+    );
   });
 });
