@@ -1338,3 +1338,86 @@ describe("the project's own package name", () => {
     );
   });
 });
+
+describe("an import path built from a variable", () => {
+  const computed = (expression: string) =>
+    [
+      'const name = ["welcome"][0];',
+      `export default async () => ${expression};`,
+      "",
+    ].join("\n");
+
+  // The forms push can render: esbuild bundles every file the pattern matches.
+  it.each([
+    ["a template literal", "import(`./${name}.tsx`)", "./**/*.tsx"],
+    ["concatenation", 'import("./" + name + ".tsx")', "./**/*.tsx"],
+    ["require", "require(`./${name}.tsx`)", "./**/*.tsx"],
+    ["a ../ pattern", "import(`../templates/${name}.tsx`)", "../**/*.tsx"],
+  ])("sends nothing for %s", async (_form, expression, pattern) => {
+    await write({
+      "templates/welcome.tsx": template(BARE),
+      "templates/digest.tsx": computed(expression),
+    });
+
+    await expect(run({ write: true })).rejects.toMatchObject({
+      code: "IMPORTS_UNREADABLE",
+      message: expect.stringContaining(
+        `wraps/templates/digest.tsx builds an import path from a variable (${pattern})`
+      ),
+    });
+
+    expect(sent).toEqual([]);
+    await expectUntouched("welcome.tsx");
+  });
+
+  it("sends nothing when a library file holds it", async () => {
+    await write({
+      "templates/welcome.tsx": template(BARE),
+      "templates/digest.tsx": importing("./_components/loader"),
+      "templates/_components/loader.ts": computed("import(`../${name}.tsx`)"),
+    });
+
+    await expect(run({ write: true })).rejects.toMatchObject({
+      code: "IMPORTS_UNREADABLE",
+      message: expect.stringContaining(
+        "wraps/templates/_components/loader.ts builds an import path from a variable"
+      ),
+    });
+
+    expect(sent).toEqual([]);
+    await expectUntouched("welcome.tsx");
+  });
+
+  it("goes ahead with the imports an ordinary project has", async () => {
+    await write({
+      "../package.json": JSON.stringify({
+        name: "acme",
+        imports: { "#lib/*": "./wraps/templates/_components/*.ts" },
+      }),
+      "templates/welcome.tsx": template(BARE),
+      "templates/_components/header.ts": "export const header = 1;\n",
+      "templates/_components/footer.ts": "export const footer = 2;\n",
+      "templates/digest.tsx": [
+        'import { join } from "node:path";',
+        'import { Html } from "acme-ui";',
+        'import { footer } from "#lib/footer";',
+        'import { header } from "./_components/header";',
+        'export const lazy = () => import("./_components/header");',
+        "export default function Digest() {",
+        "  return <Html>{join(header, footer)}</Html>;",
+        "}",
+        "",
+      ].join("\n"),
+    });
+
+    await run({ write: true });
+
+    expect(sentPaths()).toEqual([
+      "templates/digest.tsx",
+      "templates/welcome.tsx",
+    ]);
+    expect(await project.read("templates/welcome.tsx")).toContain(
+      "{firstName}"
+    );
+  });
+});
