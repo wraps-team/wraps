@@ -211,6 +211,7 @@ const MODULES: Record<string, () => Promise<Record<string, unknown>>> = {
   "routes/suppressions.ts": () => import("../routes/suppressions"),
   "routes/templates-compile.ts": () => import("../routes/templates-compile"),
   "routes/templates-library.ts": () => import("../routes/templates-library"),
+  "routes/templates-migrate.ts": () => import("../routes/templates-migrate"),
   "routes/templates-ops.ts": () => import("../routes/templates-ops"),
   "routes/templates-sync.ts": () => import("../routes/templates-sync"),
   "routes/templates.ts": () => import("../routes/templates"),
@@ -352,6 +353,12 @@ const FIXTURES: Record<string, Fixture> = {
     },
   },
   "POST /v1/templates/:id/drafts/:turnId/undo": { body: { seq: 1 } },
+  "POST /v1/templates/migrate-variables": {
+    body: {
+      source: "export default () => null;\n",
+      path: "templates/coverage.tsx",
+    },
+  },
   "GET /v1/domains/:identity": { params: { identity: "example.com" } },
   "POST /v1/realtime/tickets": { body: { templateId: MISSING } },
 };
@@ -391,6 +398,7 @@ const SCOPED_ROWS: Record<string, string> = {
   "GET /v1/templates/": "campaigns:read",
   "GET /v1/templates/:id": "campaigns:read",
   "GET /v1/templates/pull": "campaigns:read",
+  "POST /v1/templates/migrate-variables": "campaigns:read",
   "GET /v1/brand-kits/": "campaigns:read",
   "GET /v1/brand-kits/:id": "campaigns:read",
   "GET /v1/batch/": "campaigns:read",

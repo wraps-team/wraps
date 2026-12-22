@@ -51,6 +51,7 @@ import { suppressionsRoutes } from "./routes/suppressions";
 import { templatesRoutes } from "./routes/templates";
 import { templatesCompileRoutes } from "./routes/templates-compile";
 import { templatesLibraryRoutes } from "./routes/templates-library";
+import { templatesMigrateRoutes } from "./routes/templates-migrate";
 import {
   templatesOpsHeadRoutes,
   templatesOpsRoutes,
@@ -320,6 +321,7 @@ export const app = new Elysia()
   .use(preferenceEventsRoutes)
   .use(templatesSyncRoutes)
   .use(templatesCompileRoutes)
+  .use(templatesMigrateRoutes)
   .use(templatesLibraryRoutes)
   .use(templatesOpsRoutes)
   .use(templatesOpsHeadRoutes)

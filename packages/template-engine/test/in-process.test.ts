@@ -2,6 +2,7 @@
 // writes, 097's adapter) is bounded on its own. A closure at the size caps,
 // built from the worst-case content the reviews found, must finish or fail
 // fast in parse, bundleHash, sourceHash and verifyHtml.
+import { parse as parseBabel } from "@babel/parser";
 import { describe, expect, it } from "vitest";
 import { bareUnguardedNames } from "../src/handlebars-rule";
 import {
@@ -9,6 +10,7 @@ import {
   bundleHash,
   LIMITS,
   type ModuleSet,
+  migrateVariables,
   parse,
   parseInline,
   readStyles,
@@ -1066,6 +1068,80 @@ describe("parseInline and setInline are linear (guarantee (c))", () => {
       );
       expect(out.length).toBeGreaterThan(500_000);
       expect(out.split("\n").length).toBe(6001);
+    },
+    WALL_ALLOWANCE_MS
+  );
+});
+
+// The codemod runs in-process in the API. Its worst cases: a literal per few
+// characters, each with its own name to add, under nested callbacks; a
+// destructure that renames everything; and as many parameters as fit.
+describe("migrateVariables is linear (guarantee (c))", () => {
+  const shell = (params: string, body: string) =>
+    `export default function T(${params}: P) {\n${body}\nreturn <Html />;\n}\ntype P = { z?: string };\n`;
+  const many = (n: number, unit: (i: number) => string) =>
+    Array.from({ length: n }, (_, i) => unit(i)).join("");
+
+  const sites = (scale: number) => {
+    const n = Math.round(12_000 * scale);
+    const nested = `${"(() => {".repeat(20)}${many(n, (i) => `f("{{a${i}}}");`)}${"})();".repeat(20)}`;
+    return shell("{ z }", nested);
+  };
+  const renamed = (scale: number) =>
+    shell(
+      `{ ${many(Math.round(60_000 * scale), (i) => `_:v_${i.toString(36)},`)} }`,
+      `f("{{x}}");`
+    );
+  const parameters = (scale: number) =>
+    shell(
+      `{ z }, ${many(Math.round(65_000 * scale), (i) => `v${i},`)} last`,
+      `f("{{x}}");`
+    );
+
+  const migrate = (s: string) =>
+    migrateVariables(s, { path: "templates/t.tsx" });
+
+  /** The least CPU time of a few runs of `run`, in ms. */
+  const least = (run: () => unknown): number => {
+    let ms = Number.POSITIVE_INFINITY;
+    for (let k = 0; k < 5; k++) {
+      globalThis.gc?.();
+      const cpu = process.cpuUsage();
+      run();
+      const used = process.cpuUsage(cpu);
+      ms = Math.min(ms, (used.user + used.system) / 1000);
+    }
+    return ms;
+  };
+
+  it(
+    "many sites in nested callbacks",
+    () => {
+      expect(sites(1).length).toBeLessThanOrEqual(LIMITS.sourceBytes);
+      expect(scales(sites, migrate).migrated.length).toBeGreaterThan(0);
+    },
+    WALL_ALLOWANCE_MS
+  );
+
+  // These two do little work per prop, so a copy or a search per prop hides
+  // inside `scales`. Against a parse of the same source, on the same machine,
+  // that cost about 50 and 64 parses; the walk costs under 7.
+  it.each([
+    ["a destructure that renames every prop", renamed],
+    ["many parameters", parameters],
+  ])(
+    "%s costs a few parses of it",
+    (_name, shape) => {
+      const source = shape(1);
+      expect(source.length).toBeLessThanOrEqual(LIMITS.sourceBytes);
+      expect(migrate(source).migrated.length).toBeGreaterThan(0);
+      const parsing = least(() =>
+        parseBabel(source, {
+          sourceType: "module",
+          plugins: ["typescript", "jsx"],
+        })
+      );
+      expect(least(() => migrate(source))).toBeLessThan(15 * parsing + 100);
     },
     WALL_ALLOWANCE_MS
   );
