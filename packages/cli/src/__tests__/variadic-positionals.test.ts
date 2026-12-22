@@ -77,28 +77,12 @@ describe("variadic positionals reach the handler", () => {
     }
   }, 60_000);
 
-  // `--write` must be a known boolean: as an unknown flag it would take the
-  // first file as its value, and no files means every template.
-  it("email templates migrate-variables takes --write before every file", () => {
-    const parsed = parseCliArgs([
-      "node",
-      "wraps",
-      "email",
-      "templates",
-      "migrate-variables",
-      "--write",
-      "a.tsx",
-      "b.tsx",
-    ]);
-    expect(parsed.flags.write).toBe(true);
-    expect(parsed.sub.slice(3)).toEqual(["a.tsx", "b.tsx"]);
-
+  it("email templates migrate-variables takes every file", () => {
     // No project here, so it stops at the config: past the positional guard.
     const { status, json } = runCli([
       "email",
       "templates",
       "migrate-variables",
-      "--write",
       "a.tsx",
       "b.tsx",
       "c.tsx",
@@ -111,19 +95,24 @@ describe("variadic positionals reach the handler", () => {
     });
   }, 60_000);
 
-  it("email templates migrate-variables refuses a flag it doesn't take", () => {
-    const { status, json } = runCli([
-      "email",
-      "templates",
-      "migrate-variables",
-      "--write",
-      "--wirte",
-      "a.tsx",
-      "--json",
-    ]);
-    expect(status).toBe(1);
-    expect(json).toMatchObject({ error: { code: "INVALID_FLAG_USAGE" } });
-  }, 60_000);
+  it.each([
+    ["--write", "a.tsx", "b.tsx"],
+    ["--wirte", "a.tsx"],
+  ])(
+    "email templates migrate-variables refuses %s",
+    (...args) => {
+      const { status, json } = runCli([
+        "email",
+        "templates",
+        "migrate-variables",
+        ...args,
+        "--json",
+      ]);
+      expect(status).toBe(1);
+      expect(json).toMatchObject({ error: { code: "INVALID_FLAG_USAGE" } });
+    },
+    60_000
+  );
 
   it("email suppressions add takes every address", () => {
     const { status, json } = runCli([

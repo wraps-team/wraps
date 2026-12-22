@@ -446,7 +446,7 @@ function showHelp() {
     `  ${pc.cyan("email templates preview")} Preview templates in browser`
   );
   console.log(
-    `  ${pc.cyan("email templates migrate-variables")} [files...]  Show {{name}} strings rewritten as props (--write edits files in place; review the diff before pushing)`
+    `  ${pc.cyan("email templates migrate-variables")} [files...]  Preview {{name}} strings as React props (changes no template or library file)`
   );
   console.log(
     `  ${pc.cyan("push")}                  ${pc.dim("(alias for email templates push)")}\n`
@@ -1651,8 +1651,6 @@ async function run() {
             case "migrate-variables":
               await templatesMigrateVariables({
                 files: sub.slice(3),
-                write: flags.write,
-                dryRun: flags.dryRun,
                 json: flags.json,
                 token: flags.token,
                 argv: process.argv.slice(2),

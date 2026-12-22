@@ -51,8 +51,6 @@ export type CliFlags = {
   template?: string;
   workflow?: string;
   dryRun?: boolean;
-  /** `email templates migrate-variables` edits files only with it. */
-  write?: boolean;
   draft?: boolean;
   noExample?: boolean;
   noClaude?: boolean;
@@ -404,7 +402,6 @@ const BOOLEAN_FLAGS = [
   "skip-blacklists",
   "skip-tls",
   "dry-run",
-  "write",
   "acknowledge-complaint",
   "draft",
   "root",

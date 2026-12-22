@@ -779,9 +779,9 @@ const CLI_ERROR_SECTIONS: ErrorSection[] = [
       },
       {
         code: "MIGRATION_INCOMPLETE",
-        message: "<n> file(s) had a problem, or could not be migrated",
+        message: "<n> file(s) could not be migrated",
         solution:
-          "Read each file's reason in the output (error in data.files with --json). With --write, the message names which files were written and which were not",
+          "Read each file's reason in the output (error in data.files with --json)",
       },
       {
         code: "UNSUPPORTED_TEMPLATES_DIR",
@@ -795,12 +795,6 @@ const CLI_ERROR_SECTIONS: ErrorSection[] = [
           "The imports can't be relied on: a file won't bundle, imports by the project's own package name or by a path built from a variable, two names differ only in case, or package.json can't be read",
         solution:
           "Fix what the message names: the imports or syntax errors, a literal relative path for each import, rename one of the two, or fix package.json. Then run wraps email templates migrate-variables again",
-      },
-      {
-        code: "INTERRUPTED",
-        message: "Interrupted (SIGINT or SIGTERM); exit code 130 or 143",
-        solution:
-          "Raised by wraps email templates migrate-variables. The message says which files were written and which were not. Run the command again",
       },
       {
         code: "LIBRARY_CONFLICT",
