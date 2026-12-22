@@ -6,12 +6,15 @@ import { act, cleanup, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { CanvasTree } from "../canvas-api";
 import { CanvasView } from "../canvas-view";
-import type { CanvasNotice } from "../use-canvas-editor";
+import { type CanvasNotice, NOTICES } from "../use-canvas-editor";
 
 const select = vi.fn();
 let hookState: { shifted: boolean; stale: boolean };
 let codeOnly = false;
 let notice: CanvasNotice | null = null;
+let selectedId: string | null = null;
+let structuralPending = false;
+let textEdit: { phase: string; id: string | null } | null = null;
 
 const tree: CanvasTree = {
   bundleHash: "h",
@@ -27,12 +30,15 @@ const tree: CanvasTree = {
   ],
 } as CanvasTree;
 
-vi.mock("../use-canvas-editor", () => ({
+// The hook is mocked; the module's other exports (the notices) stay real.
+vi.mock("../use-canvas-editor", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../use-canvas-editor")>()),
   useCanvasEditor: () => ({
     tree: { ...tree, codeOnly },
     treeError: null,
-    selectedId: null,
-    structuralPending: false,
+    selectedId,
+    structuralPending,
+    textEdit,
     opError: null,
     notice,
     saving: false,
@@ -58,6 +64,9 @@ afterEach(() => {
   select.mockClear();
   codeOnly = false;
   notice = null;
+  selectedId = null;
+  structuralPending = false;
+  textEdit = null;
 });
 
 async function clickFrame(id: string) {
@@ -89,7 +98,36 @@ const view = () =>
     />
   );
 
+const APPLYING = "Applying the change...";
+const IN_TEXT = "Finish the text edit to use these controls.";
+
 describe("CanvasView", () => {
+  it.each([
+    ["open", false, IN_TEXT],
+    ["saving", false, IN_TEXT],
+    // A text commit in flight also counts as pending; the text edit is what to say.
+    ["saving", true, IN_TEXT],
+    ["refused", false, NOTICES.fixText],
+    ["pending", true, APPLYING],
+    [null, true, APPLYING],
+    ["pending", false, null],
+    [null, false, null],
+  ] as const)(
+    "text edit %s, structural pending %s: the inspector says %s",
+    (phase, pending, copy) => {
+      hookState = { shifted: false, stale: false };
+      selectedId = "0.0#h";
+      structuralPending = pending;
+      textEdit = phase === null ? null : { phase, id: "0.0#h" };
+      view();
+      const remove = screen.getByRole("button", { name: "Delete" });
+      expect(remove.matches(":disabled")).toBe(copy !== null);
+      for (const line of [APPLYING, IN_TEXT, NOTICES.fixText]) {
+        expect(screen.queryByText(line) !== null).toBe(line === copy);
+      }
+    }
+  );
+
   it("a frame click on an id the tree has selects it, unless the frame is shifted", async () => {
     hookState = { shifted: false, stale: false };
     view();

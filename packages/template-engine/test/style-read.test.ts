@@ -1,4 +1,4 @@
-// The read side of setStyle: what the next write would change.
+// Checks `readStyle` against the order `setStyle` writes in: inline entry, then class token.
 import { describe, expect, it } from "vitest";
 import {
   apply,

@@ -7,60 +7,51 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@wraps/ui/components/ui/dropdown-menu";
-import { Input } from "@wraps/ui/components/ui/input";
-import { Label } from "@wraps/ui/components/ui/label";
-import { Textarea } from "@wraps/ui/components/ui/textarea";
+import { ArrowDown, ArrowUp, Code2, Plus, Trash2, Type } from "lucide-react";
 import {
-  AlignCenter,
-  AlignLeft,
-  AlignRight,
-  ArrowDown,
-  ArrowUp,
-  Code2,
-  Plus,
-  Trash2,
-  Type,
-} from "lucide-react";
-import {
-  type KeyboardEvent,
+  type FocusEvent,
+  Fragment,
   type ReactNode,
   useEffect,
-  useId,
+  useLayoutEffect,
   useRef,
 } from "react";
 import { Button } from "@/components/ui/button";
-import { type CanvasNode, type CanvasTree, pathOf } from "./canvas-api";
-import type { CanvasEdit, EditBuilder, EditOptions } from "./use-canvas-editor";
+import {
+  type CanvasNode,
+  type CanvasTree,
+  literalProp,
+  pathOf,
+  takesStyle,
+} from "./canvas-api";
+import { ColumnsSection, columnsRow } from "./columns-section";
+import {
+  INSERT_ITEMS,
+  insertBelowEdit,
+  nodeById,
+  placementOf,
+} from "./insert-items";
+import { CommitInput, TextField } from "./inspector-fields";
+import { StyleGroups } from "./style-groups";
+import {
+  type CanvasEdit,
+  type EditBuilder,
+  type EditOptions,
+  NOTICES,
+} from "./use-canvas-editor";
 
-type InsertItem = { label: string; node: Record<string, unknown> };
+/** What the controls say while they are off, per reason. */
+const LOCKS = {
+  applying: "Applying the change...",
+  text: "Finish the text edit to use these controls.",
+  refused: NOTICES.fixText,
+};
 
-const INSERT_ITEMS: InsertItem[] = [
-  { label: "Text", node: { palette: "Text" } },
-  { label: "Heading", node: { palette: "Heading" } },
-  { label: "Button", node: { palette: "Button" } },
-  { label: "Image", node: { palette: "Image" } },
-  { label: "Divider", node: { palette: "Divider" } },
-  { label: "Section", node: { palette: "Section" } },
-];
-const COLUMN_COUNTS = [2, 3, 4] as const;
-
-type Placement = { parent: CanvasNode; index: number; parentPath: string };
-
-function nodeById(tree: CanvasTree, id: string | null) {
-  return id === null ? undefined : tree.nodes.find((n) => n.id === id);
-}
-
-function placementOf(tree: CanvasTree, id: string): Placement | null {
-  const parent = tree.nodes.find((n) => n.childIds.includes(id));
-  if (!parent) {
-    return null;
-  }
-  return {
-    parent,
-    index: parent.childIds.indexOf(id),
-    parentPath: pathOf(parent.id),
-  };
-}
+/**
+ * Why every edit control is off: a structural edit or undo is pending
+ * (`applying`), or a text edit is open or saving (`text`), or was refused.
+ */
+export type InspectorLock = keyof typeof LOCKS | null;
 
 /** The node's only child, when it is one plain text node (what `setText` accepts). */
 function plainText(tree: CanvasTree, node: CanvasNode): string | null {
@@ -71,71 +62,72 @@ function plainText(tree: CanvasTree, node: CanvasNode): string | null {
   return child?.kind === "text" ? (child.value ?? "") : null;
 }
 
-function literalProp(node: CanvasNode, name: string): string {
-  const p = node.props?.find((x) => x.name === name);
-  return p?.kind === "literal" && p.value !== undefined && p.value !== null
-    ? String(p.value)
-    : "";
-}
-
-function literalStyle(node: CanvasNode, key: string): string {
-  const style = node.props?.find((x) => x.name === "style");
-  const e = style?.entries?.find((x) => x.key === key);
-  return e?.kind === "literal" && e.value !== undefined && e.value !== null
-    ? String(e.value)
-    : "";
-}
-
-// `setStyle` writes a Tailwind token into a literal `className` when it can
-// (`p-[16px]`, an arbitrary color like `text-[<hex>]`), so a style is read back from there too.
-// Each pattern matches only its own property's tokens, as the engine's do.
-const PALETTE =
-  "slate|gray|zinc|neutral|stone|mauve|olive|mist|taupe|red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose";
-const COLOR_NAME = `(?:white|black|transparent|current|(?:${PALETTE})-\\d{2,3})`;
-const TOKEN: Record<string, RegExp> = {
-  padding: /(?:^|\s)p-(\[[^\]\s]+\]|\d+(?:\.5)?|px)(?=\s|$)/,
-  fontSize:
-    /(?:^|\s)text-(\[\d+(?:\.\d+)?(?:px|rem|em|pt|%)?\]|xs|sm|base|lg|xl|[2-9]xl)(?=\s|$)/,
-  color: new RegExp(
-    `(?:^|\\s)text-(\\[#[0-9a-fA-F]{3,8}\\]|${COLOR_NAME})(?=\\s|$)`
-  ),
-  backgroundColor: new RegExp(
-    `(?:^|\\s)bg-(\\[#[0-9a-fA-F]{3,8}\\]|${COLOR_NAME})(?=\\s|$)`
-  ),
-};
-
 /**
- * A style's value: the inline literal, else the Tailwind arbitrary value
- * (`p-[16px]` -> `16px`). `token` is a named token the inputs can't show as
- * a value (`p-4`, `text-red-500`); it becomes the placeholder.
+ * A structural edit disables the fieldset, which drops focus to the page. Once
+ * it lands, focus goes back to the control that had it or was taking it, unless
+ * the edit removed it or moved the selection. The text locks leave focus to the
+ * canvas.
  */
-function styleValue(
-  node: CanvasNode,
-  key: string
-): { value: string; token: string | null } {
-  const inline = literalStyle(node, key);
-  if (inline !== "") {
-    return { value: inline, token: null };
-  }
-  const match = TOKEN[key]?.exec(literalProp(node, "className"));
-  const raw = match?.[1];
-  if (!raw) {
-    return { value: "", token: null };
-  }
-  return raw.startsWith("[")
-    ? { value: raw.slice(1, -1).replace(/_/g, " "), token: null }
-    : { value: "", token: match[0].trim() };
-}
-
-/** A pixel length to its number, for the inputs (`"16px"` -> `"16"`). */
-const PX = /^(\d+(?:\.\d+)?)px$/;
-const HEX6 = /^#[0-9a-fA-F]{6}$/;
-const pxNumber = (v: string) => PX.exec(v)?.[1] ?? "";
-
-/** What a px input shows: the number, or the named token / "Not set" as a placeholder. */
-function pxField(node: CanvasNode, key: string) {
-  const { value, token } = styleValue(node, key);
-  return { value: pxNumber(value), placeholder: token ?? "Not set" };
+function useFocusAcrossLock(lock: InspectorLock, path: string | null) {
+  const fieldset = useRef<HTMLFieldSetElement>(null);
+  const selected = useRef(path);
+  selected.current = path;
+  /** The control a blur is moving focus to, until it gets there. */
+  const moving = useRef<HTMLElement | null>(null);
+  const held = useRef<{ control: HTMLElement; path: string | null } | null>(
+    null
+  );
+  // At once: the browser hasn't yet dropped focus from a disabled control.
+  useLayoutEffect(() => {
+    if (lock !== "applying") {
+      return;
+    }
+    const active = document.activeElement;
+    // A blur's own commit locks before the next control has focus.
+    const control =
+      moving.current ??
+      (active instanceof HTMLElement && fieldset.current?.contains(active)
+        ? active
+        : null);
+    moving.current = null;
+    held.current = control ? { control, path: selected.current } : null;
+  }, [lock]);
+  // After the fields have taken the new tree's values.
+  useEffect(() => {
+    if (lock === "applying") {
+      return;
+    }
+    const was = held.current;
+    held.current = null;
+    if (
+      lock === null &&
+      was &&
+      was.path === selected.current &&
+      was.control.isConnected &&
+      !was.control.matches(":disabled") &&
+      // Nothing else has taken focus since.
+      document.activeElement === document.body
+    ) {
+      was.control.focus();
+      // As a Tab into a text input does.
+      if (was.control instanceof HTMLInputElement) {
+        was.control.select();
+      }
+    }
+  }, [lock]);
+  return {
+    ref: fieldset,
+    onBlurCapture: (e: FocusEvent<HTMLFieldSetElement>) => {
+      const next = e.relatedTarget;
+      moving.current =
+        next instanceof HTMLElement && e.currentTarget.contains(next)
+          ? next
+          : null;
+    },
+    onFocusCapture: () => {
+      moving.current = null;
+    },
+  };
 }
 
 type CanvasInspectorProps = {
@@ -143,8 +135,7 @@ type CanvasInspectorProps = {
   selectedId: string | null;
   /** Resolves whether the edit was applied (false when refused, dropped or failed). */
   edit: (build: EditBuilder, options?: EditOptions) => Promise<boolean>;
-  /** A structural edit or undo is pending: every edit control is disabled. */
-  locked?: boolean;
+  lock?: InspectorLock;
   opError: string | null;
   onOpenCode: () => void;
   /** Opens a rich-text edit of the selected block in the canvas. */
@@ -164,7 +155,7 @@ export function CanvasInspector({
   tree,
   selectedId,
   edit,
-  locked = false,
+  lock = null,
   opError,
   onOpenCode,
   onEditText,
@@ -172,6 +163,10 @@ export function CanvasInspector({
   inlineRefusal = null,
 }: CanvasInspectorProps) {
   const node = nodeById(tree, selectedId);
+  const focus = useFocusAcrossLock(
+    lock,
+    selectedId === null ? null : pathOf(selectedId)
+  );
 
   /** Queue an edit of the selected block, built against its id when it runs. */
   const onSelected = (
@@ -221,10 +216,6 @@ export function CanvasInspector({
   const placement = placementOf(tree, node.id);
   const siblings = placement?.parent.childIds.length ?? 0;
 
-  const setStyle = (key: string, value: string) =>
-    onSelected((n) => ({
-      ops: [{ op: "setStyle", id: n.id, key, value }],
-    }));
   const setProp = (name: string, value: string) =>
     onSelected((n) => ({ ops: [{ op: "setProp", id: n.id, name, value }] }));
   const setText = (value: string) =>
@@ -253,25 +244,8 @@ export function CanvasInspector({
       }),
       structural
     );
-  const insertBelow = (insertNode: Record<string, unknown>) =>
-    onSelected((n, t) => {
-      const p = placementOf(t, n.id);
-      if (!p) {
-        return null;
-      }
-      return {
-        ops: [
-          {
-            op: "insert",
-            parentId: p.parent.id,
-            index: p.index + 1,
-            node: insertNode,
-          },
-        ],
-        select: { kind: "path", path: `${p.parentPath}.${p.index + 1}` },
-      };
-    }, structural);
 
+  const row = columnsRow(tree, node);
   const isTextBlock = tag === "Text" || tag === "Heading";
   const refused = inlineRefusal?.ids.includes(node.id)
     ? inlineRefusal.reason
@@ -279,13 +253,18 @@ export function CanvasInspector({
 
   return (
     <InspectorShell opError={opError} title={tag === "Img" ? "Image" : tag}>
-      {locked ? (
-        <output className="block text-muted-foreground text-xs">
-          Applying the change...
-        </output>
-      ) : null}
+      {/* Always mounted: a live region that arrives filled may not be read. */}
+      <output
+        className={lock ? "block text-muted-foreground text-xs" : "sr-only"}
+      >
+        {lock ? LOCKS[lock] : ""}
+      </output>
       {/* Disabling the fieldset disables every control in it. */}
-      <fieldset className="flex min-w-0 flex-col gap-4" disabled={locked}>
+      <fieldset
+        {...focus}
+        className="flex min-w-0 flex-col gap-4"
+        disabled={lock !== null}
+      >
         {node.childIds.length > 0 || isTextBlock || tag === "Button" ? (
           <Section title="Content">
             {onEditText ? (
@@ -349,60 +328,18 @@ export function CanvasInspector({
           </Section>
         ) : null}
 
-        <Section title="Style">
-          <div className="space-y-1.5">
-            <span className="font-medium text-muted-foreground text-xs">
-              Align
-            </span>
-            <div className="flex gap-1">
-              <AlignButton
-                icon={<AlignLeft className="h-4 w-4" />}
-                label="Align left"
-                onClick={() => setStyle("textAlign", "left")}
-              />
-              <AlignButton
-                icon={<AlignCenter className="h-4 w-4" />}
-                label="Align center"
-                onClick={() => setStyle("textAlign", "center")}
-              />
-              <AlignButton
-                icon={<AlignRight className="h-4 w-4" />}
-                label="Align right"
-                onClick={() => setStyle("textAlign", "right")}
-              />
-            </div>
-          </div>
-          <div className="grid grid-cols-2 gap-3">
-            <CommitInput
-              inputMode="numeric"
-              key={`${path}:padding`}
-              label="Padding (px)"
-              onCommit={(v) => v !== "" && setStyle("padding", `${v}px`)}
-              {...pxField(node, "padding")}
-            />
-            <CommitInput
-              inputMode="numeric"
-              key={`${path}:fontSize`}
-              label="Font size (px)"
-              onCommit={(v) => v !== "" && setStyle("fontSize", `${v}px`)}
-              {...pxField(node, "fontSize")}
-            />
-          </div>
-          <div className="grid grid-cols-2 gap-3">
-            <ColorField
-              key={`${path}:color`}
-              label="Text colour"
-              onCommit={(v) => setStyle("color", v)}
-              {...styleValue(node, "color")}
-            />
-            <ColorField
-              key={`${path}:backgroundColor`}
-              label="Background"
-              onCommit={(v) => setStyle("backgroundColor", v)}
-              {...styleValue(node, "backgroundColor")}
-            />
-          </div>
-        </Section>
+        {row ? (
+          <ColumnsSection onSelected={onSelected} row={row} tree={tree} />
+        ) : null}
+
+        {takesStyle(node) ? (
+          <StyleGroups node={node} onSelected={onSelected} tree={tree} />
+        ) : null}
+        {node.kind === "libraryComponent" ? (
+          <p className="text-muted-foreground text-sm">
+            Styles of this component live in its own file
+          </p>
+        ) : null}
 
         <Section title="Block">
           <div className="flex flex-wrap gap-1">
@@ -434,25 +371,18 @@ export function CanvasInspector({
               </DropdownMenuTrigger>
               <DropdownMenuContent align="start">
                 {INSERT_ITEMS.map((item) => (
-                  <DropdownMenuItem
-                    key={item.label}
-                    onSelect={() => {
-                      void insertBelow(item.node);
-                    }}
-                  >
-                    {item.label}
-                  </DropdownMenuItem>
-                ))}
-                <DropdownMenuSeparator />
-                {COLUMN_COUNTS.map((count) => (
-                  <DropdownMenuItem
-                    key={count}
-                    onSelect={() => {
-                      void insertBelow({ palette: "Columns", count });
-                    }}
-                  >
-                    {count} columns
-                  </DropdownMenuItem>
+                  <Fragment key={item.value}>
+                    {item.value === "columns-2" ? (
+                      <DropdownMenuSeparator />
+                    ) : null}
+                    <DropdownMenuItem
+                      onSelect={() => {
+                        void edit(insertBelowEdit(item.node), structural);
+                      }}
+                    >
+                      {item.label}
+                    </DropdownMenuItem>
+                  </Fragment>
                 ))}
               </DropdownMenuContent>
             </DropdownMenu>
@@ -507,208 +437,5 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
       <h3 className="font-medium text-sm">{title}</h3>
       {children}
     </section>
-  );
-}
-
-function AlignButton({
-  label,
-  icon,
-  onClick,
-}: {
-  label: string;
-  icon: ReactNode;
-  onClick: () => void;
-}) {
-  return (
-    <Button
-      aria-label={label}
-      onClick={onClick}
-      size="icon-sm"
-      title={label}
-      variant="outline"
-    >
-      {icon}
-    </Button>
-  );
-}
-
-/** A field's commit handler; resolving true means the edit was applied. */
-type CommitHandler = (next: string) => Promise<boolean> | boolean;
-
-/**
- * A field's commit, shared by the text inputs. It skips a value equal to the
- * last one applied or read from the tree, or the one in flight (Enter then
- * blur sends one edit, not two), and shows the tree's value again unless the
- * field has focus. A value that isn't applied (refused, dropped or failed)
- * can be committed again (blur commits it), and the tree's value comes back
- * once a commit fails with the field unfocused.
- */
-function useCommitField<E extends HTMLInputElement | HTMLTextAreaElement>(
-  value: string,
-  onCommit: CommitHandler
-) {
-  const ref = useRef<E>(null);
-  const last = useRef(value);
-  const inFlight = useRef<string | null>(null);
-  const tree = useRef(value);
-  tree.current = value;
-  const showTree = () => {
-    const el = ref.current;
-    if (el && el !== el.ownerDocument.activeElement) {
-      el.value = tree.current;
-    }
-  };
-  useEffect(() => {
-    last.current = value;
-    const el = ref.current;
-    if (el && el !== el.ownerDocument.activeElement) {
-      el.value = value;
-    }
-  }, [value]);
-  const commit = async (next: string) => {
-    if (next === last.current || next === inFlight.current) {
-      return;
-    }
-    inFlight.current = next;
-    const applied = await onCommit(next);
-    if (inFlight.current === next) {
-      inFlight.current = null;
-    }
-    if (applied) {
-      last.current = next;
-    } else {
-      showTree();
-    }
-  };
-  return { ref, commit };
-}
-
-/** A textarea that commits on blur or Enter; Shift+Enter adds a newline. */
-function TextField({
-  label,
-  value,
-  onCommit,
-}: {
-  label: string;
-  value: string;
-  onCommit: CommitHandler;
-}) {
-  const id = useId();
-  const { ref, commit } = useCommitField<HTMLTextAreaElement>(value, onCommit);
-  const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
-      e.preventDefault();
-      commit(e.currentTarget.value);
-    }
-  };
-  return (
-    <div className="space-y-1.5">
-      <Label htmlFor={id}>{label}</Label>
-      <Textarea
-        defaultValue={value}
-        id={id}
-        onBlur={(e) => commit(e.currentTarget.value)}
-        onKeyDown={onKeyDown}
-        ref={ref}
-        rows={3}
-      />
-    </div>
-  );
-}
-
-/** An input that commits on blur or Enter, when its value changed. */
-function CommitInput({
-  label,
-  value,
-  placeholder,
-  inputMode,
-  onCommit,
-}: {
-  label: string;
-  value: string;
-  placeholder?: string;
-  inputMode?: "numeric";
-  onCommit: CommitHandler;
-}) {
-  const id = useId();
-  const field = useCommitField<HTMLInputElement>(value, onCommit);
-  const commit = (next: string) => field.commit(next.trim());
-  return (
-    <div className="space-y-1.5">
-      <Label htmlFor={id}>{label}</Label>
-      <Input
-        className="h-8"
-        defaultValue={value}
-        id={id}
-        inputMode={inputMode}
-        onBlur={(e) => commit(e.currentTarget.value)}
-        onKeyDown={(e) => {
-          if (e.key === "Enter") {
-            e.preventDefault();
-            commit(e.currentTarget.value);
-          }
-        }}
-        placeholder={placeholder}
-        ref={field.ref}
-      />
-    </div>
-  );
-}
-
-/**
- * A colour input that commits on the native `change` event (the picker
- * closing), not on every `input` while the person drags. A native colour
- * input always holds a colour, so an unset one is dimmed and labelled
- * "Not set" (or the named Tailwind token) rather than claiming black.
- */
-function ColorField({
-  label,
-  value,
-  token,
-  onCommit,
-}: {
-  label: string;
-  value: string;
-  token: string | null;
-  onCommit: (value: string) => void;
-}) {
-  const id = useId();
-  const ref = useRef<HTMLInputElement>(null);
-  const latest = useRef(onCommit);
-  latest.current = onCommit;
-  useEffect(() => {
-    const el = ref.current;
-    const onChange = () => {
-      if (el) {
-        latest.current(el.value);
-      }
-    };
-    el?.addEventListener("change", onChange);
-    return () => el?.removeEventListener("change", onChange);
-  }, []);
-  const set = HEX6.test(value);
-  useEffect(() => {
-    const el = ref.current;
-    if (el && set) {
-      el.value = value;
-    }
-  }, [set, value]);
-  const shown = set ? value : (token ?? (value || "Not set"));
-  return (
-    <div className="space-y-1.5">
-      <Label htmlFor={id}>{label}</Label>
-      <div className="flex items-center gap-2">
-        <input
-          className={`block h-8 w-10 shrink-0 cursor-pointer rounded-md border border-input bg-transparent p-1 ${set ? "" : "opacity-40"}`}
-          defaultValue={set ? value : "#000000"}
-          id={id}
-          ref={ref}
-          type="color"
-        />
-        <span className="truncate font-mono text-muted-foreground text-xs">
-          {shown}
-        </span>
-      </div>
-    </div>
   );
 }

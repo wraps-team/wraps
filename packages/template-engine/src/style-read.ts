@@ -13,11 +13,15 @@ export type StyleProps = ReadonlyArray<{
 }>;
 
 export type StyleRead =
+  /** Nothing sets the key, or its inline entry is `null` or `undefined` (even beside a class token). */
   | { kind: "unset" }
   | { kind: "value"; value: string; from: "inline" | "class" }
   /** A named Tailwind token with no CSS value here (`p-4`, `text-red-500`, `font-bold`). */
   | { kind: "token"; token: string }
-  /** A non-literal `style` or entry, or a literal that isn't text or a number. */
+  /**
+   * A `style` that isn't an object literal, a non-literal entry, or a literal
+   * entry other than text, a number, `null` or `undefined`.
+   */
   | { kind: "code"; reason: string };
 
 /** A class token's CSS value: what is inside `x-[...]`, or the word of a text alignment. */
