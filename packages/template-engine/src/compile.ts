@@ -36,6 +36,16 @@ export function cliCanonicalVars(
   return vars;
 }
 
+export type CompileOptions = {
+  /**
+   * Emit every template variable from the engine: a prop read is a variable,
+   * and a conditional on one compiles to an `{{#if}}` block holding both
+   * branches. Off by default: a prop is then the string `{{name}}`, always
+   * truthy, as in the CLI's push.
+   */
+  symbolic?: boolean;
+};
+
 export type CompileResult = {
   /** SES-ready HTML: rendered with placeholder props, then `transformVariablesForSes`. */
   compiledHtml: string;
@@ -125,8 +135,11 @@ function failed(slug: string, issue: Issue): CompileResult {
  * props, read the module exports, transform for SES), without executing any
  * template code. Never throws: anything unexpected becomes an issue.
  */
-export async function compile(moduleSet: ModuleSet): Promise<CompileResult> {
-  return (await compileParts(moduleSet)).result;
+export async function compile(
+  moduleSet: ModuleSet,
+  options: CompileOptions = {}
+): Promise<CompileResult> {
+  return (await compileParts(moduleSet, options)).result;
 }
 
 /**
@@ -141,10 +154,11 @@ export type CompileParts = {
 };
 
 export async function compileParts(
-  moduleSet: ModuleSet
+  moduleSet: ModuleSet,
+  options: CompileOptions = {}
 ): Promise<CompileParts> {
   try {
-    return await compileOrThrow(moduleSet);
+    return await compileOrThrow(moduleSet, options.symbolic === true);
   } catch (err) {
     return {
       result: failed(slugOf(moduleSet.entry), {
@@ -157,7 +171,10 @@ export async function compileParts(
   }
 }
 
-async function compileOrThrow(moduleSet: ModuleSet): Promise<CompileParts> {
+async function compileOrThrow(
+  moduleSet: ModuleSet,
+  symbolic: boolean
+): Promise<CompileParts> {
   const slug = slugOf(moduleSet.entry);
   let parsed: ParsedEntry;
   try {
@@ -172,7 +189,7 @@ async function compileOrThrow(moduleSet: ModuleSet): Promise<CompileParts> {
       fallbackSesNames: new Set(),
     };
   }
-  const ev = evaluate(moduleSet, {}, parsed);
+  const ev = evaluate(moduleSet, { symbolic }, parsed);
   const rendered = await renderEvaluated(ev);
   const issues = rendered.issues;
 

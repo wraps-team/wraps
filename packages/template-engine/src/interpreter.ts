@@ -353,15 +353,22 @@ export class Runtime implements Meter {
    * canvas. Per call, never module state: a warm renderer serves calls in turn.
    */
   readonly nodeIds: boolean;
+  /**
+   * Prop reads are variables (values.ts `SymbolicInfo`), and conditionals on
+   * them emit handlebars blocks. Per call, like `nodeIds`.
+   */
+  readonly symbolic: boolean;
 
   constructor(
     files: ModuleSet["files"],
     parsed: Map<string, FileInfo>,
-    nodeIds = false
+    nodeIds = false,
+    symbolic = false
   ) {
     this.files = files;
     this.parsed = parsed;
     this.nodeIds = nodeIds;
+    this.symbolic = symbolic;
   }
 
   tick(): void {

@@ -28,6 +28,9 @@ export type RenderOptions = {
   nodeIds?: boolean;
 };
 
+/** `render`'s options, plus `compile`'s symbolic mode, which `render` never sets. */
+type EvaluateOptions = RenderOptions & { symbolic?: boolean };
+
 export type RenderResult = {
   html: string;
   text: string;
@@ -119,13 +122,15 @@ export type Evaluated = {
 /** Interpret the entry component into a React element. Never throws for template problems. */
 export function evaluate(
   moduleSet: ModuleSet,
-  options: RenderOptions,
+  options: EvaluateOptions,
   parsed: ParsedEntry = parseEntry(moduleSet)
 ): Evaluated {
   const runtime = new Runtime(
     moduleSet.files,
     parsed.closure.files,
-    options.nodeIds === true
+    options.nodeIds === true,
+    // Test data wins: with props given, every read has a value.
+    options.symbolic === true && options.props === undefined
   );
   runtime.issues.push(...parsed.issues);
   const accessed = new Set<string>();
@@ -189,7 +194,10 @@ export async function render(
 ): Promise<RenderResult> {
   let ev: Evaluated;
   try {
-    ev = evaluate(moduleSet, options);
+    ev = evaluate(moduleSet, {
+      props: options.props,
+      nodeIds: options.nodeIds,
+    });
   } catch (err) {
     return {
       html: "",

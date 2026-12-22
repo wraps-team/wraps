@@ -10,7 +10,12 @@ export {
   OpError,
   StaleOpError,
 } from "./apply";
-export { type CompileResult, compile, type TemplateVariable } from "./compile";
+export {
+  type CompileOptions,
+  type CompileResult,
+  compile,
+  type TemplateVariable,
+} from "./compile";
 export { bundleHash, bundleHashOf, sourceHash } from "./hash";
 export {
   type InlineBlock,
