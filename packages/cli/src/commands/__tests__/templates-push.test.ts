@@ -1282,6 +1282,119 @@ describe("templatesPush with shared library files", () => {
       expect(process.exitCode).toBe(1);
     });
 
+    for (const count of [1, 2]) {
+      const label = count === 1 ? "one" : "batch";
+      const edit = async () => {
+        await project.write("templates/welcome.tsx", importer("mine"));
+        if (count === 2) {
+          await project.write("templates/receipt.tsx", importer("mine too"));
+        }
+      };
+
+      it(`doesn't overwrite a subject edited on the dashboard since the last push (${label})`, async () => {
+        await pushed();
+        api.retitle("welcome", "Retitled");
+        await edit();
+        const before = (await project.lockfile()).templates.welcome;
+
+        await templatesPush({});
+
+        expect(api.templates.get("welcome")).toMatchObject({
+          subject: "Retitled",
+          source: importer("Welcome"),
+        });
+        expect(printed()).toContain("welcome was edited on the dashboard");
+        expect(printed()).toContain("Pull first, or use --force");
+        expect(printed()).toContain("check the subject and preview text");
+        expect(printed()).not.toContain("was changed since");
+        expect(sentToSes()).toEqual(count === 2 ? ["receipt"] : []);
+        expect((await project.lockfile()).templates.welcome).toEqual(before);
+        expect(process.exitCode).toBe(1);
+      });
+
+      it(`keeps the conflict when the server has this source but the dashboard wrote it last (${label})`, async () => {
+        await pushed();
+        await edit();
+        api.templates.set("welcome", {
+          id: "tpl-welcome",
+          source: importer("mine"),
+          lastEditedFrom: "dashboard",
+          updatedAt: "2026-12-02T00:00:00.000Z",
+        });
+
+        await templatesPush({});
+
+        expect(printed()).toContain("welcome was edited on the dashboard");
+        expect(sentToSes()).toEqual(count === 2 ? ["receipt"] : []);
+        expect(process.exitCode).toBe(1);
+      });
+    }
+
+    it("push after push succeeds, each sending the time the last reply gave", async () => {
+      await pushed();
+      for (const version of ["v2", "v3"]) {
+        const seen = api.templates.get("welcome")?.updatedAt;
+        api.requests.length = 0;
+        await project.write("templates/welcome.tsx", importer(version));
+
+        await templatesPush({});
+
+        expect(bodies()).toMatchObject([{ ifUpdatedAt: seen }]);
+        expect(api.templates.get("welcome")?.source).toBe(importer(version));
+      }
+      expect(process.exitCode).toBeUndefined();
+    });
+
+    it("sends neither for a lockfile entry without a server time, so a dashboard edit still refuses", async () => {
+      await pushed();
+      const lockfile = await project.lockfile();
+      delete lockfile.templates.welcome.updatedAt;
+      await project.setLockfile(lockfile);
+      api.retitle("welcome", "Retitled");
+      await project.write("templates/welcome.tsx", importer("mine"));
+
+      await templatesPush({});
+
+      expect(bodies()).toHaveLength(1);
+      expect("ifMatch" in bodies()[0]).toBe(false);
+      expect("ifUpdatedAt" in bodies()[0]).toBe(false);
+      expect(api.templates.get("welcome")?.subject).toBe("Retitled");
+      expect(printed()).toContain("welcome was edited on the dashboard");
+    });
+
+    it("--force overwrites a dashboard edit, sending neither", async () => {
+      await pushed();
+      api.retitle("welcome", "Retitled");
+      await project.write("templates/welcome.tsx", importer("mine"));
+
+      await templatesPush({ force: true });
+
+      expect(bodies().some((b) => "ifMatch" in b || "ifUpdatedAt" in b)).toBe(
+        false
+      );
+      expect(api.templates.get("welcome")?.subject).not.toBe("Retitled");
+      expect(process.exitCode).toBeUndefined();
+    });
+
+    it("still refuses a dashboard edit after a push it recorded from a 409", async () => {
+      await pushed();
+      await project.write("templates/welcome.tsx", importer("v2"));
+      api.templates.set("welcome", {
+        id: "tpl-welcome",
+        source: importer("v2"),
+        lastEditedFrom: "cli",
+        updatedAt: "2026-12-02T00:00:00.000Z",
+      });
+      await templatesPush({});
+      api.retitle("welcome", "Retitled");
+      await project.write("templates/welcome.tsx", importer("v3"));
+
+      await templatesPush({});
+
+      expect(api.templates.get("welcome")?.subject).toBe("Retitled");
+      expect(process.exitCode).toBe(1);
+    });
+
     it("keeps today's wording against an API that doesn't compare hashes", async () => {
       api.state.old = true;
       api.state.hasLibrary = false;

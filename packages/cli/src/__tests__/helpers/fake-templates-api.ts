@@ -14,6 +14,12 @@ export type Origin = "cli" | "api" | "dashboard";
 
 export type ServerFile = { source: string; lastEditedFrom: Origin };
 
+export type ServerTemplate = ServerFile & {
+  id: string;
+  subject?: string;
+  updatedAt?: string;
+};
+
 export type Request = {
   method: string;
   /** Path below the API base, with the query string. */
@@ -29,18 +35,27 @@ type Interceptor = {
   respond: (request: Request) => Promise<Response | null> | Response | null;
 };
 
-const json = (status: number, body: unknown, headers?: Record<string, string>) =>
-  new Response(JSON.stringify(body), { status, headers });
+const json = (
+  status: number,
+  body: unknown,
+  headers?: Record<string, string>
+) => new Response(JSON.stringify(body), { status, headers });
 
 export function createFakeApi() {
-  const templates = new Map<string, ServerFile & { id: string }>();
+  const templates = new Map<string, ServerTemplate>();
+  let clock = Date.UTC(2026, 11, 1);
+  const tick = () => {
+    clock += 1000;
+    return new Date(clock).toISOString();
+  };
+  const SEEDED_AT = new Date(clock).toISOString();
   const library = new Map<string, ServerFile>();
   const requests: Request[] = [];
   const interceptors: Interceptor[] = [];
   const state = {
     /** false: the org is outside the rollout, or the API predates the library. */
     hasLibrary: true,
-    /** true: an API that drops `ifMatch` and sends no `currentSourceHash`. */
+    /** true: an API that drops `ifMatch` and sends no hash or write time. */
     old: false,
   };
 
@@ -49,10 +64,16 @@ export function createFakeApi() {
     const ifMatch = state.old ? undefined : body.ifMatch;
     let conflict = false;
     if (existing && !body.force) {
+      const byPush = existing.lastEditedFrom === "cli";
       if (ifMatch === undefined) {
-        conflict = existing.lastEditedFrom !== "cli";
+        conflict = !byPush;
       } else {
-        conflict = ifMatch === "empty" || sha(existing.source) !== ifMatch;
+        conflict =
+          ifMatch === "empty" ||
+          sha(existing.source) !== ifMatch ||
+          (body.ifUpdatedAt !== undefined &&
+            !byPush &&
+            body.ifUpdatedAt !== (existing.updatedAt ?? SEEDED_AT));
       }
     }
     if (existing && conflict) {
@@ -61,7 +82,7 @@ export function createFakeApi() {
         conflict: true,
         message: "Template was edited on the dashboard since last push",
         lastEditedFrom: existing.lastEditedFrom,
-        updatedAt: "2026-12-01T00:00:00.000Z",
+        updatedAt: existing.updatedAt ?? SEEDED_AT,
         ...(state.old ? {} : { currentSourceHash: sha(existing.source) }),
       };
     }
@@ -69,9 +90,16 @@ export function createFakeApi() {
     templates.set(body.slug, {
       id,
       source: body.source,
+      subject: body.subject,
       lastEditedFrom: "cli",
+      updatedAt: tick(),
     });
-    return { slug: body.slug, id, conflict: false };
+    return {
+      slug: body.slug,
+      id,
+      conflict: false,
+      ...(state.old ? {} : { updatedAt: templates.get(body.slug)?.updatedAt }),
+    };
   }
 
   function putLibrary(body: any): Response {
@@ -144,15 +172,16 @@ export function createFakeApi() {
           source: t.source,
           sourceHash: sha(t.source),
           lastEditedFrom: t.lastEditedFrom,
+          updatedAt: t.updatedAt ?? SEEDED_AT,
         })),
         nextCursor: null,
       });
     }
     if (key === "POST /v1/templates/push") {
-      const r = pushOne(request.body);
+      const r: any = pushOne(request.body);
       return r.conflict
         ? json(409, { error: "conflict", ...r })
-        : json(200, { id: r.id, slug: r.slug });
+        : json(200, { id: r.id, slug: r.slug, updatedAt: r.updatedAt });
     }
     if (key === "POST /v1/templates/push/batch") {
       const results = request.body.templates.map(pushOne);
@@ -170,6 +199,20 @@ export function createFakeApi() {
     library,
     requests,
     state,
+
+    /** A subject edit on the dashboard, which leaves the source alone. */
+    retitle(slug: string, subject: string) {
+      const row = templates.get(slug);
+      if (!row) {
+        throw new Error(`no template ${slug}`);
+      }
+      templates.set(slug, {
+        ...row,
+        subject,
+        lastEditedFrom: "dashboard",
+        updatedAt: tick(),
+      });
+    },
 
     /** Answer the next `times` matching requests yourself; null falls through. */
     on(

@@ -6,6 +6,11 @@ export type LockfileTemplateEntry = {
   id?: string;
   localHash: string;
   remoteHash?: string;
+  /**
+   * The server's `updatedAt` at the last push or pull. Sent as `ifUpdatedAt`,
+   * with `remoteHash` as `ifMatch`.
+   */
+  updatedAt?: string;
   sesTemplateName: string;
   lastPushed: string;
 };

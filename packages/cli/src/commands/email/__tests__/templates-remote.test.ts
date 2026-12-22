@@ -1133,6 +1133,7 @@ describe("templatesPull in a project, with shared library files", () => {
       remoteHash: sha(welcome("Welcome")),
       sesTemplateName: "welcome",
       lastPushed: "",
+      updatedAt: "2026-12-01T00:00:00.000Z",
     });
   });
 
@@ -1146,7 +1147,34 @@ describe("templatesPull in a project, with shared library files", () => {
     expect(api.requests.find((r) => r.method === "POST")?.body).toMatchObject({
       slug: "welcome",
       ifMatch: sha(welcome("Welcome")),
+      ifUpdatedAt: "2026-12-01T00:00:00.000Z",
     });
+  });
+
+  it("after a pull, a dashboard subject edit refuses a push of local changes", async () => {
+    await pull();
+    api.retitle("welcome", "Retitled");
+    await project.write("templates/welcome.tsx", welcome("mine"));
+
+    await push();
+
+    expect(api.templates.get("welcome")).toMatchObject({
+      subject: "Retitled",
+      source: welcome("Welcome"),
+    });
+    expect(process.exitCode).toBe(1);
+  });
+
+  it("a pull after a dashboard edit lets the next push through", async () => {
+    await pull();
+    api.retitle("welcome", "Retitled");
+    await pull();
+    await project.write("templates/welcome.tsx", welcome("mine"));
+
+    await push();
+
+    expect(process.exitCode).toBeUndefined();
+    expect(api.templates.get("welcome")?.source).toBe(welcome("mine"));
   });
 
   it("writes nothing and doesn't refuse when nothing changed", async () => {

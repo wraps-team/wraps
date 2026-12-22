@@ -43,7 +43,11 @@ import {
   jsonError,
   jsonSuccess,
 } from "../../../utils/shared/json-output.js";
-import { loadLockfile, saveLockfile } from "../../../utils/shared/lockfile.js";
+import {
+  type LockfileTemplateEntry,
+  loadLockfile,
+  saveLockfile,
+} from "../../../utils/shared/lockfile.js";
 import { DeploymentProgress } from "../../../utils/shared/output.js";
 import { resolvePushOrg } from "../../../utils/shared/push-org.js";
 
@@ -72,6 +76,8 @@ export type CompiledTemplate = {
   cliProjectPath: string;
   /** The source hash the dashboard held at the last push or pull. */
   ifMatch?: string;
+  /** The dashboard's `updatedAt` then. Set with `ifMatch`, never alone. */
+  ifUpdatedAt?: string;
 };
 
 export async function templatesPush(options: TemplatesPushOptions) {
@@ -185,11 +191,9 @@ export async function templatesPush(options: TemplatesPushOptions) {
         sourceHash,
         wrapsDir
       );
-      const lastSeen = lockfile.templates[slug]?.remoteHash;
       compiled.push({
         ...result,
-        ifMatch:
-          !options.force && isSourceHash(lastSeen) ? lastSeen : undefined,
+        ...(options.force ? {} : lastSeen(lockfile.templates[slug])),
       });
       progress.succeed(`Compiled ${pc.cyan(slug)}`);
     } catch (err) {
@@ -868,28 +872,69 @@ async function fetchRemoteTemplateSlugs(
 // ── API Push ──
 
 /**
- * A conflict on content the dashboard already has: an earlier push was
- * committed and its reply lost. It counts as pushed, so SES gets it too.
- * Only for a push that sent `ifMatch`; without one, a 409 means the
- * dashboard or the API edited the template.
+ * What the lockfile says the dashboard held, to send with a push. The hash
+ * covers the source only, so it goes with the write time or not at all:
+ * alone it would let a push replace a subject edited on the dashboard.
  */
-function alreadyStored(
-  t: CompiledTemplate,
-  currentSourceHash: string | null | undefined
-): boolean {
-  return t.ifMatch !== undefined && currentSourceHash === t.sourceHash;
+function lastSeen(
+  entry: LockfileTemplateEntry | undefined
+): Pick<CompiledTemplate, "ifMatch" | "ifUpdatedAt"> {
+  const { remoteHash, updatedAt } = entry ?? {};
+  return isSourceHash(remoteHash) && isServerTime(updatedAt)
+    ? { ifMatch: remoteHash, ifUpdatedAt: updatedAt }
+    : {};
 }
 
-/** A refusal by hash. An API that doesn't compare hashes reports no current one. */
-function changedSinceSeen(
-  t: CompiledTemplate,
-  currentSourceHash: string | null | undefined
-): boolean {
-  return t.ifMatch !== undefined && typeof currentSourceHash === "string";
+/** A time as the API writes it. It rejects anything else in `ifUpdatedAt`. */
+function isServerTime(value: unknown): value is string {
+  return (
+    typeof value === "string" &&
+    /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(value)
+  );
 }
 
-const changedMessage = (slug: string) =>
-  `${pc.cyan(slug)} was changed since your last push or pull. Use ${pc.bold("--force")} to overwrite.`;
+/** What a 409 says about one template. */
+type Refusal = {
+  lastEditedFrom?: string | null;
+  updatedAt?: string;
+  currentSourceHash?: string | null;
+};
+
+/**
+ * A conflict on content the dashboard already has from a push: an earlier one
+ * was committed and its reply lost. It counts as pushed, so SES gets it too.
+ * Only for a push that sent `ifMatch`; a dashboard or API write of the same
+ * source may hold another subject, so it stays a conflict.
+ */
+function alreadyStored(t: CompiledTemplate, refusal: Refusal): boolean {
+  return (
+    t.ifMatch !== undefined &&
+    refusal.lastEditedFrom === "cli" &&
+    refusal.currentSourceHash === t.sourceHash
+  );
+}
+
+/**
+ * The line for a refused template, or undefined for the wording an API that
+ * doesn't compare hashes gets (it reports no current one, and a pull there
+ * doesn't clear the refusal).
+ */
+function refusedMessage(
+  t: CompiledTemplate,
+  refusal: Refusal
+): string | undefined {
+  if (typeof refusal.currentSourceHash !== "string") {
+    return;
+  }
+  const from = refusal.lastEditedFrom;
+  if (from === "dashboard" || from === "api") {
+    const where = from === "api" ? "through the API" : "on the dashboard";
+    return `${pc.cyan(t.slug)} was edited ${where}. Pull first, or use ${pc.bold("--force")} to overwrite. A pull brings back the source only, so check the subject and preview text on the dashboard.`;
+  }
+  return t.ifMatch === undefined
+    ? undefined
+    : `${pc.cyan(t.slug)} was changed since your last push or pull. Use ${pc.bold("--force")} to overwrite.`;
+}
 
 /** Templates per `POST /v1/templates/push/batch` request (API Gateway stops at 30 s). */
 export const BATCH_CHUNK_SIZE = 50;
@@ -929,41 +974,41 @@ async function pushBatchChunk(
           cliProjectPath: t.cliProjectPath,
           force: force ?? false,
           ifMatch: force ? undefined : t.ifMatch,
+          ifUpdatedAt: force ? undefined : t.ifUpdatedAt,
         })),
       }),
     });
 
     if (Number(resp.status) === 409) {
       const data = (await resp.json()) as {
-        conflicts: Array<{
-          slug: string;
-          message: string;
-          currentSourceHash?: string | null;
-        }>;
-        results: Array<{ slug: string; id: string; status: string }>;
+        conflicts: Array<Refusal & { slug: string; message: string }>;
+        results: Array<{ slug: string; id: string; updatedAt?: string }>;
       };
       for (const c of data.conflicts ?? []) {
         const sent = chunk.find((t) => t.slug === c.slug);
-        if (!force && sent && alreadyStored(sent, c.currentSourceHash)) {
-          results.push({ slug: c.slug, success: true });
+        if (!force && sent && alreadyStored(sent, c)) {
+          results.push({
+            slug: c.slug,
+            updatedAt: c.updatedAt,
+            success: true,
+          });
           continue;
         }
         results.push({ slug: c.slug, success: false, conflict: true });
         progress.fail(
-          !force && sent && changedSinceSeen(sent, c.currentSourceHash)
-            ? changedMessage(c.slug)
-            : `${pc.cyan(c.slug)} was edited on the dashboard. Use ${pc.bold("--force")} to overwrite.`
+          (!force && sent && refusedMessage(sent, c)) ||
+            `${pc.cyan(c.slug)} was edited on the dashboard. Use ${pc.bold("--force")} to overwrite.`
         );
       }
-      for (const r of data.results ?? []) {
-        results.push({ slug: r.slug, id: r.id, success: true });
+      for (const { slug, id, updatedAt } of data.results ?? []) {
+        results.push({ slug, id, updatedAt, success: true });
       }
     } else if (resp.ok) {
       const data = (await resp.json()) as {
-        results: Array<{ slug: string; id: string; status: string }>;
+        results: Array<{ slug: string; id: string; updatedAt?: string }>;
       };
-      for (const r of data.results) {
-        results.push({ slug: r.slug, id: r.id, success: true });
+      for (const { slug, id, updatedAt } of data.results) {
+        results.push({ slug, id, updatedAt, success: true });
       }
     } else {
       const body = await resp.text();
@@ -1095,27 +1140,39 @@ export async function pushToAPI(
           cliProjectPath: t.cliProjectPath,
           force: force ?? false,
           ifMatch: force ? undefined : t.ifMatch,
+          ifUpdatedAt: force ? undefined : t.ifUpdatedAt,
         }),
       });
 
       if (Number(resp.status) === 409) {
-        const data = (await resp.json().catch(() => null)) as {
-          currentSourceHash?: string | null;
-        } | null;
-        if (!force && alreadyStored(t, data?.currentSourceHash)) {
-          results.push({ slug: t.slug, success: true });
+        const refusal = ((await resp.json().catch(() => null)) ??
+          {}) as Refusal;
+        if (!force && alreadyStored(t, refusal)) {
+          results.push({
+            slug: t.slug,
+            updatedAt: refusal.updatedAt,
+            success: true,
+          });
           progress.succeed(`Synced ${pc.cyan(t.slug)} to dashboard`);
         } else {
           results.push({ slug: t.slug, success: false, conflict: true });
           progress.fail(
-            !force && changedSinceSeen(t, data?.currentSourceHash)
-              ? changedMessage(t.slug)
-              : `${pc.cyan(t.slug)} was edited on the dashboard since your last push. Use ${pc.bold("--force")} to overwrite.`
+            (!force && refusedMessage(t, refusal)) ||
+              `${pc.cyan(t.slug)} was edited on the dashboard since your last push. Use ${pc.bold("--force")} to overwrite.`
           );
         }
       } else if (resp.ok) {
-        const data = (await resp.json()) as { id: string; slug: string };
-        results.push({ slug: data.slug, id: data.id, success: true });
+        const data = (await resp.json()) as {
+          id: string;
+          slug: string;
+          updatedAt?: string;
+        };
+        results.push({
+          slug: data.slug,
+          id: data.id,
+          updatedAt: data.updatedAt,
+          success: true,
+        });
         progress.succeed(`Synced ${pc.cyan(t.slug)} to dashboard`);
       } else {
         const body = await resp.text();

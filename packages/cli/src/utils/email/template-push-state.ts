@@ -39,7 +39,7 @@ export function nextTemplateEntry(input: {
   sourceHash: string;
   sesTemplateName: string;
   sesOk: boolean;
-  apiResult: { success: boolean; id?: string } | undefined;
+  apiResult: { success: boolean; id?: string; updatedAt?: string } | undefined;
   now: string;
 }): LockfileTemplateEntry | undefined {
   const { previous, sourceHash, sesTemplateName, sesOk, apiResult, now } =
@@ -53,6 +53,10 @@ export function nextTemplateEntry(input: {
     id: (apiOk ? apiResult?.id : undefined) ?? previous?.id,
     localHash: sesOk ? sourceHash : (previous?.localHash ?? ""),
     remoteHash: apiOk ? sourceHash : previous?.remoteHash,
+    // An older time than the server's is safe: it only refuses a dashboard or
+    // API edit, and those change the time.
+    updatedAt:
+      (apiOk ? apiResult?.updatedAt : undefined) ?? previous?.updatedAt,
     sesTemplateName,
     lastPushed: now,
   };
@@ -62,6 +66,8 @@ export function nextTemplateEntry(input: {
 export type TemplateApiResult = {
   slug: string;
   id?: string;
+  /** The server's `updatedAt` for what it now holds. */
+  updatedAt?: string;
   success: boolean;
   /** The dashboard refused: the template was edited there since the last push. */
   conflict?: boolean;

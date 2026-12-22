@@ -132,6 +132,7 @@ type PullRow = {
   id: string;
   slug?: string | null;
   source?: string | null;
+  updatedAt?: string;
 };
 
 type Failure = { code: string; message: string; suggestion: string };
@@ -1070,7 +1071,11 @@ type PlannedFile = {
   written: boolean;
 };
 
-type PulledFile = PlannedFile & { id: string; slug: string };
+type PulledFile = PlannedFile & {
+  id: string;
+  slug: string;
+  updatedAt?: string;
+};
 
 type LibraryPulledFile = PlannedFile & {
   /** Relative to `wraps/`, as the server and the lockfile name it. */
@@ -1129,6 +1134,7 @@ function planPullFiles(
       ...newPlannedFile(join(outDir, `${slug}.tsx`), row.source),
       id: row.id,
       slug,
+      updatedAt: row.updatedAt,
     });
   }
   return { files, skipped };
@@ -1348,7 +1354,7 @@ async function recordPull(
   // A hash recorded for a file push doesn't read would let push overwrite the
   // server with a copy that never saw this content.
   if (record.templatesDir === outDir) {
-    for (const { slug, source } of files) {
+    for (const { slug, source, updatedAt } of files) {
       if (existsSync(join(outDir, `${slug}.ts`))) {
         continue;
       }
@@ -1356,10 +1362,11 @@ async function recordPull(
       const entry = lockfile.templates[slug];
       // `localHash` is what SES holds, which a pull doesn't change.
       lockfile.templates[slug] = entry
-        ? { ...entry, remoteHash }
+        ? { ...entry, remoteHash, updatedAt }
         : {
             localHash: "",
             remoteHash,
+            updatedAt,
             sesTemplateName: sesTemplateNameFor(slug),
             lastPushed: "",
           };
