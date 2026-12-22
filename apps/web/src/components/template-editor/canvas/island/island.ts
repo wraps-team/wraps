@@ -227,7 +227,7 @@ type Session = {
  * How long a commit waits for the dashboard's answer before the island says it couldn't confirm the save. The
  * island stays read-only with the text: the dashboard may still be saving it, and ends the edit when it does.
  * If the commit was dropped on the way, the dashboard holds no commit, so a press elsewhere runs out its
- * `finish` and it refuses for no commit, which makes the island editable again.
+ * `finish` and it refuses for no commit (also when it had refused before), which makes the island editable again.
  */
 export const SAVE_DEADLINE_MS = 60_000;
 
@@ -1075,7 +1075,8 @@ export function createIsland(): IslandApi {
    * Takes an answer only for the commit that is saving (its `seq`), or a refusal for no commit while none is: a
    * timeout's refusal that crossed a late commit doesn't make the island editable under that commit's save.
    * Once the commit ran out of time, a refusal for no commit is taken too: the dashboard refuses for no commit
-   * only from its `finish` timeout, which runs only while it holds no commit, so this one was dropped.
+   * only from its `finish` timeout, with the edit open or already refused. It holds no commit then, so this one
+   * was dropped.
    */
   function answer(message: unknown) {
     const m = parseAnswer(message);

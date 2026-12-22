@@ -357,8 +357,8 @@ type TextSession = {
   waiters: Array<(saved: boolean) => void>;
   /** The wait for the frame's answer to `finish`, while one is out. */
   finishTimer?: ReturnType<typeof setTimeout>;
-  /** A commit was refused at least once. */
-  refused?: boolean;
+  /** The last refusal, once there was one: the finish timeout posts it again. */
+  refused?: { reason: string; retry: boolean };
 };
 
 function isTextField(target: EventTarget | null): boolean {
@@ -1109,7 +1109,7 @@ function createSession(queryClient: QueryClient, initial: Options) {
     seq?: number
   ) {
     session.phase = "refused";
-    session.refused = true;
+    session.refused = { reason, retry };
     set({ textEdit: { phase: "refused", id: session.id } });
     if (session.id !== null) {
       channel?.post({
@@ -1277,7 +1277,8 @@ function createSession(queryClient: QueryClient, initial: Options) {
    * Resolves true when nothing typed is left unsaved, false when the island
    * stays open with text that isn't saved. When the frame doesn't answer
    * `finish` within `FINISH_TIMEOUT_MS`, an open session is refused with
-   * "Couldn't save" (a refused one keeps its reason).
+   * "Couldn't save", and a refused one is refused again as it was: the island
+   * may be read-only, waiting on a commit that never got here.
    */
   function finishText(): Promise<boolean> {
     const session = text;
@@ -1297,11 +1298,11 @@ function createSession(queryClient: QueryClient, initial: Options) {
         if (text !== session || session.phase === "saving") {
           return;
         }
-        if (session.phase === "open") {
-          refuseText(session, COULDNT_SAVE, true);
-        } else {
-          settle(session, false);
-        }
+        const { reason, retry } = session.refused ?? {
+          reason: COULDNT_SAVE,
+          retry: true,
+        };
+        refuseText(session, reason, retry);
       }, FINISH_TIMEOUT_MS);
       channel?.post({ type: "wraps-canvas:finish" });
     }
