@@ -8,6 +8,8 @@ Subpath `./handlebars-rule` (`src/handlebars-rule.ts`, plan 099b): exposes `bare
 
 Subpath `./inline-schema` (`src/inline-schema.ts`): the runs schemas and types (`inlineRunsSchema`, `inlineRunSchema`, `inlineMarkSchema`, `MARK_TYPES`, `ATOM_TYPES`) for the dashboard's browser code and its canvas island. Its source graph must stay `inline-schema`, `inline/schema`, `inline/run-types` and `values`, with only `zod`; `test/inline-schema-subpath.test.ts` walks it. Put run-shape constants in the import-free `src/inline/run-types.ts`, never in `analyze.ts`.
 
+Subpath `./style-read` (`src/style-read.ts`, also exported by `src/index.ts`): `readStyle(props, key)` and `readStyles(props)`, with the `StyleRead`/`StyleProps` types, for the dashboard's browser code. They read an element's current value for a style key from its `props` (the engine's `DocProp[]` or the tree's JSON), in the order `styleOutcome` (`src/apply.ts`) writes in: `unset`, a `value` (inline `style` or `className` token), a named `token` with no CSS value here, or `code` (a non-literal `style` or entry, or a literal that isn't text or a number). They see props only, so callers handle library components themselves. Change one side's precedence, change the other: `test/style-read.test.ts` writes every `TAILWIND_STYLE_KEYS` key with `setStyle` and reads it back. Not every write reads back as written (for example, `fontWeight: "bold"` reads as the token `font-bold`, and a number written into a class reads with its unit). The module must import nothing but `tailwind-style`; `test/style-read-subpath.test.ts` walks the graph.
+
 ## Threat model (design §5.13)
 
 Templates are untrusted code from any org. The guarantees are split three ways:

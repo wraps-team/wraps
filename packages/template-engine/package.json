@@ -16,6 +16,10 @@
     "./inline-schema": {
       "types": "./dist/inline-schema.d.ts",
       "default": "./src/inline-schema.ts"
+    },
+    "./style-read": {
+      "types": "./dist/style-read.d.ts",
+      "default": "./src/style-read.ts"
     }
   },
   "scripts": {

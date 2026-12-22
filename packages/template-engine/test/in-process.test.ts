@@ -11,6 +11,7 @@ import {
   type ModuleSet,
   parse,
   parseInline,
+  readStyles,
   sourceHash,
   verifyHtml,
 } from "../src/index";
@@ -1065,6 +1066,50 @@ describe("parseInline and setInline are linear (guarantee (c))", () => {
       );
       expect(out.length).toBeGreaterThan(500_000);
       expect(out.split("\n").length).toBe(6001);
+    },
+    WALL_ALLOWANCE_MS
+  );
+});
+
+describe("readStyles on a className at MAX_CLASS_LENGTH", () => {
+  // Every row regex reads the whole class, in the browser: unclosed and
+  // over-long arbitrary values and near-miss prefixes, then tokens that match.
+  const nearMisses = [
+    `p-[${"1".repeat(65)}`,
+    `text-[${"1".repeat(65)}]`,
+    `w-[${"1".repeat(65)}`,
+    "border-[#",
+    "border-",
+    "max-w-[",
+    "rounded-",
+    "text-red-",
+    "font-[",
+    "leading-[",
+    "bg-[#fffffffff]",
+    "md:p-4",
+    "-mt-4",
+  ].join(" ");
+  const tail = "p-[8px] text-[#112233] text-center w-1/2";
+
+  it(
+    "reads every key within the bound",
+    () => {
+      const prepare = (f: number) => {
+        const length = Math.round(2048 * f) - tail.length - 1;
+        const filler = `${nearMisses} `.repeat(8).slice(0, length);
+        const cls = `${filler} ${tail}`;
+        return {
+          cls,
+          props: [{ name: "className", kind: "literal", value: cls }],
+        };
+      };
+      const full = prepare(1);
+      expect(full.cls.length).toBe(2048);
+      const reads = scales(prepare, (p) => readStyles(p.props));
+      expect(reads.padding).toMatchObject({ kind: "value", value: "8px" });
+      expect(reads.color).toMatchObject({ kind: "value", value: "#112233" });
+      expect(reads.textAlign).toMatchObject({ kind: "value", value: "center" });
+      expect(reads.width).toEqual({ kind: "token", token: "w-1/2" });
     },
     WALL_ALLOWANCE_MS
   );
