@@ -695,8 +695,8 @@ export const batchRoutes = createAuthenticatedRoutes("/v1/batch")
       );
 
       // `skipped` is derived from per-recipient rows (no batch_send counter);
-      // `sent` and `failed` stay on the counters. countBroadcastSkipped reads
-      // only the skipped rows, not every row of each batch.
+      // `sent` and `failed` stay on the counters. countBroadcastSkipped enters
+      // through message_send_batch_idx and filters each batch's rows on status.
       const skippedByBatch = await countBroadcastSkipped(
         batches.map((b) => b.id),
         authContext.organizationId

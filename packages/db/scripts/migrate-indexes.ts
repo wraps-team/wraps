@@ -100,16 +100,6 @@ async function run() {
       }
     }
 
-    for (const index of DROPPED_INDEXES) {
-      try {
-        console.log(`dropping ${index.name} (CONCURRENTLY)...`);
-        await pool.query(index.ddl);
-      } catch (err) {
-        console.error(`  ${index.name} DROP FAILED: ${describe(err)}`);
-        failed.push(index.name);
-      }
-    }
-
     // Validity, not existence. An invalid index exists in pg_class but the
     // planner will not use it, and IF NOT EXISTS will never replace it.
     const expected = CONCURRENT_INDEXES.map((i) => i.name).filter(
@@ -142,6 +132,21 @@ async function run() {
       );
     }
 
+    if (missing.length > 0 || invalid.length > 0 || failed.length > 0) {
+      console.error("skipping drops: creates not all valid");
+      process.exit(1);
+    }
+
+    for (const index of DROPPED_INDEXES) {
+      try {
+        console.log(`dropping ${index.name} (CONCURRENTLY)...`);
+        await pool.query(index.ddl);
+      } catch (err) {
+        console.error(`  ${index.name} DROP FAILED: ${describe(err)}`);
+        failed.push(index.name);
+      }
+    }
+
     // A drop that failed partway leaves the index present and INVALID.
     const { rows: leftover } = await pool.query<{ relname: string }>(
       `SELECT c.relname FROM pg_class c JOIN pg_index i ON i.indexrelid = c.oid
@@ -154,12 +159,7 @@ async function run() {
       );
     }
 
-    if (
-      missing.length > 0 ||
-      invalid.length > 0 ||
-      failed.length > 0 ||
-      leftover.length > 0
-    ) {
+    if (failed.length > 0 || leftover.length > 0) {
       process.exit(1);
     }
   } finally {

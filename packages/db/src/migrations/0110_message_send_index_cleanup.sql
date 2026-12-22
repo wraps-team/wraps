@@ -11,4 +11,5 @@
 --
 -- Leave room on heap pages for in-place (HOT) updates of the webhook status
 -- columns. Applies to newly written pages only; takes SHARE UPDATE EXCLUSIVE.
+-- Added by hand after drizzle-kit generate.
 ALTER TABLE "message_send" SET (fillfactor = 90);

@@ -128,7 +128,7 @@ export const CONCURRENT_INDEXES: ConcurrentIndex[] = [
   {
     name: "message_send_org_message_id_idx",
     purpose:
-      "A provider message id is unique per org: UNIQUE on (organization_id, message_id), replacing the global message_send_message_id_idx so one org's message id never blocks another's. Not yet declared in schema/batch.ts: the migration that declares it also drops the global index, and only after this one is built and valid everywhere. Rows are globally unique today, so the build cannot fail on data.",
+      "A provider message id is unique per org: UNIQUE on (organization_id, message_id), replacing the global message_send_message_id_idx so one org's message id never blocks another's. Not yet declared in schema/batch.ts: a future migration may declare it and drop the global index; until then batch-sender matches both names. Rows are globally unique today, so the build cannot fail on data.",
     ddl: 'CREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS "message_send_org_message_id_idx" ON "message_send" ("organization_id", "message_id")',
   },
   {
