@@ -28,6 +28,9 @@ const PALETTE =
   "slate|gray|zinc|neutral|stone|mauve|olive|mist|taupe|red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose";
 const COLOR_NAME = `(?:white|black|transparent|current|(?:${PALETTE})-\\d{2,3})`;
 
+/** Longest class list `setStyle` rewrites a token in; a longer one gets an inline style. */
+export const MAX_CLASS_LENGTH = 2048;
+
 const SIDES: Record<string, string> = {
   Top: "t",
   Right: "r",
@@ -184,12 +187,32 @@ for (const [side, letter] of Object.entries(SIDES)) {
   }
 }
 
+/** Matches (globally) every token of the row in a class list. */
+function tokensOf(row: Row): RegExp {
+  return new RegExp(`${START}${row.token}${END}`, "g");
+}
+
+const rowOf = (key: string): Row | undefined =>
+  Object.hasOwn(ROWS, key) ? ROWS[key] : undefined;
+
+/**
+ * The last token in `className` that sets CSS key `key`, or null when there is
+ * none or the list is too long for `setStyle` to rewrite.
+ */
+export function classTokenOf(key: string, className: string): string | null {
+  const row = rowOf(key);
+  if (!row || className.length > MAX_CLASS_LENGTH) {
+    return null;
+  }
+  return className.match(tokensOf(row))?.at(-1) ?? null;
+}
+
 /** The Tailwind rewrite for `key: value`, or null when the key has no row or the value has no token form. */
 export function tailwindRewrite(
   key: string,
   value: string | number
 ): TailwindRewrite | null {
-  const row = Object.hasOwn(ROWS, key) ? ROWS[key] : undefined;
+  const row = rowOf(key);
   if (!row) {
     return null;
   }
@@ -198,10 +221,7 @@ export function tailwindRewrite(
   if (token === null || !new RegExp(`^${row.token}$`).test(token)) {
     return null;
   }
-  return {
-    existing: new RegExp(`${START}${row.token}${END}`, "g"),
-    token,
-  };
+  return { existing: tokensOf(row), token };
 }
 
 /** The CSS keys `setStyle` can rewrite as a Tailwind token. */
