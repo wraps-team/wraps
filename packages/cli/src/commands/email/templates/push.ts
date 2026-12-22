@@ -11,9 +11,22 @@ import {
   loadWrapsConfig,
   transformVariablesForSes,
 } from "../../../utils/email/template-compiler.js";
+import { isSourceHash } from "../../../utils/email/template-library.js";
+import {
+  hasLibraryWork,
+  heldTemplates,
+  type LibraryOutcome,
+  type LibraryReport,
+  libraryReport,
+  planLibraryPush,
+  previewLibraryPush,
+  recordSynced,
+  runLibraryPush,
+} from "../../../utils/email/template-library-push.js";
 import {
   isTemplateUnchanged,
   nextTemplateEntry,
+  sesTemplateNameFor,
   summarizeTemplatePush,
   type TemplateApiResult,
   templatesForSes,
@@ -42,6 +55,7 @@ type TemplatesPushOptions = {
   json?: boolean;
   token?: string;
   org?: string;
+  verbose?: boolean;
 };
 
 export type CompiledTemplate = {
@@ -56,6 +70,8 @@ export type CompiledTemplate = {
   variables: Array<{ name: string; fallback?: string }>;
   sesTemplateName: string;
   cliProjectPath: string;
+  /** The source hash the dashboard held at the last push or pull. */
+  ifMatch?: string;
 };
 
 export async function templatesPush(options: TemplatesPushOptions) {
@@ -169,7 +185,12 @@ export async function templatesPush(options: TemplatesPushOptions) {
         sourceHash,
         wrapsDir
       );
-      compiled.push(result);
+      const lastSeen = lockfile.templates[slug]?.remoteHash;
+      compiled.push({
+        ...result,
+        ifMatch:
+          !options.force && isSourceHash(lastSeen) ? lastSeen : undefined,
+      });
       progress.succeed(`Compiled ${pc.cyan(slug)}`);
     } catch (err) {
       const errMsg = err instanceof Error ? err.message : String(err);
@@ -178,12 +199,58 @@ export async function templatesPush(options: TemplatesPushOptions) {
     }
   }
 
-  if (compiled.length === 0 && compileErrors.length === 0) {
+  // Library files are compared and uploaded whether or not any template
+  // changed: a component-only edit changes no template source.
+  const check = checkApiTarget(target);
+  const libraryTarget = check.ok
+    ? { target: check.target, orgId: org?.id }
+    : null;
+  const libraryPlan = await planLibraryPush({
+    wrapsDir,
+    templatesDir,
+    templates: options.template
+      ? await discoverTemplates(templatesDir)
+      : templateFiles,
+    selected: templateFiles,
+    lockfile,
+    to: libraryTarget,
+    force: options.force === true,
+  });
+  if (libraryPlan.notice) {
+    progress.info(libraryPlan.notice);
+  }
+  if (options.verbose) {
+    for (const line of libraryPlan.verbose) {
+      progress.info(line);
+    }
+  }
+  const compiledSlugs = compiled.map((t) => t.slug);
+
+  if (
+    compiled.length === 0 &&
+    compileErrors.length === 0 &&
+    !hasLibraryWork(libraryPlan)
+  ) {
+    const outcome = previewLibraryPush(libraryPlan);
+    // Files the server already holds are recorded even when nothing is sent.
+    if (
+      !options.dryRun &&
+      recordSynced(lockfile, libraryPlan, outcome.unchanged)
+    ) {
+      lockfile.org = org?.slug ?? config.org;
+      await saveLockfile(wrapsDir, lockfile);
+    }
     if (isJsonMode()) {
       jsonSuccess("email.templates.push", {
         pushed: [],
         unchanged,
         errors: [],
+        library: libraryReport({
+          plan: libraryPlan,
+          outcome,
+          compiled: compiledSlugs,
+          inSes: [],
+        }),
       });
     } else {
       clack.log.info(
@@ -195,10 +262,19 @@ export async function templatesPush(options: TemplatesPushOptions) {
 
   // Dry run: show what would be pushed
   if (options.dryRun) {
+    const outcome = previewLibraryPush(libraryPlan);
+    const held = heldTemplates(libraryPlan, outcome);
+    const wouldPush = compiled.filter((t) => !held.has(t.slug));
+    const library = libraryReport({
+      plan: libraryPlan,
+      outcome,
+      compiled: compiledSlugs,
+      inSes: wouldPush.map((t) => t.slug),
+    });
     if (isJsonMode()) {
       jsonSuccess("email.templates.push", {
         dryRun: true,
-        wouldPush: compiled.map((t) => ({
+        wouldPush: wouldPush.map((t) => ({
           slug: t.slug,
           subject: t.subject,
           emailType: t.emailType,
@@ -206,12 +282,19 @@ export async function templatesPush(options: TemplatesPushOptions) {
         })),
         unchanged,
         errors: compileErrors,
+        library,
       });
     } else {
       console.log();
       clack.log.info(pc.bold("Dry run — no changes made"));
       console.log();
-      for (const t of compiled) {
+      for (const path of library.uploaded) {
+        console.log(`  ${pc.green("●")} ${pc.cyan(path)} — would upload`);
+      }
+      for (const c of library.conflicts) {
+        console.log(`  ${pc.red("✕")} ${pc.red(c.path)} — ${c.message}`);
+      }
+      for (const t of wouldPush) {
         console.log(
           `  ${pc.green("●")} ${pc.cyan(t.slug)} — ${t.subject} (${t.variables.length} variables)`
         );
@@ -222,6 +305,7 @@ export async function templatesPush(options: TemplatesPushOptions) {
       for (const e of compileErrors) {
         console.log(`  ${pc.red("✕")} ${pc.red(e.slug)} — ${e.error}`);
       }
+      printLibraryEffects(library);
       console.log();
     }
     return;
@@ -243,14 +327,43 @@ export async function templatesPush(options: TemplatesPushOptions) {
     return;
   }
 
+  // Library files first: the server compiles each template against them.
+  let outcome: LibraryOutcome = {
+    uploaded: [],
+    unchanged: [],
+    problems: [],
+  };
+  if (libraryTarget) {
+    outcome = await runLibraryPush(libraryPlan, libraryTarget, {
+      uploaded: (path) => progress.succeed(`Uploaded ${pc.cyan(path)}`),
+      failed: (error) =>
+        progress.fail(`${error.message} ${error.suggestion ?? ""}`),
+    });
+    const synced = [...outcome.uploaded, ...outcome.unchanged];
+    // Saved now, so a failure further on doesn't lose what the server holds.
+    if (recordSynced(lockfile, libraryPlan, synced)) {
+      lockfile.org = org?.slug ?? config.org;
+      await saveLockfile(wrapsDir, lockfile);
+    }
+  }
+  // A template whose component isn't on the server goes to neither the
+  // dashboard nor SES: SES would hold HTML the server can't reproduce.
+  const held = heldTemplates(libraryPlan, outcome);
+  const sendable = compiled.filter((t) => !held.has(t.slug));
+
   // Dashboard first: a template edited on the dashboard comes back as a
   // conflict and is not sent to SES.
   const apiResults = await pushToAPI(
-    compiled,
+    sendable,
     target,
     progress,
     options.force,
     org?.id
+  );
+  apiResults.push(
+    ...[...held]
+      .filter((slug) => compiledSlugs.includes(slug))
+      .map((slug) => ({ slug, success: false, conflict: true }))
   );
   const sesTargets = templatesForSes(compiled, apiResults);
   const sesResults =
@@ -281,15 +394,33 @@ export async function templatesPush(options: TemplatesPushOptions) {
   await saveLockfile(wrapsDir, lockfile);
 
   const summary = summarizeTemplatePush({
-    compiledSlugs: compiled.map((t) => t.slug),
+    compiledSlugs,
     sesResults,
     apiResults,
   });
+  const library = libraryReport({
+    plan: libraryPlan,
+    outcome,
+    compiled: compiledSlugs,
+    inSes: sesResults.filter((r) => r.success).map((r) => r.slug),
+  });
+  // Held templates are listed under the file that held them.
+  const templateConflicts = summary.conflicts.filter((s) => !held.has(s));
+  const changedFiles = library.conflicts.filter(
+    (c) => c.code === "LIBRARY_CONFLICT"
+  );
+  const failedFiles = library.conflicts.filter(
+    (c) => c.code !== "LIBRARY_CONFLICT"
+  );
   const failedCount = summary.failed.length + compileErrors.length;
+  const success =
+    summary.conflicts.length === 0 &&
+    library.conflicts.length === 0 &&
+    failedCount === 0;
 
   // Output results
   if (isJsonMode()) {
-    if (summary.conflicts.length === 0 && failedCount === 0) {
+    if (success) {
       jsonSuccess("email.templates.push", {
         pushed: summary.pushed.map((slug) => ({
           slug,
@@ -299,17 +430,33 @@ export async function templatesPush(options: TemplatesPushOptions) {
         })),
         unchanged,
         errors: [],
+        library,
       });
-    } else if (summary.conflicts.length > 0) {
-      jsonError("email.templates.push", {
-        code: "CONFLICT",
-        message: `${summary.conflicts.length} template(s) were edited on the dashboard since the last push: ${summary.conflicts.join(", ")}`,
-      });
+    } else if (templateConflicts.length > 0 || changedFiles.length > 0) {
+      const messages = [
+        templateConflicts.length > 0
+          ? `${templateConflicts.length} template(s) were changed elsewhere since the last push: ${templateConflicts.join(", ")}`
+          : "",
+        changedFiles.length > 0
+          ? `${changedFiles.length} library file(s) were changed elsewhere: ${changedFiles.map((c) => c.path).join(", ")}`
+          : "",
+      ].filter(Boolean);
+      jsonError(
+        "email.templates.push",
+        { code: "CONFLICT", message: messages.join(". ") },
+        { library }
+      );
     } else {
-      jsonError("email.templates.push", {
-        code: "PUSH_FAILED",
-        message: `${failedCount} template(s) failed: ${[...summary.failed, ...compileErrors.map((e) => e.slug)].join(", ")}`,
-      });
+      const names = [
+        ...failedFiles.map((c) => c.path),
+        ...summary.failed,
+        ...compileErrors.map((e) => e.slug),
+      ];
+      jsonError(
+        "email.templates.push",
+        { code: "PUSH_FAILED", message: `Failed: ${names.join(", ")}` },
+        { library }
+      );
     }
   } else {
     console.log();
@@ -323,14 +470,15 @@ export async function templatesPush(options: TemplatesPushOptions) {
     if (unchanged.length > 0) {
       clack.log.info(`${unchanged.length} unchanged (use --force to re-push)`);
     }
-    if (summary.conflicts.length > 0) {
+    if (templateConflicts.length > 0) {
       clack.log.error(
-        `${summary.conflicts.length} template(s) skipped due to dashboard edits. Use --force to overwrite.`
+        `${templateConflicts.length} template(s) skipped because they were changed elsewhere. Use --force to overwrite.`
       );
-      for (const slug of summary.conflicts) {
+      for (const slug of templateConflicts) {
         console.log(`  ${pc.yellow("!")} ${pc.cyan(slug)}`);
       }
     }
+    printLibraryEffects(library);
     if (summary.failed.length > 0) {
       clack.log.error(`${summary.failed.length} template(s) failed to push`);
     }
@@ -341,15 +489,39 @@ export async function templatesPush(options: TemplatesPushOptions) {
   }
 
   trackCommand("email:templates:push", {
-    success: summary.conflicts.length === 0 && failedCount === 0,
+    success,
     duration_ms: Date.now() - startTime,
     pushed_count: summary.pushed.length,
     unchanged_count: unchanged.length,
     error_count: failedCount,
+    library_uploaded_count: library.uploaded.length,
+    library_problem_count: library.conflicts.length,
   });
 
-  if (summary.conflicts.length > 0 || failedCount > 0) {
+  if (!success) {
     process.exitCode = 1;
+  }
+}
+
+/** The templates a library file held back, and those it left behind in SES. */
+function printLibraryEffects(library: LibraryReport): void {
+  const list = (entries: Array<{ path: string; templates: string[] }>) => {
+    for (const { path, templates } of entries) {
+      console.log(`  ${pc.cyan(path)}: ${templates.join(", ")}`);
+    }
+  };
+  const held = library.conflicts.filter((c) => c.templates.length > 0);
+  if (held.length > 0) {
+    clack.log.error(
+      "Templates held back because a library file they import was not uploaded:"
+    );
+    list(held);
+  }
+  if (library.behind.length > 0) {
+    clack.log.warn(
+      "Not pushed in this run, so SES still holds what their last push built:"
+    );
+    list(library.behind);
   }
 }
 
@@ -429,11 +601,7 @@ async function compileTemplate(
   const sesSubject = transformVariablesForSes(subject);
   const sesHtml = transformVariablesForSes(html);
   const sesText = transformVariablesForSes(text);
-  const sesTemplateName = slug
-    .replace(/[^a-zA-Z0-9-_]/g, "-")
-    .replace(/-+/g, "-")
-    .replace(/^-|-$/g, "")
-    .substring(0, 64);
+  const sesTemplateName = sesTemplateNameFor(slug);
 
   return {
     slug,
@@ -699,6 +867,30 @@ async function fetchRemoteTemplateSlugs(
 
 // ── API Push ──
 
+/**
+ * A conflict on content the dashboard already has: an earlier push was
+ * committed and its reply lost. It counts as pushed, so SES gets it too.
+ * Only for a push that sent `ifMatch`; without one, a 409 means the
+ * dashboard or the API edited the template.
+ */
+function alreadyStored(
+  t: CompiledTemplate,
+  currentSourceHash: string | null | undefined
+): boolean {
+  return t.ifMatch !== undefined && currentSourceHash === t.sourceHash;
+}
+
+/** A refusal by hash. An API that doesn't compare hashes reports no current one. */
+function changedSinceSeen(
+  t: CompiledTemplate,
+  currentSourceHash: string | null | undefined
+): boolean {
+  return t.ifMatch !== undefined && typeof currentSourceHash === "string";
+}
+
+const changedMessage = (slug: string) =>
+  `${pc.cyan(slug)} was changed since your last push or pull. Use ${pc.bold("--force")} to overwrite.`;
+
 /** Templates per `POST /v1/templates/push/batch` request (API Gateway stops at 30 s). */
 export const BATCH_CHUNK_SIZE = 50;
 
@@ -736,25 +928,35 @@ async function pushBatchChunk(
           sesTemplateName: t.sesTemplateName,
           cliProjectPath: t.cliProjectPath,
           force: force ?? false,
+          ifMatch: force ? undefined : t.ifMatch,
         })),
       }),
     });
 
     if (Number(resp.status) === 409) {
       const data = (await resp.json()) as {
-        conflicts: Array<{ slug: string; message: string }>;
+        conflicts: Array<{
+          slug: string;
+          message: string;
+          currentSourceHash?: string | null;
+        }>;
         results: Array<{ slug: string; id: string; status: string }>;
       };
       for (const c of data.conflicts ?? []) {
+        const sent = chunk.find((t) => t.slug === c.slug);
+        if (!force && sent && alreadyStored(sent, c.currentSourceHash)) {
+          results.push({ slug: c.slug, success: true });
+          continue;
+        }
         results.push({ slug: c.slug, success: false, conflict: true });
+        progress.fail(
+          !force && sent && changedSinceSeen(sent, c.currentSourceHash)
+            ? changedMessage(c.slug)
+            : `${pc.cyan(c.slug)} was edited on the dashboard. Use ${pc.bold("--force")} to overwrite.`
+        );
       }
       for (const r of data.results ?? []) {
         results.push({ slug: r.slug, id: r.id, success: true });
-      }
-      for (const c of data.conflicts ?? []) {
-        progress.fail(
-          `${pc.cyan(c.slug)} was edited on the dashboard. Use ${pc.bold("--force")} to overwrite.`
-        );
       }
     } else if (resp.ok) {
       const data = (await resp.json()) as {
@@ -892,14 +1094,25 @@ export async function pushToAPI(
           sesTemplateName: t.sesTemplateName,
           cliProjectPath: t.cliProjectPath,
           force: force ?? false,
+          ifMatch: force ? undefined : t.ifMatch,
         }),
       });
 
       if (Number(resp.status) === 409) {
-        results.push({ slug: t.slug, success: false, conflict: true });
-        progress.fail(
-          `${pc.cyan(t.slug)} was edited on the dashboard since your last push. Use ${pc.bold("--force")} to overwrite.`
-        );
+        const data = (await resp.json().catch(() => null)) as {
+          currentSourceHash?: string | null;
+        } | null;
+        if (!force && alreadyStored(t, data?.currentSourceHash)) {
+          results.push({ slug: t.slug, success: true });
+          progress.succeed(`Synced ${pc.cyan(t.slug)} to dashboard`);
+        } else {
+          results.push({ slug: t.slug, success: false, conflict: true });
+          progress.fail(
+            !force && changedSinceSeen(t, data?.currentSourceHash)
+              ? changedMessage(t.slug)
+              : `${pc.cyan(t.slug)} was edited on the dashboard since your last push. Use ${pc.bold("--force")} to overwrite.`
+          );
+        }
       } else if (resp.ok) {
         const data = (await resp.json()) as { id: string; slug: string };
         results.push({ slug: data.slug, id: data.id, success: true });

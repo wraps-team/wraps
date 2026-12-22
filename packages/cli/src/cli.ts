@@ -1574,6 +1574,7 @@ async function run() {
                 json: flags.json,
                 token: flags.token,
                 org: flags.org,
+                verbose: flags.verbose,
               });
               break;
 
@@ -3161,6 +3162,7 @@ async function run() {
           json: flags.json,
           token: flags.token,
           org: flags.org,
+          verbose: flags.verbose,
         });
         break;
 

@@ -1,5 +1,14 @@
 import type { LockfileTemplateEntry } from "../shared/lockfile.js";
 
+/** The SES template name push gives a slug. */
+export function sesTemplateNameFor(slug: string): string {
+  return slug
+    .replace(/[^a-zA-Z0-9-_]/g, "-")
+    .replace(/-+/g, "-")
+    .replace(/^-|-$/g, "")
+    .substring(0, 64);
+}
+
 /**
  * Whether a template can be skipped on push. When a dashboard is configured,
  * the dashboard must also have accepted this exact source, so a sync that
@@ -40,7 +49,8 @@ export function nextTemplateEntry(input: {
     return;
   }
   return {
-    id: apiOk ? apiResult?.id : previous?.id,
+    // A push found already stored comes back with no id.
+    id: (apiOk ? apiResult?.id : undefined) ?? previous?.id,
     localHash: sesOk ? sourceHash : (previous?.localHash ?? ""),
     remoteHash: apiOk ? sourceHash : previous?.remoteHash,
     sesTemplateName,
