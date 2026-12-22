@@ -457,6 +457,7 @@ function isReadOnly(path: string, mode: number): Promise<boolean> {
 async function removeTemporary(job: Job, temporary: string): Promise<void> {
   try {
     await rm(temporary, { force: true });
+    // baseline:allow-next-line no-swallowed-errors — reported on the file's result
   } catch {
     const left = `A temporary file was left at ${label(`templates/${basename(temporary)}`)}: delete it.`;
     const { error } = job.result;
