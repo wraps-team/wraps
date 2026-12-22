@@ -1318,6 +1318,23 @@ describe("templatesPull in a project, with shared library files", () => {
     expect(warned()).toEqual([]);
   });
 
+  for (const [status, message, suggestion] of [
+    [403, "not allowed to read templates (403)", "template read access"],
+    [404, "the server no longer has it (404)", "Run the command again."],
+    [500, "the server failed (500)", "Run the command again."],
+  ] as const) {
+    it(`says what a pull can do about a ${status} on a library download`, async () => {
+      api.on("GET", /library\/file/, () => new Response("{}", { status }));
+
+      const env = await pull();
+
+      expect(env.error).toMatchObject({
+        message: expect.stringContaining(message),
+        suggestion: expect.stringContaining(suggestion),
+      });
+    });
+  }
+
   it("needs --yes for a file that exists, differs and has no lockfile record", async () => {
     await project.write(FOOTER, footer("local"));
 

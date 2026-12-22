@@ -770,6 +770,50 @@ const CLI_ERROR_SECTIONS: ErrorSection[] = [
         solution:
           "Use --force to overwrite: wraps email templates init --force",
       },
+      {
+        code: "LIBRARY_CONFLICT",
+        message: "<path> was changed since your last push or pull",
+        solution:
+          "Run wraps email templates pull to see which local files differ, or push with --force to replace the server's copy",
+      },
+      {
+        code: "LIBRARY_NOT_AUTHENTICATED",
+        message:
+          "The API rejected your sign-in (401) for a shared template file",
+        solution: "Run wraps auth login, or pass a valid key with --token",
+      },
+      {
+        code: "LIBRARY_FORBIDDEN",
+        message: "You are not allowed to read or write templates (403)",
+        solution: "Use a session or API key with template access",
+      },
+      {
+        code: "LIBRARY_NOT_FOUND",
+        message: "The server has no template library (404)",
+        solution: "Run the command again",
+      },
+      {
+        code: "LIBRARY_RATE_LIMITED",
+        message: "Too many requests (429), still refused after waiting",
+        solution: "Wait a minute, then retry",
+      },
+      {
+        code: "LIBRARY_SERVER_ERROR",
+        message:
+          "The server failed while reading or writing a shared template file",
+        solution:
+          "Run the command again; the next push retries a failed upload",
+      },
+      {
+        code: "LIBRARY_NO_RESPONSE",
+        message: "No response from the API for a shared template file",
+        solution: "Check your network connection, then retry",
+      },
+      {
+        code: "LIBRARY_REFUSED",
+        message: "The API refused a shared template file",
+        solution: "Fix what the message names, then retry",
+      },
     ],
   },
   {

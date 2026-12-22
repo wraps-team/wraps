@@ -211,10 +211,14 @@ async function libraryFetch(
 /** A failed library request: one message and code per status. `what` starts the sentence. */
 async function statusError(
   what: string,
-  response: Response
+  response: Response,
+  access: "read" | "write"
 ): Promise<WrapsError> {
   const { status } = response;
-  const retry = "Push again; the next push retries it.";
+  const retry =
+    access === "write"
+      ? "Push again; the next push retries it."
+      : "Run the command again.";
   if (status === 401) {
     return new WrapsError(
       `${what}: the API rejected your sign-in (401).`,
@@ -224,14 +228,16 @@ async function statusError(
   }
   if (status === 403) {
     return new WrapsError(
-      `${what}: you are not allowed to write templates (403).`,
+      `${what}: you are not allowed to ${access} templates (403).`,
       "LIBRARY_FORBIDDEN",
-      "Use a session or API key with template write access."
+      `Use a session or API key with template ${access} access.`
     );
   }
   if (status === 404) {
     return new WrapsError(
-      `${what}: the server has no template library (404).`,
+      access === "write"
+        ? `${what}: the server has no template library (404).`
+        : `${what}: the server no longer has it (404).`,
       "LIBRARY_NOT_FOUND",
       retry
     );
@@ -293,7 +299,10 @@ export async function listServerLibrary(
       return { kind: "absent" };
     }
     if (!response.ok) {
-      return { kind: "failed", error: await statusError(what, response) };
+      return {
+        kind: "failed",
+        error: await statusError(what, response, "read"),
+      };
     }
     const body = (await response.json()) as { files: ServerLibraryFile[] };
     if (!Array.isArray(body.files)) {
@@ -325,7 +334,7 @@ export async function getServerLibraryFile(
     throw noResponseError(what, err);
   }
   if (!response.ok) {
-    throw await statusError(what, response);
+    throw await statusError(what, response, "read");
   }
   if (typeof body?.source !== "string") {
     throw noResponseError(what, new Error("the response has no source"));
@@ -425,7 +434,10 @@ export async function uploadLibraryFile(
         ? { kind: "unchanged" }
         : { kind: "failed", error: changedError(file.path) };
     }
-    return { kind: "failed", error: await statusError(what, response) };
+    return {
+      kind: "failed",
+      error: await statusError(what, response, "write"),
+    };
   } catch (err) {
     return { kind: "failed", error: noResponseError(what, err) };
   }
