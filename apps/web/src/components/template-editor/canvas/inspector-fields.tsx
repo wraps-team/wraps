@@ -14,10 +14,12 @@ import {
 import { Textarea } from "@wraps/ui/components/ui/textarea";
 import {
   type KeyboardEvent,
+  type MutableRefObject,
   type ReactNode,
   useEffect,
   useId,
   useRef,
+  useState,
 } from "react";
 
 /** A field's commit handler; resolving true means the edit was applied. */
@@ -45,13 +47,28 @@ function lengthValue(typed: string, unitless: boolean): string | null {
   return null;
 }
 
+const isFocused = (el: Element) => el === el.ownerDocument.activeElement;
+
+/** Puts the tree's value in an input, as what it now shows. */
+function fill(
+  el: HTMLInputElement | HTMLTextAreaElement,
+  shown: MutableRefObject<string>,
+  value: string
+) {
+  el.value = value;
+  // Read back: the input can rewrite what it is given (line breaks).
+  shown.current = el.value;
+}
+
 /**
- * A field's commit, shared by the text inputs. It skips a value equal to the
- * last one applied or read from the tree, or the one in flight (Enter then
- * blur sends one edit, not two), and shows the tree's value again unless the
- * field has focus. A value that isn't applied (refused, dropped or failed)
+ * A field's commit, shared by the text inputs. `shown` is the text the field
+ * last showed or committed: while the input still holds it the field is
+ * untouched, sends nothing and takes the tree's new value even with focus.
+ * Typed text is sent when it differs from the last value asked for while that
+ * is in flight, else from the tree's (Enter then blur sends one edit, not
+ * two). When the latest edit isn't applied (refused, dropped or failed) it
  * can be committed again (blur commits it), and the tree's value comes back
- * once a commit fails with the field unfocused.
+ * once the field is unfocused.
  */
 function useCommitField<E extends HTMLInputElement | HTMLTextAreaElement>(
   value: string,
@@ -59,48 +76,80 @@ function useCommitField<E extends HTMLInputElement | HTMLTextAreaElement>(
   normalise?: Normalise
 ) {
   const ref = useRef<E>(null);
-  const last = useRef(value);
-  const inFlight = useRef<string | null>(null);
+  const shown = useRef(value);
   const tree = useRef(value);
   tree.current = value;
+  /** The latest edit sent, until it settles. */
+  const inFlight = useRef<{ value: string } | null>(null);
   const showTree = () => {
     const el = ref.current;
-    if (el && el !== el.ownerDocument.activeElement) {
-      el.value = tree.current;
+    if (el && !isFocused(el)) {
+      fill(el, shown, tree.current);
     }
   };
   useEffect(() => {
-    last.current = value;
     const el = ref.current;
-    if (el && el !== el.ownerDocument.activeElement) {
-      el.value = value;
+    if (el && (!isFocused(el) || el.value === shown.current)) {
+      fill(el, shown, value);
     }
   }, [value]);
-  const commit = async (typed: string) => {
-    // Left as written: compared before normalising, which would change it.
-    if (typed === last.current) {
-      return;
-    }
-    const next = normalise ? normalise(typed) : typed;
-    if (next === null || next === last.current) {
-      showTree();
-      return;
-    }
-    if (next === inFlight.current) {
-      return;
-    }
-    inFlight.current = next;
+  const send = async (next: string) => {
+    const request = { value: next };
+    inFlight.current = request;
     const applied = await onCommit(next);
-    if (inFlight.current === next) {
-      inFlight.current = null;
+    // A newer edit was sent since: this one says nothing about the field.
+    if (inFlight.current !== request) {
+      return;
     }
-    if (applied) {
-      last.current = next;
-    } else {
+    inFlight.current = null;
+    if (!applied) {
+      shown.current = tree.current;
       showTree();
     }
   };
+  const commit = (typed: string) => {
+    // Untouched: compared as written, before anything normalises it.
+    if (typed === shown.current) {
+      if (!inFlight.current) {
+        showTree();
+      }
+      return;
+    }
+    shown.current = typed;
+    const next = normalise ? normalise(typed) : typed;
+    const asked = inFlight.current?.value ?? tree.current;
+    if (next === null || next === asked) {
+      // Already asked for and still in flight: the typing stays until it lands.
+      if (next === null || !inFlight.current) {
+        showTree();
+      }
+      return;
+    }
+    send(next);
+  };
   return { ref, commit };
+}
+
+/**
+ * The value a picker shows: the one asked for until its edit settles, then
+ * the tree's. Asking for what is shown sends nothing.
+ */
+export function useRequested<T extends string>(
+  value: T,
+  onCommit: (next: T) => Promise<boolean> | boolean
+) {
+  const [requested, setRequested] = useState<{ value: T } | null>(null);
+  const shown = requested ? requested.value : value;
+  const request = async (next: T) => {
+    if (next === shown) {
+      return;
+    }
+    const mine = { value: next };
+    setRequested(mine);
+    await onCommit(next);
+    setRequested((current) => (current === mine ? null : current));
+  };
+  return [shown, request] as const;
 }
 
 function Hint({ id, children }: { id?: string; children: ReactNode }) {
@@ -164,8 +213,9 @@ export function CommitInput({
   onCommit: CommitHandler;
 }) {
   const id = useId();
-  const field = useCommitField<HTMLInputElement>(value, onCommit, normalise);
-  const commit = (next: string) => field.commit(next.trim());
+  const field = useCommitField<HTMLInputElement>(value, onCommit, (typed) =>
+    normalise ? normalise(typed.trim()) : typed.trim()
+  );
   return (
     <div className="min-w-0 space-y-1.5">
       <Label htmlFor={id}>{label}</Label>
@@ -175,11 +225,11 @@ export function CommitInput({
         defaultValue={value}
         disabled={disabled}
         id={id}
-        onBlur={(e) => commit(e.currentTarget.value)}
+        onBlur={(e) => field.commit(e.currentTarget.value)}
         onKeyDown={(e) => {
           if (e.key === "Enter") {
             e.preventDefault();
-            commit(e.currentTarget.value);
+            field.commit(e.currentTarget.value);
           }
         }}
         placeholder={placeholder}
@@ -259,8 +309,11 @@ export function WeightSelect({
   onCommit: CommitHandler;
 }) {
   const id = useId();
-  const listed =
-    read.kind === "value" && WEIGHTS.some((w) => w.value === read.value);
+  const [value, request] = useRequested(
+    read.kind === "value" ? read.value : "",
+    onCommit
+  );
+  const listed = WEIGHTS.some((w) => w.value === value);
   const code = read.kind === "code";
   return (
     <div className="min-w-0 space-y-1.5">
@@ -269,8 +322,8 @@ export function WeightSelect({
       </Label>
       <Select
         disabled={code}
-        onValueChange={onCommit}
-        value={listed ? read.value : ""}
+        onValueChange={request}
+        value={listed ? value : ""}
       >
         <SelectTrigger
           aria-describedby={code ? `${id}-hint` : undefined}
@@ -314,18 +367,28 @@ export function ColorField({
   const ref = useRef<HTMLInputElement>(null);
   const latest = useRef(onCommit);
   latest.current = onCommit;
+  const value = read.kind === "value" ? read.value : "";
+  const set = HEX6.test(value);
+  /** What the swatch holds when nothing is being picked. */
+  const swatch = useRef("#000000");
+  swatch.current = set ? value : "#000000";
+  const picks = useRef(0);
   useEffect(() => {
     const el = ref.current;
-    const onChange = () => {
-      if (el) {
-        latest.current(el.value);
+    const onChange = async () => {
+      if (!el) {
+        return;
+      }
+      picks.current += 1;
+      const pick = picks.current;
+      // A pick that isn't applied must not stay in the swatch.
+      if (!(await latest.current(el.value)) && pick === picks.current) {
+        el.value = swatch.current;
       }
     };
     el?.addEventListener("change", onChange);
     return () => el?.removeEventListener("change", onChange);
   }, []);
-  const value = read.kind === "value" ? read.value : "";
-  const set = HEX6.test(value);
   useEffect(() => {
     const el = ref.current;
     if (el && set) {
@@ -337,6 +400,7 @@ export function ColorField({
       <Label htmlFor={id}>{label}</Label>
       <div className="flex items-center gap-2">
         <input
+          aria-describedby={`${id}-value`}
           className={`block h-8 w-10 shrink-0 cursor-pointer rounded-md border border-input bg-transparent p-1 ${set ? "" : "opacity-40"}`}
           defaultValue={set ? value : "#000000"}
           disabled={read.kind === "code"}
@@ -344,7 +408,10 @@ export function ColorField({
           ref={ref}
           type="color"
         />
-        <span className="truncate font-mono text-muted-foreground text-xs">
+        <span
+          className="truncate font-mono text-muted-foreground text-xs"
+          id={`${id}-value`}
+        >
           {placeholderOf(read)}
         </span>
       </div>

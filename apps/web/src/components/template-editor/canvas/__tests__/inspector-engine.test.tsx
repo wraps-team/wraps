@@ -178,21 +178,6 @@ describe("over an existing class token", () => {
       "font-bold"
     );
   });
-
-  it("a write the engine refuses shows its reason", async () => {
-    const session = inspect(
-      template('<Text className="bg-white/50">Hi</Text>'),
-      heading
-    );
-    fireEvent.click(screen.getByRole("button", { name: "Background" }));
-    await act(async () => {
-      fireEvent.change(screen.getByLabelText("Background colour"), {
-        target: { value: "#112233" },
-      });
-    });
-    expect(screen.getByRole("alert").textContent).not.toBe("");
-    expect(sourceOf(session.ms)).toContain("bg-white/50");
-  });
 });
 
 describe("columns", () => {

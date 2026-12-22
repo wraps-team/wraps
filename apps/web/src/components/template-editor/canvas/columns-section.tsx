@@ -12,6 +12,7 @@ import type { CanvasEdit, EditOptions } from "./use-canvas-editor";
 
 /** The `setColumns` op takes 1 to 4. */
 const COUNTS = ["1", "2", "3", "4"];
+const TOO_MANY = `Widths can be set for up to ${COUNTS.length} columns.`;
 const PERCENT = /^(\d+(?:\.\d+)?)%$/;
 const WHOLE = /^(\d{1,3})%?$/;
 
@@ -137,10 +138,12 @@ export function ColumnsSection({
         {columns.map((column, i) => {
           const read = readStyle(column.props ?? [], "width");
           const code = read.kind === "code";
+          const many = columns.length > COUNTS.length;
+          const reason = many ? TOO_MANY : "Set in code";
           return (
             <CommitInput
-              disabled={code}
-              hint={code ? "Set in code" : undefined}
+              disabled={code || many}
+              hint={code || many ? reason : undefined}
               // By position in the Row, which a width edit keeps.
               key={`${rowPath}:column${i}`}
               label={`Column ${i + 1} width`}

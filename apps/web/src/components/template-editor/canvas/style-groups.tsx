@@ -27,6 +27,7 @@ import {
   ColorField,
   type CommitHandler,
   LengthField,
+  useRequested,
   WeightSelect,
 } from "./inspector-fields";
 import type { CanvasEdit } from "./use-canvas-editor";
@@ -46,11 +47,15 @@ const styleOp = (id: string, key: string, value: string) => ({
 
 /**
  * A border width, with a solid style when the block has none: without a style
- * the width draws nothing.
+ * the width draws nothing. A `border` shorthand, or classes written as code,
+ * may already give one, so those are left alone.
  */
 function borderWidthEdit(node: CanvasNode, width: string): CanvasEdit {
+  const props = node.props ?? [];
   const drawn =
-    readStyle(node.props ?? [], "borderStyle").kind !== "unset" ||
+    readStyle(props, "borderStyle").kind !== "unset" ||
+    readStyle(props, "border").kind !== "unset" ||
+    props.some((p) => p.name === "className" && p.kind !== "literal") ||
     BORDER_STYLE_CLASS.test(literalProp(node, "className"));
   const ops = [styleOp(node.id, "borderWidth", width)];
   if (!drawn) {
@@ -112,6 +117,7 @@ export function StyleGroups({
           {/* The root block has nothing to be aligned in. */}
           {placementOf(tree, node.id) ? (
             <Alignment
+              key={`${path}:align`}
               node={node}
               onAlign={(value) => onSelected(alignEdit(value))}
               tree={tree}
@@ -170,10 +176,14 @@ function Alignment({
 }: {
   tree: CanvasTree;
   node: CanvasNode;
-  onAlign: (value: AlignValue) => void;
+  onAlign: (value: AlignValue) => Promise<boolean>;
 }) {
   const id = useId();
   const { pressed, disabled } = alignRead(tree, node);
+  const [current, request] = useRequested(pressed, (next) =>
+    // `""` is never asked for: the group ignores the pressed item.
+    onAlign(next as AlignValue)
+  );
   const hint = alignHint(tree, node);
   return (
     <div className="space-y-1.5">
@@ -184,15 +194,15 @@ function Alignment({
         aria-describedby={hint ? `${id}-hint` : undefined}
         aria-labelledby={id}
         disabled={disabled}
-        onValueChange={(value) => {
+        onValueChange={(next) => {
           // `""` is the pressed item pressed again: there is nothing to unset.
-          if (value) {
-            onAlign(value as AlignValue);
+          if (next) {
+            request(next as AlignValue);
           }
         }}
         size="sm"
         type="single"
-        value={pressed}
+        value={current}
         variant="outline"
       >
         {ALIGNMENTS.map(({ value, label, Icon }) => (
@@ -237,12 +247,12 @@ function SpacingFields({
   node: CanvasNode;
   write: (key: string) => CommitHandler;
 }) {
-  const [chosen, setChosen] = useState<boolean | null>(null);
   const props = node.props ?? [];
-  const sideSet = SIDES.some(
-    (side) => readStyle(props, `${box}${side}`).kind !== "unset"
+  // Read once: a side set while the person types in the one field must not
+  // take that field away.
+  const [split, setSplit] = useState(() =>
+    SIDES.some((side) => readStyle(props, `${box}${side}`).kind !== "unset")
   );
-  const split = chosen ?? sideSet;
   const title = box === "padding" ? "Padding" : "Margin";
   const shorthand = readStyle(props, box);
   return (
@@ -264,7 +274,7 @@ function SpacingFields({
       )}
       <Toggle
         aria-label={`Split sides: ${box}`}
-        onPressedChange={setChosen}
+        onPressedChange={setSplit}
         pressed={split}
         size="sm"
         variant="outline"

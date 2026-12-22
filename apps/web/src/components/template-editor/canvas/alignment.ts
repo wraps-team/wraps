@@ -99,8 +99,13 @@ export function alignRead(tree: CanvasTree, node: CanvasNode): AlignRead {
         disabled: align?.kind === "code",
       };
     }
-    case "Img":
-      return imageAlignOf(node);
+    case "Img": {
+      const read = imageAlignOf(node);
+      // A press also writes the Column's `align`, which is refused over code.
+      const parent = placementOf(tree, node.id)?.parent;
+      const cell = parent?.tag === "Column" ? alignRead(tree, parent) : null;
+      return cell?.disabled ? { ...read, disabled: true } : read;
+    }
     case "Button": {
       const parent = buttonParent(tree, node);
       return parent ? textAlignOf(parent) : { pressed: "", disabled: true };

@@ -174,11 +174,12 @@ export function CanvasInspector({
 
   return (
     <InspectorShell opError={opError} title={tag === "Img" ? "Image" : tag}>
-      {lock ? (
-        <output className="block text-muted-foreground text-xs">
-          {LOCKS[lock]}
-        </output>
-      ) : null}
+      {/* Always mounted: a live region that arrives filled may not be read. */}
+      <output
+        className={lock ? "block text-muted-foreground text-xs" : "sr-only"}
+      >
+        {lock ? LOCKS[lock] : ""}
+      </output>
       {/* Disabling the fieldset disables every control in it. */}
       <fieldset
         className="flex min-w-0 flex-col gap-4"

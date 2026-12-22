@@ -1216,10 +1216,388 @@ describe("CanvasInspector", () => {
 
   it("enables the controls when nothing is pending", () => {
     mount("0.0.2#btn");
-    expect(screen.queryByRole("status")).toBeNull();
+    expect(screen.getByRole("status").textContent).toBe("");
     expect(screen.getByLabelText("Label").matches(":disabled")).toBe(false);
     expect(
       screen.getByRole("button", { name: "Delete" }).matches(":disabled")
     ).toBe(false);
+  });
+});
+
+/** The test tree with these props on the node `id`. */
+const propsOn = (id: string, props: CanvasNode["props"]): CanvasTree => ({
+  ...tree,
+  nodes: tree.nodes.map((n) => (n.id === id ? { ...n, props } : n)),
+});
+
+/**
+ * One block whose edits stay in flight until the test settles them, as the
+ * hook's queue keeps them until the server answers.
+ */
+function mountDeferred(props: CanvasNode["props"], selectedId = "0.0.1#t") {
+  const edits: CanvasEdit[] = [];
+  const settlers: ((applied: boolean) => void)[] = [];
+  let current = propsOn(selectedId, props);
+  const element = () => (
+    <CanvasInspector
+      edit={(build) => {
+        const e = build({ targetId: selectedId, tree: current });
+        if (e) {
+          edits.push(e);
+        }
+        return new Promise<boolean>((resolve) => {
+          settlers.push(resolve);
+        });
+      }}
+      onOpenCode={vi.fn()}
+      opError={null}
+      selectedId={selectedId}
+      tree={current}
+    />
+  );
+  const view = render(element());
+  return {
+    edits,
+    /** The tree an edit left arrives. */
+    update(next: CanvasNode["props"]) {
+      current = propsOn(selectedId, next);
+      view.rerender(element());
+    },
+    settle: (index: number, applied = true) =>
+      act(async () => settlers[index]?.(applied)),
+  };
+}
+
+const type = (input: HTMLInputElement, value: string) =>
+  fireEvent.change(input, { target: { value } });
+const enter = (input: HTMLInputElement) =>
+  fireEvent.keyDown(input, { key: "Enter" });
+const focus = (input: HTMLInputElement) => act(() => input.focus());
+const blur = (input: HTMLInputElement) => act(() => input.blur());
+const press = (name: string) =>
+  fireEvent.click(screen.getByRole("button", { name }));
+const isPressed = (name: string) =>
+  screen.getByRole("button", { name }).getAttribute("aria-pressed") === "true";
+const margins = (left: unknown, right: unknown) =>
+  inline(["marginLeft", left], ["marginRight", right]);
+
+describe("a field while edits are in flight", () => {
+  it("a focused field nothing was typed into takes the tree's new value, and blur sends nothing", () => {
+    const { edits, update } = mountDeferred(
+      margins("10px", "10px"),
+      "0.0.3#img"
+    );
+    press("Align center");
+    focus(field("Margin left"));
+    update(margins("auto", "auto"));
+    expect(field("Margin left").value).toBe("auto");
+    blur(field("Margin left"));
+    expect(edits).toHaveLength(1);
+    expect(field("Margin left").value).toBe("auto");
+  });
+
+  it("typed text stays when the tree changes under it, and is what gets sent", () => {
+    const { edits, update } = mountDeferred(inline(["padding", "8px"]));
+    focus(field("Padding"));
+    type(field("Padding"), "30");
+    update(inline(["padding", "24px"]));
+    expect(field("Padding").value).toBe("30");
+    blur(field("Padding"));
+    expect(styleOps(edits)).toEqual([["padding", "30px"]]);
+  });
+
+  it("going back to the tree's value while another is in flight sends both, in order", async () => {
+    const { edits, update, settle } = mountDeferred(inline(["padding", "8px"]));
+    focus(field("Padding"));
+    type(field("Padding"), "24");
+    enter(field("Padding"));
+    type(field("Padding"), "8");
+    blur(field("Padding"));
+    expect(styleOps(edits)).toEqual([
+      ["padding", "24px"],
+      ["padding", "8px"],
+    ]);
+    update(inline(["padding", "24px"]));
+    await settle(0);
+    update(inline(["padding", "8px"]));
+    await settle(1);
+    expect(field("Padding").value).toBe("8px");
+    expect(edits).toHaveLength(2);
+  });
+
+  it("an older edit failing leaves the newer one's value and doesn't send it again", async () => {
+    const { edits, update, settle } = mountDeferred(inline(["padding", "8px"]));
+    type(field("Padding"), "24");
+    enter(field("Padding"));
+    type(field("Padding"), "32");
+    enter(field("Padding"));
+    await settle(0, false);
+    expect(field("Padding").value).toBe("32");
+    focus(field("Padding"));
+    blur(field("Padding"));
+    expect(edits).toHaveLength(2);
+    update(inline(["padding", "32px"]));
+    await settle(1);
+    expect(field("Padding").value).toBe("32px");
+  });
+
+  it("the latest edit failing brings the tree's value back, and the same value can be sent again", async () => {
+    const { edits, settle } = mountDeferred(inline(["padding", "8px"]));
+    commitInput("Padding", "24");
+    await settle(0, false);
+    expect(field("Padding").value).toBe("8px");
+    commitInput("Padding", "24");
+    expect(edits).toHaveLength(2);
+  });
+
+  it("invalid text, Enter, then leaving a focused field restores the tree's value", () => {
+    const { edits } = mountDeferred(inline(["padding", "8px"]));
+    focus(field("Padding"));
+    type(field("Padding"), "wide");
+    enter(field("Padding"));
+    blur(field("Padding"));
+    expect(field("Padding").value).toBe("8px");
+    expect(edits).toHaveLength(0);
+  });
+
+  it("a bare 0 is written as 0px", () => {
+    const { edits } = mountDeferred([]);
+    commitInput("Padding", "0");
+    expect(styleOps(edits)).toEqual([["padding", "0px"]]);
+  });
+
+  it.each([
+    [
+      "an alt text that is a space",
+      [{ name: "alt", kind: "literal", value: " " }],
+      "Alt text",
+      "0.0.3#img",
+    ],
+    [
+      "an alt text with a trailing space",
+      [{ name: "alt", kind: "literal", value: "Logo " }],
+      "Alt text",
+      "0.0.3#img",
+    ],
+    [
+      "a padding with a leading space",
+      inline(["padding", " 8px"]),
+      "Padding",
+      "0.0.1#t",
+    ],
+  ])(
+    "%s, focused and left untouched, sends nothing",
+    (_name, props, label, id) => {
+      const { edits } = mountDeferred(props, id);
+      focus(field(label));
+      blur(field(label));
+      expect(edits).toEqual([]);
+    }
+  );
+
+  it("Margin stays one field, with what was typed, when an align sets its sides", () => {
+    const { edits, update } = mountDeferred([], "0.0.3#img");
+    press("Align center");
+    focus(field("Margin"));
+    type(field("Margin"), "10");
+    update(margins("auto", "auto"));
+    expect(field("Margin").value).toBe("10");
+    expect(screen.queryByLabelText("Margin left")).toBeNull();
+    blur(field("Margin"));
+    expect(edits.at(-1)?.ops).toEqual([
+      { op: "setStyle", id: "0.0.3#img", key: "margin", value: "10px" },
+    ]);
+  });
+});
+
+describe("align and weight while edits are in flight", () => {
+  const aligned = (value: string) => inline(["textAlign", value]);
+
+  it("Center then Left sends both in order, and shows the last one asked for", async () => {
+    const { edits, update, settle } = mountDeferred(aligned("left"));
+    press("Align center");
+    expect(isPressed("Align center")).toBe(true);
+    press("Align left");
+    expect(isPressed("Align left")).toBe(true);
+    expect(styleOps(edits)).toEqual([
+      ["textAlign", "center"],
+      ["textAlign", "left"],
+    ]);
+    update(aligned("center"));
+    await settle(0);
+    expect(isPressed("Align left")).toBe(true);
+    update(aligned("left"));
+    await settle(1);
+    expect(isPressed("Align left")).toBe(true);
+  });
+
+  it("Center pressed twice before it lands sends one edit", () => {
+    const { edits } = mountDeferred(aligned("left"));
+    press("Align center");
+    press("Align center");
+    expect(edits).toHaveLength(1);
+  });
+
+  it("a refused align goes back to what the tree says", async () => {
+    const { settle } = mountDeferred(aligned("left"));
+    press("Align center");
+    await settle(0, false);
+    expect(isPressed("Align left")).toBe(true);
+    expect(isPressed("Align center")).toBe(false);
+  });
+
+  it("Weight shows the pick until its edit settles, and two picks go in order", async () => {
+    const user = userEvent.setup();
+    const weight = () => screen.getByRole("combobox", { name: "Weight" });
+    const pick = async (name: string) => {
+      await user.click(weight());
+      await user.click(await screen.findByRole("option", { name }));
+    };
+    const { edits, update, settle } = mountDeferred(
+      inline(["fontWeight", "400"])
+    );
+    await pick("Semibold");
+    expect(weight().textContent).toBe("Semibold");
+    await pick("Regular");
+    expect(weight().textContent).toBe("Regular");
+    expect(styleOps(edits)).toEqual([
+      ["fontWeight", "600"],
+      ["fontWeight", "400"],
+    ]);
+    update(inline(["fontWeight", "600"]));
+    await settle(0);
+    expect(weight().textContent).toBe("Regular");
+    update(inline(["fontWeight", "400"]));
+    await settle(1);
+    expect(weight().textContent).toBe("Regular");
+  });
+});
+
+describe("inspector details", () => {
+  const swatch = () => screen.getByLabelText("Text colour") as HTMLInputElement;
+  const described = (el: Element) =>
+    document.getElementById(el.getAttribute("aria-describedby") ?? "")
+      ?.textContent;
+  const pickColour = (value: string) =>
+    fireEvent.change(swatch(), { target: { value } });
+
+  it.each([
+    ["set", inline(["color", "#111111"]), "#111111"],
+    ["unset", [], "#000000"],
+  ])("a refused colour leaves the swatch: %s", async (_name, props, back) => {
+    const { settle } = mountDeferred(props);
+    pickColour("#ff0000");
+    await settle(0, false);
+    expect(swatch().value).toBe(back);
+  });
+
+  it("an older colour failing leaves the newer pick in the swatch", async () => {
+    const { settle } = mountDeferred(inline(["color", "#111111"]));
+    pickColour("#ff0000");
+    pickColour("#00ff00");
+    await settle(0, false);
+    expect(swatch().value).toBe("#00ff00");
+  });
+
+  it("says what a colour input's value stands for: unset, or set in code", () => {
+    mountDeferred([]);
+    expect(described(swatch())).toBe("Not set");
+    cleanup();
+    mountDeferred([
+      {
+        name: "style",
+        kind: "style",
+        entries: [{ key: "color", kind: "ref" }],
+      },
+    ]);
+    expect(described(swatch())).toBe("Set in code");
+  });
+
+  it.each([
+    ["an inline border shorthand", inline(["border", "1px dashed #ccc"])],
+    ["a className written as code", [{ name: "className", kind: "ref" }]],
+  ])(
+    "a border width on a block with %s leaves its style alone",
+    (_name, props) => {
+      const { edits } = mountDeferred(props);
+      openGroup("Border");
+      commitInput("Border width", "2");
+      expect(styleOps(edits)).toEqual([["borderWidth", "2px"]]);
+    }
+  );
+
+  it("an Img whose Column's align is code can't be aligned, and says why", () => {
+    const image: CanvasTree = {
+      ...tree,
+      nodes: [
+        { id: "0#r", kind: "element", tag: "Html", childIds: ["0.0#col"] },
+        {
+          id: "0.0#col",
+          kind: "element",
+          tag: "Column",
+          childIds: ["0.0.0#in"],
+          props: [{ name: "align", kind: "code" }],
+        },
+        { id: "0.0.0#in", kind: "element", tag: "Img", childIds: [] },
+      ],
+    };
+    render(
+      <CanvasInspector
+        edit={vi.fn()}
+        onOpenCode={vi.fn()}
+        opError={null}
+        selectedId="0.0.0#in"
+        tree={image}
+      />
+    );
+    expect(
+      screen
+        .getByRole("button", { name: "Align center" })
+        .getAttribute("aria-disabled")
+    ).toBe("true");
+    expect(screen.getByText("Set in code")).toBeTruthy();
+  });
+
+  it("a Row with more than four Columns can't set their widths, and says why", () => {
+    const five: CanvasTree = {
+      ...tree,
+      nodes: [
+        { id: "0#r", kind: "element", tag: "Html", childIds: ["0.0#row"] },
+        {
+          id: "0.0#row",
+          kind: "element",
+          tag: "Row",
+          childIds: [0, 1, 2, 3, 4].map((i) => `0.0.${i}#c`),
+        },
+        ...[0, 1, 2, 3, 4].map((i) => ({
+          id: `0.0.${i}#c`,
+          kind: "element",
+          tag: "Column",
+          childIds: [],
+        })),
+      ],
+    };
+    render(
+      <CanvasInspector
+        edit={vi.fn()}
+        onOpenCode={vi.fn()}
+        opError={null}
+        selectedId="0.0#row"
+        tree={five}
+      />
+    );
+    const width = screen.getByLabelText("Column 1 width");
+    expect(width.matches(":disabled")).toBe(true);
+    expect(described(width)).toBe("Widths can be set for up to 4 columns.");
+  });
+
+  it("the lock's reason changes inside a region that was already there", () => {
+    const { rerender } = mount("0.0.2#btn");
+    const region = screen.getByRole("status");
+    rerender("text");
+    expect(screen.getByRole("status")).toBe(region);
+    expect(region.textContent).toBe(
+      "Finish the text edit to use these controls."
+    );
   });
 });
