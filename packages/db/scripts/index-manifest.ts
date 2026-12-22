@@ -132,9 +132,67 @@ export const CONCURRENT_INDEXES: ConcurrentIndex[] = [
     ddl: 'CREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS "message_send_org_message_id_idx" ON "message_send" ("organization_id", "message_id")',
   },
   {
+    name: "message_send_email_template_idx",
+    purpose:
+      "Foreign key index for message_send.email_template_id (ON DELETE SET NULL). Without it, deleting a template scans all of message_send to null the references; one such delete took 25.7 s in production. Partial: most rows carry no template.",
+    ddl: 'CREATE INDEX CONCURRENTLY IF NOT EXISTS "message_send_email_template_idx" ON "message_send" ("email_template_id") WHERE email_template_id IS NOT NULL',
+  },
+  {
+    name: "message_send_aws_account_idx",
+    purpose:
+      "Foreign key index for message_send.aws_account_id (ON DELETE SET NULL). Without it, deleting an AWS account scans all of message_send. Partial: most rows carry no account id.",
+    ddl: 'CREATE INDEX CONCURRENTLY IF NOT EXISTS "message_send_aws_account_idx" ON "message_send" ("aws_account_id") WHERE aws_account_id IS NOT NULL',
+  },
+  {
     name: "audit_log_org_resource_idx",
     purpose:
       "Contact creation record lookup: the audit row for one contact (organization_id, resource_id). Without it every contact detail scans the org's audit log.",
     ddl: 'CREATE INDEX CONCURRENTLY IF NOT EXISTS "audit_log_org_resource_idx" ON "audit_log" ("organization_id", "resource_id")',
+  },
+];
+
+export type DroppedIndex = {
+  /** Index name. */
+  name: string;
+  /** Why no query needs it any more. */
+  reason: string;
+  /** DDL. Must be CONCURRENTLY + IF EXISTS so re-runs are free. */
+  ddl: string;
+};
+
+/**
+ * Indexes the schema no longer declares. A migration cannot drop them without
+ * an ACCESS EXCLUSIVE lock held for the whole migration transaction, so the
+ * migration carries a `-- NOTE:` and the drop runs here, after the creates.
+ * A drop that failed partway leaves the index INVALID but present; the
+ * IF EXISTS re-run finishes it.
+ */
+export const DROPPED_INDEXES: DroppedIndex[] = [
+  {
+    name: "message_send_status_idx",
+    reason:
+      "(batch_send_id, status): message_send_batch_idx serves the per-batch counts. It was the only index on a column that the delivered/open/click updates change, so it blocked HOT updates.",
+    ddl: 'DROP INDEX CONCURRENTLY IF EXISTS "message_send_status_idx"',
+  },
+  {
+    name: "message_send_org_idx",
+    reason: "(organization_id): a prefix of every org-led message_send index.",
+    ddl: 'DROP INDEX CONCURRENTLY IF EXISTS "message_send_org_idx"',
+  },
+  {
+    name: "message_send_channel_idx",
+    reason: "(channel): leads no query.",
+    ddl: 'DROP INDEX CONCURRENTLY IF EXISTS "message_send_channel_idx"',
+  },
+  {
+    name: "message_send_source_type_idx",
+    reason: "(source_type): leads no query.",
+    ddl: 'DROP INDEX CONCURRENTLY IF EXISTS "message_send_source_type_idx"',
+  },
+  {
+    name: "message_send_created_at_idx",
+    reason:
+      "(created_at): every created_at query also filters organization_id, which message_send_org_created_idx serves.",
+    ddl: 'DROP INDEX CONCURRENTLY IF EXISTS "message_send_created_at_idx"',
   },
 ];

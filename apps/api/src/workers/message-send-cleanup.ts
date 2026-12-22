@@ -28,10 +28,21 @@ import {
   db,
   messageSend,
   notification,
+  organization,
   subscription,
 } from "@wraps/db";
 import type { Handler } from "aws-lambda";
-import { and, count, eq, gte, inArray, isNotNull, lt } from "drizzle-orm";
+import {
+  and,
+  count,
+  eq,
+  exists,
+  gte,
+  inArray,
+  isNotNull,
+  lt,
+  sql,
+} from "drizzle-orm";
 import { flushLogger, log } from "../lib/logger";
 import { CRON_MONITOR_DEFAULTS, CRON_MONITORS } from "./cron-monitors";
 
@@ -396,9 +407,21 @@ export const handler: Handler = wrapHandler(async () =>
           dryRun: DRY_RUN,
         });
 
+        // Walk the organization table, probing message_send per org through
+        // message_send_org_created_idx, instead of DISTINCT-scanning every
+        // message_send row. message_send.organization_id is a NOT NULL FK, so
+        // this still covers every org that has rows.
         const orgs = await db
-          .selectDistinct({ organizationId: messageSend.organizationId })
-          .from(messageSend);
+          .select({ organizationId: organization.id })
+          .from(organization)
+          .where(
+            exists(
+              db
+                .select({ one: sql`1` })
+                .from(messageSend)
+                .where(eq(messageSend.organizationId, organization.id))
+            )
+          );
 
         log.info("[message-send-cleanup] Processing orgs", {
           count: orgs.length,

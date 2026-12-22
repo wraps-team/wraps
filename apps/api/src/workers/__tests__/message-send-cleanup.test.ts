@@ -408,6 +408,20 @@ describe("message-send-cleanup handler — deletion (RETENTION_DRY_RUN=false)", 
     expect(await messageSendExists(graceId)).toBe(true);
   });
 
+  it("enumerates orgs that have rows and tolerates orgs that have none", async () => {
+    await createOrg({ key: "no-rows", plan: "free", status: "active" });
+    const { orgId, awsAccountId } = await createOrg({
+      key: "with-rows",
+      plan: "free",
+      status: "active",
+    });
+    const oldId = await insertSend(orgId, awsAccountId, daysAgo(70));
+
+    await handler({} as never, {} as never, () => {});
+
+    expect(await messageSendExists(oldId)).toBe(false);
+  });
+
   it("pro org: deletes rows older than 120 days, keeps a row at 100 days", async () => {
     const { orgId, awsAccountId } = await createOrg({
       key: "pro",
