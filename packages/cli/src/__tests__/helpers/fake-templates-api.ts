@@ -178,7 +178,7 @@ export function createFakeApi() {
           source: t.source,
           sourceHash: sha(t.source),
           lastEditedFrom: t.lastEditedFrom,
-          updatedAt: t.updatedAt ?? SEEDED_AT,
+          ...(state.old ? {} : { updatedAt: t.updatedAt ?? SEEDED_AT }),
         })),
         nextCursor: null,
       });

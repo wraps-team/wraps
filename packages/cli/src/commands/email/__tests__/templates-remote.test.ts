@@ -1341,6 +1341,23 @@ describe("templatesPull in a project, with shared library files", () => {
     });
   }
 
+  it("counts a dashboard row without updatedAt as not seen, every pull", async () => {
+    api.state.old = true;
+    await pull();
+    await push();
+    api.retitle("welcome", "Retitled");
+    vi.mocked(log.warn).mockClear();
+    setJsonMode(false);
+
+    await templatesPull({});
+    await templatesPull({});
+
+    expect(vi.mocked(log.warn).mock.calls.map(([m]) => String(m))).toEqual([
+      expect.stringContaining("your next push replaces"),
+      expect.stringContaining("your next push replaces"),
+    ]);
+  });
+
   for (const dryRun of [false, true]) {
     it(`lists in --json the templates the dashboard wrote last${dryRun ? ", in a dry run too" : ", every time"}`, async () => {
       await pull();
