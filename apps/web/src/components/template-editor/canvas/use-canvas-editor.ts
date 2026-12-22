@@ -234,6 +234,13 @@ export type CanvasState = {
   saving: boolean;
   /** A structural edit or an undo is queued or in flight: new edits are refused. */
   structuralPending: boolean;
+  /**
+   * Counts the trees in which blocks may have moved. Within a count, a path
+   * names the same block, though its id changes when it is edited.
+   */
+  layoutRev: number;
+  /** The template changed but its tree couldn't be read: `tree` is out of date. */
+  treeStale: boolean;
   /** The text-edit session: pending while its read is out, then on `id` (the block); see `TextSession`. */
   textEdit: { phase: TextPhase; id: string | null } | null;
   /** The last text edit the read refused: the ids it was asked for and the block's reason. */
@@ -258,6 +265,8 @@ const INITIAL: CanvasState = {
   canUndo: false,
   saving: false,
   structuralPending: false,
+  layoutRev: 0,
+  treeStale: false,
   textEdit: null,
   inlineRefusal: null,
 };
@@ -586,6 +595,10 @@ function createSession(queryClient: QueryClient, initial: Options) {
       selectedId = unchanged ? state.selectedId : null;
     }
     const shifted = !(keepPaths || unchanged);
+    // Also an own move that reads unchanged (two identical blocks swapped), and
+    // the first read after one that failed.
+    const relaid =
+      shifted || (!keepPaths && (after !== undefined || state.treeStale));
     if (!unchanged) {
       treeRev += 1;
       renderFailures = 0;
@@ -597,6 +610,8 @@ function createSession(queryClient: QueryClient, initial: Options) {
         ? { notice: null }
         : {}),
       selectedId,
+      treeStale: false,
+      ...(relaid ? { layoutRev: state.layoutRev + 1 } : {}),
       ...(shifted ? { frame: { ...state.frame, shifted: true } } : {}),
     });
     if (shifted && state.frame.html !== null) {
@@ -622,6 +637,7 @@ function createSession(queryClient: QueryClient, initial: Options) {
     renderFailures = 0;
     set({
       selectedId: null,
+      treeStale: true,
       frame: { ...state.frame, shifted: true },
       notice: { tone: "error", message: NOTICES.treeUnknown },
     });

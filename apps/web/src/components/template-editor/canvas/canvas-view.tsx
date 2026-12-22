@@ -23,6 +23,7 @@ import {
 } from "./canvas-api";
 import { CanvasFrame } from "./canvas-frame";
 import { CanvasInspector, type InspectorLock } from "./canvas-inspector";
+import { CanvasOutline } from "./canvas-outline";
 import {
   type CanvasNotice,
   type FlushResult,
@@ -48,8 +49,8 @@ type CanvasViewProps = {
 };
 
 /**
- * The Visual view: the inspector on the left and the canvas in place of the
- * preview on the right. Edits stage into a draft that keeps itself
+ * The Visual view: the outline above the inspector on the left, and the canvas
+ * in place of the preview on the right. Edits stage into a draft that keeps itself
  * (`useCanvasEditor`).
  */
 export function CanvasView({
@@ -117,20 +118,38 @@ export function CanvasView({
     );
   }
 
+  const lock = lockOf(canvas.textEdit?.phase, canvas.structuralPending);
+
   return (
     <ResizablePanelGroup className="flex-1" direction="horizontal">
       <ResizablePanel defaultSize={32} minSize={22}>
-        <CanvasInspector
-          edit={canvas.edit}
-          inlineRefusal={canvas.inlineRefusal}
-          lock={lockOf(canvas.textEdit?.phase, canvas.structuralPending)}
-          onEditText={editText}
-          onOpenCode={onOpenCode}
-          opError={canvas.opError}
-          selectedId={canvas.selectedId}
-          textEditing={canvas.textEdit !== null}
-          tree={canvas.tree}
-        />
+        <ResizablePanelGroup direction="vertical">
+          <ResizablePanel defaultSize={40} minSize={15}>
+            <CanvasOutline
+              edit={canvas.edit}
+              layoutRev={canvas.layoutRev}
+              locked={lock !== null}
+              onSelect={canvas.select}
+              selectedId={canvas.selectedId}
+              stale={canvas.treeStale}
+              tree={canvas.tree}
+            />
+          </ResizablePanel>
+          <ResizableHandle withHandle />
+          <ResizablePanel defaultSize={60} minSize={20}>
+            <CanvasInspector
+              edit={canvas.edit}
+              inlineRefusal={canvas.inlineRefusal}
+              lock={lock}
+              onEditText={editText}
+              onOpenCode={onOpenCode}
+              opError={canvas.opError}
+              selectedId={canvas.selectedId}
+              textEditing={canvas.textEdit !== null}
+              tree={canvas.tree}
+            />
+          </ResizablePanel>
+        </ResizablePanelGroup>
       </ResizablePanel>
       <ResizableHandle withHandle />
       <ResizablePanel defaultSize={68} minSize={40}>

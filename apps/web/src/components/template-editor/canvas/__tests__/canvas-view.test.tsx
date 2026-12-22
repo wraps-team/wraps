@@ -2,13 +2,20 @@
  * @vitest-environment jsdom
  */
 
-import { act, cleanup, render, screen } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+} from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { CanvasTree } from "../canvas-api";
 import { CanvasView } from "../canvas-view";
 import { type CanvasNotice, NOTICES } from "../use-canvas-editor";
 
 const select = vi.fn();
+const edit = vi.fn(async () => true);
 let hookState: { shifted: boolean; stale: boolean };
 let codeOnly = false;
 let notice: CanvasNotice | null = null;
@@ -30,11 +37,20 @@ const tree: CanvasTree = {
   ],
 } as CanvasTree;
 
+let nodes = tree.nodes;
+
+/** Two blocks to reorder under the root. */
+const TWO_BLOCKS: CanvasTree["nodes"] = [
+  { id: "0#r", kind: "element", tag: "Html", childIds: ["0.0#h", "0.1#t"] },
+  { id: "0.0#h", kind: "element", tag: "Heading", childIds: [] },
+  { id: "0.1#t", kind: "element", tag: "Text", childIds: [] },
+];
+
 // The hook is mocked; the module's other exports (the notices) stay real.
 vi.mock("../use-canvas-editor", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../use-canvas-editor")>()),
   useCanvasEditor: () => ({
-    tree: { ...tree, codeOnly },
+    tree: { ...tree, nodes, codeOnly },
     treeError: null,
     selectedId,
     structuralPending,
@@ -51,8 +67,10 @@ vi.mock("../use-canvas-editor", async (importOriginal) => ({
       retryable: false,
       ...hookState,
     },
+    layoutRev: 1,
+    treeStale: false,
     select,
-    edit: vi.fn(),
+    edit,
     undo: vi.fn(),
     flush: async () => "saved" as const,
     retryRender: vi.fn(),
@@ -62,6 +80,8 @@ vi.mock("../use-canvas-editor", async (importOriginal) => ({
 afterEach(() => {
   cleanup();
   select.mockClear();
+  edit.mockClear();
+  nodes = tree.nodes;
   codeOnly = false;
   notice = null;
   selectedId = null;
@@ -124,6 +144,38 @@ describe("CanvasView", () => {
       expect(remove.matches(":disabled")).toBe(copy !== null);
       for (const line of [APPLYING, IN_TEXT, NOTICES.fixText]) {
         expect(screen.queryByText(line) !== null).toBe(line === copy);
+      }
+    }
+  );
+
+  it.each([
+    ["open", false, 0],
+    ["saving", false, 0],
+    ["refused", false, 0],
+    [null, true, 0],
+    ["pending", true, 0],
+    ["pending", false, 1],
+    [null, false, 1],
+  ] as const)(
+    "text edit %s, structural pending %s: an outline move sends %i edit",
+    async (phase, pending, sent) => {
+      hookState = { shifted: false, stale: false };
+      nodes = TWO_BLOCKS;
+      structuralPending = pending;
+      textEdit = phase === null ? null : { phase, id: "0.0#h" };
+      view();
+      const names = () =>
+        screen.getAllByRole("treeitem").map((el) => el.textContent);
+      const heading = screen.getByRole("treeitem", { name: "Heading" });
+      heading.focus();
+      for (const key of [" ", "ArrowDown", " "]) {
+        fireEvent.keyDown(heading, { key });
+      }
+      await act(() => new Promise<void>((resolve) => setTimeout(resolve)));
+      expect(edit).toHaveBeenCalledTimes(sent);
+      expect(select.mock.calls).toEqual(sent ? [["0.0#h"]] : []);
+      if (!sent) {
+        expect(names()).toEqual(["Html", "Heading", "Text"]);
       }
     }
   );
