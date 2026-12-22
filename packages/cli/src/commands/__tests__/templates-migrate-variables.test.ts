@@ -1064,36 +1064,102 @@ const CASE_INSENSITIVE = (() => {
 
 // Two names that differ only in case are one file on macOS and Windows.
 describe.skipIf(CASE_INSENSITIVE)("names that differ only in case", () => {
-  it("refuses welcome.tsx when Welcome.tsx imports it", async () => {
-    await write({
-      "templates/Welcome.tsx": importing("./welcome"),
-      "templates/welcome.tsx": template(BARE),
-    });
+  const DIGEST = { "templates/digest.tsx": template(BARE) };
 
+  async function expectStopped(first: string, second: string) {
     await expect(run({ write: true })).rejects.toMatchObject({
-      code: "MIGRATION_INCOMPLETE",
+      code: "IMPORTS_UNREADABLE",
+      message: expect.stringMatching(
+        new RegExp(
+          `${first} and ${second} differ only in case.*Nothing was sent or written\\.$`
+        )
+      ),
+      suggestion: expect.stringContaining("Rename one of the two"),
     });
-
-    await expectUntouched("welcome.tsx");
     expect(sent).toEqual([]);
-    expect(printed()).toContain(
-      "wraps/templates/welcome.tsx: wraps/templates/Welcome.tsx imports it or a file whose name differs only in case (wraps/templates/Welcome.tsx), so it was not sent"
-    );
-  });
+  }
 
-  it("refuses both when a third template imports one of them", async () => {
+  it.each([
+    ["welcome.tsx", "Welcome.tsx"],
+    ["Welcome.tsx", "welcome.tsx"],
+  ])(
+    "stops when %s imports a template and %s is plain",
+    async (importer, plain) => {
+      await write({
+        ...DIGEST,
+        [`templates/${importer}`]: importing("./digest"),
+        [`templates/${plain}`]: template(BARE),
+      });
+
+      await expectStopped(
+        "wraps/templates/Welcome.tsx",
+        "wraps/templates/welcome.tsx"
+      );
+      await expectUntouched("digest.tsx", plain);
+    }
+  );
+
+  it("stops for two templates that nothing imports", async () => {
     await write({
-      "templates/digest.tsx": importing("./Welcome"),
       "templates/Welcome.tsx": template(BARE),
       "templates/welcome.tsx": template(BARE),
     });
 
-    await expect(run({ write: true })).rejects.toMatchObject({
-      code: "MIGRATION_INCOMPLETE",
+    await expectStopped(
+      "wraps/templates/Welcome.tsx",
+      "wraps/templates/welcome.tsx"
+    );
+  });
+
+  it.each([
+    ["card.tsx", "Card.tsx"],
+    ["Card.tsx", "card.tsx"],
+  ])(
+    "stops when the library file %s imports a template and %s is plain",
+    async (importer, plain) => {
+      await write({
+        ...DIGEST,
+        "templates/promo.tsx": importing("./_components/card"),
+        [`templates/_components/${importer}`]: importing("../digest"),
+        [`templates/_components/${plain}`]:
+          "export default function Card() {\n  return <div />;\n}\n",
+      });
+
+      await expectStopped(
+        "wraps/templates/_components/Card.tsx",
+        "wraps/templates/_components/card.tsx"
+      );
+      await expectUntouched("digest.tsx");
+    }
+  );
+
+  it("stops for two folders, one of them imported", async () => {
+    await write({
+      ...DIGEST,
+      "templates/promo.tsx": importing("./_components/card"),
+      "templates/_components/card.tsx": importing("../digest"),
+      "templates/_Components/other.ts": "export const other = 1;\n",
     });
 
-    await expectUntouched("Welcome.tsx", "welcome.tsx");
-    expect(sentPaths()).toEqual(["templates/digest.tsx"]);
+    await expectStopped(
+      "wraps/templates/_Components",
+      "wraps/templates/_components"
+    );
+    await expectUntouched("digest.tsx");
+  });
+
+  it("goes ahead with twins that no template reaches", async () => {
+    await write({
+      ...DIGEST,
+      "templates/_components/card.ts": "export const card = 1;\n",
+      "templates/_components/Card.ts": "export const card = 2;\n",
+      "scratch/a.ts": "export const a = 1;\n",
+      "scratch/A.ts": "export const a = 2;\n",
+    });
+
+    await run({ write: true });
+
+    expect(await project.read("templates/digest.tsx")).toContain("{firstName}");
   });
 });
 
@@ -1184,6 +1250,30 @@ describe("files the write must not lose or take", () => {
     );
   });
 
+  it("lists a written file as written only, when the run is interrupted", async () => {
+    await threeTemplates();
+    await raiseDuringFirstRename("SIGINT");
+    const fs =
+      await vi.importActual<typeof import("node:fs/promises")>(
+        "node:fs/promises"
+      );
+    vi.mocked(rm).mockImplementationOnce(async () => {
+      throw Object.assign(new Error("EBUSY: resource busy"), {
+        code: "EBUSY",
+      });
+    });
+
+    try {
+      await run({ write: true });
+    } finally {
+      vi.mocked(rm).mockImplementation(fs.rm);
+    }
+
+    expect(printed()).toContain(
+      "Written: wraps/templates/a.tsx. Not written: wraps/templates/b.tsx, wraps/templates/c.tsx."
+    );
+  });
+
   it("refuses a read-only file", async () => {
     await write({ "templates/welcome.tsx": template(BARE) });
     const file = join(project.root, "wraps/templates/welcome.tsx");
@@ -1236,6 +1326,20 @@ describe("kept as they are", () => {
     });
 
     expect(sentPaths()).toEqual(["templates/welcome.tsx"]);
+  });
+
+  it("refuses an imported template that another template links to", async () => {
+    await write({
+      "templates/digest.tsx": importing("./welcome"),
+      "templates/welcome.tsx": template(BARE),
+    });
+    await symlink("welcome.tsx", join(project.root, "wraps/templates/zz.tsx"));
+
+    await expect(run({ write: true })).rejects.toMatchObject({
+      code: "MIGRATION_INCOMPLETE",
+    });
+
+    await expectUntouched("welcome.tsx");
   });
 
   it.each([
@@ -1336,6 +1440,70 @@ describe("the project's own package name", () => {
     expect(await project.read("templates/welcome.tsx")).toContain(
       "{firstName}"
     );
+  });
+});
+
+describe("the project's package.json", () => {
+  const BOM = String.fromCharCode(0xfeff);
+  const projectWith = (manifest: string, imported: string) =>
+    write({
+      "../package.json": manifest,
+      "templates/welcome.tsx": template(BARE),
+      "templates/digest.tsx": [
+        `import { Html } from "${imported}";`,
+        "export default function Digest() {",
+        "  return <Html />;",
+        "}",
+        "",
+      ].join("\n"),
+    });
+
+  it("is read past a byte order mark", async () => {
+    await projectWith(`${BOM}{"name":"acme"}`, "acme/welcome");
+
+    await expect(run({ write: true })).rejects.toMatchObject({
+      code: "IMPORTS_UNREADABLE",
+      message: expect.stringContaining(
+        'wraps/templates/digest.tsx imports "acme/welcome"'
+      ),
+    });
+
+    expect(sent).toEqual([]);
+    await expectUntouched("welcome.tsx");
+  });
+
+  it("lets an ordinary project with a byte order mark migrate", async () => {
+    await projectWith(`${BOM}{"name":"acme"}`, "acme-ui");
+
+    await run({ write: true });
+
+    expect(await project.read("templates/welcome.tsx")).toContain(
+      "{firstName}"
+    );
+  });
+
+  it.each([
+    ["is not JSON", async () => projectWith("{ name: acme", "acme-ui")],
+    [
+      "is a folder",
+      async () => {
+        await write({ "../package.json/keep": "" });
+        await write({ "templates/welcome.tsx": template(BARE) });
+      },
+    ],
+  ])("stops the run when it %s", async (_what, setUp) => {
+    await setUp();
+
+    await expect(run({ write: true })).rejects.toMatchObject({
+      code: "IMPORTS_UNREADABLE",
+      message: expect.stringMatching(
+        /package\.json can't be read.*Nothing was sent or written\.$/
+      ),
+      suggestion: expect.stringContaining("Fix package.json"),
+    });
+
+    expect(sent).toEqual([]);
+    await expectUntouched("welcome.tsx");
   });
 });
 
