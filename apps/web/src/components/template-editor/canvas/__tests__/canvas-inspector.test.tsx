@@ -14,7 +14,7 @@ import {
 import userEvent from "@testing-library/user-event";
 import type { ComponentProps } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { CanvasNode, CanvasTree } from "../canvas-api";
+import { type CanvasNode, type CanvasTree, pathOf } from "../canvas-api";
 import { CanvasInspector } from "../canvas-inspector";
 import type {
   CanvasEdit,
@@ -218,6 +218,27 @@ if (!Element.prototype.scrollIntoView) {
 }
 
 afterEach(cleanup);
+
+/** A `<Row>` of columns with these widths (`null`: none written). */
+const rowOf = (...widths: (string | null)[]): CanvasTree => ({
+  ...tree,
+  nodes: [
+    { id: "0#r", kind: "element", tag: "Html", childIds: ["0.0#row"] },
+    {
+      id: "0.0#row",
+      kind: "element",
+      tag: "Row",
+      childIds: widths.map((_width, i) => `0.0.${i}#c`),
+    },
+    ...widths.map((width, i) => ({
+      id: `0.0.${i}#c`,
+      kind: "element",
+      tag: "Column",
+      childIds: [],
+      props: width === null ? [] : inline(["width", width]),
+    })),
+  ],
+});
 
 describe("CanvasInspector", () => {
   it("with nothing selected, asks for a selection", () => {
@@ -1025,27 +1046,6 @@ describe("CanvasInspector", () => {
     expect(screen.queryByRole("button", { name: "Align center" })).toBeNull();
   });
 
-  /** A `<Row>` of columns with these widths (`null`: none written). */
-  const rowOf = (...widths: (string | null)[]): CanvasTree => ({
-    ...tree,
-    nodes: [
-      { id: "0#r", kind: "element", tag: "Html", childIds: ["0.0#row"] },
-      {
-        id: "0.0#row",
-        kind: "element",
-        tag: "Row",
-        childIds: widths.map((_width, i) => `0.0.${i}#c`),
-      },
-      ...widths.map((width, i) => ({
-        id: `0.0.${i}#c`,
-        kind: "element",
-        tag: "Column",
-        childIds: [],
-        props: width === null ? [] : inline(["width", width]),
-      })),
-    ],
-  });
-
   function mountRow(row: CanvasTree, selectedId = "0.0#row") {
     const edits: CanvasEdit[] = [];
     const structural: boolean[] = [];
@@ -1102,10 +1102,18 @@ describe("CanvasInspector", () => {
     expect(edits).toEqual([setColumns(20, 20, 60)]);
   });
 
-  it("a selected Column shows and edits its Row's columns", () => {
+  it("a selected Column shows and edits its Row's columns, and stays selected", () => {
     const { edits } = mountRow(rowOf("50%", "50%"), "0.0.1#c");
     commitInput("Column 2 width", "70");
-    expect(edits).toEqual([setColumns(30, 70)]);
+    expect(edits).toEqual([
+      { ...setColumns(30, 70), select: { kind: "path", path: "0.0.1" } },
+    ]);
+  });
+
+  it("a count change from a selected Column selects the Row, which may lose it", () => {
+    const { edits } = mountRow(rowOf("50%", "50%"), "0.0.1#c");
+    fireEvent.click(screen.getByRole("button", { name: "1 column" }));
+    expect(edits).toEqual([setColumns(100)]);
   });
 
   it("shows equal widths as placeholders unless every Column has a percentage", () => {
@@ -1612,5 +1620,171 @@ describe("inspector details", () => {
     expect(region.textContent).toBe(
       "Finish the text edit to use these controls."
     );
+  });
+});
+
+describe("focus across a structural edit's lock", () => {
+  type Shown = { lock?: Lock; selectedId?: string; tree?: CanvasTree };
+
+  /** A Row of two columns, shown as the hook moves it through an edit. */
+  function mountFocus(
+    selectedId = "0.0#row",
+    onBuild: (build: EditBuilder) => void = () => undefined
+  ) {
+    const row = rowOf("50%", "50%");
+    const edit = (build: EditBuilder) => {
+      onBuild(build);
+      return Promise.resolve(true);
+    };
+    const element = (shown: Shown) => (
+      <CanvasInspector
+        edit={edit}
+        lock={shown.lock ?? null}
+        onOpenCode={vi.fn()}
+        opError={null}
+        selectedId={shown.selectedId ?? selectedId}
+        tree={shown.tree ?? row}
+      />
+    );
+    const view = render(element({}));
+    return { row, show: (shown: Shown) => view.rerender(element(shown)) };
+  }
+  const one = () => field("Column 1 width");
+  const two = () => field("Column 2 width");
+  /**
+   * A browser drops focus to the page when it disables the focused field.
+   * jsdom leaves it there, so it is moved to a throwaway element and that is
+   * removed.
+   */
+  const drop = () => {
+    const passing = document.body.appendChild(document.createElement("button"));
+    act(() => passing.focus());
+    act(() => passing.remove());
+    expect(document.activeElement).toBe(document.body);
+  };
+
+  it("Tab: the field focus moved to has it again, its text selected", async () => {
+    const user = userEvent.setup();
+    const { show } = mountFocus();
+    focus(one());
+    await user.tab();
+    expect(document.activeElement).toBe(two());
+    show({ lock: "applying" });
+    drop();
+    show({});
+    expect(document.activeElement).toBe(two());
+    expect([two().selectionStart, two().selectionEnd]).toEqual([0, 3]);
+  });
+
+  it("click: the lock starts while focus is still on its way", () => {
+    const { show } = mountFocus();
+    focus(one());
+    // The blur's own commit disables the fieldset before the next field has it.
+    fireEvent.focusOut(one(), { relatedTarget: two() });
+    show({ lock: "applying" });
+    drop();
+    show({});
+    expect(document.activeElement).toBe(two());
+  });
+
+  it("Enter: the field that had focus has it again", () => {
+    const { show } = mountFocus();
+    focus(one());
+    show({ lock: "applying" });
+    drop();
+    show({});
+    expect(document.activeElement).toBe(one());
+  });
+
+  it("focus that went somewhere else during the lock stays there", () => {
+    const outside = document.body.appendChild(document.createElement("button"));
+    const { show } = mountFocus();
+    focus(one());
+    show({ lock: "applying" });
+    drop();
+    act(() => outside.focus());
+    show({});
+    expect(document.activeElement).toBe(outside);
+    outside.remove();
+  });
+
+  it("focus that had left the inspector before the lock isn't called back", () => {
+    const { show } = mountFocus();
+    focus(one());
+    blur(one());
+    show({ lock: "applying" });
+    show({});
+    expect(document.activeElement).toBe(document.body);
+  });
+
+  it("a control the edit removed is left alone", () => {
+    const { show } = mountFocus();
+    focus(two());
+    show({ lock: "applying" });
+    drop();
+    show({ tree: rowOf("100%") });
+    expect(screen.queryByLabelText("Column 2 width")).toBeNull();
+    expect(document.activeElement).toBe(document.body);
+  });
+
+  it("does nothing when the edit moved the selection to another block", () => {
+    const { show } = mountFocus();
+    focus(one());
+    show({ lock: "applying" });
+    drop();
+    show({ lock: "applying", selectedId: "0.0.1#c" });
+    show({ selectedId: "0.0.1#c" });
+    expect(document.activeElement).toBe(document.body);
+  });
+
+  it.each(["text", "refused"] as const)(
+    "a %s lock never pulls focus back",
+    (lock) => {
+      const { show } = mountFocus();
+      focus(one());
+      show({ lock });
+      drop();
+      show({});
+      expect(document.activeElement).toBe(document.body);
+    }
+  );
+
+  it("an applying lock that turns into a text lock forgets the field", () => {
+    const { show } = mountFocus();
+    focus(one());
+    show({ lock: "applying" });
+    drop();
+    show({ lock: "text" });
+    show({});
+    expect(document.activeElement).toBe(document.body);
+  });
+
+  it("after a width edit from a selected Column, it is still selected and focus is in the field the person went to", async () => {
+    const user = userEvent.setup();
+    const sent: (CanvasEdit | null)[] = [];
+    const { show } = mountFocus("0.0.0#c", (build) => {
+      sent.push(build({ targetId: "0.0.0#c", tree: rowOf("50%", "50%") }));
+    });
+    focus(one());
+    type(one(), "60");
+    await user.tab();
+    show({ lock: "applying" });
+    drop();
+    // The same blocks under new ids; the hook selects by the edit's path.
+    const next = JSON.parse(
+      JSON.stringify(rowOf("60%", "40%")).replaceAll("#", "#next-")
+    ) as CanvasTree;
+    const select = sent[0]?.select;
+    const selectedId = next.nodes.find(
+      (n) => select?.kind === "path" && pathOf(n.id) === select.path
+    )?.id;
+    show({ lock: "applying", tree: next, selectedId });
+    show({ tree: next, selectedId });
+    expect(selectedId).toBe("0.0.0#next-c");
+    expect(screen.getByRole("heading", { level: 2 }).textContent).toBe(
+      "Column"
+    );
+    expect(document.activeElement).toBe(two());
+    expect(two().value).toBe("40%");
   });
 });

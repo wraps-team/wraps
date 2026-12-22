@@ -8,7 +8,14 @@ import {
   DropdownMenuTrigger,
 } from "@wraps/ui/components/ui/dropdown-menu";
 import { ArrowDown, ArrowUp, Code2, Plus, Trash2, Type } from "lucide-react";
-import { Fragment, type ReactNode } from "react";
+import {
+  type FocusEvent,
+  Fragment,
+  type ReactNode,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+} from "react";
 import { Button } from "@/components/ui/button";
 import {
   type CanvasNode,
@@ -55,6 +62,74 @@ function plainText(tree: CanvasTree, node: CanvasNode): string | null {
   return child?.kind === "text" ? (child.value ?? "") : null;
 }
 
+/**
+ * A structural edit disables the fieldset, which drops focus to the page. Once
+ * it lands, focus goes back to the control that had it or was taking it, unless
+ * the edit removed it or moved the selection. The text locks leave focus to the
+ * canvas.
+ */
+function useFocusAcrossLock(lock: InspectorLock, path: string | null) {
+  const fieldset = useRef<HTMLFieldSetElement>(null);
+  const selected = useRef(path);
+  selected.current = path;
+  /** The control a blur is moving focus to, until it gets there. */
+  const moving = useRef<HTMLElement | null>(null);
+  const held = useRef<{ control: HTMLElement; path: string | null } | null>(
+    null
+  );
+  // At once: the browser hasn't yet dropped focus from a disabled control.
+  useLayoutEffect(() => {
+    if (lock !== "applying") {
+      return;
+    }
+    const active = document.activeElement;
+    // A blur's own commit locks before the next control has focus.
+    const control =
+      moving.current ??
+      (active instanceof HTMLElement && fieldset.current?.contains(active)
+        ? active
+        : null);
+    moving.current = null;
+    held.current = control ? { control, path: selected.current } : null;
+  }, [lock]);
+  // After the fields have taken the new tree's values.
+  useEffect(() => {
+    if (lock === "applying") {
+      return;
+    }
+    const was = held.current;
+    held.current = null;
+    if (
+      lock === null &&
+      was &&
+      was.path === selected.current &&
+      was.control.isConnected &&
+      !was.control.matches(":disabled") &&
+      // Nothing else has taken focus since.
+      document.activeElement === document.body
+    ) {
+      was.control.focus();
+      // As a Tab into a text input does.
+      if (was.control instanceof HTMLInputElement) {
+        was.control.select();
+      }
+    }
+  }, [lock]);
+  return {
+    ref: fieldset,
+    onBlurCapture: (e: FocusEvent<HTMLFieldSetElement>) => {
+      const next = e.relatedTarget;
+      moving.current =
+        next instanceof HTMLElement && e.currentTarget.contains(next)
+          ? next
+          : null;
+    },
+    onFocusCapture: () => {
+      moving.current = null;
+    },
+  };
+}
+
 type CanvasInspectorProps = {
   tree: CanvasTree;
   selectedId: string | null;
@@ -88,6 +163,10 @@ export function CanvasInspector({
   inlineRefusal = null,
 }: CanvasInspectorProps) {
   const node = nodeById(tree, selectedId);
+  const focus = useFocusAcrossLock(
+    lock,
+    selectedId === null ? null : pathOf(selectedId)
+  );
 
   /** Queue an edit of the selected block, built against its id when it runs. */
   const onSelected = (
@@ -182,6 +261,7 @@ export function CanvasInspector({
       </output>
       {/* Disabling the fieldset disables every control in it. */}
       <fieldset
+        {...focus}
         className="flex min-w-0 flex-col gap-4"
         disabled={lock !== null}
       >

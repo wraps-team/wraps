@@ -93,8 +93,15 @@ export function ColumnsSection({
   const equal = equalWidths(columns.length);
   const rowPath = pathOf(row.id);
 
-  /** Queue `setColumns` with the widths `make` gives the Row's columns then. */
-  const write = (make: (then: CanvasNode[]) => number[] | null) =>
+  /**
+   * Queue `setColumns` with the widths `make` gives the Row's columns then. A
+   * width edit removes no Column, so the block it was made from stays selected;
+   * a count change can remove it, so the Row is selected.
+   */
+  const write = (
+    make: (then: CanvasNode[]) => number[] | null,
+    keepSelection = false
+  ) =>
     onSelected(
       (n, t) => {
         const target = columnsRow(t, n);
@@ -102,7 +109,10 @@ export function ColumnsSection({
         return target && widths
           ? {
               ops: [{ op: "setColumns", id: target.id, widths }],
-              select: { kind: "path", path: pathOf(target.id) },
+              select: {
+                kind: "path",
+                path: pathOf(keepSelection ? n.id : target.id),
+              },
             }
           : null;
       },
@@ -152,7 +162,7 @@ export function ColumnsSection({
                   ? `${Number.parseInt(typed, 10)}%`
                   : null
               }
-              onCommit={(next) => write((now) => resized(now, i, next))}
+              onCommit={(next) => write((now) => resized(now, i, next), true)}
               placeholder={code ? undefined : `${equal[i]}%`}
               value={current ? `${current[i]}%` : ""}
             />
