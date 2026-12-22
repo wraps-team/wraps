@@ -22,6 +22,7 @@ import {
   Type,
 } from "lucide-react";
 import {
+  Fragment,
   type KeyboardEvent,
   type ReactNode,
   useEffect,
@@ -30,37 +31,13 @@ import {
 } from "react";
 import { Button } from "@/components/ui/button";
 import { type CanvasNode, type CanvasTree, pathOf } from "./canvas-api";
+import {
+  INSERT_ITEMS,
+  insertBelowEdit,
+  nodeById,
+  placementOf,
+} from "./insert-items";
 import type { CanvasEdit, EditBuilder, EditOptions } from "./use-canvas-editor";
-
-type InsertItem = { label: string; node: Record<string, unknown> };
-
-const INSERT_ITEMS: InsertItem[] = [
-  { label: "Text", node: { palette: "Text" } },
-  { label: "Heading", node: { palette: "Heading" } },
-  { label: "Button", node: { palette: "Button" } },
-  { label: "Image", node: { palette: "Image" } },
-  { label: "Divider", node: { palette: "Divider" } },
-  { label: "Section", node: { palette: "Section" } },
-];
-const COLUMN_COUNTS = [2, 3, 4] as const;
-
-type Placement = { parent: CanvasNode; index: number; parentPath: string };
-
-function nodeById(tree: CanvasTree, id: string | null) {
-  return id === null ? undefined : tree.nodes.find((n) => n.id === id);
-}
-
-function placementOf(tree: CanvasTree, id: string): Placement | null {
-  const parent = tree.nodes.find((n) => n.childIds.includes(id));
-  if (!parent) {
-    return null;
-  }
-  return {
-    parent,
-    index: parent.childIds.indexOf(id),
-    parentPath: pathOf(parent.id),
-  };
-}
 
 /** The node's only child, when it is one plain text node (what `setText` accepts). */
 function plainText(tree: CanvasTree, node: CanvasNode): string | null {
@@ -253,24 +230,6 @@ export function CanvasInspector({
       }),
       structural
     );
-  const insertBelow = (insertNode: Record<string, unknown>) =>
-    onSelected((n, t) => {
-      const p = placementOf(t, n.id);
-      if (!p) {
-        return null;
-      }
-      return {
-        ops: [
-          {
-            op: "insert",
-            parentId: p.parent.id,
-            index: p.index + 1,
-            node: insertNode,
-          },
-        ],
-        select: { kind: "path", path: `${p.parentPath}.${p.index + 1}` },
-      };
-    }, structural);
 
   const isTextBlock = tag === "Text" || tag === "Heading";
   const refused = inlineRefusal?.ids.includes(node.id)
@@ -434,25 +393,18 @@ export function CanvasInspector({
               </DropdownMenuTrigger>
               <DropdownMenuContent align="start">
                 {INSERT_ITEMS.map((item) => (
-                  <DropdownMenuItem
-                    key={item.label}
-                    onSelect={() => {
-                      void insertBelow(item.node);
-                    }}
-                  >
-                    {item.label}
-                  </DropdownMenuItem>
-                ))}
-                <DropdownMenuSeparator />
-                {COLUMN_COUNTS.map((count) => (
-                  <DropdownMenuItem
-                    key={count}
-                    onSelect={() => {
-                      void insertBelow({ palette: "Columns", count });
-                    }}
-                  >
-                    {count} columns
-                  </DropdownMenuItem>
+                  <Fragment key={item.value}>
+                    {item.value === "columns-2" ? (
+                      <DropdownMenuSeparator />
+                    ) : null}
+                    <DropdownMenuItem
+                      onSelect={() => {
+                        void edit(insertBelowEdit(item.node), structural);
+                      }}
+                    >
+                      {item.label}
+                    </DropdownMenuItem>
+                  </Fragment>
                 ))}
               </DropdownMenuContent>
             </DropdownMenu>
