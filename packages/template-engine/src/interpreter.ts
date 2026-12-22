@@ -954,6 +954,12 @@ function symbolicLogical(
     return e.operator === "||" ? value || right() : (value ?? right());
   }
   if (e.operator === "&&") {
+    if (test.variable.mayBeNumber) {
+      const { name } = test.variable;
+      throw new Unsupported(
+        `\`&&\` on the number ${name} isn't supported: React shows 0 where a send shows nothing, so write \`${name} ? … : null\``
+      );
+    }
     const shown = rt.branch(right);
     return test.negated
       ? conditional(rt, test.variable, undefined, shown)
@@ -961,6 +967,14 @@ function symbolicLogical(
   }
   if (test.negated) {
     throw new Unsupported("`!x || a` on a variable isn't supported");
+  }
+  if (
+    e.operator === "??" &&
+    (test.variable.mayBeNumber || test.variable.mayBeBoolean)
+  ) {
+    throw new Unsupported(
+      `\`??\` on ${test.variable.name} isn't supported: it keeps 0 and false, and a send takes the fallback`
+    );
   }
   return conditional(rt, test.variable, value, rt.branch(right));
 }

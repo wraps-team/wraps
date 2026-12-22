@@ -91,7 +91,7 @@ function textBranch(v: unknown): TextBranch | null {
   }
   const s = symbolicInfo(v);
   if (s?.kind === "var") {
-    return { ...plain, text: varText(s) };
+    return { ...plain, text: varText(s), hasNumber: s.mayBeNumber };
   }
   return s?.kind === "text" ? s : null;
 }
@@ -262,12 +262,12 @@ export function symbolicPlus(rt: Work, a: unknown, b: unknown): unknown {
   // JavaScript concatenates when either operand is a string. Otherwise a
   // number (or true, false, null or undefined) would make it an addition.
   const joins = operands.some((v) => typeof v === "string");
+  const adds = (s: SymbolicInfo) =>
+    (s.kind === "var" && (s.mayBeNumber || s.mayBeBoolean)) ||
+    (s.kind === "text" && (s.hasNumber || s.hasBoolean));
   for (const v of operands) {
     const s = symbolicInfo(v);
-    const text =
-      s === undefined
-        ? typeof v === "string"
-        : joins || s.kind !== "text" || !(s.hasNumber || s.hasBoolean);
+    const text = s === undefined ? typeof v === "string" : joins || !adds(s);
     if (!text) {
       throw new Unsupported("arithmetic on a variable isn't supported");
     }

@@ -128,6 +128,9 @@ export type VarInfo = {
   readonly kind: "var";
   /** `firstName`, or a dotted read of one (`contact.firstName`). */
   readonly name: string;
+  /** The entry's `Props` type allows a number, or a boolean (never set on a dotted name). */
+  readonly mayBeNumber: boolean;
+  readonly mayBeBoolean: boolean;
 };
 
 /** A conditional whose branches are all text, already written as handlebars. */
@@ -251,7 +254,12 @@ export function readMember(obj: unknown, rawKey: unknown): unknown {
       if (symbolic.kind !== "var") {
         throw new Unsupported(`property .${key} of a conditional value`);
       }
-      return symbolicValue({ kind: "var", name: `${symbolic.name}.${key}` });
+      return symbolicValue({
+        kind: "var",
+        name: `${symbolic.name}.${key}`,
+        mayBeNumber: false,
+        mayBeBoolean: false,
+      });
     }
     if (ELEMENTS.has(obj)) {
       throw new Unsupported(

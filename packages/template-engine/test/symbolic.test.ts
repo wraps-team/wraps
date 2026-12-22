@@ -565,3 +565,55 @@ export default function T({ x }: { x: string }) { return <Pick x={x} />; }
     }
   );
 });
+
+describe("a prop typed number or boolean", () => {
+  const typed = (type: string) => ({ props: `{ n }: { n: ${type} }` });
+  const AND =
+    "`&&` on the number n isn't supported: React shows 0 where a send shows nothing, so write `n ? … : null`";
+  const NULLISH =
+    "`??` on n isn't supported: it keeps 0 and false, and a send takes the fallback";
+
+  it.each([
+    ["number", "n && 'a'", AND],
+    ["number", "!n && 'a'", AND],
+    ["number | null", "n && 'a'", AND],
+    ["0 | 1", "n && 'a'", AND],
+    ["number", "n ?? 'a'", NULLISH],
+    ["boolean", "n ?? 'a'", NULLISH],
+    ["(boolean) | undefined", "n ?? 'a'", NULLISH],
+    ["true | null", "n ?? 'a'", NULLISH],
+    ["number", "n + n", "arithmetic on a variable isn't supported"],
+    [
+      "number",
+      "<i style={{ width: n || '1px' }} />",
+      'a conditional number in style loses its unit: write it as text, like "8px"',
+    ],
+  ])("refuses %s: %s", async (type, expression, message) => {
+    expect(await issues(entry(`<b>{${expression}}</b>`, typed(type)))).toEqual([
+      message,
+    ]);
+  });
+
+  it.each([
+    ["number", "n ? n : null", "{{#if n}}{{n}}{{/if}}"],
+    ["number", "n || 'none'", "{{#if n}}{{n}}{{else}}none{{/if}}"],
+    ["boolean", "n && 'a'", "{{#if n}}a{{/if}}"],
+    ["string", "n ?? 'a'", "{{#if n}}{{n}}{{else}}a{{/if}}"],
+    ["string", "n && 'a'", "{{#if n}}a{{/if}}"],
+    ["number", "'n: ' + n", "n: {{n}}"],
+  ])("compiles %s: %s", async (type, expression, text) => {
+    expect(await emitted(entry(`<b>{${expression}}</b>`, typed(type)))).toBe(
+      `<b>${text}</b>`
+    );
+  });
+
+  it("reads the type from the entry's Props, not from a component's own", async () => {
+    const count = (own: string, entryType: string) =>
+      entry("<Count n={n} />", {
+        props: `{ n }: { n: ${entryType} }`,
+        top: `const Count = ({ n }: { n: ${own} }) => <b>{n && 'a'}</b>;`,
+      });
+    expect(await issues(count("string", "number"))).toEqual([AND]);
+    expect(await issues(count("number", "string"))).toEqual([]);
+  });
+});

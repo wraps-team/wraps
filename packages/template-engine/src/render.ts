@@ -20,6 +20,7 @@ import {
   symbolicValue,
   toDomain,
 } from "./values";
+import { propsMembers } from "./variable-schema";
 import { verifyHtml } from "./verify";
 
 export type RenderOptions = {
@@ -84,7 +85,8 @@ function trackingProps(
   accessed: Set<string>,
   provided: Record<string, unknown> | undefined,
   dropped: { count: number },
-  symbolic: boolean
+  /** Symbolic mode: the members of the entry's `Props` type. */
+  symbolic: { members: ReturnType<typeof propsMembers> } | null
 ): Record<string, unknown> {
   // Test data enters the closed value domain (values.ts) once, here.
   const data =
@@ -109,10 +111,16 @@ function trackingProps(
           dropped.count += 1;
         }
       }
-      if (symbolic) {
+      if (symbolic !== null) {
         let v = vars.get(name);
         if (v === undefined) {
-          v = symbolicValue({ kind: "var", name });
+          const member = symbolic.members?.get(name);
+          v = symbolicValue({
+            kind: "var",
+            name,
+            mayBeNumber: member?.mayBeNumber === true,
+            mayBeBoolean: member?.mayBeBoolean === true,
+          });
           // The names kept in `accessed` are bounded; the others aren't.
           if (accessed.has(name)) {
             vars.set(name, v);
@@ -175,7 +183,7 @@ export function evaluate(
       accessed,
       options.props,
       dropped,
-      runtime.symbolic
+      runtime.symbolic ? { members: propsMembers(parsed) } : null
     );
     parsed.params.forEach((p, i) => {
       bindPattern(runtime, p as t.Node, i === 0 ? props : undefined, fnScope);
