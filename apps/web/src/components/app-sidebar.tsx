@@ -159,24 +159,28 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
       <SidebarHeader>
         <SidebarMenu>
           <SidebarMenuItem>
-            <SidebarMenuButton asChild size="lg">
-              <Link href={orgSlug ? `/${orgSlug}` : "/"}>
-                <Logo className="rounded-sm" size={32} />
-              </Link>
+            <SidebarMenuButton
+              render={<Link href={orgSlug ? `/${orgSlug}` : "/"} />}
+              size="lg"
+            >
+              <Logo className="rounded-sm" size={32} />
             </SidebarMenuButton>
           </SidebarMenuItem>
         </SidebarMenu>
         <OrganizationSwitcher />
         <SidebarMenu>
           <SidebarMenuItem>
-            <SidebarMenuButton asChild isActive={overviewActive}>
-              <Link
-                aria-current={overviewActive ? "page" : undefined}
-                href={`/${orgSlug}`}
-              >
-                <LayoutDashboardIcon className="h-4 w-4" />
-                <span>Overview</span>
-              </Link>
+            <SidebarMenuButton
+              isActive={overviewActive}
+              render={
+                <Link
+                  aria-current={overviewActive ? "page" : undefined}
+                  href={`/${orgSlug}`}
+                />
+              }
+            >
+              <LayoutDashboardIcon className="h-4 w-4" />
+              <span>Overview</span>
             </SidebarMenuButton>
           </SidebarMenuItem>
         </SidebarMenu>
@@ -188,15 +192,17 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
         <SidebarUpgrade />
         <SidebarMenu>
           <SidebarMenuItem>
-            <SidebarMenuButton asChild>
-              <a
-                href="https://wraps.dev/docs"
-                rel="noopener noreferrer"
-                target="_blank"
-              >
-                <BookOpen className="size-4" />
-                <span>Docs</span>
-              </a>
+            <SidebarMenuButton
+              render={
+                <a
+                  href="https://wraps.dev/docs"
+                  rel="noopener noreferrer"
+                  target="_blank"
+                />
+              }
+            >
+              <BookOpen className="size-4" />
+              <span>Docs</span>
             </SidebarMenuButton>
           </SidebarMenuItem>
         </SidebarMenu>

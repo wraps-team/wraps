@@ -22,20 +22,6 @@ import type { ReactElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ContactWithMeta } from "@/lib/contacts";
 
-// Radix's DropdownMenu measures its trigger via @radix-ui/react-use-size,
-// which jsdom has no ResizeObserver for.
-globalThis.ResizeObserver ??= class {
-  observe() {
-    // no layout in jsdom, so nothing to report
-  }
-  unobserve() {
-    // no-op
-  }
-  disconnect() {
-    // no-op
-  }
-} as unknown as typeof ResizeObserver;
-
 vi.mock("posthog-js", () => ({ default: { capture: vi.fn() } }));
 
 const push = vi.fn();

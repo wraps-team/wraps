@@ -8,11 +8,9 @@ Shared shadcn/ui component library and design system for Wraps. Consumed by `app
 
 Every color must come from the OKLch CSS custom property theme system (`bg-background`, `text-foreground`, `text-muted-foreground`, `bg-primary`, etc.). No hex values, no hardcoded Tailwind palette classes like `text-gray-500` or `bg-blue-600` in any component. This ensures light/dark mode parity and future theming work automatically.
 
-### 2. Import `@radix-ui/*` Only Inside This Package
+### 2. Import `@ui-sdk/*` Only Inside This Package
 
-The root baseline bans direct `@radix-ui/*` imports in `apps/`. All Radix primitives must be wrapped here in `src/components/ui/` and exported. Apps import from `@wraps/ui/components/ui/button` etc., never from `@radix-ui/react-button` directly.
-
-The same ban covers `@ui-sdk/react` and `@ui-sdk/core` (see `no-ui-sdk-direct`): apps import the wrapper from this package, never the SDK directly.
+The root baseline bans `@ui-sdk/react` and `@ui-sdk/core` imports in `apps/` and `packages/console` (see `no-ui-sdk-direct`). Wrap each UI SDK primitive here in `src/components/ui/` and export it; apps import `@wraps/ui/components/ui/button` etc., never the SDK. A component that takes a `render` prop in an app uses `renderElement` and `RenderProp` from `@wraps/ui/lib/render`.
 
 ### 3. CVA Variants for All Variant Behavior
 

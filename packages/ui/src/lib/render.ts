@@ -102,6 +102,8 @@ function partRender({ slot, tag, render, button = false }: PartRenderOptions) {
   };
 }
 
+export type { RenderProp } from "@ui-sdk/react/primitive";
+export { mergeProps, renderElement } from "@ui-sdk/react/primitive";
 export {
   markButtonComponent,
   isNativeButton,

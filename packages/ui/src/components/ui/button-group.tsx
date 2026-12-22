@@ -1,5 +1,5 @@
-import { Slot } from "@radix-ui/react-slot";
 import { Separator } from "@wraps/ui/components/ui/separator";
+import { type RenderProp, renderElement } from "@wraps/ui/lib/render";
 import { cn } from "@wraps/ui/lib/utils";
 import { cva, type VariantProps } from "class-variance-authority";
 import type * as React from "react";
@@ -39,21 +39,21 @@ function ButtonGroup({
 
 function ButtonGroupText({
   className,
-  asChild = false,
+  render,
   ...props
 }: React.ComponentProps<"div"> & {
-  asChild?: boolean;
+  render?: RenderProp;
 }) {
-  const Comp = asChild ? Slot : "div";
-
-  return (
-    <Comp
-      className={cn(
+  return renderElement(
+    "div",
+    {
+      className: cn(
         "flex items-center gap-2 rounded-md border bg-muted px-4 font-medium text-sm [&_svg:not([class*='size-'])]:size-4 [&_svg]:pointer-events-none",
         className
-      )}
-      {...props}
-    />
+      ),
+      ...props,
+    },
+    render
   );
 }
 

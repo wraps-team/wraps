@@ -11,7 +11,7 @@ import { CheckIcon, CopyIcon } from "lucide-react";
 import { type ComponentProps, type HTMLAttributes, useState } from "react";
 import { cn } from "@/lib/utils";
 
-export type SnippetProps = ComponentProps<typeof Tabs> & {
+export type SnippetProps = Omit<ComponentProps<typeof Tabs>, "variant"> & {
   /** "card" raises the snippet onto the page's card surface (bg-card,
    * border, always-visible copy button, monospace body) instead of the
    * default flat/secondary look. */

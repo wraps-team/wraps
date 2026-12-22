@@ -26,20 +26,6 @@ import type { ContactWithMeta } from "@/lib/contacts";
 import type { TopicWithMeta } from "@/lib/topics";
 import { ContactFormDialog } from "../contact-form-dialog";
 
-// Radix's Select measures its trigger via @radix-ui/react-use-size, which
-// jsdom has no ResizeObserver for. Matches the sibling contacts tests.
-globalThis.ResizeObserver ??= class {
-  observe() {
-    // no layout in jsdom
-  }
-  unobserve() {
-    // no-op
-  }
-  disconnect() {
-    // no-op
-  }
-} as unknown as typeof ResizeObserver;
-
 function stubPointerEvents() {
   Element.prototype.hasPointerCapture = () => false;
   Element.prototype.setPointerCapture = () => undefined;

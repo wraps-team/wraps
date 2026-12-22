@@ -1,4 +1,4 @@
-import { Slot } from "@radix-ui/react-slot";
+import { type RenderProp, renderElement } from "@wraps/ui/lib/render";
 import { cva, type VariantProps } from "class-variance-authority";
 import React from "react";
 
@@ -38,21 +38,21 @@ const rainbowButtonVariants = cva(
 interface RainbowButtonProps
   extends React.ButtonHTMLAttributes<HTMLButtonElement>,
     VariantProps<typeof rainbowButtonVariants> {
-  asChild?: boolean;
+  render?: RenderProp;
 }
 
 const RainbowButton = React.forwardRef<HTMLButtonElement, RainbowButtonProps>(
-  ({ className, variant, size, asChild = false, ...props }, ref) => {
-    const Comp = asChild ? Slot : "button";
-    return (
-      <Comp
-        className={cn(rainbowButtonVariants({ variant, size, className }))}
-        data-slot="button"
-        ref={ref}
-        {...props}
-      />
-    );
-  }
+  ({ className, variant, size, render, ...props }, ref) =>
+    renderElement(
+      "button",
+      {
+        className: cn(rainbowButtonVariants({ variant, size, className })),
+        "data-slot": "button",
+        ref,
+        ...props,
+      },
+      render
+    )
 );
 
 RainbowButton.displayName = "RainbowButton";

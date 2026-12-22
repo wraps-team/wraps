@@ -141,31 +141,27 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
           <SidebarMenu>
             <SidebarMenuItem>
               <SidebarMenuButton
-                asChild
                 className="md:h-8"
                 onClick={() => {
                   setActiveProduct(data.navMain[0]);
                   setOpen(false);
                 }}
+                render={<Link to="/" />}
                 size="lg"
               >
-                <Link to="/">
-                  <div className="flex aspect-square size-8 items-center justify-center rounded-lg">
-                    <img
-                      alt="Wraps"
-                      className="size-8 object-contain"
-                      src={
-                        theme === "dark"
-                          ? "/wraps-dark.png"
-                          : "/wraps-light.png"
-                      }
-                    />
-                  </div>
-                  <div className="grid flex-1 text-left text-sm leading-tight">
-                    <span className="truncate font-semibold">Wraps</span>
-                    <span className="truncate text-xs">Console</span>
-                  </div>
-                </Link>
+                <div className="flex aspect-square size-8 items-center justify-center rounded-lg">
+                  <img
+                    alt="Wraps"
+                    className="size-8 object-contain"
+                    src={
+                      theme === "dark" ? "/wraps-dark.png" : "/wraps-light.png"
+                    }
+                  />
+                </div>
+                <div className="grid flex-1 text-left text-sm leading-tight">
+                  <span className="truncate font-semibold">Wraps</span>
+                  <span className="truncate text-xs">Console</span>
+                </div>
               </SidebarMenuButton>
             </SidebarMenuItem>
           </SidebarMenu>

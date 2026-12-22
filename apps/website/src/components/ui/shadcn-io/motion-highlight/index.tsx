@@ -368,7 +368,7 @@ type MotionHighlightItemProps = React.ComponentProps<"div"> & {
   activeClassName?: string;
   disabled?: boolean;
   exitDelay?: number;
-  asChild?: boolean;
+  highlightChild?: boolean;
   forceUpdateBounds?: boolean;
 };
 
@@ -382,7 +382,7 @@ function MotionHighlightItem({
   disabled = false,
   activeClassName,
   exitDelay,
-  asChild = false,
+  highlightChild = false,
   forceUpdateBounds,
   ...props
 }: MotionHighlightItemProps) {
@@ -504,7 +504,7 @@ function MotionHighlightItem({
         },
       };
 
-  if (asChild) {
+  if (highlightChild) {
     if (mode === "children") {
       return React.cloneElement(
         element,

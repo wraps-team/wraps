@@ -127,31 +127,29 @@ export function RecentActivity({ orgSlug }: { orgSlug: string }) {
           const messageId = activity.messageId;
           return (
             <Fragment key={activity.id}>
-              <Item asChild>
-                <Link href={`/${orgSlug}/emails/${messageId}`}>
-                  <ItemMedia>{getActivityIcon(activity.eventType)}</ItemMedia>
-                  <ItemContent>
-                    <ItemTitle>{activity.subject}</ItemTitle>
-                    <ItemDescription>
-                      {formatRelativeTime(activity.timestamp)}
-                      {activity.sentAt &&
-                        activity.eventType !== "Send" &&
-                        activity.timestamp - activity.sentAt >
-                          24 * 60 * 60 * 1000 && (
-                          <span className="text-muted-foreground">
-                            {" "}
-                            · sent {formatRelativeTime(activity.sentAt)}
-                          </span>
-                        )}
-                    </ItemDescription>
-                  </ItemContent>
-                  <Badge
-                    className="ml-auto"
-                    variant={getActivityBadgeConfig(activity.eventType).variant}
-                  >
-                    {activity.eventType}
-                  </Badge>
-                </Link>
+              <Item render={<Link href={`/${orgSlug}/emails/${messageId}`} />}>
+                <ItemMedia>{getActivityIcon(activity.eventType)}</ItemMedia>
+                <ItemContent>
+                  <ItemTitle>{activity.subject}</ItemTitle>
+                  <ItemDescription>
+                    {formatRelativeTime(activity.timestamp)}
+                    {activity.sentAt &&
+                      activity.eventType !== "Send" &&
+                      activity.timestamp - activity.sentAt >
+                        24 * 60 * 60 * 1000 && (
+                        <span className="text-muted-foreground">
+                          {" "}
+                          · sent {formatRelativeTime(activity.sentAt)}
+                        </span>
+                      )}
+                  </ItemDescription>
+                </ItemContent>
+                <Badge
+                  className="ml-auto"
+                  variant={getActivityBadgeConfig(activity.eventType).variant}
+                >
+                  {activity.eventType}
+                </Badge>
               </Item>
               {index !== activities.length - 1 && <ItemSeparator />}
             </Fragment>

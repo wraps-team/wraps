@@ -1,8 +1,13 @@
 "use client";
 
 import { Button } from "@wraps/ui/components/ui/button";
+import {
+  Tabs,
+  TabsContent,
+  TabsList,
+  TabsTrigger,
+} from "@wraps/ui/components/ui/tabs";
 import { Check, ClipboardCopy } from "lucide-react";
-import { Tabs } from "radix-ui";
 import { useState } from "react";
 import { AWS_NEW_ACCOUNT_CREDIT } from "@/lib/ses-cost";
 import { trackEvent } from "@/utils/analytics";
@@ -15,9 +20,6 @@ export type SetupAgentLinks = {
   /** The exact prompt the links carry and Copy prompt copies. */
   prompt: string;
 };
-
-const TRIGGER =
-  "flex flex-1 cursor-pointer flex-col items-start gap-0.5 border border-border px-4 py-3 text-left text-foreground focus-visible:outline-2 focus-visible:outline-ring focus-visible:-outline-offset-2 data-[state=active]:border-foreground data-[state=active]:bg-foreground data-[state=active]:text-background";
 
 const TILE =
   "group flex w-full cursor-pointer items-center gap-3 border border-border bg-background px-4 py-3 text-left text-foreground hover:border-foreground focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2 motion-reduce:transition-none";
@@ -131,27 +133,24 @@ const ILLUSTRATION = [
 
 export function SetupPaths({ links }: { links: SetupAgentLinks }) {
   return (
-    <Tabs.Root defaultValue="browser">
-      <Tabs.List
+    <Tabs defaultValue="browser" variant="cards">
+      <TabsList
         aria-label="How to connect your AWS account"
-        className="mb-8 grid gap-3 sm:grid-cols-2"
+        className="mb-8 gap-3 sm:grid-cols-2"
       >
-        <Tabs.Trigger className={TRIGGER} value="browser">
+        <TabsTrigger value="browser">
           <b className="font-semibold">In your browser</b>
           <span className="text-xs opacity-80">No terminal needed</span>
-        </Tabs.Trigger>
-        <Tabs.Trigger className={TRIGGER} value="agent">
+        </TabsTrigger>
+        <TabsTrigger value="agent">
           <b className="font-semibold">With your AI agent</b>
           <span className="text-xs opacity-80">
             If you use Claude or Cursor
           </span>
-        </Tabs.Trigger>
-      </Tabs.List>
+        </TabsTrigger>
+      </TabsList>
 
-      <Tabs.Content
-        className="focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-4"
-        value="browser"
-      >
+      <TabsContent tabIndex={0} value="browser">
         <div className="grid items-start gap-8 lg:grid-cols-2">
           <div>
             <h3 className="font-heading font-semibold text-foreground text-xl">
@@ -210,12 +209,9 @@ export function SetupPaths({ links }: { links: SetupAgentLinks }) {
             />
           </FlowBox>
         </div>
-      </Tabs.Content>
+      </TabsContent>
 
-      <Tabs.Content
-        className="focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-4"
-        value="agent"
-      >
+      <TabsContent tabIndex={0} value="agent">
         <div className="grid items-start gap-8 lg:grid-cols-2">
           <div>
             <h3 className="font-heading font-semibold text-foreground text-xl">
@@ -309,7 +305,7 @@ export function SetupPaths({ links }: { links: SetupAgentLinks }) {
             </ol>
           </FlowBox>
         </div>
-      </Tabs.Content>
-    </Tabs.Root>
+      </TabsContent>
+    </Tabs>
   );
 }

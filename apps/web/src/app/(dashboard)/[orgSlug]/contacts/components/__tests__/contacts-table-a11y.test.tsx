@@ -22,21 +22,6 @@ import {
   type ContactWithMeta,
 } from "@/lib/contacts";
 
-// Radix's DropdownMenu content measures its trigger via
-// @radix-ui/react-use-size, which jsdom has no ResizeObserver for. Matches
-// contacts-table-analytics.test.tsx's setup.
-globalThis.ResizeObserver ??= class {
-  observe() {
-    // no layout in jsdom, so nothing to report
-  }
-  unobserve() {
-    // no-op
-  }
-  disconnect() {
-    // no-op
-  }
-} as unknown as typeof ResizeObserver;
-
 const push = vi.fn();
 const replace = vi.fn();
 let currentSearchParams = new URLSearchParams();

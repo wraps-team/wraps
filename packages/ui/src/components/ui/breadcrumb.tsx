@@ -1,6 +1,6 @@
-import { ChevronRightIcon, DotsHorizontalIcon } from "@radix-ui/react-icons";
-import { Slot } from "@radix-ui/react-slot";
+import { type RenderProp, renderElement } from "@wraps/ui/lib/render";
 import { cn } from "@wraps/ui/lib/utils";
+import { ChevronRightIcon, EllipsisIcon } from "lucide-react";
 import type * as React from "react";
 
 function Breadcrumb({ ...props }: React.ComponentProps<"nav">) {
@@ -31,20 +31,20 @@ function BreadcrumbItem({ className, ...props }: React.ComponentProps<"li">) {
 }
 
 function BreadcrumbLink({
-  asChild,
+  render,
   className,
   ...props
 }: React.ComponentProps<"a"> & {
-  asChild?: boolean;
+  render?: RenderProp;
 }) {
-  const Comp = asChild ? Slot : "a";
-
-  return (
-    <Comp
-      className={cn("transition-colors hover:text-foreground", className)}
-      data-slot="breadcrumb-link"
-      {...props}
-    />
+  return renderElement(
+    "a",
+    {
+      className: cn("transition-colors hover:text-foreground", className),
+      "data-slot": "breadcrumb-link",
+      ...props,
+    },
+    render
   );
 }
 
@@ -91,7 +91,7 @@ function BreadcrumbEllipsis({
       role="presentation"
       {...props}
     >
-      <DotsHorizontalIcon className="size-4" />
+      <EllipsisIcon className="size-4" />
       <span className="sr-only">More</span>
     </span>
   );

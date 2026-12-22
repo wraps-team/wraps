@@ -1,6 +1,10 @@
 "use client";
 
-import { Slot } from "@radix-ui/react-slot";
+import {
+  partRender,
+  type RenderProp,
+  renderElement,
+} from "@wraps/ui/lib/render";
 import { CheckIcon, LoaderCircleIcon } from "lucide-react";
 import * as React from "react";
 import { createContext, useContext } from "react";
@@ -149,11 +153,11 @@ function StepperItem({
 // StepperTrigger
 interface StepperTriggerProps
   extends React.ButtonHTMLAttributes<HTMLButtonElement> {
-  asChild?: boolean;
+  render?: RenderProp;
 }
 
 function StepperTrigger({
-  asChild = false,
+  render,
   className,
   children,
   ...props
@@ -161,57 +165,49 @@ function StepperTrigger({
   const { setActiveStep } = useStepper();
   const { step, isDisabled } = useStepItem();
 
-  if (asChild) {
-    return (
-      <Slot className={className} data-slot="stepper-trigger">
-        {children}
-      </Slot>
-    );
-  }
-
-  return (
-    <button
-      className={cn(
+  // A link target gets no `type` or `disabled`: partRender drops them unless
+  // the target is a native button.
+  return partRender({ tag: "button", render, button: true })(
+    {
+      className: cn(
         "inline-flex items-center gap-3 rounded-full outline-none focus-visible:z-10 focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50",
         className
-      )}
-      data-slot="stepper-trigger"
-      disabled={isDisabled}
-      onClick={() => setActiveStep(step)}
-      type="button"
-      {...props}
-    >
-      {children}
-    </button>
+      ),
+      "data-slot": "stepper-trigger",
+      disabled: isDisabled,
+      onClick: () => setActiveStep(step),
+      type: "button",
+      ...props,
+      children,
+    },
+    {}
   );
 }
 
 // StepperIndicator
 interface StepperIndicatorProps extends React.HTMLAttributes<HTMLDivElement> {
-  asChild?: boolean;
+  render?: RenderProp;
 }
 
 function StepperIndicator({
-  asChild = false,
+  render,
   className,
   children,
   ...props
 }: StepperIndicatorProps) {
   const { state, step, isLoading } = useStepItem();
 
-  return (
-    <span
-      className={cn(
+  return renderElement(
+    "span",
+    {
+      className: cn(
         "relative flex size-6 shrink-0 items-center justify-center rounded-full bg-muted font-medium text-muted-foreground text-xs data-[state=active]:bg-primary data-[state=completed]:bg-primary data-[state=active]:text-primary-foreground data-[state=completed]:text-primary-foreground",
         className
-      )}
-      data-slot="stepper-indicator"
-      data-state={state}
-      {...props}
-    >
-      {asChild ? (
-        children
-      ) : (
+      ),
+      "data-slot": "stepper-indicator",
+      "data-state": state,
+      ...props,
+      children: children ?? (
         <>
           <span
             aria-hidden="true"
@@ -232,8 +228,9 @@ function StepperIndicator({
             </span>
           )}
         </>
-      )}
-    </span>
+      ),
+    },
+    render
   );
 }
 
