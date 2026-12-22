@@ -27,6 +27,7 @@ export type CorpusGoldenEntry = {
   /** `render({ props: testData })`: the canvas baseline. */
   renderHtml: string;
   renderText: string;
+  renderIssues: unknown;
 };
 
 export type CorpusGolden = Record<string, CorpusGoldenEntry>;
@@ -53,6 +54,7 @@ export async function corpusGoldenEntry(
       codeOnly: compiled.codeOnly,
       renderHtml: rendered.html,
       renderText: rendered.text,
+      renderIssues: rendered.issues,
     })
   ) as CorpusGoldenEntry;
 }
