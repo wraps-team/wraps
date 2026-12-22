@@ -9,8 +9,20 @@ import {
   AccordionTrigger,
 } from "@wraps/ui/components/ui/accordion";
 import { Toggle } from "@wraps/ui/components/ui/toggle";
-import { type ReactNode, useState } from "react";
-import { type CanvasNode, literalProp, pathOf } from "./canvas-api";
+import {
+  ToggleGroup,
+  ToggleGroupItem,
+} from "@wraps/ui/components/ui/toggle-group";
+import { AlignCenter, AlignLeft, AlignRight } from "lucide-react";
+import { type ReactNode, useId, useState } from "react";
+import { type AlignValue, alignEdit, alignHint, alignRead } from "./alignment";
+import {
+  type CanvasNode,
+  type CanvasTree,
+  literalProp,
+  pathOf,
+} from "./canvas-api";
+import { placementOf } from "./insert-items";
 import {
   ColorField,
   type CommitHandler,
@@ -48,15 +60,16 @@ function borderWidthEdit(node: CanvasNode, width: string): CanvasEdit {
 }
 
 export function StyleGroups({
+  tree,
   node,
-  align,
   onSelected,
 }: {
+  tree: CanvasTree;
   node: CanvasNode;
-  /** The alignment control, which writes by the kind of block. */
-  align: ReactNode;
   /** Queues an edit of the selected block, built against it when it runs. */
-  onSelected: (make: (n: CanvasNode) => CanvasEdit) => Promise<boolean>;
+  onSelected: (
+    make: (n: CanvasNode, t: CanvasTree) => CanvasEdit | null
+  ) => Promise<boolean>;
 }) {
   // Fields are keyed by path, which an edit keeps, so a person's focus stays.
   const path = pathOf(node.id);
@@ -95,7 +108,14 @@ export function StyleGroups({
           {length("Line height", "lineHeight", true)}
           {color("Text colour", "color")}
         </div>
-        {align}
+        {/* The root block has nothing to be aligned in. */}
+        {placementOf(tree, node.id) ? (
+          <Alignment
+            node={node}
+            onAlign={(value) => onSelected(alignEdit(value))}
+            tree={tree}
+          />
+        ) : null}
       </Group>
       <Group title="Spacing">
         {(["padding", "margin"] as const).map((box) => (
@@ -134,6 +154,64 @@ export function StyleGroups({
 }
 
 const OPEN = ["typography", "spacing"];
+
+const ALIGNMENTS = [
+  { value: "left", label: "Align left", Icon: AlignLeft },
+  { value: "center", label: "Align center", Icon: AlignCenter },
+  { value: "right", label: "Align right", Icon: AlignRight },
+] as const;
+
+function Alignment({
+  tree,
+  node,
+  onAlign,
+}: {
+  tree: CanvasTree;
+  node: CanvasNode;
+  onAlign: (value: AlignValue) => void;
+}) {
+  const id = useId();
+  const { pressed, disabled } = alignRead(tree, node);
+  const hint = alignHint(tree, node);
+  return (
+    <div className="space-y-1.5">
+      <span className="font-medium text-muted-foreground text-xs" id={id}>
+        Align
+      </span>
+      <ToggleGroup
+        aria-describedby={hint ? `${id}-hint` : undefined}
+        aria-labelledby={id}
+        disabled={disabled}
+        onValueChange={(value) => {
+          // `""` is the pressed item pressed again: there is nothing to unset.
+          if (value) {
+            onAlign(value as AlignValue);
+          }
+        }}
+        size="sm"
+        type="single"
+        value={pressed}
+        variant="outline"
+      >
+        {ALIGNMENTS.map(({ value, label, Icon }) => (
+          <ToggleGroupItem
+            aria-label={label}
+            key={value}
+            title={label}
+            value={value}
+          >
+            <Icon className="h-4 w-4" />
+          </ToggleGroupItem>
+        ))}
+      </ToggleGroup>
+      {hint ? (
+        <p className="text-muted-foreground text-xs" id={`${id}-hint`}>
+          {hint}
+        </p>
+      ) : null}
+    </div>
+  );
+}
 
 function Group({ title, children }: { title: string; children: ReactNode }) {
   return (

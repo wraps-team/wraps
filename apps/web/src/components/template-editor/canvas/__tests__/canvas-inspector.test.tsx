@@ -884,6 +884,144 @@ describe("CanvasInspector", () => {
     expect(screen.getByRole("button", { name: "Delete" })).toBeTruthy();
   });
 
+  /** `<Container>` holding a `<Row>` of one `<Column>` with an image and a button. */
+  const columns: CanvasTree = {
+    ...tree,
+    nodes: [
+      { id: "0#r", kind: "element", tag: "Html", childIds: ["0.0#b"] },
+      {
+        id: "0.0#b",
+        kind: "element",
+        tag: "Container",
+        childIds: ["0.0.0#row", "0.0.1#img", "0.0.2#f"],
+      },
+      {
+        id: "0.0.0#row",
+        kind: "element",
+        tag: "Row",
+        childIds: ["0.0.0.0#col"],
+      },
+      {
+        id: "0.0.0.0#col",
+        kind: "element",
+        tag: "Column",
+        childIds: ["0.0.0.0.0#in", "0.0.0.0.1#btn"],
+      },
+      { id: "0.0.0.0.0#in", kind: "element", tag: "Img", childIds: [] },
+      { id: "0.0.0.0.1#btn", kind: "element", tag: "Button", childIds: [] },
+      { id: "0.0.1#img", kind: "element", tag: "Img", childIds: [] },
+      {
+        id: "0.0.2#f",
+        kind: "element",
+        tag: "",
+        origin: "fragment",
+        childIds: ["0.0.2.0#fb"],
+      },
+      { id: "0.0.2.0#fb", kind: "element", tag: "Button", childIds: [] },
+    ],
+  };
+
+  function alignCenter(selectedId: string) {
+    const edits: CanvasEdit[] = [];
+    render(
+      <CanvasInspector
+        edit={(build) => {
+          const e = build({ targetId: selectedId, tree: columns });
+          if (e) {
+            edits.push(e);
+          }
+          return Promise.resolve(e !== null);
+        }}
+        onOpenCode={vi.fn()}
+        opError={null}
+        selectedId={selectedId}
+        tree={columns}
+      />
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Align center" }));
+    return edits;
+  }
+  const centreText = (id: string) => ({
+    op: "setStyle",
+    id,
+    key: "textAlign",
+    value: "center",
+  });
+  const centreImage = (id: string) => [
+    { op: "setStyle", id, key: "marginLeft", value: "auto" },
+    { op: "setStyle", id, key: "marginRight", value: "auto" },
+  ];
+  const centreColumn = {
+    op: "setProp",
+    id: "0.0.0.0#col",
+    name: "align",
+    value: "center",
+  };
+
+  it.each([
+    [
+      "a Button writes on its parent",
+      "0.0.0.0.1#btn",
+      [centreText("0.0.0.0#col")],
+    ],
+    ["a Column writes its align prop", "0.0.0.0#col", [centreColumn]],
+    [
+      "an Img in a Column writes its margins and the Column's align",
+      "0.0.0.0.0#in",
+      [...centreImage("0.0.0.0.0#in"), centreColumn],
+    ],
+    [
+      "an Img elsewhere writes its margins only",
+      "0.0.1#img",
+      centreImage("0.0.1#img"),
+    ],
+    ["a Row writes on itself", "0.0.0#row", [centreText("0.0.0#row")]],
+  ])("Align center: %s, in one edit", (_name, selected, ops) => {
+    expect(alignCenter(selected)).toEqual([{ ops }]);
+  });
+
+  it("presses what the tree says, and pressing it again sends nothing", () => {
+    const { edits } = mountWith(classes("text-center"));
+    const center = screen.getByRole("button", { name: "Align center" });
+    expect(center.getAttribute("aria-pressed")).toBe("true");
+    expect(
+      screen
+        .getByRole("button", { name: "Align left" })
+        .getAttribute("aria-pressed")
+    ).toBe("false");
+    fireEvent.click(center);
+    expect(edits).toHaveLength(0);
+  });
+
+  it("says a Button moves everything beside it, and nothing under a Text's align", () => {
+    mount("0.0.2#btn");
+    expect(
+      screen.getByText("Aligns everything in this container.")
+    ).toBeTruthy();
+    cleanup();
+    mount("0.0.1#t");
+    expect(screen.queryByText(/Aligns everything/)).toBeNull();
+  });
+
+  it("a Button in a fragment can't be aligned, and says why", () => {
+    const edits = alignCenter("0.0.2.0#fb");
+    expect(edits).toEqual([]);
+    // A toggle in a group stays reachable when disabled, and ignores presses.
+    expect(
+      screen
+        .getByRole("button", { name: "Align center" })
+        .getAttribute("aria-disabled")
+    ).toBe("true");
+    expect(
+      screen.getByText("This button's container can't be aligned here.")
+    ).toBeTruthy();
+  });
+
+  it("the root block has no alignment", () => {
+    mount("0#r");
+    expect(screen.queryByRole("button", { name: "Align center" })).toBeNull();
+  });
+
   it("marks move, delete and insert as structural, and field edits not", async () => {
     const user = userEvent.setup();
     const { structural } = mount("0.0.1#t");

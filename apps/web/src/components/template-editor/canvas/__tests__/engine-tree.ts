@@ -13,8 +13,15 @@ export const ENTRY = "templates/t.tsx";
 const IMPORTS = `import { Body, Button, Column, Container, Head, Heading, Html, Img, Link, Preview, Row, Section, Tailwind, Text } from "@react-email/components";
 `;
 
-/** A one-file template whose `<Container>` holds `jsx`, with or without `<Tailwind>`. */
-export function template(jsx: string, tailwind = true): ModuleSet {
+/**
+ * A one-file template whose `<Container>` holds `jsx`, with or without
+ * `<Tailwind>`; `declarations` go above the component.
+ */
+export function template(
+  jsx: string,
+  tailwind = true,
+  declarations = ""
+): ModuleSet {
   const inner = `<Body><Container>\n${jsx}\n</Container></Body>`;
   const body = tailwind
     ? `<Tailwind><Head />${inner}</Tailwind>`
@@ -22,7 +29,7 @@ export function template(jsx: string, tailwind = true): ModuleSet {
   return {
     entry: ENTRY,
     files: {
-      [ENTRY]: `${IMPORTS}export default function T({ x, s }) {
+      [ENTRY]: `${IMPORTS}${declarations}export default function T({ x, s }) {
   return (
 <Html>${body}</Html>
   );

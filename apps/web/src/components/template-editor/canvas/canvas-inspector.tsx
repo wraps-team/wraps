@@ -7,17 +7,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@wraps/ui/components/ui/dropdown-menu";
-import {
-  AlignCenter,
-  AlignLeft,
-  AlignRight,
-  ArrowDown,
-  ArrowUp,
-  Code2,
-  Plus,
-  Trash2,
-  Type,
-} from "lucide-react";
+import { ArrowDown, ArrowUp, Code2, Plus, Trash2, Type } from "lucide-react";
 import { Fragment, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import {
@@ -129,8 +119,6 @@ export function CanvasInspector({
   const placement = placementOf(tree, node.id);
   const siblings = placement?.parent.childIds.length ?? 0;
 
-  const setStyle = (key: string, value: string) =>
-    onSelected((n) => ({ ops: [{ op: "setStyle", id: n.id, key, value }] }));
   const setProp = (name: string, value: string) =>
     onSelected((n) => ({ ops: [{ op: "setProp", id: n.id, name, value }] }));
   const setText = (value: string) =>
@@ -238,34 +226,7 @@ export function CanvasInspector({
         ) : null}
 
         {takesStyle(node) ? (
-          <StyleGroups
-            align={
-              <div className="space-y-1.5">
-                <span className="font-medium text-muted-foreground text-xs">
-                  Align
-                </span>
-                <div className="flex gap-1">
-                  <AlignButton
-                    icon={<AlignLeft className="h-4 w-4" />}
-                    label="Align left"
-                    onClick={() => setStyle("textAlign", "left")}
-                  />
-                  <AlignButton
-                    icon={<AlignCenter className="h-4 w-4" />}
-                    label="Align center"
-                    onClick={() => setStyle("textAlign", "center")}
-                  />
-                  <AlignButton
-                    icon={<AlignRight className="h-4 w-4" />}
-                    label="Align right"
-                    onClick={() => setStyle("textAlign", "right")}
-                  />
-                </div>
-              </div>
-            }
-            node={node}
-            onSelected={onSelected}
-          />
+          <StyleGroups node={node} onSelected={onSelected} tree={tree} />
         ) : null}
         {node.kind === "libraryComponent" ? (
           <p className="text-muted-foreground text-sm">
@@ -369,27 +330,5 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
       <h3 className="font-medium text-sm">{title}</h3>
       {children}
     </section>
-  );
-}
-
-function AlignButton({
-  label,
-  icon,
-  onClick,
-}: {
-  label: string;
-  icon: ReactNode;
-  onClick: () => void;
-}) {
-  return (
-    <Button
-      aria-label={label}
-      onClick={onClick}
-      size="icon-sm"
-      title={label}
-      variant="outline"
-    >
-      {icon}
-    </Button>
   );
 }
