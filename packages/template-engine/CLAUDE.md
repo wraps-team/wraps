@@ -66,8 +66,9 @@ This is guarantee (a). `src/` never hands template code to the JavaScript engine
   - Any other site that reads, compares, converts or tests a value must refuse all three: call `refuseSymbolic`, or `truthy` for a condition. They are objects, so a site that forgets compiles a wrong branch with no issue, which `verifyHtml` can't see. Add each new site to the matrix in `test/sandbox.test.ts`.
   - Both branches are evaluated, so a branch can't assign an outer variable or call `.reverse()`.
   - Known limits:
-    - a template literal or `+` over bare `Var`s and plain strings is a plain string holding `{{x}}`, as in default mode, so `` `${x}`.toLowerCase() `` renames the variable and `===` compares placeholder text;
-    - a destructuring default (`{ name = "there" }`) never applies, because a `Var` is never `undefined`;
+    - a template literal or `+` over bare `Var`s and plain strings is a plain string holding `{{x}}`, as in default mode, so `` `${x}`.toLowerCase() `` renames the variable, `===` compares placeholder text, and a fallback is dropped because the string is always truthy (`` `${x}` || "there" ``, `[first, last].join(" ") || "there"`);
+    - a destructuring default (`{ name = "there" }`) never applies, because a `Var` is never `undefined` (on a conditional that may be `undefined` it is an issue);
+    - an attribute whose branch shows nothing is written empty, not left out: `border={x ? 1 : undefined}` gives `border=""`, which HTML reads as 1px, and `<Html lang={x ? "fr" : undefined}>` loses the component's `en`;
     - a compound condition (`a && b ? X : Y`) is an issue that names the nested form to write.
 - **Methods (`src/natives.ts`).** These are our own per-type tables. Arguments must be primitives, or a template function where a callback goes. Results are capped. Nothing is ever looked up on a native receiver: never write `recv[name]`. Walk template arrays with index loops.
 - **Adding a method or global.** Add it to a table in `natives.ts` with the same checks, plus a hostile case in `test/sandbox.test.ts`. Never pass a native object or function into the domain.

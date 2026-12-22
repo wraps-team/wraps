@@ -14,7 +14,6 @@
 // elements stays opaque (`ElementBlockInfo`) until it is the child of an HTML
 // tag or React Email component, so its open, else and close tags always share
 // a parent, whatever a library component does with its children.
-import { Fragment } from "react";
 import {
   MAX_OPEN_BLOCKS,
   type OpenBlock,
@@ -35,8 +34,13 @@ import {
   varText,
 } from "./values";
 
-/** What the emitter needs from the runtime: work accounting. */
-export type Work = { tick(): void; charge(units: number): void };
+/** What the emitter needs from the runtime. */
+export type Work = {
+  tick(): void;
+  charge(units: number): void;
+  /** Element types that render no element of their own, only their children. */
+  readonly wrapperless: ReadonlySet<unknown>;
+};
 
 const ELSE = "{{else}}";
 const END = "{{/if}}";
@@ -72,26 +76,36 @@ function checkTags(rt: Work, text: string, open: OpenBlock[]): void {
   }
 }
 
-type TextBranch = Omit<TextBlockInfo, "kind">;
+type TextBranch = Omit<TextBlockInfo, "kind" | "mayBeUndefined">;
 
 /** A branch as text, or null when it holds elements. */
 function textBranch(v: unknown): TextBranch | null {
-  const plain = { depth: 0, hasNumber: false, hasBoolean: false };
+  const plain = {
+    depth: 0,
+    hasNumber: false,
+    hasBoolean: false,
+    isString: true,
+  };
   if (v === null || v === undefined) {
     return { ...plain, text: "" };
   }
   if (typeof v === "boolean") {
-    return { ...plain, text: "", hasBoolean: true };
+    return { ...plain, text: "", hasBoolean: true, isString: false };
   }
   if (typeof v === "number") {
-    return { ...plain, text: String(v), hasNumber: true };
+    return { ...plain, text: String(v), hasNumber: true, isString: false };
   }
   if (typeof v === "string") {
     return { ...plain, text: v };
   }
   const s = symbolicInfo(v);
   if (s?.kind === "var") {
-    return { ...plain, text: varText(s), hasNumber: s.mayBeNumber };
+    return {
+      ...plain,
+      text: varText(s),
+      hasNumber: s.mayBeNumber,
+      isString: s.isString,
+    };
   }
   return s?.kind === "text" ? s : null;
 }
@@ -118,12 +132,17 @@ function checkBranch(
     return 0;
   }
   const s = symbolicInfo(v);
+  if (s?.kind === "var") {
+    // A computed read of the props takes any name, `/if` included.
+    checkTags(rt, `{{${s.name}}}`, open);
+    return 0;
+  }
   if (s?.kind === "text") {
     // `concat` may have joined it with hand-written tags.
     checkTags(rt, s.text, open);
   }
   if (s !== undefined) {
-    return s.kind === "var" ? 0 : s.depth;
+    return s.depth;
   }
   if (Array.isArray(v)) {
     let depth = 0;
@@ -134,16 +153,16 @@ function checkBranch(
   }
   if (typeof v === "object" && v !== null && ELEMENTS.has(v)) {
     const el = v as { type: unknown; props: { children?: unknown } };
-    if (el.type === Fragment) {
-      checkFragment(rt, el.props.children, open, level + 1);
+    if (rt.wrapperless.has(el.type)) {
+      checkWrapperless(rt, el.props.children, open, level + 1);
     }
     return 0;
   }
   throw new Unsupported("a conditional value must be text or elements");
 }
 
-/** A fragment adds no element, so its text is at the branch's own depth. */
-function checkFragment(
+/** A fragment or <Tailwind> adds no element, so its text is at the branch's own depth. */
+function checkWrapperless(
   rt: Work,
   children: unknown,
   open: OpenBlock[],
@@ -155,7 +174,7 @@ function checkFragment(
     checkTags(rt, children, open);
   } else if (Array.isArray(children)) {
     for (let i = 0; i < children.length; i++) {
-      checkFragment(rt, children[i], open, level + 1);
+      checkWrapperless(rt, children[i], open, level + 1);
     }
   } else if (
     typeof children === "object" &&
@@ -163,6 +182,26 @@ function checkFragment(
     ELEMENTS.has(children)
   ) {
     checkBranch(rt, children, open, level + 1);
+  }
+}
+
+function mayBeUndefined(branch: unknown): boolean {
+  const s = symbolicInfo(branch);
+  return (
+    branch === undefined ||
+    (s !== undefined && s.kind !== "var" && s.mayBeUndefined)
+  );
+}
+
+/**
+ * Refuse a conditional that may be undefined where undefined takes a default.
+ * It is one value for both cases, so the default would never apply.
+ */
+export function checkDefault(v: unknown): void {
+  if (symbolicInfo(v) !== undefined && mayBeUndefined(v)) {
+    throw new Unsupported(
+      "a default for a conditional value that may be undefined isn't supported: write the default in the conditional"
+    );
   }
 }
 
@@ -205,6 +244,7 @@ export function conditional(
   if (depth > MAX_OPEN_BLOCKS) {
     throw new Unsupported(`more than ${MAX_OPEN_BLOCKS} nested conditionals`);
   }
+  const undefinable = mayBeUndefined(whenSet) || mayBeUndefined(otherwise);
   if (a === null || b === null) {
     return symbolicValue({
       kind: "elements",
@@ -212,6 +252,7 @@ export function conditional(
       whenSet,
       otherwise,
       depth,
+      mayBeUndefined: undefinable,
     });
   }
   const text = capString(
@@ -224,6 +265,8 @@ export function conditional(
     depth,
     hasNumber: a.hasNumber || b.hasNumber,
     hasBoolean: a.hasBoolean || b.hasBoolean,
+    isString: a.isString && b.isString,
+    mayBeUndefined: undefinable,
   });
 }
 
@@ -258,24 +301,28 @@ export function concat(rt: Work, parts: readonly unknown[]): unknown {
         depth,
         hasNumber: false,
         hasBoolean: false,
+        isString: true,
+        mayBeUndefined: false,
       });
 }
 
-/** `a + b` with a symbolic operand: a string concatenation, or refused. */
+/**
+ * `a + b` with a symbolic operand. JavaScript joins only when an operand is a
+ * string, and adds otherwise, so one must be known to be a string.
+ */
 export function symbolicPlus(rt: Work, a: unknown, b: unknown): unknown {
-  const operands = [a, b];
-  // JavaScript concatenates when either operand is a string. Otherwise a
-  // number (or true, false, null or undefined) would make it an addition.
-  const joins = operands.some((v) => typeof v === "string");
-  const adds = (s: SymbolicInfo) =>
-    (s.kind === "var" && (s.mayBeNumber || s.mayBeBoolean)) ||
-    (s.kind === "text" && (s.hasNumber || s.hasBoolean));
-  for (const v of operands) {
+  const isString = (v: unknown) => {
     const s = symbolicInfo(v);
-    const text = s === undefined ? typeof v === "string" : joins || !adds(s);
-    if (!text) {
-      throw new Unsupported("arithmetic on a variable isn't supported");
-    }
+    return s === undefined
+      ? typeof v === "string"
+      : s.kind !== "elements" && s.isString;
+  };
+  const known = (v: unknown) =>
+    typeof v === "string" || symbolicInfo(v) !== undefined;
+  if (!(known(a) && known(b) && (isString(a) || isString(b)))) {
+    throw new Unsupported(
+      "`+` on a variable that may be a number isn't supported: to join text, write a template literal"
+    );
   }
   return concat(rt, [a, b]);
 }
@@ -294,17 +341,24 @@ function isEmpty(v: unknown): boolean {
  */
 export function lowerChildren(
   rt: Work,
+  owner: string,
   kids: readonly unknown[],
   depth = 0
 ): unknown[] {
   const out: unknown[] = [];
   for (let i = 0; i < kids.length; i++) {
-    lowerChild(rt, kids[i], out, depth);
+    lowerChild(rt, owner, kids[i], out, depth);
   }
   return out;
 }
 
-function lowerChild(rt: Work, v: unknown, out: unknown[], depth: number): void {
+function lowerChild(
+  rt: Work,
+  owner: string,
+  v: unknown,
+  out: unknown[],
+  depth: number
+): void {
   rt.tick();
   checkDepth(depth);
   const write = (text: string) => {
@@ -312,7 +366,7 @@ function lowerChild(rt: Work, v: unknown, out: unknown[], depth: number): void {
     out.push(text);
   };
   if (Array.isArray(v)) {
-    out.push(lowerChildren(rt, v, depth + 1));
+    out.push(lowerChildren(rt, owner, v, depth + 1));
     return;
   }
   const s = symbolicInfo(v);
@@ -324,13 +378,17 @@ function lowerChild(rt: Work, v: unknown, out: unknown[], depth: number): void {
       write(s.text);
       return;
     case "elements":
+      if (owner === "Preview") {
+        // It joins its children into a string: "[object Object]".
+        throw new Unsupported("a conditional in <Preview> must hold text");
+      }
       write(openTag(s.test));
       if (!isEmpty(s.whenSet)) {
-        lowerChild(rt, s.whenSet, out, depth);
+        lowerChild(rt, owner, s.whenSet, out, depth);
       }
       if (!isEmpty(s.otherwise)) {
         write(ELSE);
-        lowerChild(rt, s.otherwise, out, depth);
+        lowerChild(rt, owner, s.otherwise, out, depth);
       }
       write(END);
       return;

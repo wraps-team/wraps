@@ -38,6 +38,7 @@ import {
 } from "./parse";
 import { buttonPaddingProblem, isBlockedName, propProblem } from "./props";
 import {
+  checkDefault,
   checkTest,
   concat,
   conditional,
@@ -184,6 +185,9 @@ export function CheckedTailwind(props: Record<string, unknown>): ReactNode {
   }
   return tree;
 }
+
+/** Types that render only their children, with no element around them. */
+const WRAPPERLESS: ReadonlySet<unknown> = new Set([Fragment, CheckedTailwind]);
 
 /** Elements already placed once; each further placement renders them again. */
 const USED = new WeakSet<object>();
@@ -393,11 +397,12 @@ export class Runtime implements Meter {
   }
 
   /**
-   * The conditionals on a variable being evaluated, innermost last. Both
-   * branches of one are evaluated, so neither may change anything the other,
-   * or the code after them, can see.
+   * How many conditionals on a variable are being evaluated, one inside the
+   * other. Both branches of one are evaluated, so neither may change anything
+   * the other, or the code after them, can see.
    */
   branches = 0;
+  readonly wrapperless = WRAPPERLESS;
 
   /** Evaluate one branch of a conditional on a variable. */
   branch(evaluate: () => unknown): unknown {
@@ -407,6 +412,22 @@ export class Runtime implements Meter {
     } finally {
       this.branches -= 1;
     }
+  }
+
+  /**
+   * A module value. It belongs to the module, not to the branch that happens
+   * to read it first.
+   */
+  private moduleValue(init: t.Expression, scope: Scope): Lazy {
+    return new Lazy(() => {
+      const { branches } = this;
+      this.branches = 0;
+      try {
+        return evalExpr(this, init, scope);
+      } finally {
+        this.branches = branches;
+      }
+    });
   }
 
   tick(): void {
@@ -595,10 +616,7 @@ export class Runtime implements Meter {
           }
           exports.set("default", f);
         } else if (d.type !== "ClassDeclaration" && !d.type.startsWith("TS")) {
-          exports.set(
-            "default",
-            new Lazy(() => evalExpr(this, d as t.Expression, scope))
-          );
+          exports.set("default", this.moduleValue(d as t.Expression, scope));
         }
         continue;
       }
@@ -618,8 +636,7 @@ export class Runtime implements Meter {
           if (v.id.type !== "Identifier" || !v.init) {
             continue;
           }
-          const init = v.init;
-          const f = new Lazy(() => evalExpr(this, init, scope));
+          const f = this.moduleValue(v.init, scope);
           scope.set(v.id.name, f);
           if (exported) {
             exports.set(v.id.name, f);
@@ -666,6 +683,7 @@ export function bindPattern(
       scope.set(p.name, value);
       return;
     case "AssignmentPattern":
+      checkDefault(value);
       bindPattern(
         rt,
         p.left,
@@ -878,7 +896,7 @@ function propertyKey(
 }
 
 /**
- * Tests on two variables, by the operator they are the left side of (`?` for
+ * Compound tests, by the operator they are the left side of (`?` for
  * a ternary's test) and their own: what to write instead. A conditional
  * value is never tested, so each has to be nested by hand.
  */
@@ -1389,7 +1407,7 @@ function checkForReact(
 const NODE_ID = "data-node-id";
 
 /** Types that render no element of their own to carry an id: Fragment and the no-props components. */
-const NO_NODE_ID = new Set<unknown>([Fragment, CheckedTailwind, Preview, Head]);
+const NO_NODE_ID = new Set<unknown>([...WRAPPERLESS, Preview, Head]);
 
 /**
  * A library component's output with the entry node's id on its outermost
@@ -1459,7 +1477,7 @@ function build(
     for (const k of Object.keys(props)) {
       props[k] = lowerProp(rt, owner, k, props[k]);
     }
-    kids = lowerChildren(rt, kids);
+    kids = lowerChildren(rt, tag.name, kids);
   }
   for (const k of Object.keys(props)) {
     const problem = propProblem(tag.name, k, props[k]);

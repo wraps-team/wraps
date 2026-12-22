@@ -621,6 +621,21 @@ describe("symbolic values are refused wherever they aren't text or elements", ()
     }
   );
 
+  it("a default, for a conditional that may be undefined", async () => {
+    const top = "const or = (v = 'd') => v;";
+    for (const v of ["(x ? 'a' : undefined)", "(x && <i>a</i>)"]) {
+      expect(
+        await messages(template(`<Text>{or(${v})}</Text>`, "", top)),
+        v
+      ).toEqual({
+        messages: [
+          "a default for a conditional value that may be undefined isn't supported: write the default in the conditional",
+        ],
+        safe: true,
+      });
+    }
+  });
+
   it("refuses the reads that would pick a wrong branch or rename a variable", async () => {
     for (const e of [
       '(x ? "VIP" : "").toLowerCase()',

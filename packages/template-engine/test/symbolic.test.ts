@@ -28,7 +28,7 @@ function entry(
   return {
     entry: "templates/t.tsx",
     files: {
-      "templates/t.tsx": `import { Button, Heading, Html, Img, Link, Preview, Section, Text } from "@react-email/components";
+      "templates/t.tsx": `import { Button, Heading, Html, Img, Link, Preview, Section, Tailwind, Text } from "@react-email/components";
 ${top}
 export default function T(${props}) {
   ${preamble}
@@ -274,11 +274,7 @@ describe("a conditional whose branches hold elements", () => {
     )}.map((a) => <p key={a}>{${JSON.stringify(
       Array.from({ length: 45 }, (_, i) => i)
     )}.map((b) => <i key={b} />)}</p>)}</div>`;
-    const ms = entry(`<Tailwind>{${many}}</Tailwind>`);
-    ms.files["templates/t.tsx"] = (
-      ms.files["templates/t.tsx"] as string
-    ).replace("import { Button", "import { Tailwind, Button");
-    expect(await issues(ms)).toEqual([
+    expect(await issues(entry(`<Tailwind>{${many}}</Tailwind>`))).toEqual([
       "more than 2000 elements under <Tailwind>",
     ]);
   });
@@ -404,16 +400,35 @@ describe("what a branch may hold", () => {
     ["an array", "x ? ['{{/if}}', <i key='a' />, '{{#if y}}'] : 'b'"],
     ["a fragment", "x ? <>{'{{/if}}'}<i />{'{{#if y}}'}</> : 'b'"],
     ["joined text", "x ? '{{/if}}' + (y ? 'a' : 'c') + '{{#if y}}' : <i />"],
+    [
+      "a <Tailwind>",
+      "x ? <Tailwind>{'{{/if}}'}<i />{'{{#if y}}'}</Tailwind> : <b />",
+    ],
+    [
+      "variable names",
+      "x ? [<i key='a' />, all['/if'], <u key='b' />, all['#if y']] : <b />",
+    ],
   ])(
     "refuses a hand-written tag that closes the engine's block: %s",
     async (_n, expression) => {
       // Balanced overall, so verifyHtml alone would let it through with the
       // text in the wrong branch.
-      expect(await issues(entry(`<b>{${expression}}</b>`))).toEqual([
+      const ms = entry(`<b>{${expression}}</b>`, {
+        props: "all: Record<string, string>",
+        preamble: "const { x, y } = all;",
+      });
+      expect(await issues(ms)).toEqual([
         "in a conditional branch: {{/if}} closes no open block here",
       ]);
     }
   );
+
+  it("refuses a variable named else in a branch with elements", async () => {
+    const ms = entry("<b>{x ? [<i key='a' />, e, <u key='b' />] : null}</b>", {
+      props: "{ x, else: e }: { x: string; else: string }",
+    });
+    expect((await issues(ms))[0]).toContain("in a conditional branch: ");
+  });
 
   it("keeps a whole hand-written block inside a branch", async () => {
     expect(
@@ -491,6 +506,97 @@ describe("both branches are evaluated, so neither may change the other", () => {
   });
 });
 
+describe("a module value first read inside a branch", () => {
+  it("still can't be changed by one", async () => {
+    const top = `const c = (() => {
+  let n = "a";
+  return { set: () => { n = "b"; return "set"; }, get: () => n };
+})();`;
+    for (const preamble of ["", "const read = c.get();"]) {
+      expect(
+        await issues(
+          entry("<b>{x ? c.set() : c.get()}</b>", { top, preamble })
+        ),
+        preamble
+      ).toEqual(["assignment to n inside a conditional on a variable"]);
+    }
+  });
+
+  it("may reverse its own array", async () => {
+    const ms = entry("<b>{x ? ORDER.join() : 'none'}</b>", {
+      top: 'const ORDER = ["a", "b"].reverse();',
+    });
+    expect(await emitted(ms)).toBe("<b>{{#if x}}b,a{{else}}none{{/if}}</b>");
+  });
+});
+
+describe("a default for a value that may be undefined", () => {
+  const badge = {
+    top: `const Badge = ({ label = "New" }: { label?: string }) => <b>{label}</b>;
+const Icon = ({ icon = <i>d</i> }: { icon?: string }) => <b>{icon}</b>;
+const or = (v = "d") => v;`,
+  };
+
+  it.each([
+    "<Badge label={x ? 'VIP' : undefined} />",
+    "<Badge label={x ? undefined : 'VIP'} />",
+    "<Badge label={x && 'VIP'} />",
+    "<Badge label={x ? (y && 'VIP') : 'b'} />",
+    "<Badge label={x || undefined} />",
+    "<Icon icon={x ? <u>a</u> : undefined} />",
+    "<Icon icon={x && <u>a</u>} />",
+    "<Icon icon={x ? (y && <u>a</u>) : <u>b</u>} />",
+    "{or(x ? 'a' : undefined)}",
+    "{or(x && <u>a</u>)}",
+  ])("is refused, not dropped: %s", async (body) => {
+    // `x ? "VIP" : undefined` is one value here, never undefined itself.
+    expect(await issues(entry(body, badge))).toEqual([
+      "a default for a conditional value that may be undefined isn't supported: write the default in the conditional",
+    ]);
+  });
+
+  it.each([
+    [
+      "<Badge label={x || 'none'} />",
+      "<b>{{#if x}}{{x}}{{else}}none{{/if}}</b>",
+    ],
+    [
+      "<Badge label={x ? 'VIP' : 'New'} />",
+      "<b>{{#if x}}VIP{{else}}New{{/if}}</b>",
+    ],
+    // A default is for undefined only: null and text around a conditional keep it out.
+    ["<Badge label={x ? 'VIP' : null} />", "<b>{{#if x}}VIP{{/if}}</b>"],
+    ["<Badge label={`a${x && 'b'}`} />", "<b>a{{#if x}}b{{/if}}</b>"],
+    [
+      "<Icon icon={x ? <u>a</u> : <i>d</i>} />",
+      "<b>{{#if x}}<u>a</u>{{else}}<i>d</i>{{/if}}</b>",
+    ],
+    ["{or(x ? 'a' : 'd')}", "{{#if x}}a{{else}}d{{/if}}"],
+  ])("isn't in the way of %s", async (body, html) => {
+    expect(await emitted(entry(body, badge))).toBe(html);
+  });
+});
+
+describe("a conditional in <Preview>", () => {
+  // <Preview> joins its children into one string.
+  it.each([
+    "{x ? <>Hi {x}</> : <>Hello</>}",
+    "Hi {x && <i>a</i>}",
+    "{[['a', x && <i key='a'>a</i>]]}",
+    "{x ? ['a', 'b'] : 'c'}",
+  ])("is refused when it holds elements: %s", async (children) => {
+    expect(await issues(entry(`<Preview>${children}</Preview>`))).toEqual([
+      "a conditional in <Preview> must hold text",
+    ]);
+  });
+
+  it("compiles when it holds text", async () => {
+    expect(
+      await emitted(entry("<Preview>Hi {x ? 'a' : 'b'}, {y}</Preview>"))
+    ).toContain(">Hi {{#if x}}a{{else}}b{{/if}}, {{y}}<");
+  });
+});
+
 describe("a conditional attribute", () => {
   it.each([
     [
@@ -540,11 +646,64 @@ describe("a conditional attribute", () => {
   });
 });
 
+const ADDS =
+  "`+` on a variable that may be a number isn't supported: to join text, write a template literal";
+
+describe("`+` on variables", () => {
+  const ORDER =
+    "{ order }: { order: { subtotal: number; tax: number; id: string } }";
+
+  it.each([
+    ["order.subtotal + order.tax", ORDER],
+    ["order.id + order.tax", ORDER],
+    ["a + b", "{ a, b }"],
+    ["a + b", "{ a, b }: { a: Money; b: Money }"],
+    ["a + b", "{ a, b }: { a: number; b: number }"],
+    // Added first, joined second.
+    ["a + b + ' in total'", "{ a, b }"],
+    ["[a, b].reduce((sum, v) => sum + v)", "{ a, b }"],
+    ["(a || b) + b", "{ a, b }"],
+    ["(a ? b : 'none') + b", "{ a, b }"],
+    ["(a ? 1 : 'none') + b", "{ a, b }"],
+  ])("is refused unless it surely joins text: %s, %s", async (sum, props) => {
+    const ms = entry(`<b>{${sum}}</b>`, { props, top: "type Money = number;" });
+    expect(await issues(ms)).toEqual([ADDS]);
+  });
+
+  it.each([
+    ['"Total " + a + b', "{ a, b }", "Total {{a}}{{b}}"],
+    ["`${a}${b}`", "{ a, b }", "{{a}}{{b}}"],
+    ["`${a}${b}`", "{ a, b }: { a: number; b: number }", "{{a}}{{b}}"],
+    ["a + ' ' + b", "{ a, b }", "{{a}} {{b}}"],
+    ["a + b", "{ a, b }: { a: string; b: string }", "{{a}}{{b}}"],
+    ["a + b", "{ a, b }: { a: number; b?: string }", "{{a}}{{b}}"],
+    ["(a ? 'x' : 'y') + b", "{ a, b }", "{{#if a}}x{{else}}y{{/if}}{{b}}"],
+    [
+      "(a || 'y') + b",
+      "{ a, b }: { a: string; b: number }",
+      "{{#if a}}{{a}}{{else}}y{{/if}}{{b}}",
+    ],
+    ["`${a || b}` + b", "{ a, b }", "{{#if a}}{{a}}{{else}}{{b}}{{/if}}{{b}}"],
+  ])("joins text: %s, %s", async (sum, props, text) => {
+    expect(await emitted(entry(`<b>{${sum}}</b>`, { props }))).toBe(
+      `<b>${text}</b>`
+    );
+  });
+
+  it("joins dotted reads in a template literal", async () => {
+    expect(
+      await emitted(
+        entry("<b>{`${order.subtotal}${order.tax}`}</b>", { props: ORDER })
+      )
+    ).toBe("<b>{{orderSubtotal}}{{orderTax}}</b>");
+  });
+});
+
 describe("a conditional joined with something else", () => {
   it.each([
-    ["{(x ? 1 : 2) + 3}", "arithmetic on a variable isn't supported"],
-    ["{x + 1}", "arithmetic on a variable isn't supported"],
-    ["{(x ? 1 : 2) + y}", "arithmetic on a variable isn't supported"],
+    ["{(x ? 1 : 2) + 3}", ADDS],
+    ["{x + 1}", ADDS],
+    ["{(x ? 1 : 2) + (y ? 3 : 4)}", ADDS],
     ["{'a' + (x && <i />)}", "a conditional element can't be joined with text"],
     ["{`a${x && <i />}`}", "a conditional element can't be joined with text"],
     [
@@ -595,7 +754,6 @@ describe("a prop typed number or boolean", () => {
     ["boolean", "n ?? 'a'", NULLISH],
     ["(boolean) | undefined", "n ?? 'a'", NULLISH],
     ["true | null", "n ?? 'a'", NULLISH],
-    ["number", "n + n", "arithmetic on a variable isn't supported"],
     [
       "number",
       "<i style={{ width: n || '1px' }} />",
@@ -628,6 +786,30 @@ describe("a prop typed number or boolean", () => {
       });
     expect(await issues(count("string", "number"))).toEqual([AND]);
     expect(await issues(count("number", "string"))).toEqual([]);
+  });
+});
+
+describe("the length of a dotted name", () => {
+  const read = (member: string) =>
+    entry(`<b>{x.${member}}</b>`, { props: "{ x }" });
+
+  it("is capped like a prop's", async () => {
+    expect(await emitted(read("a".repeat(62)))).toBe(
+      `<b>{{xA${"a".repeat(61)}}}</b>`
+    );
+    expect(await issues(read("a".repeat(63)))).toEqual([
+      "a variable's name is longer than 64 characters",
+    ]);
+  });
+
+  it("doesn't grow over a loop", async () => {
+    const ms = entry("<b>{[x, ...list].reduce((v) => v.member)}</b>", {
+      top: `const list = [${"0,".repeat(1000)}0];`,
+      props: "{ x }",
+    });
+    expect(await issues(ms)).toEqual([
+      "a variable's name is longer than 64 characters",
+    ]);
   });
 });
 

@@ -131,6 +131,8 @@ export type VarInfo = {
   /** The entry's `Props` type allows a number, or a boolean (never set on a dotted name). */
   readonly mayBeNumber: boolean;
   readonly mayBeBoolean: boolean;
+  /** The entry's `Props` type is `string`, so `+` joins it (also never set on a dotted name). */
+  readonly isString: boolean;
   /**
    * The output names it: `{{name}}` or `{{#if name}}`. A variable read only
    * for a member (`contact` in `contact.firstName`) isn't one a send supplies.
@@ -152,6 +154,10 @@ export type TextBlockInfo = {
    */
   readonly hasNumber: boolean;
   readonly hasBoolean: boolean;
+  /** Every branch is a string or shows nothing, so `+` joins it. */
+  readonly isString: boolean;
+  /** Undefined when a branch is: a default would apply then. */
+  readonly mayBeUndefined: boolean;
 };
 
 /** A conditional with elements in a branch; only `lowerChildren` opens it. */
@@ -162,6 +168,8 @@ export type ElementBlockInfo = {
   readonly whenSet: unknown;
   readonly otherwise: unknown;
   readonly depth: number;
+  /** As in `TextBlockInfo`. */
+  readonly mayBeUndefined: boolean;
 };
 
 export type SymbolicInfo = VarInfo | TextBlockInfo | ElementBlockInfo;
@@ -285,12 +293,18 @@ export function readMember(obj: unknown, rawKey: unknown): unknown {
         refuseSymbolic(obj, `\`.${key}\``);
         return;
       }
+      if (symbolic.name.length + 1 + key.length > LIMITS.variableName) {
+        throw new Unsupported(
+          `a variable's name is longer than ${LIMITS.variableName} characters`
+        );
+      }
       symbolic.readForMember = true;
       return symbolicValue({
         kind: "var",
         name: `${symbolic.name}.${key}`,
         mayBeNumber: false,
         mayBeBoolean: false,
+        isString: false,
         shown: false,
         readForMember: false,
       });

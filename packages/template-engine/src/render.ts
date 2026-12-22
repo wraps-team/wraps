@@ -126,6 +126,7 @@ function trackingProps(
             name,
             mayBeNumber: member?.mayBeNumber === true,
             mayBeBoolean: member?.mayBeBoolean === true,
+            isString: member?.type === "string",
             shown: false,
             readForMember: false,
           });
