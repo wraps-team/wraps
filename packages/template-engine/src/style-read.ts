@@ -1,0 +1,67 @@
+// What the next `setStyle` write would change, read from an element's props.
+// Precedence is that of `styleOutcome` in apply.ts: change one, change the other.
+// Browser code imports this through `./style-read`, so it imports only `./tailwind-style`.
+
+import { classTokenOf, TAILWIND_STYLE_KEYS } from "./tailwind-style";
+
+/** An element's props: the engine's `DocProp[]`, and the tree's as JSON. */
+export type StyleProps = ReadonlyArray<{
+  name: string;
+  kind: string;
+  value?: unknown;
+  entries?: ReadonlyArray<{ key: string; kind: string; value?: unknown }>;
+}>;
+
+export type StyleRead =
+  | { kind: "unset" }
+  | { kind: "value"; value: string; from: "inline" | "class" }
+  /** A named Tailwind token with no CSS value here (`p-4`, `text-red-500`, `font-bold`). */
+  | { kind: "token"; token: string }
+  /** `setStyle` would refuse to write the key. */
+  | { kind: "code"; reason: string };
+
+/** A class token's CSS value: what is inside `x-[...]`, or the word of a text alignment. */
+function readToken(key: string, token: string): StyleRead {
+  const open = token.indexOf("[");
+  if (open !== -1) {
+    const value = token.slice(open + 1, -1).replaceAll("_", " ");
+    return { kind: "value", value, from: "class" };
+  }
+  if (key === "textAlign") {
+    const value = token.slice("text-".length);
+    return { kind: "value", value, from: "class" };
+  }
+  return { kind: "token", token };
+}
+
+export function readStyle(props: StyleProps, key: string): StyleRead {
+  const style = props.find((p) => p.name === "style");
+  if (style && style.kind !== "style") {
+    return {
+      kind: "code",
+      reason: "style is not an object literal; edit it as code",
+    };
+  }
+  const entry = style?.entries?.find((e) => e.key === key);
+  if (entry) {
+    return entry.kind === "literal"
+      ? { kind: "value", value: String(entry.value), from: "inline" }
+      : {
+          kind: "code",
+          reason: `style.${key} is ${entry.kind}, not a literal; edit it as code`,
+        };
+  }
+  const cls = props.find((p) => p.name === "className");
+  const token =
+    cls?.kind === "literal" && typeof cls.value === "string"
+      ? classTokenOf(key, cls.value)
+      : null;
+  return token === null ? { kind: "unset" } : readToken(key, token);
+}
+
+/** `readStyle` for every key `setStyle` can rewrite as a Tailwind token. */
+export function readStyles(props: StyleProps): Record<string, StyleRead> {
+  return Object.fromEntries(
+    TAILWIND_STYLE_KEYS.map((key) => [key, readStyle(props, key)])
+  );
+}
