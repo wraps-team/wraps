@@ -4,7 +4,9 @@
  * These talk to the organization's templates API. Local authoring (init, push,
  * preview) stays in its own files. `pull` writes one `<slug>.tsx` per template
  * into the same folder `push` reads by default (`wraps/templates/`), with the
- * source byte-for-byte, so a pulled file pushes back as unchanged.
+ * source byte-for-byte, and the shared library files into `wraps/`. In a
+ * project (`wraps/wraps.config.ts`) it records what the server holds in the
+ * lockfile, so the next push replaces exactly that.
  *
  * Errors: every failure prints through `fail()`, which sets `process.exitCode`
  * and emits the JSON envelope (or a clack message in human mode). Nothing here
@@ -18,20 +20,39 @@
  *   two or more use `DELETE /v1/templates` with body `{ ids }` (max 100, all-or-nothing).
  */
 import { existsSync } from "node:fs";
-import { mkdir, writeFile } from "node:fs/promises";
-import { join, resolve } from "node:path";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { dirname, join, resolve, sep } from "node:path";
 import { log, note } from "@clack/prompts";
 import pc from "picocolors";
+import { validateLibraryPath } from "../../../utils/email/library-path.js";
+import { loadWrapsConfig } from "../../../utils/email/template-compiler.js";
+import {
+  getServerLibraryFile,
+  type LibraryTarget,
+  listServerLibrary,
+  sha256Hex,
+} from "../../../utils/email/template-library.js";
+import {
+  sesTemplateNameFor,
+  writtenElsewhere,
+} from "../../../utils/email/template-push-state.js";
 import {
   checkApiTarget,
   resolveApiTarget,
   type UsableApiTarget,
 } from "../../../utils/shared/api-target.js";
+import { WrapsError } from "../../../utils/shared/errors.js";
 import {
   isJsonMode,
   jsonError,
   jsonSuccess,
 } from "../../../utils/shared/json-output.js";
+import {
+  type Lockfile,
+  loadLockfile,
+  saveLockfile,
+} from "../../../utils/shared/lockfile.js";
+import { resolvePushOrg } from "../../../utils/shared/push-org.js";
 
 type TemplatesListOptions = {
   limit?: string;
@@ -68,6 +89,7 @@ type TemplatesPullOptions = {
   json?: boolean;
   token?: string;
   region?: string;
+  verbose?: boolean;
 };
 
 type TemplatesDuplicateOptions = {
@@ -113,6 +135,8 @@ type PullRow = {
   id: string;
   slug?: string | null;
   source?: string | null;
+  updatedAt?: string;
+  lastEditedFrom?: string | null;
 };
 
 type Failure = { code: string; message: string; suggestion: string };
@@ -213,10 +237,15 @@ async function call(
   command: string,
   target: UsableApiTarget,
   path: string,
-  init: { method?: "GET" | "POST" | "DELETE"; body?: unknown } = {}
+  init: {
+    method?: "GET" | "POST" | "DELETE";
+    body?: unknown;
+    orgId?: string;
+  } = {}
 ): Promise<Response | null> {
   const headers: Record<string, string> = {
     Authorization: `Bearer ${target.token}`,
+    ...(init.orgId ? { "X-Organization-Id": init.orgId } : {}),
   };
   if (init.body !== undefined) {
     headers["Content-Type"] = "application/json";
@@ -972,7 +1001,8 @@ export async function templatesDelete(
  */
 async function fetchAllPullRows(
   command: string,
-  target: UsableApiTarget
+  target: UsableApiTarget,
+  orgId: string | undefined
 ): Promise<PullRow[] | null> {
   const rows: PullRow[] = [];
   const seenCursors = new Set<string>();
@@ -990,7 +1020,8 @@ async function fetchAllPullRows(
     const resp = await call(
       command,
       target,
-      withQuery("/v1/templates/pull", params)
+      withQuery("/v1/templates/pull", params),
+      { orgId }
     );
     if (!resp) {
       return null;
@@ -1034,16 +1065,40 @@ async function fetchAllPullRows(
   return null;
 }
 
-type PulledFile = {
-  id: string;
-  slug: string;
+/** One file pull may write. */
+type PlannedFile = {
   path: string;
   source: string;
   exists: boolean;
+  /** The local file already has the server's content, so it isn't written. */
+  identical: boolean;
+  /** Edited here while the server's copy didn't change: left as it is. */
+  keep: boolean;
   written: boolean;
 };
 
+type PulledFile = PlannedFile & {
+  id: string;
+  slug: string;
+  updatedAt?: string;
+  lastEditedFrom?: string | null;
+};
+
+type LibraryPulledFile = PlannedFile & {
+  /** Relative to `wraps/`, as the server and the lockfile name it. */
+  libraryPath: string;
+};
+
 type SkippedRow = { id: string; slug: string | null; reason: string };
+
+const newPlannedFile = (path: string, source: string): PlannedFile => ({
+  path,
+  source,
+  exists: existsSync(path),
+  identical: false,
+  keep: false,
+  written: false,
+});
 
 /**
  * Decides which rows become files and which are skipped. Nothing is written here.
@@ -1056,6 +1111,12 @@ function planPullFiles(
   const files: PulledFile[] = [];
   const skipped: SkippedRow[] = [];
   const slugs = new Set<string>();
+  // Two slugs that differ only in case are one file on macOS and Windows.
+  const spellings = new Map<string, number>();
+  for (const slug of new Set(rows.map((row) => row.slug))) {
+    const folded = slug?.toLowerCase() ?? "";
+    spellings.set(folded, (spellings.get(folded) ?? 0) + 1);
+  }
   for (const row of rows) {
     const slug = row.slug ?? null;
     if (!slug) {
@@ -1067,6 +1128,14 @@ function planPullFiles(
         id: row.id,
         slug,
         reason: "slug cannot be used as a file name",
+      });
+      continue;
+    }
+    if ((spellings.get(slug.toLowerCase()) ?? 0) > 1) {
+      skipped.push({
+        id: row.id,
+        slug,
+        reason: "another template's slug differs from it only in case",
       });
       continue;
     }
@@ -1083,40 +1152,336 @@ function planPullFiles(
       continue;
     }
     slugs.add(slug);
-    const path = join(outDir, `${slug}.tsx`);
     files.push({
+      ...newPlannedFile(join(outDir, `${slug}.tsx`), row.source),
       id: row.id,
       slug,
-      path,
-      source: row.source,
-      exists: existsSync(path),
-      written: false,
+      updatedAt: row.updatedAt,
+      lastEditedFrom: row.lastEditedFrom,
     });
   }
   return { files, skipped };
 }
 
-/** Writes the planned files. Returns false after reporting a failure. */
+/**
+ * Marks the files that already match, and returns those whose local content
+ * would be lost: it differs from the server's and from what the lockfile says
+ * was last pushed or pulled (`lastSynced`). A file edited here whose server
+ * copy is still the last synced one has nothing to bring in: unless
+ * `overwrite`, it is kept and doesn't block.
+ */
+async function findLocalChanges<T extends PlannedFile>(
+  files: T[],
+  lastSynced: (file: T) => string | undefined,
+  overwrite: boolean
+): Promise<T[]> {
+  const changed: T[] = [];
+  for (const file of files) {
+    if (!file.exists) {
+      continue;
+    }
+    let local: string | null = null;
+    try {
+      local = await readFile(file.path, "utf8");
+      // baseline:allow-next-line no-swallowed-errors — unreadable counts as changed, so it isn't overwritten
+    } catch {}
+    file.identical = local === file.source;
+    const synced = lastSynced(file);
+    if (file.identical || (local !== null && sha256Hex(local) === synced)) {
+      continue;
+    }
+    if (!overwrite && local !== null && sha256Hex(file.source) === synced) {
+      file.keep = true;
+    } else {
+      changed.push(file);
+    }
+  }
+  return changed;
+}
+
+/** Writes the files that differ. Returns false after reporting a failure. */
 async function writePulledFiles(
   command: string,
-  outDir: string,
-  files: PulledFile[]
+  files: PlannedFile[]
 ): Promise<boolean> {
-  try {
-    await mkdir(outDir, { recursive: true });
-    for (const file of files) {
+  for (const file of files) {
+    if (file.identical || file.keep) {
+      continue;
+    }
+    try {
+      await mkdir(dirname(file.path), { recursive: true });
       await writeFile(file.path, file.source, "utf8");
       file.written = true;
+    } catch (err) {
+      fail(command, {
+        code: "WRITE_FAILED",
+        message: `Could not write ${file.path}: ${errorText(err)}`,
+        suggestion:
+          "Check that the folder is one you can write to, then retry. Files written before the error are kept.",
+      });
+      return false;
     }
-    return true;
+  }
+  return true;
+}
+
+/** The project pull runs in: `wraps/wraps.config.ts` under the current directory. */
+type PullProject = {
+  orgId?: string;
+  /** null outside a project: nothing is recorded. */
+  record: {
+    lockfile: Lockfile;
+    org: string;
+    /** The folder `push` reads templates from. */
+    templatesDir: string;
+  } | null;
+};
+
+/** Returns null after reporting a failure. */
+async function openProject(
+  command: string,
+  target: UsableApiTarget,
+  wrapsDir: string,
+  yes: boolean | undefined
+): Promise<PullProject | null> {
+  if (!existsSync(join(wrapsDir, "wraps.config.ts"))) {
+    return { record: null };
+  }
+  try {
+    const config = await loadWrapsConfig(wrapsDir);
+    const org = await resolvePushOrg({
+      target,
+      configOrg: config.org,
+      yes,
+      action: "pull",
+    });
+    const lockfile = await loadLockfile(wrapsDir);
+    if (
+      org &&
+      lockfile.org &&
+      lockfile.org.toLowerCase() !== org.slug.toLowerCase()
+    ) {
+      // The lockfile's hashes and IDs belong to another org.
+      lockfile.templates = {};
+      lockfile.workflows = {};
+      lockfile.library = {};
+    }
+    return {
+      orgId: org?.id,
+      record: {
+        lockfile,
+        org: org?.slug ?? config.org,
+        templatesDir: resolve(wrapsDir, config.templatesDir || "./templates"),
+      },
+    };
   } catch (err) {
     fail(command, {
-      code: "WRITE_FAILED",
-      message: `Could not write templates to ${outDir}: ${errorText(err)}`,
+      code: err instanceof WrapsError ? err.code : "CONFIG_ERROR",
+      message: errorText(err),
       suggestion:
-        "Check that --out-dir is a folder you can write to, then retry. Files written before the error are kept; re-run with --yes to replace them.",
+        err instanceof WrapsError && err.suggestion
+          ? err.suggestion
+          : "Fix wraps/wraps.config.ts, then retry.",
     });
-    return false;
+    return null;
+  }
+}
+
+type SkippedPath = { path: string; reason: string };
+
+/** Why a path the server sent won't be written under `wraps/`, or null. */
+function refusedPath(wrapsDir: string, path: string): string | null {
+  const valid = validateLibraryPath(path);
+  if (!valid.ok) {
+    return valid.reason;
+  }
+  // `Templates/x.tsx` is a template on a case-insensitive disk.
+  const folded = validateLibraryPath(path.toLowerCase());
+  if (!folded.ok) {
+    return folded.reason;
+  }
+  return resolve(wrapsDir, path).startsWith(resolve(wrapsDir) + sep)
+    ? null
+    : "the path is outside wraps/";
+}
+
+/**
+ * Downloads the library files that may be written under `wraps/`. Writes
+ * nothing. Returns null after reporting a failure.
+ */
+async function planLibraryPull(
+  command: string,
+  to: LibraryTarget,
+  wrapsDir: string,
+  verbose: boolean | undefined
+): Promise<{ files: LibraryPulledFile[]; skipped: SkippedPath[] } | null> {
+  const failLibrary = (error: WrapsError) => {
+    fail(command, {
+      code: error.code,
+      message: `${error.message} Nothing was written.`,
+      suggestion: error.suggestion ?? "Retry.",
+    });
+    return null;
+  };
+  const server = await listServerLibrary(to);
+  if (server.kind === "failed") {
+    return failLibrary(server.error);
+  }
+  if (server.kind === "absent") {
+    if (verbose && !isJsonMode()) {
+      log.info(
+        "This API has no template library for your organization, so no library files were pulled."
+      );
+    }
+    return { files: [], skipped: [] };
+  }
+
+  const paths = server.files.map((f) => f.path).sort();
+  const timesSeen = new Map<string, number>();
+  for (const path of paths) {
+    const folded = path.toLowerCase();
+    timesSeen.set(folded, (timesSeen.get(folded) ?? 0) + 1);
+  }
+  const files: LibraryPulledFile[] = [];
+  const skipped: SkippedPath[] = [];
+  for (const path of paths) {
+    const refused =
+      refusedPath(wrapsDir, path) ??
+      ((timesSeen.get(path.toLowerCase()) ?? 0) > 1
+        ? "another library file differs from it only in case"
+        : null);
+    if (refused) {
+      skipped.push({ path, reason: refused });
+      continue;
+    }
+    try {
+      const source = await getServerLibraryFile(to, path);
+      files.push({
+        ...newPlannedFile(join(wrapsDir, path), source),
+        libraryPath: path,
+      });
+    } catch (err) {
+      if (err instanceof WrapsError) {
+        return failLibrary(err);
+      }
+      throw err;
+    }
+  }
+  return { files, skipped };
+}
+
+/**
+ * Records what the server holds, so the next push replaces exactly that.
+ * Returns the templates the dashboard or the API wrote since the last record:
+ * pull brought back their source, and the next push replaces the rest.
+ */
+async function recordPull(
+  wrapsDir: string,
+  outDir: string,
+  record: NonNullable<PullProject["record"]>,
+  files: PulledFile[],
+  library: LibraryPulledFile[]
+): Promise<string[]> {
+  const editedElsewhere: string[] = [];
+  if (files.length === 0 && library.length === 0) {
+    return editedElsewhere;
+  }
+  const { lockfile } = record;
+  // A hash recorded for a file push doesn't read would let push overwrite the
+  // server with a copy that never saw this content.
+  if (record.templatesDir === outDir) {
+    for (const file of files) {
+      const { slug, source, updatedAt, lastEditedFrom } = file;
+      if (existsSync(join(outDir, `${slug}.ts`))) {
+        continue;
+      }
+      const remoteHash = sha256Hex(source);
+      const entry = lockfile.templates[slug];
+      if (
+        writtenElsewhere(lastEditedFrom) &&
+        (updatedAt === undefined || entry?.updatedAt !== updatedAt)
+      ) {
+        editedElsewhere.push(slug);
+      }
+      // `localHash` is what SES holds, which a pull doesn't change.
+      lockfile.templates[slug] = entry
+        ? { ...entry, remoteHash, updatedAt }
+        : {
+            localHash: "",
+            remoteHash,
+            updatedAt,
+            sesTemplateName: sesTemplateNameFor(slug),
+            lastPushed: "",
+          };
+    }
+  }
+  for (const { libraryPath, source } of library) {
+    const hash = sha256Hex(source);
+    lockfile.library[libraryPath] = { remoteHash: hash, localHash: hash };
+  }
+  lockfile.org = record.org;
+  lockfile.lastSync = new Date().toISOString();
+  await saveLockfile(wrapsDir, lockfile);
+  return editedElsewhere;
+}
+
+/** A file that differs from the server's and was edited here, or has no record to tell. */
+type LocalEdit = {
+  path: string;
+  /** `refuse` stops a pull without `--yes`; `keep` is left as it is without it. */
+  action: "refuse" | "keep" | "overwrite";
+};
+
+const pathList = (files: Array<{ path: string }>) =>
+  files.map((f) => f.path).join(", ");
+
+/** What pull did, for a person. */
+function printPulled(input: {
+  dryRun: boolean;
+  outDir: string;
+  wrapsDir: string;
+  templates: PlannedFile[];
+  library: PlannedFile[];
+  localEdits: LocalEdit[];
+}): void {
+  const { dryRun, outDir, wrapsDir, templates, library, localEdits } = input;
+  const edited = (action: LocalEdit["action"]) =>
+    localEdits.filter((e) => e.action === action);
+  const writes = (f: PlannedFile) => !(f.identical || f.keep);
+  const toWrite = templates.filter(writes).length;
+  const libraryToWrite = library.filter(writes).length;
+  if (dryRun) {
+    log.info(
+      `Dry run: ${toWrite} template(s) would be written to ${outDir} and ${libraryToWrite} library file(s) under ${wrapsDir}. Nothing was written.`
+    );
+  } else {
+    log.success(`Wrote ${toWrite} template(s) to ${outDir}.`);
+    if (libraryToWrite > 0) {
+      log.success(`Wrote ${libraryToWrite} library file(s) under ${wrapsDir}.`);
+    }
+  }
+  const all = [...templates, ...library];
+  const same = all.filter((f) => f.identical).length;
+  if (same > 0) {
+    log.info(`${same} file(s) already match the server.`);
+  }
+  const refused = edited("refuse");
+  if (dryRun && refused.length > 0) {
+    log.info(
+      `Without --yes this pull would be refused: ${refused.length} file(s) have local changes it would overwrite: ${pathList(refused)}.`
+    );
+  }
+  const overwritten = edited("overwrite");
+  if (dryRun && overwritten.length > 0) {
+    log.info(
+      `--yes would replace ${overwritten.length} file(s) with local edits: ${pathList(overwritten)}.`
+    );
+  }
+  const kept = edited("keep");
+  if (kept.length > 0) {
+    log.info(
+      `${kept.length} file(s) with local edits left as they are: the server has nothing new for them. Use --yes to replace them: ${pathList(kept)}.`
+    );
   }
 }
 
@@ -1125,70 +1490,148 @@ async function writePulledFiles(
  *
  * Writes `<slug>.tsx` per template to `--out-dir`, defaulting to
  * `wraps/templates` under the current directory, the folder `wraps email
- * templates push` reads. Overwrite protection: if any target file already
- * exists, nothing is written unless `--yes` is given. `--dry-run` never writes
- * and never refuses; it reports what would happen, including which files exist.
+ * templates push` reads, and the shared library files under `wraps/` (not with
+ * another `--out-dir`). Overwrite protection: a file edited since the last
+ * push or pull, or one that differs with no record of either, stops the whole
+ * pull unless `--yes` is given. A file that already matches is not written.
+ * `--dry-run` never writes and never refuses; it reports what would happen,
+ * including which files exist.
  */
 export async function templatesPull(
   options: TemplatesPullOptions
 ): Promise<void> {
   const command = CMD.pull;
-  const outDir = resolve(
-    options.outDir || join(process.cwd(), "wraps", "templates")
-  );
+  const wrapsDir = join(process.cwd(), "wraps");
+  const defaultOutDir = resolve(wrapsDir, "templates");
+  const outDir = resolve(options.outDir || defaultOutDir);
 
   const target = await connect(command, options.token);
   if (!target) {
     return;
   }
-  const rows = await fetchAllPullRows(command, target);
+  const project = await openProject(command, target, wrapsDir, options.yes);
+  if (!project) {
+    return;
+  }
+  const rows = await fetchAllPullRows(command, target, project.orgId);
   if (!rows) {
     return;
   }
-
   const { files, skipped } = planPullFiles(rows, outDir);
+
+  const pullsLibrary = outDir === defaultOutDir;
+  const library = pullsLibrary
+    ? await planLibraryPull(
+        command,
+        { target, orgId: project.orgId },
+        wrapsDir,
+        options.verbose
+      )
+    : { files: [], skipped: [] };
+  if (!library) {
+    return;
+  }
+
+  // A lockfile describes the files in this project's folders, not another one.
+  const record = pullsLibrary ? project.record : null;
+  const changed: PlannedFile[] = [
+    ...(await findLocalChanges(
+      files,
+      (f) =>
+        record?.templatesDir === outDir
+          ? record.lockfile.templates[f.slug]?.remoteHash
+          : undefined,
+      options.yes === true
+    )),
+    ...(await findLocalChanges(
+      library.files,
+      (f) => record?.lockfile.library[f.libraryPath]?.localHash,
+      options.yes === true
+    )),
+  ];
+  // `--yes` replaces the kept files too, so whatever offers it names them.
+  const kept = [...files, ...library.files].filter((f) => f.keep);
+  const localEdits: LocalEdit[] = [
+    ...changed.map((f) => ({
+      path: f.path,
+      action: options.yes ? ("overwrite" as const) : ("refuse" as const),
+    })),
+    ...kept.map((f) => ({ path: f.path, action: "keep" as const })),
+  ];
   const dryRun = options.dryRun === true;
-  const overwrites = files.filter((f) => f.exists);
-  if (!dryRun && overwrites.length > 0 && !options.yes) {
+  if (!dryRun && changed.length > 0 && !options.yes) {
+    const also =
+      kept.length > 0
+        ? ` --yes would also replace ${kept.length} file(s) with local edits the server has nothing new for, which are otherwise left as they are: ${pathList(kept)}.`
+        : "";
     fail(command, {
       code: "WOULD_OVERWRITE",
-      message: `${overwrites.length} local file(s) already exist and would be overwritten. Nothing was written: ${overwrites
-        .map((f) => f.path)
-        .join(", ")}.`,
+      message: `${changed.length} local file(s) have changes that would be overwritten. Nothing was written: ${pathList(changed)}.${also}`,
       suggestion:
-        "Re-run with --yes to overwrite them, --out-dir to write somewhere else, or --dry-run to preview.",
+        "Copy any edit you want to keep elsewhere, then re-run with --yes to replace the files named above. --out-dir writes templates somewhere else, and --dry-run previews.",
     });
     return;
   }
-  if (!(dryRun || (await writePulledFiles(command, outDir, files)))) {
-    return;
+  if (!dryRun) {
+    if (!(await writePulledFiles(command, [...files, ...library.files]))) {
+      return;
+    }
+    const newlyEdited = record
+      ? await recordPull(wrapsDir, outDir, record, files, library.files)
+      : [];
+    if (newlyEdited.length > 0 && !isJsonMode()) {
+      log.warn(
+        `Last edited on the dashboard or through the API: ${newlyEdited.join(", ")}. A pull brings back the source only, so check the subject, preview text, email type and variables there: your next push replaces them with your file's.`
+      );
+    }
   }
 
-  const data = {
-    outDir,
-    dryRun,
-    files: files.map(({ id, slug, path, exists, written }) => ({
-      id,
-      slug,
-      path,
-      exists,
-      written,
-    })),
-    skipped,
-  };
   if (isJsonMode()) {
-    jsonSuccess(command, data);
+    jsonSuccess(command, {
+      outDir,
+      dryRun,
+      files: files.map(({ id, slug, path, exists, written }) => ({
+        id,
+        slug,
+        path,
+        exists,
+        written,
+      })),
+      skipped,
+      // Every run, dry ones too: a script can't have missed it the first time.
+      editedElsewhere: files
+        .filter((f) => writtenElsewhere(f.lastEditedFrom))
+        .map(({ slug, lastEditedFrom }) => ({ slug, lastEditedFrom })),
+      localEdits,
+      library: {
+        files: library.files.map(({ libraryPath, exists, written }) => ({
+          path: libraryPath,
+          exists,
+          written,
+        })),
+        skipped: library.skipped,
+      },
+    });
     return;
   }
 
-  if (dryRun) {
+  printPulled({
+    dryRun,
+    outDir,
+    wrapsDir,
+    templates: files,
+    library: library.files,
+    localEdits,
+  });
+  if (!pullsLibrary) {
     log.info(
-      `Dry run: ${files.length} template(s) would be written to ${outDir}. Nothing was written.`
+      "Library files (modules your templates import) are not pulled with --out-dir."
     );
-  } else {
-    log.success(`Wrote ${files.length} template(s) to ${outDir}.`);
   }
   for (const row of skipped) {
     log.warn(`Skipped ${row.slug ?? row.id}: ${row.reason}.`);
+  }
+  for (const row of library.skipped) {
+    log.warn(`Skipped ${row.path}: ${row.reason}.`);
   }
 }

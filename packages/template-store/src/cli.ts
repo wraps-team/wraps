@@ -8,6 +8,7 @@ import {
   template,
 } from "@wraps/db";
 import { sourceHash } from "@wraps/template-engine";
+import { sql } from "drizzle-orm";
 import type { StoreContext } from "./context";
 import {
   type EngineOutcome,
@@ -191,20 +192,38 @@ function cliEngineColumns(outcome: EngineOutcome, cliHtml: string) {
  * last saw (`IF_MATCH_EMPTY`: still none). Without it, the old-client rule:
  * only a row last written by a push (or never edited) is overwritten, so a
  * dashboard or API edit blocks the push.
+ *
+ * `ifUpdatedAt`, the row's `updatedAt` when the CLI last saw it, covers what
+ * the source hash can't see: after a dashboard or API edit of the subject or
+ * another pushed field, the push passes only if the CLI has seen that edit.
  */
 function pushMayOverwrite(
   force: boolean | undefined,
-  ifMatch: string | undefined
+  ifMatch: string | undefined,
+  ifUpdatedAt: string | undefined
 ) {
   if (force) {
     return;
   }
-  if (ifMatch !== undefined) {
-    return ifMatchPredicate(ifMatch);
-  }
-  return or(
+  const lastWrittenByPush = or(
     isNull(template.lastEditedFrom),
     eq(template.lastEditedFrom, "cli")
+  );
+  if (ifMatch === undefined) {
+    return lastWrittenByPush;
+  }
+  if (ifUpdatedAt === undefined) {
+    return ifMatchPredicate(ifMatch);
+  }
+  // Milliseconds, which is what a caller was told. The column is a UTC
+  // timestamp without a zone, so the value is normalised to UTC first.
+  const seen = new Date(ifUpdatedAt).toISOString();
+  return and(
+    ifMatchPredicate(ifMatch),
+    or(
+      lastWrittenByPush,
+      sql`date_trunc('milliseconds', ${template.updatedAt}) = ${seen}::timestamp`
+    )
   );
 }
 
@@ -248,14 +267,21 @@ async function pushConflict(
  * Conflicts: with no `ifMatch` the old rule holds exactly: a row last
  * edited from the dashboard or the API refuses the push unless `force`.
  * With `ifMatch` (a hash or `IF_MATCH_EMPTY`), the push is refused when the
- * stored source moved. Both live in the UPDATE's WHERE, so two concurrent
+ * stored source moved, and with `ifUpdatedAt` too, when the dashboard or the
+ * API wrote the row since. All live in the UPDATE's WHERE, so two concurrent
  * pushes with one `ifMatch` can't both win. A missing row is created
  * (`ON CONFLICT DO NOTHING`), whatever `ifMatch` says; losing a concurrent
- * create is a conflict when `ifMatch` was sent, else the update runs once.
+ * create is a conflict when `ifMatch` was sent without `force`, else the
+ * update runs once.
  */
 export async function upsertTemplateFromCli(
   ctx: StoreContext,
-  input: { body: CliPushBody; ifMatch?: string; prepared?: PreparedCliPush }
+  input: {
+    body: CliPushBody;
+    ifMatch?: string;
+    ifUpdatedAt?: string;
+    prepared?: PreparedCliPush;
+  }
 ): Promise<CliUpsertResult> {
   const { body } = input;
   const prepared = input.prepared ?? (await prepareCliPushes(ctx, [body]))[0];
@@ -317,7 +343,7 @@ export async function upsertTemplateFromCli(
           and(
             eq(template.organizationId, ctx.organizationId),
             eq(template.slug, body.slug),
-            pushMayOverwrite(body.force, input.ifMatch)
+            pushMayOverwrite(body.force, input.ifMatch, input.ifUpdatedAt)
           )
         )
         .returning({ id: template.id, content: template.content });
@@ -351,6 +377,7 @@ export async function upsertTemplateFromCli(
         slug: body.slug,
         content: {}, // Code-pushed templates have no editor content
         createdBy: ctx.userId,
+        updatedAt: now,
       })
       .onConflictDoNothing({
         target: [template.organizationId, template.slug],
@@ -366,8 +393,9 @@ export async function upsertTemplateFromCli(
       };
     }
     // The row exists: refused by the WHERE, or a concurrent push created it
-    // after our UPDATE. Without ifMatch the update path runs once more.
-    if (input.ifMatch === undefined) {
+    // after our UPDATE. Without ifMatch, or with force, the update path runs
+    // once more.
+    if (input.ifMatch === undefined || body.force) {
       const retried = await update();
       if (retried) {
         return retried;

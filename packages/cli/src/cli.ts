@@ -424,7 +424,7 @@ function showHelp() {
     `  ${pc.cyan("email templates get")} <id>  Show one template (--without-source omits its source)`
   );
   console.log(
-    `  ${pc.cyan("email templates pull")}  Write templates to wraps/templates (--out-dir, --dry-run, --yes)`
+    `  ${pc.cyan("email templates pull")}  Write templates and shared files to wraps/ (--out-dir, --dry-run, --yes)`
   );
   console.log(
     `  ${pc.cyan("email templates publish")} <id>  Publish to SES, LIVE (--yes, --aws-account-id)`
@@ -1574,6 +1574,7 @@ async function run() {
                 json: flags.json,
                 token: flags.token,
                 org: flags.org,
+                verbose: flags.verbose,
               });
               break;
 
@@ -1608,6 +1609,7 @@ async function run() {
                 json: flags.json,
                 token: flags.token,
                 region: flags.region,
+                verbose: flags.verbose,
               });
               break;
 
@@ -3161,6 +3163,7 @@ async function run() {
           json: flags.json,
           token: flags.token,
           org: flags.org,
+          verbose: flags.verbose,
         });
         break;
 

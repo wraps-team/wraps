@@ -52,6 +52,9 @@ const pushBatchResponse = t.Object(
         slug: t.String({ description: "Template slug" }),
         id: t.String({ description: "Template id" }),
         status: pushedTemplateStatus,
+        updatedAt: t.String({
+          description: "ISO 8601 time of this write, for the next ifUpdatedAt",
+        }),
       }),
       {
         description: "One entry per pushed template (empty for an empty batch)",
@@ -128,6 +131,18 @@ const ifMatchField = t.Optional(
   })
 );
 
+/**
+ * `ifUpdatedAt` on a push: the template's `updatedAt` as the CLI last saw it.
+ * Read only with `ifMatch`, whose hash covers the source and nothing else.
+ */
+const ifUpdatedAtField = t.Optional(
+  t.String({
+    format: "date-time",
+    description:
+      "updatedAt of the template this push replaces. Used with ifMatch: a template last edited on the dashboard or through the API is refused with 409 unless it still has this updatedAt.",
+  })
+);
+
 /** The 409 message names where the template was really edited. */
 export function pushConflictMessage(lastEditedFrom: string | null | undefined) {
   if (lastEditedFrom === "api") {
@@ -154,7 +169,7 @@ export const templatesSyncRoutes = createAuthenticatedRoutes("/v1/templates")
 
       const result = await upsertTemplateFromCli(
         templateStoreContext(authContext, "cli"),
-        { body, ifMatch: body.ifMatch }
+        { body, ifMatch: body.ifMatch, ifUpdatedAt: body.ifUpdatedAt }
       );
 
       if (result.conflict) {
@@ -230,6 +245,7 @@ export const templatesSyncRoutes = createAuthenticatedRoutes("/v1/templates")
           })
         ),
         ifMatch: ifMatchField,
+        ifUpdatedAt: ifUpdatedAtField,
       }),
       detail: {
         tags: ["templates"],
@@ -270,6 +286,7 @@ export const templatesSyncRoutes = createAuthenticatedRoutes("/v1/templates")
                 body: push.body,
                 prepared: push,
                 ifMatch: body.templates[i]?.ifMatch,
+                ifUpdatedAt: body.templates[i]?.ifUpdatedAt,
               }
             )
           );
@@ -286,6 +303,7 @@ export const templatesSyncRoutes = createAuthenticatedRoutes("/v1/templates")
           conflicts: conflicts.map((c) => ({
             slug: c.slug,
             message: pushConflictMessage(c.lastEditedFrom),
+            lastEditedFrom: c.lastEditedFrom ?? "dashboard",
             updatedAt: c.updatedAt,
             currentSourceHash: c.currentSourceHash,
           })),
@@ -295,6 +313,7 @@ export const templatesSyncRoutes = createAuthenticatedRoutes("/v1/templates")
               slug: r.slug,
               id: r.id,
               status: "PUBLISHED" as const,
+              updatedAt: r.updatedAt,
             })),
         };
       }
@@ -315,6 +334,7 @@ export const templatesSyncRoutes = createAuthenticatedRoutes("/v1/templates")
           slug: r.slug,
           id: r.id,
           status: "PUBLISHED" as const,
+          updatedAt: r.updatedAt,
         })),
       };
     },
@@ -346,6 +366,7 @@ export const templatesSyncRoutes = createAuthenticatedRoutes("/v1/templates")
             cliProjectPath: t.Optional(t.String()),
             force: t.Optional(t.Boolean()),
             ifMatch: ifMatchField,
+            ifUpdatedAt: ifUpdatedAtField,
           })
         ),
       }),

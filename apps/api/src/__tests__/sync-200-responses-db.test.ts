@@ -70,6 +70,15 @@ function call(method: "GET" | "POST", path: string, body?: unknown) {
 
 const sortedKeys = (v: object) => Object.keys(v).sort();
 
+/** The `updatedAt` the database holds for a pushed template. */
+async function storedUpdatedAt(slug: string) {
+  const [row] = await db
+    .select({ updatedAt: template.updatedAt })
+    .from(template)
+    .where(and(eq(template.organizationId, ids.org), eq(template.slug, slug)));
+  return row?.updatedAt.toISOString();
+}
+
 function templatePush(slug: string, overrides: Record<string, unknown> = {}) {
   return {
     slug,
@@ -152,7 +161,7 @@ describe("POST /v1/templates/push 200", () => {
     expect(body.slug).toBe("a");
     expect(body.status).toBe("PUBLISHED");
     expect(body.remoteHash).toBe("hash-a2");
-    expect(new Date(body.updatedAt).toISOString()).toBe(body.updatedAt);
+    expect(body.updatedAt).toBe(await storedUpdatedAt("a"));
   });
 });
 
@@ -176,10 +185,9 @@ describe("first-push 201 bodies", () => {
       id: row.id,
       slug: "c",
       status: "PUBLISHED",
-      updatedAt: body.updatedAt,
+      updatedAt: await storedUpdatedAt("c"),
       remoteHash: "hash-c",
     });
-    expect(new Date(body.updatedAt).toISOString()).toBe(body.updatedAt);
   });
 
   it("POST /v1/workflows/push keeps the 201 body and its key order", async () => {
@@ -228,7 +236,7 @@ describe("first-push 201 bodies", () => {
 });
 
 describe("POST /v1/templates/push/batch 200", () => {
-  it("returns results with exactly slug, id, status per template, created or updated", async () => {
+  it("returns results with exactly slug, id, status, updatedAt per template, created or updated", async () => {
     await call("POST", "/v1/templates/push", templatePush("old"));
 
     const res = await call("POST", "/v1/templates/push/batch", {
@@ -239,8 +247,9 @@ describe("POST /v1/templates/push/batch 200", () => {
     expect(sortedKeys(body)).toEqual(["results"]);
     expect(body.results).toHaveLength(2);
     for (const r of body.results) {
-      expect(sortedKeys(r)).toEqual(["id", "slug", "status"]);
+      expect(sortedKeys(r)).toEqual(["id", "slug", "status", "updatedAt"]);
       expect(r.status).toBe("PUBLISHED");
+      expect(r.updatedAt).toBe(await storedUpdatedAt(r.slug));
     }
     expect(body.results.map((r: { slug: string }) => r.slug).sort()).toEqual([
       "new",

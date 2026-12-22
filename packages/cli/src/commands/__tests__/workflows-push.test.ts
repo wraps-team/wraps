@@ -140,6 +140,30 @@ describe("workflowsPush", () => {
     vi.restoreAllMocks();
   });
 
+  it("forgets another org's hashes, library files included, on an org switch", async () => {
+    vi.mocked(resolvePushOrg).mockResolvedValue({
+      id: "org_2",
+      slug: "other",
+      name: "Other",
+    });
+    vi.mocked(loadLockfile).mockResolvedValue({
+      org: "acme",
+      workflows: {},
+      templates: {},
+      library: { "footer.tsx": { remoteHash: "h", localHash: "h" } },
+    } as never);
+    fetchMock.mockResolvedValue(
+      response(200, { id: "1", slug: "a", status: "enabled" })
+    );
+
+    await workflowsPush({});
+
+    expect(vi.mocked(saveLockfile).mock.calls[0]?.[1]).toMatchObject({
+      org: "other",
+      library: {},
+    });
+  });
+
   it("exits 0 when the workflow syncs enabled", async () => {
     fetchMock.mockResolvedValue(
       response(200, { id: "1", slug: "a", status: "enabled" })

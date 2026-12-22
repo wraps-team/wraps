@@ -1,5 +1,14 @@
 import type { LockfileTemplateEntry } from "../shared/lockfile.js";
 
+/** The SES template name push gives a slug. */
+export function sesTemplateNameFor(slug: string): string {
+  return slug
+    .replace(/[^a-zA-Z0-9-_]/g, "-")
+    .replace(/-+/g, "-")
+    .replace(/^-|-$/g, "")
+    .substring(0, 64);
+}
+
 /**
  * Whether a template can be skipped on push. When a dashboard is configured,
  * the dashboard must also have accepted this exact source, so a sync that
@@ -30,7 +39,7 @@ export function nextTemplateEntry(input: {
   sourceHash: string;
   sesTemplateName: string;
   sesOk: boolean;
-  apiResult: { success: boolean; id?: string } | undefined;
+  apiResult: { success: boolean; id?: string; updatedAt?: string } | undefined;
   now: string;
 }): LockfileTemplateEntry | undefined {
   const { previous, sourceHash, sesTemplateName, sesOk, apiResult, now } =
@@ -40,21 +49,35 @@ export function nextTemplateEntry(input: {
     return;
   }
   return {
-    id: apiOk ? apiResult?.id : previous?.id,
+    // A push found already stored comes back with no id.
+    id: (apiOk ? apiResult?.id : undefined) ?? previous?.id,
     localHash: sesOk ? sourceHash : (previous?.localHash ?? ""),
     remoteHash: apiOk ? sourceHash : previous?.remoteHash,
+    // An older time than the server's is safe: it only refuses a dashboard or
+    // API edit, and those change the time.
+    updatedAt:
+      (apiOk ? apiResult?.updatedAt : undefined) ?? previous?.updatedAt,
     sesTemplateName,
     lastPushed: now,
   };
+}
+
+/** True for a `lastEditedFrom` that isn't a push: the dashboard or the API. */
+export function writtenElsewhere(lastEditedFrom: unknown): boolean {
+  return lastEditedFrom === "dashboard" || lastEditedFrom === "api";
 }
 
 /** What the dashboard said about one template in a push. */
 export type TemplateApiResult = {
   slug: string;
   id?: string;
+  /** The server's `updatedAt` for what it now holds. */
+  updatedAt?: string;
   success: boolean;
   /** The dashboard refused: the template was edited there since the last push. */
   conflict?: boolean;
+  /** On a conflict, where the server says the template was last written. */
+  lastEditedFrom?: string | null;
   /** No dashboard is configured, so nothing was sent. Not a failure. */
   skipped?: boolean;
 };

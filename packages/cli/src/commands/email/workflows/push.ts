@@ -140,6 +140,7 @@ export async function workflowsPush(options: WorkflowsPushOptions) {
     }
     lockfile.templates = {};
     lockfile.workflows = {};
+    lockfile.library = {};
   }
 
   // Discover local templates for reference validation
