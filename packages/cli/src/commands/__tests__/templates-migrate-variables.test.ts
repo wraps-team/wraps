@@ -428,6 +428,20 @@ describe("--write", () => {
     expect(await project.read("templates/welcome.tsx")).toBe(template(BARE));
   });
 
+  it("names the whole token when the flag is known but written wrong", async () => {
+    await write({ "templates/welcome.tsx": template(BARE) });
+
+    await expect(
+      run({
+        argv: ["email", "templates", "migrate-variables", "--write=true"],
+      })
+    ).rejects.toMatchObject({
+      message:
+        "migrate-variables doesn't take --write=true. Nothing was sent or written.",
+    });
+    expect(sent).toEqual([]);
+  });
+
   it("takes the flags it documents", async () => {
     await write({ "templates/welcome.tsx": template(BARE) });
 

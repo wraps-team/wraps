@@ -147,7 +147,7 @@ function checkFlags(options: TemplatesMigrateVariablesOptions): void {
       const name = token.split("=")[0];
       throw errors.invalidFlagUsage(
         `migrate-variables doesn't take ${FLAGS.has(name) ? token : name}. Nothing was sent or written.`,
-        "It takes --write, --dry-run, --json and --token. Name files as arguments: wraps email templates migrate-variables wraps/templates/welcome.tsx"
+        "It takes --write, --dry-run, --json, --token and --verbose. Name files as arguments: wraps email templates migrate-variables wraps/templates/welcome.tsx"
       );
     }
   }

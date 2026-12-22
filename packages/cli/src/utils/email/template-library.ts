@@ -111,7 +111,7 @@ async function importGraph(
   }
 }
 
-export type TemplateImporters = {
+type TemplateImporters = {
   /** Template file name → the files that import it, relative to `wraps/`. */
   importers: Map<string, string[]>;
   /** Templates, relative to `wraps/`, whose imports couldn't be read. */

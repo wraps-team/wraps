@@ -796,36 +796,6 @@ const CLI_ERROR_SECTIONS: ErrorSection[] = [
           "Fix the imports or syntax errors in the named files, then run wraps email templates migrate-variables again",
       },
       {
-        code: "FORBIDDEN",
-        message: "You are not allowed to read templates (403)",
-        solution:
-          "Use a session or API key that can read templates (API key scope campaigns:read)",
-      },
-      {
-        code: "RATE_LIMITED",
-        message: "Too many requests (429)",
-        solution:
-          "Wait a minute, then run the command again. If it happens again, name fewer files",
-      },
-      {
-        code: "NETWORK_ERROR",
-        message: "Could not reach the Wraps API",
-        solution:
-          "Check your network connection and WRAPS_API_URL, then run the command again",
-      },
-      {
-        code: "SERVER_ERROR",
-        message: "The API failed (<status>)",
-        solution: "Run the command again. If it keeps failing, contact support",
-      },
-      {
-        code: "API_ERROR",
-        message:
-          "The API refused the request, or sent a response the CLI could not read",
-        solution:
-          "Update the CLI and run the command again. If it keeps failing, contact support",
-      },
-      {
         code: "LIBRARY_CONFLICT",
         message: "<path> was changed since your last push or pull",
         solution:
@@ -875,6 +845,35 @@ const CLI_ERROR_SECTIONS: ErrorSection[] = [
     id: "cli-usage-automation",
     title: "CLI Usage & Automation",
     rows: [
+      {
+        code: "FORBIDDEN",
+        message: "The API refused the request as not permitted (403)",
+        solution:
+          "Check that your role or API key scopes include the permission the command needs. Reading templates needs the API key scope campaigns:read",
+      },
+      {
+        code: "RATE_LIMITED",
+        message: "Too many requests (429)",
+        solution: "Wait a minute, then run the command again",
+      },
+      {
+        code: "NETWORK_ERROR",
+        message: "Could not reach the Wraps API",
+        solution:
+          "Check your network connection and WRAPS_API_URL, then run the command again",
+      },
+      {
+        code: "SERVER_ERROR",
+        message: "The Wraps API failed with a server error",
+        solution: "Run the command again. If it keeps failing, contact support",
+      },
+      {
+        code: "API_ERROR",
+        message:
+          "The Wraps API refused the request, or sent a response the CLI could not read",
+        solution:
+          "Update the CLI and run the command again. If it keeps failing, contact support",
+      },
       {
         code: "NON_INTERACTIVE_INPUT",
         message: "<what> is required in non-interactive mode",
