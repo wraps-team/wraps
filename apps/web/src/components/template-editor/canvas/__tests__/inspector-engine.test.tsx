@@ -13,6 +13,7 @@ import {
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ModuleSet } from "@wraps/template-engine";
+import { readStyle } from "@wraps/template-engine/style-read";
 import { useRef, useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { type CanvasNode, type CanvasTree, pathOf } from "../canvas-api";
@@ -191,5 +192,54 @@ describe("over an existing class token", () => {
     });
     expect(screen.getByRole("alert").textContent).not.toBe("");
     expect(sourceOf(session.ms)).toContain("bg-white/50");
+  });
+});
+
+describe("columns", () => {
+  const row = (...columns: string[]) =>
+    template(`<Row>\n${columns.join("\n")}\n</Row>`);
+  const widths = (ms: ModuleSet) =>
+    canvasTree(ms)
+      .nodes.filter((n) => n.tag === "Column")
+      .map((n) => readStyle(n.props ?? [], "width"));
+  const selectRow: Pick = (tree) => byTag(tree, "Row");
+
+  it("2 to 3 adds an empty Column, and one width moves its neighbour", async () => {
+    const session = inspect(
+      row("<Column><Text>a</Text></Column>", "<Column><Text>b</Text></Column>"),
+      selectRow
+    );
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "3 columns" }));
+    });
+    expect(widths(session.ms)).toMatchObject([
+      { value: "33%" },
+      { value: "33%" },
+      { value: "34%" },
+    ]);
+    expect(field("Column 3 width").value).toBe("34%");
+    await commit("Column 1 width", "50");
+    expect(widths(session.ms)).toMatchObject([
+      { value: "50%" },
+      { value: "16%" },
+      { value: "34%" },
+    ]);
+    expect(field("Column 2 width").value).toBe("16%");
+  });
+
+  it("3 to 2 with a block in the third is refused and says why", async () => {
+    const initial = row(
+      "<Column><Text>a</Text></Column>",
+      "<Column><Text>b</Text></Column>",
+      "<Column><Text>c</Text></Column>"
+    );
+    const session = inspect(initial, selectRow);
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "2 columns" }));
+    });
+    expect(screen.getByRole("alert").textContent).toContain(
+      "a Column that would be removed has content"
+    );
+    expect(sourceOf(session.ms)).toBe(sourceOf(initial));
   });
 });

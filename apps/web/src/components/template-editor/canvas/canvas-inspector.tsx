@@ -17,6 +17,7 @@ import {
   pathOf,
   takesStyle,
 } from "./canvas-api";
+import { ColumnsSection, columnsRow } from "./columns-section";
 import {
   INSERT_ITEMS,
   insertBelowEdit,
@@ -148,6 +149,7 @@ export function CanvasInspector({
       structural
     );
 
+  const row = columnsRow(tree, node);
   const isTextBlock = tag === "Text" || tag === "Heading";
   const refused = inlineRefusal?.ids.includes(node.id)
     ? inlineRefusal.reason
@@ -223,6 +225,10 @@ export function CanvasInspector({
               value={literalProp(node, "width")}
             />
           </Section>
+        ) : null}
+
+        {row ? (
+          <ColumnsSection onSelected={onSelected} row={row} tree={tree} />
         ) : null}
 
         {takesStyle(node) ? (

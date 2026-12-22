@@ -1022,6 +1022,128 @@ describe("CanvasInspector", () => {
     expect(screen.queryByRole("button", { name: "Align center" })).toBeNull();
   });
 
+  /** A `<Row>` of columns with these widths (`null`: none written). */
+  const rowOf = (...widths: (string | null)[]): CanvasTree => ({
+    ...tree,
+    nodes: [
+      { id: "0#r", kind: "element", tag: "Html", childIds: ["0.0#row"] },
+      {
+        id: "0.0#row",
+        kind: "element",
+        tag: "Row",
+        childIds: widths.map((_width, i) => `0.0.${i}#c`),
+      },
+      ...widths.map((width, i) => ({
+        id: `0.0.${i}#c`,
+        kind: "element",
+        tag: "Column",
+        childIds: [],
+        props: width === null ? [] : inline(["width", width]),
+      })),
+    ],
+  });
+
+  function mountRow(row: CanvasTree, selectedId = "0.0#row") {
+    const edits: CanvasEdit[] = [];
+    const structural: boolean[] = [];
+    render(
+      <CanvasInspector
+        edit={(build, options) => {
+          const e = build({ targetId: selectedId, tree: row });
+          if (e) {
+            edits.push(e);
+            structural.push(options?.structural === true);
+          }
+          return Promise.resolve(e !== null);
+        }}
+        onOpenCode={vi.fn()}
+        opError={null}
+        selectedId={selectedId}
+        tree={row}
+      />
+    );
+    return { edits, structural };
+  }
+  const setColumns = (...widths: number[]) => ({
+    ops: [{ op: "setColumns", id: "0.0#row", widths }],
+    select: { kind: "path", path: "0.0" },
+  });
+  const pressed = (name: string) =>
+    screen.getByRole("button", { name }).getAttribute("aria-pressed");
+
+  it.each([
+    ["1 column", [100]],
+    ["3 columns", [33, 33, 34]],
+    ["4 columns", [25, 25, 25, 25]],
+  ])(
+    "%s splits the Row's width equally, as one structural edit",
+    (name, widths) => {
+      const { edits, structural } = mountRow(rowOf("70%", "30%"));
+      expect(pressed("2 columns")).toBe("true");
+      fireEvent.click(screen.getByRole("button", { name }));
+      expect(edits).toEqual([setColumns(...widths)]);
+      expect(structural).toEqual([true]);
+    }
+  );
+
+  it("shows each Column's width, and one typed width comes off its neighbour", () => {
+    const { edits } = mountRow(rowOf("50%", "50%"));
+    expect(field("Column 1 width").value).toBe("50%");
+    commitInput("Column 1 width", "60");
+    expect(edits).toEqual([setColumns(60, 40)]);
+  });
+
+  it("the last column's width comes off the one before it", () => {
+    const { edits } = mountRow(rowOf("20%", "30%", "50%"));
+    commitInput("Column 3 width", "60%");
+    expect(edits).toEqual([setColumns(20, 20, 60)]);
+  });
+
+  it("a selected Column shows and edits its Row's columns", () => {
+    const { edits } = mountRow(rowOf("50%", "50%"), "0.0.1#c");
+    commitInput("Column 2 width", "70");
+    expect(edits).toEqual([setColumns(30, 70)]);
+  });
+
+  it("shows equal widths as placeholders unless every Column has a percentage", () => {
+    const { edits } = mountRow(rowOf("70%", null, "200px"));
+    for (const [n, width] of [
+      [1, "33%"],
+      [2, "33%"],
+      [3, "34%"],
+    ] as const) {
+      expect(field(`Column ${n} width`).value).toBe("");
+      expect(field(`Column ${n} width`).placeholder).toBe(width);
+    }
+    commitInput("Column 1 width", "50");
+    expect(edits).toEqual([setColumns(50, 16, 34)]);
+  });
+
+  it.each(["0", "100", "half", "12.5", "50"])(
+    "a width of %s sends nothing and the field shows the tree's width",
+    async (typed) => {
+      const { edits } = mountRow(rowOf("50%", "50%"));
+      commitInput("Column 1 width", typed);
+      await waitFor(() => expect(field("Column 1 width").value).toBe("50%"));
+      expect(edits).toEqual([]);
+    }
+  );
+
+  it("a width may leave its neighbour as little as 1%", () => {
+    const { edits } = mountRow(rowOf("50%", "50%"));
+    commitInput("Column 1 width", "99");
+    expect(edits).toEqual([setColumns(99, 1)]);
+  });
+
+  it("pressing the current count sends nothing, and other blocks have no Columns", () => {
+    const { edits } = mountRow(rowOf("50%", "50%"));
+    fireEvent.click(screen.getByRole("button", { name: "2 columns" }));
+    expect(edits).toEqual([]);
+    cleanup();
+    mount("0.0.1#t");
+    expect(screen.queryByRole("region", { name: "Columns" })).toBeNull();
+  });
+
   it("marks move, delete and insert as structural, and field edits not", async () => {
     const user = userEvent.setup();
     const { structural } = mount("0.0.1#t");
