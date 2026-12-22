@@ -1,6 +1,5 @@
 "use client";
 
-import { readStyle } from "@wraps/template-engine/style-read";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -8,9 +7,6 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@wraps/ui/components/ui/dropdown-menu";
-import { Input } from "@wraps/ui/components/ui/input";
-import { Label } from "@wraps/ui/components/ui/label";
-import { Textarea } from "@wraps/ui/components/ui/textarea";
 import {
   AlignCenter,
   AlignLeft,
@@ -22,22 +18,23 @@ import {
   Trash2,
   Type,
 } from "lucide-react";
-import {
-  Fragment,
-  type KeyboardEvent,
-  type ReactNode,
-  useEffect,
-  useId,
-  useRef,
-} from "react";
+import { Fragment, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
-import { type CanvasNode, type CanvasTree, pathOf } from "./canvas-api";
+import {
+  type CanvasNode,
+  type CanvasTree,
+  literalProp,
+  pathOf,
+  takesStyle,
+} from "./canvas-api";
 import {
   INSERT_ITEMS,
   insertBelowEdit,
   nodeById,
   placementOf,
 } from "./insert-items";
+import { CommitInput, TextField } from "./inspector-fields";
+import { StyleGroups } from "./style-groups";
 import type { CanvasEdit, EditBuilder, EditOptions } from "./use-canvas-editor";
 
 /** The node's only child, when it is one plain text node (what `setText` accepts). */
@@ -47,44 +44,6 @@ function plainText(tree: CanvasTree, node: CanvasNode): string | null {
   }
   const child = nodeById(tree, node.childIds[0] ?? null);
   return child?.kind === "text" ? (child.value ?? "") : null;
-}
-
-function literalProp(node: CanvasNode, name: string): string {
-  const p = node.props?.find((x) => x.name === name);
-  return p?.kind === "literal" && p.value !== undefined && p.value !== null
-    ? String(p.value)
-    : "";
-}
-
-/** A pixel length to its number, for the inputs (`"16px"` -> `"16"`). */
-const PX = /^(\d+(?:\.\d+)?)px$/;
-const HEX6 = /^#[0-9a-fA-F]{6}$/;
-const pxNumber = (v: string) => PX.exec(v)?.[1] ?? "";
-const IN_CODE = "Set in code";
-
-/**
- * A style as its field shows it: the value the next write would change. A named
- * Tailwind token (`p-4`, `text-red-500`) has no value here, so it is the
- * placeholder; a style written as code can't be written at all.
- */
-function styleField(node: CanvasNode, key: string) {
-  const read = readStyle(node.props ?? [], key);
-  return {
-    value: read.kind === "value" ? read.value : "",
-    token: read.kind === "token" ? read.token : null,
-    code: read.kind === "code",
-  };
-}
-
-/** What a px input shows. */
-function pxField(node: CanvasNode, key: string) {
-  const { value, token, code } = styleField(node, key);
-  return {
-    value: pxNumber(value),
-    placeholder: code ? undefined : (token ?? "Not set"),
-    hint: code ? IN_CODE : undefined,
-    disabled: code,
-  };
 }
 
 type CanvasInspectorProps = {
@@ -171,9 +130,7 @@ export function CanvasInspector({
   const siblings = placement?.parent.childIds.length ?? 0;
 
   const setStyle = (key: string, value: string) =>
-    onSelected((n) => ({
-      ops: [{ op: "setStyle", id: n.id, key, value }],
-    }));
+    onSelected((n) => ({ ops: [{ op: "setStyle", id: n.id, key, value }] }));
   const setProp = (name: string, value: string) =>
     onSelected((n) => ({ ops: [{ op: "setProp", id: n.id, name, value }] }));
   const setText = (value: string) =>
@@ -280,60 +237,41 @@ export function CanvasInspector({
           </Section>
         ) : null}
 
-        <Section title="Style">
-          <div className="space-y-1.5">
-            <span className="font-medium text-muted-foreground text-xs">
-              Align
-            </span>
-            <div className="flex gap-1">
-              <AlignButton
-                icon={<AlignLeft className="h-4 w-4" />}
-                label="Align left"
-                onClick={() => setStyle("textAlign", "left")}
-              />
-              <AlignButton
-                icon={<AlignCenter className="h-4 w-4" />}
-                label="Align center"
-                onClick={() => setStyle("textAlign", "center")}
-              />
-              <AlignButton
-                icon={<AlignRight className="h-4 w-4" />}
-                label="Align right"
-                onClick={() => setStyle("textAlign", "right")}
-              />
-            </div>
-          </div>
-          <div className="grid grid-cols-2 gap-3">
-            <CommitInput
-              inputMode="numeric"
-              key={`${path}:padding`}
-              label="Padding (px)"
-              onCommit={(v) => v !== "" && setStyle("padding", `${v}px`)}
-              {...pxField(node, "padding")}
-            />
-            <CommitInput
-              inputMode="numeric"
-              key={`${path}:fontSize`}
-              label="Font size (px)"
-              onCommit={(v) => v !== "" && setStyle("fontSize", `${v}px`)}
-              {...pxField(node, "fontSize")}
-            />
-          </div>
-          <div className="grid grid-cols-2 gap-3">
-            <ColorField
-              key={`${path}:color`}
-              label="Text colour"
-              onCommit={(v) => setStyle("color", v)}
-              {...styleField(node, "color")}
-            />
-            <ColorField
-              key={`${path}:backgroundColor`}
-              label="Background"
-              onCommit={(v) => setStyle("backgroundColor", v)}
-              {...styleField(node, "backgroundColor")}
-            />
-          </div>
-        </Section>
+        {takesStyle(node) ? (
+          <StyleGroups
+            align={
+              <div className="space-y-1.5">
+                <span className="font-medium text-muted-foreground text-xs">
+                  Align
+                </span>
+                <div className="flex gap-1">
+                  <AlignButton
+                    icon={<AlignLeft className="h-4 w-4" />}
+                    label="Align left"
+                    onClick={() => setStyle("textAlign", "left")}
+                  />
+                  <AlignButton
+                    icon={<AlignCenter className="h-4 w-4" />}
+                    label="Align center"
+                    onClick={() => setStyle("textAlign", "center")}
+                  />
+                  <AlignButton
+                    icon={<AlignRight className="h-4 w-4" />}
+                    label="Align right"
+                    onClick={() => setStyle("textAlign", "right")}
+                  />
+                </div>
+              </div>
+            }
+            node={node}
+            onSelected={onSelected}
+          />
+        ) : null}
+        {node.kind === "libraryComponent" ? (
+          <p className="text-muted-foreground text-sm">
+            Styles of this component live in its own file
+          </p>
+        ) : null}
 
         <Section title="Block">
           <div className="flex flex-wrap gap-1">
@@ -453,210 +391,5 @@ function AlignButton({
     >
       {icon}
     </Button>
-  );
-}
-
-/** A field's commit handler; resolving true means the edit was applied. */
-type CommitHandler = (next: string) => Promise<boolean> | boolean;
-
-/**
- * A field's commit, shared by the text inputs. It skips a value equal to the
- * last one applied or read from the tree, or the one in flight (Enter then
- * blur sends one edit, not two), and shows the tree's value again unless the
- * field has focus. A value that isn't applied (refused, dropped or failed)
- * can be committed again (blur commits it), and the tree's value comes back
- * once a commit fails with the field unfocused.
- */
-function useCommitField<E extends HTMLInputElement | HTMLTextAreaElement>(
-  value: string,
-  onCommit: CommitHandler
-) {
-  const ref = useRef<E>(null);
-  const last = useRef(value);
-  const inFlight = useRef<string | null>(null);
-  const tree = useRef(value);
-  tree.current = value;
-  const showTree = () => {
-    const el = ref.current;
-    if (el && el !== el.ownerDocument.activeElement) {
-      el.value = tree.current;
-    }
-  };
-  useEffect(() => {
-    last.current = value;
-    const el = ref.current;
-    if (el && el !== el.ownerDocument.activeElement) {
-      el.value = value;
-    }
-  }, [value]);
-  const commit = async (next: string) => {
-    if (next === last.current || next === inFlight.current) {
-      return;
-    }
-    inFlight.current = next;
-    const applied = await onCommit(next);
-    if (inFlight.current === next) {
-      inFlight.current = null;
-    }
-    if (applied) {
-      last.current = next;
-    } else {
-      showTree();
-    }
-  };
-  return { ref, commit };
-}
-
-/** A textarea that commits on blur or Enter; Shift+Enter adds a newline. */
-function TextField({
-  label,
-  value,
-  onCommit,
-}: {
-  label: string;
-  value: string;
-  onCommit: CommitHandler;
-}) {
-  const id = useId();
-  const { ref, commit } = useCommitField<HTMLTextAreaElement>(value, onCommit);
-  const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
-      e.preventDefault();
-      commit(e.currentTarget.value);
-    }
-  };
-  return (
-    <div className="space-y-1.5">
-      <Label htmlFor={id}>{label}</Label>
-      <Textarea
-        defaultValue={value}
-        id={id}
-        onBlur={(e) => commit(e.currentTarget.value)}
-        onKeyDown={onKeyDown}
-        ref={ref}
-        rows={3}
-      />
-    </div>
-  );
-}
-
-/** An input that commits on blur or Enter, when its value changed. */
-function CommitInput({
-  label,
-  value,
-  placeholder,
-  inputMode,
-  hint,
-  disabled,
-  onCommit,
-}: {
-  label: string;
-  value: string;
-  placeholder?: string;
-  inputMode?: "numeric";
-  /** Why the field is disabled, or what to know about it. */
-  hint?: string;
-  disabled?: boolean;
-  onCommit: CommitHandler;
-}) {
-  const id = useId();
-  const field = useCommitField<HTMLInputElement>(value, onCommit);
-  const commit = (next: string) => field.commit(next.trim());
-  return (
-    <div className="space-y-1.5">
-      <Label htmlFor={id}>{label}</Label>
-      <Input
-        aria-describedby={hint ? `${id}-hint` : undefined}
-        className="h-8"
-        defaultValue={value}
-        disabled={disabled}
-        id={id}
-        inputMode={inputMode}
-        onBlur={(e) => commit(e.currentTarget.value)}
-        onKeyDown={(e) => {
-          if (e.key === "Enter") {
-            e.preventDefault();
-            commit(e.currentTarget.value);
-          }
-        }}
-        placeholder={placeholder}
-        ref={field.ref}
-      />
-      {hint ? <Hint id={`${id}-hint`}>{hint}</Hint> : null}
-    </div>
-  );
-}
-
-function Hint({ id, children }: { id?: string; children: ReactNode }) {
-  return (
-    <p className="text-muted-foreground text-xs" id={id}>
-      {children}
-    </p>
-  );
-}
-
-/**
- * A colour input that commits on the native `change` event (the picker
- * closing), not on every `input` while the person drags. A native colour
- * input always holds a colour, so an unset one is dimmed and labelled
- * "Not set" (or the named Tailwind token) rather than claiming black.
- */
-function ColorField({
-  label,
-  value,
-  token,
-  code,
-  onCommit,
-}: {
-  label: string;
-  value: string;
-  token: string | null;
-  code: boolean;
-  onCommit: (value: string) => void;
-}) {
-  const id = useId();
-  const ref = useRef<HTMLInputElement>(null);
-  const latest = useRef(onCommit);
-  latest.current = onCommit;
-  useEffect(() => {
-    const el = ref.current;
-    const onChange = () => {
-      if (el) {
-        latest.current(el.value);
-      }
-    };
-    el?.addEventListener("change", onChange);
-    return () => el?.removeEventListener("change", onChange);
-  }, []);
-  const set = HEX6.test(value);
-  useEffect(() => {
-    const el = ref.current;
-    if (el && set) {
-      el.value = value;
-    }
-  }, [set, value]);
-  let shown = token ?? (value || "Not set");
-  if (code) {
-    shown = IN_CODE;
-  } else if (set) {
-    shown = value;
-  }
-  return (
-    <div className="space-y-1.5">
-      <Label htmlFor={id}>{label}</Label>
-      <div className="flex items-center gap-2">
-        <input
-          className={`block h-8 w-10 shrink-0 cursor-pointer rounded-md border border-input bg-transparent p-1 ${set ? "" : "opacity-40"}`}
-          defaultValue={set ? value : "#000000"}
-          disabled={code}
-          id={id}
-          ref={ref}
-          type="color"
-        />
-        <span className="truncate font-mono text-muted-foreground text-xs">
-          {shown}
-        </span>
-      </div>
-    </div>
   );
 }

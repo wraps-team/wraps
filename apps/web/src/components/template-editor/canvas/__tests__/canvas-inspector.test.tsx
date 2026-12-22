@@ -9,6 +9,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -107,17 +108,19 @@ function mount(
     return Promise.resolve(e !== null && applied());
   });
   const onOpenCode = vi.fn();
-  render(
+  const element = (isLocked: boolean) => (
     <CanvasInspector
       edit={edit}
-      locked={locked}
+      locked={isLocked}
       onOpenCode={onOpenCode}
       opError={null}
       selectedId={selectedId}
       tree={tree}
     />
   );
-  return { edits, structural, onOpenCode, edit };
+  const view = render(element(locked));
+  const rerender = (isLocked: boolean) => view.rerender(element(isLocked));
+  return { edits, structural, onOpenCode, edit, rerender };
 }
 
 /** The test tree with these props on the first `<Text>`. */
@@ -131,6 +134,85 @@ const commitInput = (label: string, value: string) => {
   fireEvent.change(input, { target: { value } });
   fireEvent.blur(input);
 };
+
+/** A closed accordion panel is unmounted: open a group before reaching into it. */
+const openGroup = (name: string) => {
+  fireEvent.click(screen.getByRole("button", { name }));
+  return screen.getByRole("region", { name });
+};
+
+const field = (label: string) =>
+  screen.getByLabelText(label) as HTMLInputElement;
+
+/** A `<CanvasInspector>` over one tree node with these props, and what it sends. */
+function mountWith(props: CanvasNode["props"]) {
+  const edits: CanvasEdit[] = [];
+  const styled = textWith(props);
+  const edit = vi.fn((build: EditBuilder) => {
+    const e = build({ targetId: "0.0.1#t", tree: styled });
+    if (e) {
+      edits.push(e);
+    }
+    return Promise.resolve(e !== null);
+  });
+  const view = render(
+    <CanvasInspector
+      edit={edit}
+      onOpenCode={vi.fn()}
+      opError={null}
+      selectedId="0.0.1#t"
+      tree={styled}
+    />
+  );
+  /** The tree after an edit landed. */
+  const update = (next: CanvasNode["props"]) =>
+    view.rerender(
+      <CanvasInspector
+        edit={edit}
+        onOpenCode={vi.fn()}
+        opError={null}
+        selectedId="0.0.1#t"
+        tree={textWith(next)}
+      />
+    );
+  return { edits, update };
+}
+
+const inline = (
+  ...entries: [string, unknown][]
+): NonNullable<CanvasNode["props"]> => [
+  {
+    name: "style",
+    kind: "style",
+    entries: entries.map(([key, value]) => ({ key, kind: "literal", value })),
+  },
+];
+const classes = (value: string): NonNullable<CanvasNode["props"]> => [
+  { name: "className", kind: "literal", value },
+];
+const styleOps = (edits: CanvasEdit[]) =>
+  edits.flatMap((e) =>
+    (e.ops as { key: string; value: string }[]).map((o) => [o.key, o.value])
+  );
+
+// The Weight select needs these, which jsdom lacks.
+class ResizeObserverStub {
+  observe() {
+    // no-op
+  }
+  unobserve() {
+    // no-op
+  }
+  disconnect() {
+    // no-op
+  }
+}
+vi.stubGlobal("ResizeObserver", ResizeObserverStub);
+if (!Element.prototype.scrollIntoView) {
+  Element.prototype.scrollIntoView = () => {
+    // no-op
+  };
+}
 
 afterEach(cleanup);
 
@@ -280,15 +362,14 @@ describe("CanvasInspector", () => {
     fireEvent.click(screen.getByRole("button", { name: "Align left" }));
     fireEvent.click(screen.getByRole("button", { name: "Align center" }));
     fireEvent.click(screen.getByRole("button", { name: "Align right" }));
-    expect(
-      (screen.getByLabelText("Padding (px)") as HTMLInputElement).value
-    ).toBe("12");
-    commitInput("Padding (px)", "24");
-    commitInput("Font size (px)", "18");
+    expect(field("Padding").value).toBe("12px");
+    commitInput("Padding", "24");
+    commitInput("Font size", "18");
     const color = screen.getByLabelText("Text colour");
     fireEvent.input(color, { target: { value: "#112233" } });
     fireEvent.change(color, { target: { value: "#112233" } });
-    fireEvent.change(screen.getByLabelText("Background"), {
+    openGroup("Background");
+    fireEvent.change(screen.getByLabelText("Background colour"), {
       target: { value: "#ffeedd" },
     });
     expect(edits.map((e) => e.ops[0])).toEqual([
@@ -413,7 +494,7 @@ describe("CanvasInspector", () => {
     const view = render(
       <CanvasInspector {...props} selectedId="0.0.0#h" tree={tree} />
     );
-    const size = screen.getByLabelText("Font size (px)") as HTMLInputElement;
+    const size = field("Font size");
     size.focus();
     fireEvent.change(size, { target: { value: "2" } });
     // An earlier edit's tree refetch lands: same block, new id, new padding.
@@ -438,22 +519,18 @@ describe("CanvasInspector", () => {
     view.rerender(
       <CanvasInspector {...props} selectedId="0.0.0#h2" tree={renamed} />
     );
-    expect(screen.getByLabelText("Font size (px)")).toBe(size);
+    expect(field("Font size")).toBe(size);
     expect(size.value).toBe("2");
     expect(document.activeElement).toBe(size);
     // A field without focus shows the tree's new value.
-    expect(
-      (screen.getByLabelText("Padding (px)") as HTMLInputElement).value
-    ).toBe("20");
+    expect(field("Padding").value).toBe("20px");
   });
 
   it("shows an unset colour as Not set, not black", () => {
     mount("0.0.0#h");
     const swatch = screen.getByLabelText("Text colour");
     expect(swatch.parentElement?.textContent).toBe("Not set");
-    expect(
-      (screen.getByLabelText("Font size (px)") as HTMLInputElement).placeholder
-    ).toBe("Not set");
+    expect(field("Font size").placeholder).toBe("Not set");
   });
 
   it("reads styles written as Tailwind classes back from className", () => {
@@ -483,11 +560,9 @@ describe("CanvasInspector", () => {
         tree={styled}
       />
     );
-    expect(
-      (screen.getByLabelText("Padding (px)") as HTMLInputElement).value
-    ).toBe("16");
-    // A named token can't be a px value: it is the placeholder.
-    const size = screen.getByLabelText("Font size (px)") as HTMLInputElement;
+    expect(field("Padding").value).toBe("16px");
+    // A named token has no value here: it is the placeholder.
+    const size = field("Font size");
     expect(size.value).toBe("");
     expect(size.placeholder).toBe("text-lg");
     expect(
@@ -496,9 +571,10 @@ describe("CanvasInspector", () => {
     expect(
       (screen.getByLabelText("Text colour") as HTMLInputElement).value
     ).toBe("#ff0000");
-    expect(screen.getByLabelText("Background").parentElement?.textContent).toBe(
-      "bg-blue-500"
-    );
+    openGroup("Background");
+    expect(
+      screen.getByLabelText("Background colour").parentElement?.textContent
+    ).toBe("bg-blue-500");
   });
 
   it("a style written as code disables its field and says so", () => {
@@ -520,13 +596,13 @@ describe("CanvasInspector", () => {
         ])}
       />
     );
-    const padding = screen.getByLabelText("Padding (px)");
+    const padding = screen.getByLabelText("Padding");
     expect(padding.matches(":disabled")).toBe(true);
-    expect(screen.getByLabelText("Text colour").matches(":disabled")).toBe(true);
-    expect(screen.getAllByText("Set in code")).toHaveLength(2);
-    expect(screen.getByLabelText("Font size (px)").matches(":disabled")).toBe(
-      false
+    expect(screen.getByLabelText("Text colour").matches(":disabled")).toBe(
+      true
     );
+    expect(screen.getAllByText("Set in code")).toHaveLength(2);
+    expect(screen.getByLabelText("Font size").matches(":disabled")).toBe(false);
   });
 
   it("reads the token the next write would change: the last one that sets the property", () => {
@@ -541,9 +617,271 @@ describe("CanvasInspector", () => {
         ])}
       />
     );
+    expect(field("Padding").value).toBe("16px");
+  });
+
+  it("opens Typography and Spacing, and leaves Background, Border and Size closed", () => {
+    mountWith([]);
+    expect(screen.getByRole("region", { name: "Typography" })).toBeTruthy();
+    expect(screen.getByRole("region", { name: "Spacing" })).toBeTruthy();
+    for (const name of ["Background", "Border", "Size"]) {
+      expect(screen.queryByRole("region", { name })).toBeNull();
+      expect(screen.getByRole("button", { name })).toBeTruthy();
+    }
+  });
+
+  it.each([
+    ["24", "24px"],
+    ["-4", "-4px"],
+    ["1.5em", "1.5em"],
+    ["2rem", "2rem"],
+    ["50%", "50%"],
+    ["auto", "auto"],
+  ])("a length typed as %s is written as %s", (typed, written) => {
+    const { edits } = mountWith([]);
+    commitInput("Font size", typed);
+    expect(styleOps(edits)).toEqual([["fontSize", written]]);
+  });
+
+  it("a length that isn't one, or an empty field, sends nothing and shows the tree's value again", async () => {
+    const { edits } = mountWith(inline(["padding", "8px"]));
+    for (const typed of ["wide", "12 px", "calc(1px)", ""]) {
+      commitInput("Padding", typed);
+      await waitFor(() => expect(field("Padding").value).toBe("8px"));
+    }
+    expect(edits).toHaveLength(0);
+  });
+
+  it("a line height typed as a bare number stays unitless", () => {
+    const { edits } = mountWith([]);
+    commitInput("Line height", "1.5");
+    expect(styleOps(edits)).toEqual([["lineHeight", "1.5"]]);
+  });
+
+  it("a number written as the tree's value sends nothing on focus and blur", () => {
+    const { edits } = mountWith(inline(["padding", 12]));
+    expect(field("Padding").value).toBe("12");
+    fireEvent.focus(field("Padding"));
+    fireEvent.blur(field("Padding"));
+    expect(edits).toHaveLength(0);
+  });
+
+  it("a side set inline shows with its unit", () => {
+    mountWith(inline(["paddingTop", "8px"]));
+    expect(field("Padding top").value).toBe("8px");
+  });
+
+  it.each([
+    [
+      "an inline value",
+      inline(["padding", "8px"]),
+      inline(["padding", "24px"]),
+    ],
+    ["a class token", classes("p-[4px]"), classes("p-[24px]")],
+  ])(
+    "a bare number over %s: Enter, the tree catching up, then blur send one edit",
+    async (_name, before, after) => {
+      const { edits, update } = mountWith(before);
+      const input = field("Padding");
+      input.focus();
+      fireEvent.change(input, { target: { value: "24" } });
+      fireEvent.keyDown(input, { key: "Enter" });
+      await act(async () => undefined);
+      update(after);
+      fireEvent.blur(input);
+      expect(styleOps(edits)).toEqual([["padding", "24px"]]);
+    }
+  );
+
+  it("Split sides shows four fields, each writing its own side", () => {
+    const { edits } = mountWith(inline(["padding", "8px"]));
+    expect(screen.queryByLabelText("Padding left")).toBeNull();
+    fireEvent.click(
+      screen.getByRole("button", { name: "Split sides: padding" })
+    );
+    expect(screen.queryByLabelText("Padding")).toBeNull();
+    for (const side of ["top", "right", "bottom", "left"]) {
+      // An unset side shows what the shorthand gives it.
+      expect(field(`Padding ${side}`).placeholder).toBe("8px");
+    }
+    commitInput("Padding left", "4");
+    expect(styleOps(edits)).toEqual([["paddingLeft", "4px"]]);
+  });
+
+  it("margin splits on its own, and starts split when a side is set", () => {
+    const { edits } = mountWith(classes("mt-4 p-6"));
+    expect(field("Margin top").placeholder).toBe("mt-4");
+    expect(field("Margin left").placeholder).toBe("Not set");
+    expect(field("Padding").placeholder).toBe("p-6");
+    commitInput("Margin bottom", "2");
+    fireEvent.click(
+      screen.getByRole("button", { name: "Split sides: margin" })
+    );
+    commitInput("Margin", "16");
+    expect(styleOps(edits)).toEqual([
+      ["marginBottom", "2px"],
+      ["margin", "16px"],
+    ]);
+  });
+
+  it.each([
+    ["Regular", "400"],
+    ["Medium", "500"],
+    ["Semibold", "600"],
+    ["Bold", "700"],
+  ])("Weight %s writes %s", async (name, value) => {
+    const { edits } = mountWith([]);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("combobox", { name: "Weight" }));
+    await user.click(await screen.findByRole("option", { name }));
+    expect(styleOps(edits)).toEqual([["fontWeight", value]]);
+  });
+
+  it.each([
+    ["nothing", "Not set", []],
+    ["a weight it lists", "Semibold", inline(["fontWeight", "600"])],
+    ["a number it lists", "Bold", inline(["fontWeight", 700])],
+    ["a weight it doesn't list", "bold", inline(["fontWeight", "bold"])],
+    ["a named class", "font-bold", classes("font-bold")],
+  ])("Weight reading %s shows %s", (_name, shown, props) => {
+    mountWith(props);
+    expect(screen.getByRole("combobox", { name: "Weight" }).textContent).toBe(
+      shown
+    );
+  });
+
+  it("a Weight written as code is disabled and says so", () => {
+    mountWith([
+      {
+        name: "style",
+        kind: "style",
+        entries: [{ key: "fontWeight", kind: "ref" }],
+      },
+    ]);
     expect(
-      (screen.getByLabelText("Padding (px)") as HTMLInputElement).value
-    ).toBe("16");
+      screen.getByRole("combobox", { name: "Weight" }).matches(":disabled")
+    ).toBe(true);
+    expect(screen.getByText("Set in code")).toBeTruthy();
+  });
+
+  it("Background, Border colour and Radius write their keys", () => {
+    const { edits } = mountWith([]);
+    openGroup("Background");
+    openGroup("Border");
+    fireEvent.change(screen.getByLabelText("Background colour"), {
+      target: { value: "#102030" },
+    });
+    fireEvent.change(screen.getByLabelText("Border colour"), {
+      target: { value: "#405060" },
+    });
+    commitInput("Radius", "6");
+    expect(styleOps(edits)).toEqual([
+      ["backgroundColor", "#102030"],
+      ["borderColor", "#405060"],
+      ["borderRadius", "6px"],
+    ]);
+  });
+
+  it("a border width on a block with no border style also writes a solid one, in one edit", () => {
+    const { edits } = mountWith([]);
+    openGroup("Border");
+    commitInput("Border width", "2");
+    expect(edits).toEqual([
+      {
+        ops: [
+          {
+            op: "setStyle",
+            id: "0.0.1#t",
+            key: "borderWidth",
+            value: "2px",
+          },
+          {
+            op: "setStyle",
+            id: "0.0.1#t",
+            key: "borderStyle",
+            value: "solid",
+          },
+        ],
+      },
+    ]);
+  });
+
+  it.each([
+    ["an inline border style", inline(["borderStyle", "dotted"])],
+    ["a border style class", classes("border border-dashed")],
+    ["border-none", classes("border-none p-4")],
+  ])("a border width beside %s writes the width only", (_name, props) => {
+    const { edits } = mountWith(props);
+    openGroup("Border");
+    commitInput("Border width", "2");
+    expect(styleOps(edits)).toEqual([["borderWidth", "2px"]]);
+  });
+
+  it("a variant's border style class doesn't count as the block's", () => {
+    const { edits } = mountWith(classes("md:border-dashed"));
+    openGroup("Border");
+    commitInput("Border width", "2");
+    expect(styleOps(edits)).toEqual([
+      ["borderWidth", "2px"],
+      ["borderStyle", "solid"],
+    ]);
+  });
+
+  it("Size writes width and max width", () => {
+    const { edits } = mountWith([]);
+    openGroup("Size");
+    commitInput("Width", "100%");
+    commitInput("Max width", "400");
+    expect(styleOps(edits)).toEqual([
+      ["width", "100%"],
+      ["maxWidth", "400px"],
+    ]);
+  });
+
+  it("an image's width stays in Image: Size has Max width only", () => {
+    mount("0.0.3#img");
+    const size = openGroup("Size");
+    expect(within(size).queryByLabelText("Width")).toBeNull();
+    expect(within(size).getByLabelText("Max width")).toBeTruthy();
+    expect(screen.getByLabelText("Width")).toBeTruthy();
+  });
+
+  it.each([
+    ["Tailwind", { kind: "element", tag: "Tailwind" }],
+    ["Preview", { kind: "element", tag: "Preview" }],
+    ["Head", { kind: "element", tag: "Head" }],
+    ["a fragment", { kind: "element", tag: "", origin: "fragment" }],
+    ["a library component", { kind: "libraryComponent", tag: "Card" }],
+  ])("%s has no style groups", (_name, shape) => {
+    render(
+      <CanvasInspector
+        edit={vi.fn()}
+        onOpenCode={vi.fn()}
+        opError={null}
+        selectedId="0.0.1#t"
+        tree={{
+          ...tree,
+          nodes: tree.nodes.map((n) =>
+            n.id === "0.0.1#t" ? { ...n, ...shape } : n
+          ),
+        }}
+      />
+    );
+    for (const name of [
+      "Typography",
+      "Spacing",
+      "Background",
+      "Border",
+      "Size",
+    ]) {
+      expect(screen.queryByRole("button", { name })).toBeNull();
+    }
+    expect(screen.queryByRole("button", { name: "Align center" })).toBeNull();
+    expect(
+      screen.queryByText("Styles of this component live in its own file") !==
+        null
+    ).toBe(shape.kind === "libraryComponent");
+    expect(screen.getByRole("button", { name: "Delete" })).toBeTruthy();
   });
 
   it("marks move, delete and insert as structural, and field edits not", async () => {
@@ -578,15 +916,17 @@ describe("CanvasInspector", () => {
   });
 
   it("disables every edit and action control while a structural change is pending", () => {
-    mount("0.0.2#btn", true);
+    const { rerender } = mount("0.0.2#btn");
+    openGroup("Background");
+    rerender(true);
     expect(screen.getByText("Applying the change...")).toBeTruthy();
     const controls = [
       screen.getByLabelText("Label"),
       screen.getByLabelText("Link"),
-      screen.getByLabelText("Padding (px)"),
-      screen.getByLabelText("Font size (px)"),
+      screen.getByLabelText("Padding"),
+      screen.getByLabelText("Font size"),
       screen.getByLabelText("Text colour"),
-      screen.getByLabelText("Background"),
+      screen.getByLabelText("Background colour"),
       ...[
         "Align left",
         "Align center",
