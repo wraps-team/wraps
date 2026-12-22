@@ -14,6 +14,14 @@ ports, so `localhost:3000` is not listening:
 Run the CLI against them with `pnpm cli:dev`. Plain `pnpm cli` uses the CLI's own
 defaults (`http://localhost:3001` / `:3000`), which portless leaves unserved.
 
+## Worktrees and review checkouts
+
+`scripts/setup-worktree.sh <branch>` starts a new branch from freshly fetched `origin/main`.
+For stacked work, set `WORKTREE_BASE=<parent-branch>`.
+
+To read or review current `main`, run `scripts/review-checkout.sh` and read the files under
+the path it prints last. The shared checkout's local `main` is often stale.
+
 ## Running the dashboard locally
 
 `apps/web/.env.local` (gitignored; `scripts/setup-worktree.sh` symlinks it into each
