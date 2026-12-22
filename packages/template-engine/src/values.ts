@@ -118,17 +118,44 @@ export const ELEMENTS = new WeakSet<object>();
 /** The entry component's props Proxy (render.ts): reads go through its `get` trap. */
 export const PROPS = new WeakSet<object>();
 
-/**
- * A template variable: a prop read in symbolic mode. The value a template
- * holds is an empty frozen object, and what it stands for lives here, so a
- * site that doesn't know about variables finds nothing to read.
- */
+// Symbolic mode's values (compile's `symbolic` option). The value a template
+// holds is an empty frozen object, and what it stands for lives here, so a
+// site that doesn't know about these values finds nothing to read. symbolic.ts
+// builds the conditionals and writes all three out for React.
+
+/** A template variable: a prop read. */
 export type VarInfo = {
   readonly kind: "var";
   /** `firstName`, or a dotted read of one (`contact.firstName`). */
   readonly name: string;
 };
-export type SymbolicInfo = VarInfo;
+
+/** A conditional whose branches are all text, already written as handlebars. */
+export type TextBlockInfo = {
+  readonly kind: "text";
+  readonly text: string;
+  /** Blocks nested in it, itself included. */
+  readonly depth: number;
+  /**
+   * A branch is a number, or true or false. Written as text it no longer
+   * behaves like one: `+` adds numbers, a style gives a number its `px`, and
+   * an attribute may write true and false where a child shows nothing.
+   */
+  readonly hasNumber: boolean;
+  readonly hasBoolean: boolean;
+};
+
+/** A conditional with elements in a branch; only `lowerChildren` opens it. */
+export type ElementBlockInfo = {
+  readonly kind: "elements";
+  /** The variable tested. */
+  readonly test: string;
+  readonly whenSet: unknown;
+  readonly otherwise: unknown;
+  readonly depth: number;
+};
+
+export type SymbolicInfo = VarInfo | TextBlockInfo | ElementBlockInfo;
 
 const SYMBOLIC = new WeakMap<object, SymbolicInfo>();
 
@@ -221,6 +248,9 @@ export function readMember(obj: unknown, rawKey: unknown): unknown {
   if (typeof obj === "object" && obj !== null) {
     const symbolic = symbolicInfo(obj);
     if (symbolic !== undefined) {
+      if (symbolic.kind !== "var") {
+        throw new Unsupported(`property .${key} of a conditional value`);
+      }
       return symbolicValue({ kind: "var", name: `${symbolic.name}.${key}` });
     }
     if (ELEMENTS.has(obj)) {
@@ -269,6 +299,9 @@ export function toStr(v: unknown, depth = 0): string {
   }
   const symbolic = symbolicInfo(v);
   if (symbolic !== undefined) {
+    if (symbolic.kind !== "var") {
+      throw new Unsupported("a conditional value converted to a string");
+    }
     return varText(symbolic);
   }
   if (Array.isArray(v)) {

@@ -16,6 +16,7 @@ import {
   LIMITS,
   nullObject,
   PROPS,
+  symbolicInfo,
   symbolicValue,
   toDomain,
 } from "./values";
@@ -248,6 +249,15 @@ export async function renderEvaluated(ev: Evaluated): Promise<RenderResult> {
     });
   }
   if (ev.element === null || ev.element === undefined) {
+    return {
+      html: "",
+      text: "",
+      variables: templateVariables(ev.accessed),
+      issues,
+    };
+  }
+  if (symbolicInfo(ev.element) !== undefined) {
+    issues.push({ at: "root", message: "a conditional at the template root" });
     return {
       html: "",
       text: "",

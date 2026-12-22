@@ -1,3 +1,4 @@
+// biome-ignore-all lint/suspicious/noTemplateCurlyInString: the strings are template source.
 // Symbolic mode (`compile(moduleSet, { symbolic: true })`): every prop read
 // is a variable the engine emits itself, so a conditional on a prop compiles
 // to a handlebars block instead of keeping one branch.
@@ -61,13 +62,14 @@ describe("the symbolic option", () => {
 
 const symbolic = (ms: ModuleSet) => compile(ms, { symbolic: true });
 
-/** The compiled HTML between `<html …>` and `</html>`, with no issues. */
+/** What `<Html>`'s children compiled to; throws on any issue. */
 async function emitted(ms: ModuleSet): Promise<string> {
   const out = await symbolic(ms);
-  expect(out.issues).toEqual([]);
-  return out.compiledHtml
-    .replace(/^.*?<html[^>]*>/s, "")
-    .replace("</html>", "");
+  if (out.issues.length > 0) {
+    throw new Error(`issues: ${JSON.stringify(out.issues)}`);
+  }
+  const body = /<!--html-->(.*?)<\/html>/s.exec(out.compiledHtml);
+  return (body?.[1] ?? out.compiledHtml).replace("<!--/$-->", "");
 }
 
 describe("a variable on its own", () => {
@@ -142,4 +144,424 @@ describe("a dotted read", () => {
     // The SES transform flattens a dotted name into its data key.
     expect(out.compiledHtml).toContain("{{contactFirstName}}");
   });
+});
+
+/** The issue messages of a symbolic compile, which must hold no other output rule. */
+async function issues(ms: ModuleSet): Promise<string[]> {
+  return (await symbolic(ms)).issues.map((i) => i.message);
+}
+
+describe("a conditional whose branches are text", () => {
+  it.each([
+    ["x ? 'a' : 'b'", "{{#if x}}a{{else}}b{{/if}}"],
+    ["x ? 'a' : ''", "{{#if x}}a{{/if}}"],
+    ["x ? 'a' : null", "{{#if x}}a{{/if}}"],
+    ["x ? undefined : 'b'", "{{#if x}}{{else}}b{{/if}}"],
+    ["x ? 1 : 2.5", "{{#if x}}1{{else}}2.5{{/if}}"],
+    ["!x ? 'a' : 'b'", "{{#if x}}b{{else}}a{{/if}}"],
+    ["x && 'a'", "{{#if x}}a{{/if}}"],
+    ["!x && 'a'", "{{#if x}}{{else}}a{{/if}}"],
+    ["x || 'fb'", "{{#if x}}{{x}}{{else}}fb{{/if}}"],
+    ["x ?? 'fb'", "{{#if x}}{{x}}{{else}}fb{{/if}}"],
+    ["x || y", "{{#if x}}{{x}}{{else}}{{y}}{{/if}}"],
+    ["x ? y : 'b'", "{{#if x}}{{y}}{{else}}b{{/if}}"],
+    [
+      "x ? (y ? 'a' : 'b') : 'c'",
+      "{{#if x}}{{#if y}}a{{else}}b{{/if}}{{else}}c{{/if}}",
+    ],
+    ["`Hi ${x ? 'a' : 'b'}!`", "Hi {{#if x}}a{{else}}b{{/if}}!"],
+    ["'Hi ' + (x || 'you') + '!'", "Hi {{#if x}}{{x}}{{else}}you{{/if}}!"],
+    ["x ? `Hi ${x}, we` : 'We'", "{{#if x}}Hi {{x}}, we{{else}}We{{/if}}"],
+    // A condition on a constant keeps the one branch, as before.
+    ["true && x", "{{x}}"],
+    ["(x as string) ? 'a' : 'b'", "{{#if x}}a{{else}}b{{/if}}"],
+  ])("emits one string for %s", async (expression, text) => {
+    // One string: a second text node would put `<!-- -->` in the block.
+    expect(await emitted(entry(`<b>{${expression}}</b>`))).toBe(
+      `<b>${text}</b>`
+    );
+    expect(await emitted(entry(`<b title={${expression}}>t</b>`))).toBe(
+      `<b title="${text}">t</b>`
+    );
+  });
+
+  it("shows nothing for a true or false branch of a child", async () => {
+    expect(await emitted(entry("<b>{x ? true : 'b'}</b>"))).toBe(
+      "<b>{{#if x}}{{else}}b{{/if}}</b>"
+    );
+  });
+
+  it("is a style value of an HTML tag", async () => {
+    expect(
+      await emitted(
+        entry("<b style={{ color: x ? 'red' : 'blue', margin: 0 }}>t</b>")
+      )
+    ).toBe('<b style="color:{{#if x}}red{{else}}blue{{/if}};margin:0">t</b>');
+  });
+
+  it("escapes the branches like any text", async () => {
+    expect(await emitted(entry("<b>{x ? '<i>' : \"it's\"}</b>"))).toBe(
+      "<b>{{#if x}}&lt;i&gt;{{else}}it&#x27;s{{/if}}</b>"
+    );
+  });
+});
+
+describe("a conditional whose branches hold elements", () => {
+  it.each([
+    ["x ? <i>a</i> : <u>b</u>", "{{#if x}}<i>a</i>{{else}}<u>b</u>{{/if}}"],
+    ["!x ? <i>a</i> : <u>b</u>", "{{#if x}}<u>b</u>{{else}}<i>a</i>{{/if}}"],
+    ["x && <i>a</i>", "{{#if x}}<i>a</i>{{/if}}"],
+    ["!x && <i>a</i>", "{{#if x}}<!-- -->{{else}}<i>a</i>{{/if}}"],
+    ["x ? <i>a</i> : null", "{{#if x}}<i>a</i>{{/if}}"],
+    ["x || <i>a</i>", "{{#if x}}<!-- -->{{x}}<!-- -->{{else}}<i>a</i>{{/if}}"],
+    [
+      "x ? <><i>a</i><u>{y}</u></> : 'b'",
+      "{{#if x}}<i>a</i><u>{{y}}</u>{{else}}<!-- -->b<!-- -->{{/if}}",
+    ],
+    [
+      "x ? (y ? <i>a</i> : <u>b</u>) : <b>c</b>",
+      "{{#if x}}<!-- -->{{#if y}}<i>a</i>{{else}}<u>b</u>{{/if}}<!-- -->{{else}}<b>c</b>{{/if}}",
+    ],
+    [
+      "x && (y && <i>a</i>)",
+      "{{#if x}}<!-- -->{{#if y}}<i>a</i>{{/if}}<!-- -->{{/if}}",
+    ],
+    [
+      "x ? [1, 2].map((n) => <i key={n}>{n}</i>) : null",
+      "{{#if x}}<i>1</i><i>2</i>{{/if}}",
+    ],
+    [
+      "[1, 2].map((n) => x && <i key={n}>{n}</i>)",
+      "{{#if x}}<i>1</i>{{/if}}<!-- -->{{#if x}}<i>2</i>{{/if}}",
+    ],
+  ])("emits both branches for %s", async (expression, html) => {
+    expect(await emitted(entry(`<b>{${expression}}</b>`))).toBe(
+      `<b>${html}</b>`
+    );
+  });
+
+  it("stays whole when a library component picks its children apart", async () => {
+    const ms = entry("<Rest><i>first</i>{x && <u>second</u>}</Rest>", {
+      top: "const Rest = ({ children }: { children: string[] }) => <b>{children.slice(1)}</b>;",
+    });
+    expect(await emitted(ms)).toBe("<b>{{#if x}}<u>second</u>{{/if}}</b>");
+  });
+
+  it("reaches a library component as a prop it can place", async () => {
+    const ms = entry("<Card icon={x && <i>i</i>} title={x || 'none'} />", {
+      top: "const Card = ({ icon, title }: { icon: string; title: string }) => <b>{icon}<u>{title}</u></b>;",
+    });
+    expect(await emitted(ms)).toBe(
+      "<b>{{#if x}}<i>i</i>{{/if}}<u>{{#if x}}{{x}}{{else}}none{{/if}}</u></b>"
+    );
+  });
+
+  it("counts a branch's elements against the caps under <Tailwind>", async () => {
+    const many = `x && <div>{Array.isArray([]) && ${JSON.stringify(
+      Array.from({ length: 45 }, (_, i) => i)
+    )}.map((a) => <p key={a}>{${JSON.stringify(
+      Array.from({ length: 45 }, (_, i) => i)
+    )}.map((b) => <i key={b} />)}</p>)}</div>`;
+    const ms = entry(`<Tailwind>{${many}}</Tailwind>`);
+    ms.files["templates/t.tsx"] = (
+      ms.files["templates/t.tsx"] as string
+    ).replace("import { Button", "import { Tailwind, Button");
+    expect(await issues(ms)).toEqual([
+      "more than 2000 elements under <Tailwind>",
+    ]);
+  });
+});
+
+describe("what a condition may test", () => {
+  const VALUE = "`!` on a variable works only as the whole test";
+
+  it.each([
+    ["{!x}", ""],
+    ["{f(!x)}", "const f = (v: boolean) => (v ? 'a' : 'b');"],
+    ["{!!x ? <i>a</i> : null}", ""],
+    ["{!x === false ? 'a' : 'b'}", ""],
+    ["{hidden ? <i>a</i> : <u>b</u>}", "const hidden = !x;"],
+    ["{!x ?? 'a'}", ""],
+    ["{y && !x}", ""],
+  ])("refuses `!` as a value: %s %s", async (body, preamble) => {
+    expect((await issues(entry(`<b>${body}</b>`, { preamble })))[0]).toContain(
+      VALUE
+    );
+  });
+
+  it("refuses `!x || a`", async () => {
+    expect(await issues(entry("<b>{!x || 'a'}</b>"))).toEqual([
+      "`!x || a` on a variable isn't supported",
+    ]);
+  });
+
+  it.each([
+    "contact.vip ? 'a' : 'b'",
+    "contact.vip && 'a'",
+    "contact.vip || 'a'",
+    "contact.vip ?? 'a'",
+    "!contact.vip ? 'a' : 'b'",
+  ])("refuses a dotted variable: %s", async (expression) => {
+    expect(
+      await issues(
+        entry(`<b>{${expression}}</b>`, {
+          props: "{ contact }: { contact: { vip: string } }",
+        })
+      )
+    ).toEqual(["conditions on a dotted variable aren't supported"]);
+  });
+
+  // [the refused form, the rewrite its issue names]
+  it.each([
+    ["a && b ? X : Y", "a ? (b ? X : Y) : Y"],
+    ["a || b ? X : Y", "a ? X : (b ? X : Y)"],
+    ["a && b && X", "a && (b && X)"],
+    ["(a || b) && X", "a ? X : (b && X)"],
+    ["a || b || X", "a || (b || X)"],
+    ["(a && b) || X", "a ? (b || X) : X"],
+    ["a ?? b ?? X", "a ?? (b ?? X)"],
+  ])("refuses the compound test %s and names %s", async (form, rewrite) => {
+    const options = { props: "{ a, b }: { a: string; b: string }" };
+    const fill = (s: string) =>
+      `<b>{${s.replaceAll("X", "<i>1</i>").replaceAll("Y", "<u>2</u>")}}</b>`;
+    expect(await issues(entry(fill(form), options))).toEqual([
+      `a condition on two variables isn't supported: write \`${form}\` as \`${rewrite}\``,
+    ]);
+
+    // The rewrite the message names renders what the original would, for
+    // every combination of set and unset values.
+    const out = await symbolic(entry(fill(rewrite), options));
+    expect(out.issues).toEqual([]);
+    for (const a of ["", "A"]) {
+      for (const b of ["", "B"]) {
+        const want = await render(entry(fill(form), options), {
+          props: form.includes("??")
+            ? { a: a || undefined, b: b || undefined }
+            : { a, b },
+        });
+        expect(want.issues).toEqual([]);
+        expect(visible(substitute(out.compiledHtml, { a, b }))).toBe(
+          visible(want.html)
+        );
+      }
+    }
+  });
+
+  it("refuses to test a conditional value", async () => {
+    expect(
+      await issues(
+        entry("<b>{both ? 'a' : 'b'}</b>", { preamble: "const both = x && y;" })
+      )
+    ).toEqual([
+      "a conditional value can't be tested: only a variable itself can",
+    ]);
+  });
+});
+
+/** Fill the five handlebars forms, for branches without the same block twice inside. */
+function substitute(html: string, data: Record<string, string>): string {
+  let out = html;
+  // Innermost blocks first: a match holds no `{{#if`.
+  const block =
+    /\{\{#if (\w+)\}\}((?:(?!\{\{#if |\{\{\/if\}\}).)*)\{\{\/if\}\}/s;
+  for (let m = block.exec(out); m !== null; m = block.exec(out)) {
+    const [whenSet, otherwise = ""] = (m[2] as string).split("{{else}}");
+    out = out.replace(m[0], () =>
+      data[m?.[1] as string] ? (whenSet as string) : otherwise
+    );
+  }
+  return out.replace(/\{\{(\w+)\}\}/g, (_, name: string) => data[name] ?? "");
+}
+
+const visible = (html: string) => html.replaceAll("<!-- -->", "");
+
+describe("what a branch may hold", () => {
+  const TEXT = "a conditional value must be text or elements";
+
+  it.each([
+    ["a record", "<p style={x ? { color: 'red' } : {}}>a</p>"],
+    ["a function", "<p>{x ? () => 'a' : 'b'}</p>"],
+    ["an array holding a record", "<p>{x ? [{ a: 1 }] : null}</p>"],
+    ["an array holding null", "<p>{x ? ['a', null] : 'b'}</p>"],
+  ])("refuses %s", async (_name, body) => {
+    expect(await issues(entry(body))).toEqual([TEXT]);
+  });
+
+  it.each([
+    ["text", "x ? '{{/if}}{{#if y}}' : 'b'"],
+    ["an array", "x ? ['{{/if}}', <i key='a' />, '{{#if y}}'] : 'b'"],
+    ["a fragment", "x ? <>{'{{/if}}'}<i />{'{{#if y}}'}</> : 'b'"],
+  ])(
+    "refuses a hand-written tag that closes the engine's block: %s",
+    async (_n, expression) => {
+      // Balanced overall, so verifyHtml alone would let it through with the
+      // text in the wrong branch.
+      expect(await issues(entry(`<b>{${expression}}</b>`))).toEqual([
+        "in a conditional branch: {{/if}} closes no open block here",
+      ]);
+    }
+  );
+
+  it("keeps a whole hand-written block inside a branch", async () => {
+    expect(
+      await emitted(entry("<b>{x ? 'a{{#if y}}b{{/if}}' : 'c'}</b>"))
+    ).toBe("<b>{{#if x}}a{{#if y}}b{{/if}}{{else}}c{{/if}}</b>");
+  });
+
+  it("refuses blocks nested past the handlebars cap, before building them", async () => {
+    const nest = (inner: string) => {
+      let e = inner;
+      for (let i = 0; i < 33; i++) {
+        e = `x ? (${e}) : null`;
+      }
+      return e;
+    };
+    for (const inner of ["'a'", "<i>a</i>"]) {
+      expect(await issues(entry(`<b>{${nest(inner)}}</b>`))).toEqual([
+        "more than 32 nested conditionals",
+      ]);
+    }
+  });
+
+  it("bounds a block that doubles at every step", async () => {
+    const steps = Array.from(
+      { length: 30 },
+      (_, i) => `const v${i + 1} = x ? [v${i}, v${i}] : null;`
+    ).join("\n");
+    const text = Array.from(
+      { length: 30 },
+      (_, i) => `const v${i + 1} = x ? v${i} : v${i};`
+    ).join("\n");
+    const preamble = (s: string) => `const v0 = x && '0123456789';\n${s}`;
+    for (const s of [steps, text]) {
+      const out = await symbolic(
+        entry("<b>{v30}</b>", { preamble: preamble(s) })
+      );
+      expect(out.issues.length).toBeGreaterThan(0);
+      expect(out.compiledHtml).not.toContain("0123456789");
+    }
+  });
+});
+
+describe("both branches are evaluated, so neither may change the other", () => {
+  it("refuses assigning an outer variable inside a branch", async () => {
+    const ms = entry("<b>{x ? f() : g()}{state}</b>", {
+      preamble: `let state = "none";
+  const f = () => { state = "f"; return "f"; };
+  const g = () => { state = "g"; return "g"; };`,
+    });
+    expect((await issues(ms))[0]).toBe(
+      "assignment to state inside a conditional on a variable"
+    );
+  });
+
+  it("refuses reversing an array inside a branch", async () => {
+    const ms = entry("<b>{x ? list.reverse() : list}</b>", {
+      preamble: "const list = ['a', 'b'];",
+    });
+    expect(await issues(ms)).toEqual([
+      ".reverse() inside a conditional on a variable",
+    ]);
+  });
+
+  it("lets a component in a branch assign its own variables", async () => {
+    const ms = entry("<b>{x ? <Step n={1} /> : <Step n={2} />}</b>", {
+      top: `function Step({ n }: { n: number }) {
+  let label = "other";
+  if (n === 1) { label = "first"; }
+  return <i>{label}</i>;
+}`,
+    });
+    expect(await emitted(ms)).toBe(
+      "<b>{{#if x}}<i>first</i>{{else}}<i>other</i>{{/if}}</b>"
+    );
+  });
+});
+
+describe("a conditional attribute", () => {
+  it.each([
+    [
+      "a URL",
+      "<Link href={x ? 'https://a.co' : 'https://b.co'}>a</Link>",
+      "href URL scheme is not allowed",
+    ],
+    [
+      "part of a URL",
+      "<Link href={`https://a.co/${x ? 'a' : 'b'}`}>a</Link>",
+      "href URL scheme is not allowed",
+    ],
+    ["elements", "<b title={x && <i />}>a</b>", "title can't hold elements"],
+    [
+      "elements in a style",
+      "<b style={{ color: x && <i /> }}>a</b>",
+      "style can't hold elements",
+    ],
+    [
+      "true or false",
+      "<b aria-hidden={x ? true : false}>a</b>",
+      "aria-hidden can't be true or false in a conditional: write the text",
+    ],
+    [
+      "a number in a style",
+      "<b style={{ padding: x ? 8 : 16 }}>a</b>",
+      'a conditional number in style loses its unit: write it as text, like "8px"',
+    ],
+    [
+      "a component's style",
+      '<Button style={{ padding: x ? "2000px" : "1px" }}>a</Button>',
+      "a conditional style value isn't supported on <Button>",
+    ],
+    [
+      "a class name",
+      "<b className={x ? 'a' : 'b'}>a</b>",
+      "className may hold only letters, digits, spaces and _:./#%!()[],+*-",
+    ],
+  ])("refuses %s", async (_name, body, message) => {
+    expect(await issues(entry(body))).toEqual([message]);
+  });
+
+  it("keeps a unit the text supplies", async () => {
+    expect(
+      await emitted(entry("<b style={{ padding: `${x ? 8 : 16}px` }}>a</b>"))
+    ).toBe('<b style="padding:{{#if x}}8{{else}}16{{/if}}px">a</b>');
+  });
+});
+
+describe("a conditional joined with something else", () => {
+  it.each([
+    ["{(x ? 1 : 2) + 3}", "arithmetic on a variable isn't supported"],
+    ["{x + 1}", "arithmetic on a variable isn't supported"],
+    ["{(x ? 1 : 2) + y}", "arithmetic on a variable isn't supported"],
+    ["{'a' + (x && <i />)}", "a conditional element can't be joined with text"],
+    ["{`a${x && <i />}`}", "a conditional element can't be joined with text"],
+    [
+      "{`a${x ? true : 'b'}`}",
+      "a conditional joined with text can't be true or false: write the text",
+    ],
+  ])("refuses %s", async (body, message) => {
+    expect(await issues(entry(`<b>${body}</b>`))).toEqual([message]);
+  });
+});
+
+describe("a conditional at the template root", () => {
+  const root = (expression: string): ModuleSet => ({
+    entry: "templates/t.tsx",
+    files: {
+      "templates/t.tsx": `import { Html } from "@react-email/components";
+const Pick = ({ x }: { x: string }) => ${expression};
+export default function T({ x }: { x: string }) { return <Pick x={x} />; }
+`,
+    },
+  });
+
+  it.each(["x ? <Html>a</Html> : <Html>b</Html>", "x ? 'a' : 'b'", "x"])(
+    "is refused: %s",
+    async (expression) => {
+      const out = await symbolic(root(expression));
+      expect(out.issues.map((i) => i.message)).toEqual([
+        "a conditional at the template root",
+      ]);
+      expect(out.compiledHtml).toBe("");
+    }
+  );
 });

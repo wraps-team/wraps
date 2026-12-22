@@ -37,7 +37,14 @@ import {
   unwrap,
 } from "./parse";
 import { buttonPaddingProblem, isBlockedName, propProblem } from "./props";
-import { lowerChildren, lowerProp } from "./symbolic";
+import {
+  checkTest,
+  concat,
+  conditional,
+  lowerChildren,
+  lowerProp,
+  symbolicPlus,
+} from "./symbolic";
 import type { Issue, ModuleSet } from "./types";
 import {
   assertKey,
@@ -54,9 +61,11 @@ import {
   nullObject,
   readMember,
   STEP_UNITS,
+  symbolicInfo,
   toNum,
   toStr,
   Unsupported,
+  type VarInfo,
 } from "./values";
 
 // React Email components a template may render. CodeInline is not one: it
@@ -294,8 +303,11 @@ class ReactBinding {
 export class Scope {
   private readonly vars = new Map<string, unknown>();
   private readonly parent: Scope | null;
-  constructor(parent: Scope | null = null) {
+  /** `Runtime.branches` when the scope was made. */
+  private readonly branches: number;
+  constructor(parent: Scope | null = null, branches = 0) {
     this.parent = parent;
+    this.branches = branches;
   }
   has(name: string): boolean {
     for (let s: Scope | null = this; s; s = s.parent) {
@@ -322,9 +334,15 @@ export class Scope {
     assertKey(name, "identifier");
     this.vars.set(name, v);
   }
-  assign(name: string, v: unknown): void {
+  /** `branches` is `Runtime.branches` at the assignment. */
+  assign(name: string, v: unknown, branches: number): void {
     for (let s: Scope | null = this; s; s = s.parent) {
       if (s.vars.has(name)) {
+        if (s.branches < branches) {
+          throw new Unsupported(
+            `assignment to ${name} inside a conditional on a variable`
+          );
+        }
         s.vars.set(name, v);
         return;
       }
@@ -370,6 +388,23 @@ export class Runtime implements Meter {
     this.parsed = parsed;
     this.nodeIds = nodeIds;
     this.symbolic = symbolic;
+  }
+
+  /**
+   * The conditionals on a variable being evaluated, innermost last. Both
+   * branches of one are evaluated, so neither may change anything the other,
+   * or the code after them, can see.
+   */
+  branches = 0;
+
+  /** Evaluate one branch of a conditional on a variable. */
+  branch(evaluate: () => unknown): unknown {
+    this.branches += 1;
+    try {
+      return evaluate();
+    } finally {
+      this.branches -= 1;
+    }
   }
 
   tick(): void {
@@ -603,7 +638,7 @@ function makeFn(
   return markInterp((...args: unknown[]) => {
     rt.enter();
     try {
-      const s = new Scope(scope);
+      const s = new Scope(scope, rt.branches);
       params.forEach((p, i) => {
         bindPattern(rt, p, args[i], s);
       });
@@ -725,7 +760,7 @@ export function execBlock(
           const r = execBlock(
             rt,
             branch.type === "BlockStatement" ? branch.body : [branch],
-            new Scope(scope)
+            new Scope(scope, rt.branches)
           );
           if (r.returned) {
             return r;
@@ -734,7 +769,7 @@ export function execBlock(
         break;
       }
       case "BlockStatement": {
-        const r = execBlock(rt, st.body, new Scope(scope));
+        const r = execBlock(rt, st.body, new Scope(scope, rt.branches));
         if (r.returned) {
           return r;
         }
@@ -748,7 +783,7 @@ export function execBlock(
           x.operator === "=" &&
           x.left.type === "Identifier"
         ) {
-          scope.assign(x.left.name, evalExpr(rt, x.right, scope));
+          scope.assign(x.left.name, evalExpr(rt, x.right, scope), rt.branches);
           break;
         }
         throw new Unsupported(`statement ExpressionStatement (${x.type})`);
@@ -770,6 +805,9 @@ export function execBlock(
 }
 
 function plus(rt: Runtime, a: unknown, b: unknown): unknown {
+  if (symbolicInfo(a) !== undefined || symbolicInfo(b) !== undefined) {
+    return symbolicPlus(rt, a, b);
+  }
   const numeric = (v: unknown) =>
     typeof v === "number" ||
     typeof v === "boolean" ||
@@ -827,6 +865,106 @@ function propertyKey(
   return e.property.type === "Identifier" ? e.property.name : undefined;
 }
 
+/**
+ * Tests on two variables, by the operator they are the left side of (`?` for
+ * a ternary's test) and their own: what to write instead. A conditional
+ * value is never tested, so each has to be nested by hand.
+ */
+const COMPOUND_TESTS: Record<string, [form: string, rewrite: string]> = {
+  "? &&": ["a && b ? X : Y", "a ? (b ? X : Y) : Y"],
+  "? ||": ["a || b ? X : Y", "a ? X : (b ? X : Y)"],
+  "&& &&": ["a && b && X", "a && (b && X)"],
+  "&& ||": ["(a || b) && X", "a ? X : (b && X)"],
+  "|| ||": ["a || b || X", "a || (b || X)"],
+  "|| &&": ["(a && b) || X", "a ? (b || X) : X"],
+  "?? ??": ["a ?? b ?? X", "a ?? (b ?? X)"],
+};
+
+/**
+ * What a conditional tests, in symbolic mode: a variable, or any other value.
+ * `!x` on a variable is read here, as `negated`, and is never a value.
+ */
+type Test =
+  | { variable: VarInfo; value: unknown; negated: boolean }
+  | { variable: null; value: unknown };
+
+function readTest(
+  rt: Runtime,
+  node: t.Node,
+  scope: Scope,
+  operator: "?" | "&&" | "||" | "??"
+): Test {
+  const e = unwrap(node);
+  const negated =
+    operator !== "??" && e.type === "UnaryExpression" && e.operator === "!";
+  const value = evalExpr(rt, negated ? e.argument : e, scope);
+  const s = symbolicInfo(value);
+  if (s === undefined) {
+    return { variable: null, value: negated ? !value : value };
+  }
+  if (s.kind === "var") {
+    checkTest(s);
+    return { variable: s, value, negated };
+  }
+  const compound =
+    e.type === "LogicalExpression"
+      ? COMPOUND_TESTS[`${operator} ${e.operator}`]
+      : undefined;
+  throw new Unsupported(
+    compound
+      ? `a condition on two variables isn't supported: write \`${compound[0]}\` as \`${compound[1]}\``
+      : "a conditional value can't be tested: only a variable itself can"
+  );
+}
+
+/** `?:` in symbolic mode. Both branches of a condition on a variable are evaluated. */
+function symbolicConditional(
+  rt: Runtime,
+  e: t.ConditionalExpression,
+  scope: Scope
+): unknown {
+  const test = readTest(rt, e.test, scope, "?");
+  if (test.variable === null) {
+    return evalExpr(rt, test.value ? e.consequent : e.alternate, scope);
+  }
+  const [set, unset] = test.negated
+    ? [e.alternate, e.consequent]
+    : [e.consequent, e.alternate];
+  return conditional(
+    rt,
+    test.variable,
+    rt.branch(() => evalExpr(rt, set, scope)),
+    rt.branch(() => evalExpr(rt, unset, scope))
+  );
+}
+
+/** `&&`, `||` and `??` in symbolic mode. */
+function symbolicLogical(
+  rt: Runtime,
+  e: t.LogicalExpression,
+  scope: Scope
+): unknown {
+  const test = readTest(rt, e.left, scope, e.operator);
+  const right = () => evalExpr(rt, e.right, scope);
+  const { value } = test;
+  if (test.variable === null) {
+    if (e.operator === "&&") {
+      return value ? right() : value;
+    }
+    return e.operator === "||" ? value || right() : (value ?? right());
+  }
+  if (e.operator === "&&") {
+    const shown = rt.branch(right);
+    return test.negated
+      ? conditional(rt, test.variable, undefined, shown)
+      : conditional(rt, test.variable, shown, undefined);
+  }
+  if (test.negated) {
+    throw new Unsupported("`!x || a` on a variable isn't supported");
+  }
+  return conditional(rt, test.variable, value, rt.branch(right));
+}
+
 export function evalExpr(rt: Runtime, node: t.Node, scope: Scope): unknown {
   rt.tick();
   const e = unwrap(node);
@@ -840,6 +978,16 @@ export function evalExpr(rt: Runtime, node: t.Node, scope: Scope): unknown {
     case "Identifier":
       return scope.get(e.name);
     case "TemplateLiteral": {
+      if (rt.symbolic) {
+        const parts: unknown[] = [];
+        e.quasis.forEach((q, i) => {
+          parts.push(q.value.cooked ?? "");
+          if (i < e.expressions.length) {
+            parts.push(evalExpr(rt, e.expressions[i] as t.Node, scope));
+          }
+        });
+        return concat(rt, parts);
+      }
       let out = "";
       e.quasis.forEach((q, i) => {
         out += q.value.cooked ?? "";
@@ -937,10 +1085,16 @@ export function evalExpr(rt: Runtime, node: t.Node, scope: Scope): unknown {
       return v;
     }
     case "ConditionalExpression":
+      if (rt.symbolic) {
+        return symbolicConditional(rt, e, scope);
+      }
       return evalExpr(rt, e.test, scope)
         ? evalExpr(rt, e.consequent, scope)
         : evalExpr(rt, e.alternate, scope);
     case "LogicalExpression": {
+      if (rt.symbolic) {
+        return symbolicLogical(rt, e, scope);
+      }
       const l = evalExpr(rt, e.left, scope);
       if (e.operator === "&&") {
         return l ? evalExpr(rt, e.right, scope) : l;
@@ -954,6 +1108,11 @@ export function evalExpr(rt: Runtime, node: t.Node, scope: Scope): unknown {
       const v = evalExpr(rt, e.argument, scope);
       switch (e.operator) {
         case "!":
+          if (symbolicInfo(v) !== undefined) {
+            throw new Unsupported(
+              "`!` on a variable works only as the whole test of `?:` or the left side of `&&`"
+            );
+          }
           return !v;
         case "-":
           return -toNum(v);
@@ -1057,6 +1216,10 @@ function evalCall(
         return own(...evalArgs(rt, e, scope));
       }
       throw new Unsupported(`.${name}() is not a template function`);
+    }
+    if (rt.branches > 0 && name === "reverse" && Array.isArray(recv)) {
+      // The only method that changes its receiver.
+      throw new Unsupported(".reverse() inside a conditional on a variable");
     }
     const method = nativeMethod(recv, name);
     if (!method) {
@@ -1260,8 +1423,9 @@ function build(
   }
   if (rt.symbolic) {
     // Before the allowlist and the caps below, so they see what React gets.
+    const owner = { name: tag.name, html: typeof tag.type === "string" };
     for (const k of Object.keys(props)) {
-      props[k] = lowerProp(rt, props[k]);
+      props[k] = lowerProp(rt, owner, k, props[k]);
     }
     kids = lowerChildren(rt, kids);
   }
