@@ -9,6 +9,7 @@ import {
   bundleHash,
   LIMITS,
   type ModuleSet,
+  migrateVariables,
   parse,
   parseInline,
   sourceHash,
@@ -1065,6 +1066,46 @@ describe("parseInline and setInline are linear (guarantee (c))", () => {
       );
       expect(out.length).toBeGreaterThan(500_000);
       expect(out.split("\n").length).toBe(6001);
+    },
+    WALL_ALLOWANCE_MS
+  );
+});
+
+// The codemod runs in-process in the API. Its worst cases: a literal per few
+// characters, each with its own name to add, under nested callbacks; a
+// destructure that renames everything; and as many parameters as fit.
+describe("migrateVariables is linear (guarantee (c))", () => {
+  const shell = (params: string, body: string) =>
+    `export default function T(${params}: P) {\n${body}\nreturn <Html />;\n}\ntype P = { z?: string };\n`;
+  const many = (n: number, unit: (i: number) => string) =>
+    Array.from({ length: n }, (_, i) => unit(i)).join("");
+
+  const sites = (scale: number) => {
+    const n = Math.round(12_000 * scale);
+    const nested = `${"(() => {".repeat(20)}${many(n, (i) => `f("{{a${i}}}");`)}${"})();".repeat(20)}`;
+    return shell("{ z }", nested);
+  };
+  const renamed = (scale: number) =>
+    shell(
+      `{ ${many(Math.round(32_000 * scale), (i) => `k${i}: v${i},`)} }`,
+      `f("{{x}}");`
+    );
+  const parameters = (scale: number) =>
+    shell(
+      `{ z }, ${many(Math.round(65_000 * scale), (i) => `v${i},`)} last`,
+      `f("{{x}}");`
+    );
+
+  it.each([
+    ["many sites in nested callbacks", sites],
+    ["a destructure that renames every prop", renamed],
+    ["many parameters", parameters],
+  ])(
+    "%s",
+    (_name, source) => {
+      expect(source(1).length).toBeLessThanOrEqual(LIMITS.sourceBytes);
+      const out = scales(source, (s) => migrateVariables(s));
+      expect(out.migrated.length).toBeGreaterThan(0);
     },
     WALL_ALLOWANCE_MS
   );

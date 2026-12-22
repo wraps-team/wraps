@@ -29,6 +29,12 @@ export {
   parseInline,
 } from "./inline";
 export {
+  type MigrateOptions,
+  type MigrationResult,
+  type MigrationSite,
+  migrateVariables,
+} from "./migrate-variables";
+export {
   type InternalOp,
   internalOpSchema,
   type Op,

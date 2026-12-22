@@ -143,7 +143,7 @@ export function propsMembers(
 }
 
 /** The first top-level type alias or interface named `name` (one pass, no alias chains). */
-function findTypeDeclaration(
+export function findTypeDeclaration(
   ast: t.File,
   name: string
 ): t.TSTypeAliasDeclaration | t.TSInterfaceDeclaration | null {
