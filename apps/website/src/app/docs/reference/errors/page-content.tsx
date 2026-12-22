@@ -792,9 +792,9 @@ const CLI_ERROR_SECTIONS: ErrorSection[] = [
       {
         code: "IMPORTS_UNREADABLE",
         message:
-          "Could not read the imports of <files>, or a file imports by the project's own package name or by a path built from a variable",
+          "The imports can't be relied on: a file won't bundle, imports by the project's own package name or by a path built from a variable, two names differ only in case, or package.json can't be read",
         solution:
-          "Fix the imports or syntax errors in the named files, or import each file by a literal relative path, then run wraps email templates migrate-variables again",
+          "Fix what the message names: the imports or syntax errors, a literal relative path for each import, rename one of the two, or fix package.json. Then run wraps email templates migrate-variables again",
       },
       {
         code: "INTERRUPTED",

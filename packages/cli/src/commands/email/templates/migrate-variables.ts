@@ -41,6 +41,7 @@ import {
 } from "../../../utils/email/template-compiler.js";
 import {
   type LibraryTarget,
+  ownPackage,
   templateImporters,
   templatesFetch,
 } from "../../../utils/email/template-library.js";
@@ -169,7 +170,7 @@ function interrupted(signal: Signal, jobs: Job[], write: boolean): WrapsError {
   const outcome =
     written.length === 0
       ? "Nothing was written."
-      : `Written: ${list(written)}. Not written: ${list(jobs.filter((j) => j.result.error))}.`;
+      : `Written: ${list(written)}. Not written: ${list(jobs.filter((j) => j.result.error && !j.result.written))}.`;
   return new WrapsError(
     `Interrupted (${signal}). ${outcome}`,
     "INTERRUPTED",
@@ -265,9 +266,7 @@ async function selectFiles(
 async function readTemplate(
   job: Job,
   templatesDir: string,
-  importers: string[] | undefined,
-  /** Templates whose names differ from this one's only in case. */
-  twins: string[]
+  importers: string[] | undefined
 ): Promise<void> {
   const path = join(templatesDir, job.file);
   if ((await lstat(path)).isSymbolicLink()) {
@@ -279,14 +278,10 @@ async function readTemplate(
     return;
   }
   if (importers) {
-    const or =
-      twins.length > 0
-        ? ` or a file whose name differs only in case (${twins.map((t) => label(`templates/${t}`)).join(", ")})`
-        : "";
     refuse(
       job,
       "IMPORTED",
-      `${importers.map(label).join(", ")} ${importers.length === 1 ? "imports" : "import"} it${or}, so it was not sent: rewriting it could drop a variable that an importing file doesn't pass, such as an unsubscribe link.`
+      `${importers.map(label).join(", ")} ${importers.length === 1 ? "imports" : "import"} it, so it was not sent: rewriting it could drop a variable that an importing file doesn't pass, such as an unsubscribe link.`
     );
     return;
   }
@@ -659,6 +654,17 @@ async function migrate(
     clack.intro(pc.bold("Migrate Template Variables"));
   }
 
+  // Before the config is loaded: esbuild reads package.json too.
+  const manifest = await ownPackage(wrapsDir);
+  if (manifest.broken) {
+    const { file, reason } = manifest.broken;
+    throw new WrapsError(
+      `${posix(relative(process.cwd(), file))} can't be read (${reason}), so this command can't tell whether a template imports by the project's own package name. Nothing was sent or written.`,
+      "IMPORTS_UNREADABLE",
+      "Fix package.json, then run the command again."
+    );
+  }
+
   const config = await loadWrapsConfig(wrapsDir);
   const templatesDir = join(wrapsDir, config.templatesDir || "./templates");
   if (resolve(templatesDir) !== resolve(wrapsDir, "templates")) {
@@ -705,11 +711,24 @@ async function migrate(
   );
   const selected = jobs.filter((j) => !j.result.error);
   if (selected.length > 0) {
-    const { importers, unreadable, unfollowed } = await templateImporters({
-      wrapsDir,
-      templatesDir,
-      templates,
-    });
+    const { importers, unreadable, unfollowed, twins } =
+      await templateImporters({
+        wrapsDir,
+        templatesDir,
+        templates,
+        own: manifest.name,
+      });
+    // First: a twin can be why a file didn't bundle.
+    if (twins.length > 0) {
+      const names = twins
+        .map((group) => group.map(label).join(" and "))
+        .join("; ");
+      throw new WrapsError(
+        `${names} differ only in case, so this command can't tell which of them an import loads. Nothing was sent or written.`,
+        "IMPORTS_UNREADABLE",
+        "Rename one of the two, then run the command again."
+      );
+    }
     if (unreadable.length > 0) {
       throw new WrapsError(
         `Could not read the imports of ${unreadable.map(label).join(", ")}, so there is no telling which templates are safe to rewrite. Nothing was sent or written.`,
@@ -732,10 +751,7 @@ async function migrate(
       );
     }
     for (const job of selected) {
-      const twins = templates.filter(
-        (t) => t !== job.file && t.toLowerCase() === job.file.toLowerCase()
-      );
-      await readTemplate(job, templatesDir, importers.get(job.file), twins);
+      await readTemplate(job, templatesDir, importers.get(job.file));
     }
   }
 

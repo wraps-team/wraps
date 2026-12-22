@@ -8,8 +8,8 @@
  * contents in a message: paths only.
  */
 import { createHash } from "node:crypto";
-import { readFile, realpath } from "node:fs/promises";
-import { dirname, join, relative, sep } from "node:path";
+import { lstat, readdir, readFile, realpath } from "node:fs/promises";
+import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
 import type { UsableApiTarget } from "../shared/api-target.js";
 import { WrapsError } from "../shared/errors.js";
 import type { LockfileLibraryEntry } from "../shared/lockfile.js";
@@ -124,23 +124,77 @@ type TemplateImporters = {
    * built from a variable (esbuild's pattern for it, such as `./**\/*.tsx`).
    */
   unfollowed: Array<{ importer: string; specifier: string }>;
+  /** Names that differ only in case, relative to `wraps/`. */
+  twins: string[][];
 };
 
-/** The `name` in the nearest package.json at or above `dir`, if it has one. */
-async function packageName(dir: string): Promise<string | undefined> {
-  for (let at = dir; ; at = dirname(at)) {
+/**
+ * The nearest package.json at or above `dir`: its `name`, if it has one, or
+ * why it can't be read. Without it an import by that name would go unnoticed.
+ */
+export async function ownPackage(
+  dir: string
+): Promise<{ name?: string; broken?: { file: string; reason: string } }> {
+  for (let at = await realpath(dir); ; at = dirname(at)) {
+    const file = join(at, "package.json");
     try {
-      const { name } = JSON.parse(
-        await readFile(join(at, "package.json"), "utf-8")
-      );
-      return typeof name === "string" && name ? name : undefined;
+      const text = await readFile(file, "utf-8");
+      // npm accepts a byte order mark; JSON.parse doesn't.
+      const name = JSON.parse(text.replace(/^\uFEFF/, ""))?.name;
+      return typeof name === "string" && name ? { name } : {};
     } catch (err) {
-      const { code } = err as NodeJS.ErrnoException;
-      if (code !== "ENOENT" || at === dirname(at)) {
-        return;
+      const { code, message } = err as NodeJS.ErrnoException;
+      if (code !== "ENOENT") {
+        return { broken: { file, reason: code ?? message } };
+      }
+      if (at === dirname(at)) {
+        return {};
       }
     }
   }
+}
+
+/** A folder's entries. Something in the graph that isn't a file has none. */
+async function entriesOf(dir: string): Promise<string[]> {
+  try {
+    return await readdir(dir);
+  } catch (err) {
+    const { code = "" } = err as NodeJS.ErrnoException;
+    if (["ENOENT", "ENOTDIR", "ENAMETOOLONG"].includes(code)) {
+      return [];
+    }
+    throw err;
+  }
+}
+
+/**
+ * Names that differ only in case, for each file and, inside `top`, each folder
+ * above it. esbuild reads one of such a pair, so what it says a file imports
+ * can't be trusted.
+ */
+async function caseTwins(files: string[], top: string): Promise<string[][]> {
+  const listings = new Map<string, string[]>();
+  const twins = new Map<string, string[]>();
+  for (const file of files) {
+    const fromTop = relative(top, file);
+    const inside = !(fromTop.startsWith("..") || isAbsolute(fromTop));
+    let at = file;
+    do {
+      const dir = dirname(at);
+      const names = listings.get(dir) ?? (await entriesOf(dir));
+      listings.set(dir, names);
+      const lower = basename(at).toLowerCase();
+      const same = names.filter((n) => n.toLowerCase() === lower).sort();
+      if (same.length > 1) {
+        twins.set(
+          join(dir, lower),
+          same.map((n) => join(dir, n))
+        );
+      }
+      at = dir;
+    } while (inside && at !== top);
+  }
+  return [...twins.values()];
 }
 
 /**
@@ -155,6 +209,8 @@ export async function templateImporters(input: {
   templatesDir: string;
   /** Every template file name in `templatesDir`. */
   templates: string[];
+  /** The project's own package name, from `ownPackage`. */
+  own?: string;
 }): Promise<TemplateImporters> {
   const root = await realpath(input.wrapsDir);
   // The graph names files by their real path. Lower case, so an import that
@@ -169,25 +225,30 @@ export async function templateImporters(input: {
 
   const found = new Map<string, Set<string>>();
   const unreadable = new Set<string>();
-  // Several names on a case-sensitive disk can share a key: all of them count.
-  const byKey = new Map<string, string[]>();
+  const byKey = new Map<string, string>();
   for (const file of input.templates) {
     try {
       const key = await keyOf(file);
-      byKey.set(key, [...(byKey.get(key) ?? []), file]);
+      // A link has its target's key, and is refused on its own account.
+      const entry = await lstat(join(input.templatesDir, file));
+      if (!entry.isSymbolicLink()) {
+        byKey.set(key, file);
+      }
       // baseline:allow-next-line no-swallowed-errors — a broken link, reported as unreadable
     } catch {
       unreadable.add(`${dir}/${file}`);
     }
   }
-  const own = await packageName(root);
+  const { own } = input;
   const unfollowed = new Map<string, { importer: string; specifier: string }>();
+  const seen = new Set(entries);
   for (const tsconfigRaw of [EVERY_IMPORT, undefined]) {
     const { graph, failed } = await importGraph(root, entries, tsconfigRaw);
     for (const entry of failed) {
       unreadable.add(entry);
     }
     for (const [importer, { imports }] of Object.entries(graph)) {
+      seen.add(importer);
       for (const { path, external } of imports) {
         // A relative `*` pattern is what esbuild makes of a computed `import()`
         // or `require()`. A literal relative import can be external too (one
@@ -197,26 +258,27 @@ export async function templateImporters(input: {
         if (external && (byName || byPattern)) {
           unfollowed.set(`${importer} ${path}`, { importer, specifier: path });
         }
-        const files = byKey.get(path.toLowerCase()) ?? [];
-        // A file that imports itself is not an importer. With two names that
-        // differ only in case, esbuild resolves either spelling to one of them,
-        // so what looks like a self-import may be an import of the other.
-        if (importer === path && files.length < 2) {
-          continue;
-        }
-        for (const file of files) {
+        const file = byKey.get(path.toLowerCase());
+        if (file && importer.toLowerCase() !== path.toLowerCase()) {
           const who = found.get(file) ?? new Set<string>();
           found.set(file, who.add(importer));
         }
       }
     }
   }
+  const twins = await caseTwins(
+    [...seen].map((file) => join(root, file)),
+    dirname(root)
+  );
   return {
     importers: new Map(
       [...found].map(([file, who]) => [file, [...who].sort()])
     ),
     unreadable: [...unreadable].sort(),
     unfollowed: [...unfollowed.values()],
+    twins: twins.map((group) =>
+      group.map((file) => relative(root, file).split(sep).join("/"))
+    ),
   };
 }
 
