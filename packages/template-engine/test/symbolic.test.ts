@@ -250,6 +250,15 @@ describe("a conditional whose branches hold elements", () => {
     expect(await emitted(ms)).toBe("<b>{{#if x}}<u>second</u>{{/if}}</b>");
   });
 
+  it("shows or hides a table cell", async () => {
+    const ms = entry(
+      "<table><tbody><tr><td>a</td>{x && <td>{x}</td>}</tr></tbody></table>"
+    );
+    expect(await emitted(ms)).toBe(
+      "<table><tbody><tr><td>a</td>{{#if x}}<td>{{x}}</td>{{/if}}</tr></tbody></table>"
+    );
+  });
+
   it("reaches a library component as a prop it can place", async () => {
     const ms = entry("<Card icon={x && <i>i</i>} title={x || 'none'} />", {
       top: "const Card = ({ icon, title }: { icon: string; title: string }) => <b>{icon}<u>{title}</u></b>;",
@@ -394,6 +403,7 @@ describe("what a branch may hold", () => {
     ["text", "x ? '{{/if}}{{#if y}}' : 'b'"],
     ["an array", "x ? ['{{/if}}', <i key='a' />, '{{#if y}}'] : 'b'"],
     ["a fragment", "x ? <>{'{{/if}}'}<i />{'{{#if y}}'}</> : 'b'"],
+    ["joined text", "x ? '{{/if}}' + (y ? 'a' : 'c') + '{{#if y}}' : <i />"],
   ])(
     "refuses a hand-written tag that closes the engine's block: %s",
     async (_n, expression) => {

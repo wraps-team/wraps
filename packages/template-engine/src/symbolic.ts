@@ -118,6 +118,10 @@ function checkBranch(
     return 0;
   }
   const s = symbolicInfo(v);
+  if (s?.kind === "text") {
+    // `concat` may have joined it with hand-written tags.
+    checkTags(rt, s.text, open);
+  }
   if (s !== undefined) {
     return s.kind === "var" ? 0 : s.depth;
   }
