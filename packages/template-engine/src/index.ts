@@ -43,6 +43,12 @@ export {
 } from "./ops";
 export { parse, TemplateParseError } from "./parse";
 export { type RenderOptions, type RenderResult, render } from "./render";
+export {
+  readStyle,
+  readStyles,
+  type StyleProps,
+  type StyleRead,
+} from "./style-read";
 export type {
   CodeNode,
   Doc,

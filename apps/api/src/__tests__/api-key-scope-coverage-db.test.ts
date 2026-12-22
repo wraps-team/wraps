@@ -206,6 +206,7 @@ const MODULES: Record<string, () => Promise<Record<string, unknown>>> = {
   "routes/events.ts": () => import("../routes/events"),
   "routes/inbound-emails.ts": () => import("../routes/inbound-emails"),
   "routes/metrics.ts": () => import("../routes/metrics"),
+  "routes/realtime.ts": () => import("../routes/realtime"),
   "routes/segments.ts": () => import("../routes/segments"),
   "routes/suppressions.ts": () => import("../routes/suppressions"),
   "routes/templates-compile.ts": () => import("../routes/templates-compile"),
@@ -359,6 +360,7 @@ const FIXTURES: Record<string, Fixture> = {
     },
   },
   "GET /v1/domains/:identity": { params: { identity: "example.com" } },
+  "POST /v1/realtime/tickets": { body: { templateId: MISSING } },
 };
 
 function workflowDefinition() {
@@ -404,6 +406,7 @@ const SCOPED_ROWS: Record<string, string> = {
   "GET /v1/batch/:id/content": "campaigns:read",
   "GET /v1/batch/:id/recipients": "campaigns:read",
   "GET /v1/batch/:id/clicks": "campaigns:read",
+  "POST /v1/realtime/tickets": "campaigns:read",
   "GET /v1/email/logs/": "analytics:read",
   "GET /v1/email/logs/:messageId": "analytics:read",
   "GET /v1/email/metrics/": "analytics:read",

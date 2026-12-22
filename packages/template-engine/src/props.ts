@@ -8,6 +8,7 @@
 // or prop, read its `dist` for raw HTML, tags taken from props, and loops
 // driven by props, then add it here with a hostile test.
 
+import { MAX_CLASS_LENGTH } from "./tailwind-style";
 import { BLOCKED_KEYS } from "./values";
 
 /**
@@ -98,8 +99,8 @@ export function isAllowedUrl(value: string): boolean {
 // decodes CSS escapes there, so `\` and `<` (and quotes, braces and `;`)
 // are refused outright. The corpus uses `#%-./0-9[]a-z` and spaces.
 const CLASS_CHARS = /^[A-Za-z0-9 \t\n\r_:./#%!()[\],+*-]*$/;
-export const MAX_CLASS_LENGTH = 2048;
 export const MAX_CLASS_TOKENS = 64;
+export { MAX_CLASS_LENGTH } from "./tailwind-style";
 
 const TARGETS = new Set(["_blank", "_self", "_parent", "_top"]);
 const HEADING_TAGS = new Set(["h1", "h2", "h3", "h4", "h5", "h6"]);

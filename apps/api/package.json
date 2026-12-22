@@ -20,6 +20,7 @@
     "test:coverage": "vitest run --coverage --exclude='**/*.integration.test.ts'"
   },
   "dependencies": {
+    "@aws-sdk/client-apigatewaymanagementapi": "catalog:",
     "@aws-sdk/client-cloudwatch": "catalog:",
     "@aws-sdk/client-dynamodb": "catalog:",
     "@aws-sdk/client-lambda": "catalog:",
