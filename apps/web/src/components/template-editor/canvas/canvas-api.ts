@@ -80,6 +80,30 @@ export function pathOf(id: string): string {
   return i === -1 ? id : id.slice(0, i);
 }
 
+/** A prop written as a literal, as text; `""` when it isn't. */
+export function literalProp(node: CanvasNode, name: string): string {
+  const p = node.props?.find((x) => x.name === name);
+  return p?.kind === "literal" && p.value !== undefined && p.value !== null
+    ? String(p.value)
+    : "";
+}
+
+/** The tags that take no props. */
+const NO_PROPS_TAGS = new Set(["Tailwind", "Preview", "Head"]);
+
+/**
+ * Whether a style can be written on this node. A library component's style
+ * lives in its own file, a fragment has no tag, and on `Tailwind`, `Preview`
+ * and `Head` the engine writes a style that the render then refuses.
+ */
+export function takesStyle(node: CanvasNode): boolean {
+  return (
+    node.kind === "element" &&
+    node.origin !== "fragment" &&
+    !NO_PROPS_TAGS.has(node.tag ?? "")
+  );
+}
+
 export function editorUrl(orgSlug: string, templateId: string, path: string) {
   return `/api/${encodeURIComponent(orgSlug)}/emails/templates/${encodeURIComponent(templateId)}/editor${path}`;
 }
