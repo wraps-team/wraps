@@ -7,15 +7,18 @@
  * edits files, so each test reads them back from a temp project.
  */
 
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import {
   chmod,
   lstat,
   readdir,
   readFile,
   rename,
+  rm,
   symlink,
   writeFile,
 } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { intro, log, outro, spinner } from "@clack/prompts";
 import {
@@ -36,6 +39,7 @@ import {
   type ApiTarget,
   resolveApiTarget,
 } from "../../utils/shared/api-target.js";
+import { parseCliArgs } from "../../utils/shared/arg-parser.js";
 import { setJsonMode } from "../../utils/shared/json-output.js";
 import { templatesMigrateVariables } from "../email/templates/migrate-variables.js";
 
@@ -46,7 +50,7 @@ vi.mock("../../telemetry/events.js", () => ({
 }));
 vi.mock("node:fs/promises", async (importOriginal) => {
   const actual = await importOriginal<typeof import("node:fs/promises")>();
-  return { ...actual, rename: vi.fn(actual.rename) };
+  return { ...actual, rename: vi.fn(actual.rename), rm: vi.fn(actual.rm) };
 });
 vi.mock("../../utils/shared/api-target.js", async (importOriginal) => {
   const actual =
@@ -450,7 +454,7 @@ describe("--write", () => {
         "templates",
         "migrate-variables",
         "--token",
-        "-odd-token",
+        "wraps_other",
         "--dry-run",
         "--json",
         "--verbose",
@@ -857,5 +861,480 @@ describe("--json and telemetry", () => {
     for (const private_ of ["secret-launch", "firstName", "company", "<p>"]) {
       expect(tracked).not.toContain(private_);
     }
+  });
+});
+
+/** Run the command the way cli.ts does, from the raw arguments. */
+function runArgs(...args: string[]) {
+  const argv = ["email", "templates", "migrate-variables", ...args];
+  const { sub: positionals, flags } = parseCliArgs(["node", "wraps", ...argv]);
+  return run({
+    files: positionals.slice(3),
+    write: flags.write,
+    token: flags.token,
+    argv,
+  });
+}
+
+describe("--token without a value", () => {
+  it.each([
+    [
+      "followed by a flag, as an unset variable leaves it",
+      ["--write", "--token", "--template", "wraps/templates/a.tsx"],
+    ],
+    ["last", ["--write", "--token"]],
+    ["empty after =", ["--write", "--token="]],
+    ["an empty string", ["--write", "--token", ""]],
+    ["followed by a dash", ["--write", "--token", "-odd-token"]],
+    ["given a dash after =", ["--write", "--token=-x"]],
+  ])("is refused when %s", async (_name, args) => {
+    await write({
+      "templates/a.tsx": template(BARE),
+      "templates/b.tsx": template(BARE),
+    });
+
+    await expect(runArgs(...args)).rejects.toMatchObject({
+      code: "INVALID_FLAG_USAGE",
+    });
+
+    expect(sent).toEqual([]);
+    expect(await project.read("templates/a.tsx")).toBe(template(BARE));
+    expect(await project.read("templates/b.tsx")).toBe(template(BARE));
+  });
+
+  it("is taken when it has one", async () => {
+    await write({ "templates/a.tsx": template(BARE) });
+
+    await runArgs("--token=wraps_key", "wraps/templates/a.tsx");
+
+    expect(sentPaths()).toEqual(["templates/a.tsx"]);
+  });
+});
+
+const listeners = () => [
+  process.listenerCount("SIGINT"),
+  process.listenerCount("SIGTERM"),
+];
+
+const threeTemplates = () =>
+  write({
+    "templates/a.tsx": template(BARE),
+    "templates/b.tsx": template(BARE),
+    "templates/c.tsx": template(BARE),
+  });
+
+async function expectUntouched(...names: string[]) {
+  for (const name of names) {
+    expect(await project.read(`templates/${name}`)).toBe(template(BARE));
+  }
+}
+
+/** What the process would be told: the listeners get the signal's name. */
+const raise = (signal: "SIGINT" | "SIGTERM") => process.emit(signal, signal);
+
+async function raiseDuringFirstRename(signal: "SIGINT" | "SIGTERM") {
+  const { rename: real } =
+    await vi.importActual<typeof import("node:fs/promises")>(
+      "node:fs/promises"
+    );
+  vi.mocked(rename).mockImplementationOnce(async (from, to) => {
+    raise(signal);
+    await real(from, to);
+  });
+}
+
+describe("a signal", () => {
+  it.each([
+    ["SIGINT", 130],
+    ["SIGTERM", 143],
+  ] as const)(
+    "%s while sending writes nothing and exits %i",
+    async (signal, code) => {
+      await threeTemplates();
+      const before = listeners();
+      answer = () => {
+        raise(signal);
+        return undefined;
+      };
+
+      await run({ write: true });
+
+      expect(process.exitCode).toBe(code);
+      expect(sent).toHaveLength(1);
+      await expectUntouched("a.tsx", "b.tsx", "c.tsx");
+      expect(printed()).toContain(
+        `Interrupted (${signal}). Nothing was written.`
+      );
+      expect(listeners()).toEqual(before);
+    }
+  );
+
+  it("does not wait for the request in flight", async () => {
+    await threeTemplates();
+    answer = () => {
+      setImmediate(() => raise("SIGINT"));
+      return new Promise<undefined>(() => undefined);
+    };
+
+    await run({ write: true });
+
+    expect(process.exitCode).toBe(130);
+    await expectUntouched("a.tsx", "b.tsx", "c.tsx");
+  });
+
+  it("during the last request still writes nothing", async () => {
+    await threeTemplates();
+    answer = () => {
+      if (sent.length === 3) {
+        raise("SIGINT");
+      }
+      return undefined;
+    };
+
+    await run({ write: true });
+
+    expect(process.exitCode).toBe(130);
+    await expectUntouched("a.tsx", "b.tsx", "c.tsx");
+  });
+
+  it.each([
+    ["SIGINT", 130],
+    ["SIGTERM", 143],
+  ] as const)(
+    "%s while writing finishes that file, then stops",
+    async (signal, code) => {
+      await threeTemplates();
+      const before = listeners();
+      await raiseDuringFirstRename(signal);
+
+      await run({ write: true });
+
+      expect(process.exitCode).toBe(code);
+      expect(await project.read("templates/a.tsx")).toContain("{firstName}");
+      await expectUntouched("b.tsx", "c.tsx");
+      expect(
+        (await readdir(join(project.root, "wraps/templates"))).sort()
+      ).toEqual(["a.tsx", "b.tsx", "c.tsx"]);
+      expect(printed()).toContain(
+        `Interrupted (${signal}). Written: wraps/templates/a.tsx. Not written: wraps/templates/b.tsx, wraps/templates/c.tsx.`
+      );
+      expect(listeners()).toEqual(before);
+    }
+  );
+
+  it("gives --json the per-file results", async () => {
+    await threeTemplates();
+    await raiseDuringFirstRename("SIGINT");
+    setJsonMode(true);
+
+    await run({ write: true, json: true });
+
+    expect(process.exitCode).toBe(130);
+    const out = envelope();
+    expect(out.success).toBe(false);
+    expect(out.error?.code).toBe("INTERRUPTED");
+    expect(out.data?.files.map((f) => [f.path, f.written])).toEqual([
+      ["templates/a.tsx", true],
+      ["templates/b.tsx", false],
+      ["templates/c.tsx", false],
+    ]);
+    expect(trackError).toHaveBeenCalledWith(
+      "INTERRUPTED",
+      "email:templates:migrate-variables"
+    );
+  });
+
+  it("leaves no handler behind after a run", async () => {
+    await threeTemplates();
+    const before = listeners();
+
+    await run({ write: true });
+
+    expect(listeners()).toEqual(before);
+  });
+});
+
+const CASE_INSENSITIVE = (() => {
+  const dir = mkdtempSync(join(tmpdir(), "wraps-case-"));
+  writeFileSync(join(dir, "a"), "");
+  const insensitive = existsSync(join(dir, "A"));
+  rmSync(dir, { recursive: true, force: true });
+  return insensitive;
+})();
+
+// Two names that differ only in case are one file on macOS and Windows.
+describe.skipIf(CASE_INSENSITIVE)("names that differ only in case", () => {
+  it("refuses welcome.tsx when Welcome.tsx imports it", async () => {
+    await write({
+      "templates/Welcome.tsx": importing("./welcome"),
+      "templates/welcome.tsx": template(BARE),
+    });
+
+    await expect(run({ write: true })).rejects.toMatchObject({
+      code: "MIGRATION_INCOMPLETE",
+    });
+
+    await expectUntouched("welcome.tsx");
+    expect(sent).toEqual([]);
+    expect(printed()).toContain(
+      "wraps/templates/welcome.tsx: wraps/templates/Welcome.tsx imports it or a file whose name differs only in case (wraps/templates/Welcome.tsx), so it was not sent"
+    );
+  });
+
+  it("refuses both when a third template imports one of them", async () => {
+    await write({
+      "templates/digest.tsx": importing("./Welcome"),
+      "templates/Welcome.tsx": template(BARE),
+      "templates/welcome.tsx": template(BARE),
+    });
+
+    await expect(run({ write: true })).rejects.toMatchObject({
+      code: "MIGRATION_INCOMPLETE",
+    });
+
+    await expectUntouched("Welcome.tsx", "welcome.tsx");
+    expect(sentPaths()).toEqual(["templates/digest.tsx"]);
+  });
+});
+
+describe("messages", () => {
+  it.each([
+    ["a file outside wraps/", "src/foo.tsx", "not a template file"],
+    ["a file that doesn't exist", "wraps/templates/typo.tsx", "no such file."],
+  ])("names %s as it was typed", async (_name, typed, reason) => {
+    await write({ "templates/welcome.tsx": template(BARE) });
+    await project.write("../src/foo.tsx", "");
+    setJsonMode(true);
+
+    await run({ files: [typed], json: true });
+
+    const out = envelope();
+    expect(out.data?.files.map((f) => f.path)).toEqual([typed]);
+    expect(out.error).toMatchObject({
+      message: `1 file(s) could not be migrated: ${typed}.`,
+    });
+    expect(out.data?.files[0].error?.message).toContain(reason);
+  });
+
+  it("calls the dry run's forecast an estimate", async () => {
+    await write({ "templates/welcome.tsx": template(BARE) });
+
+    await run();
+
+    const out = printed();
+    expect(out).toContain("--write would write 1 site (estimate): 4:11");
+    expect(out).toContain("and would edit 1 of them (an estimate).");
+  });
+
+  it("says listed, not shown, under --write", async () => {
+    await write({ "templates/welcome.tsx": template(DOTTED) });
+
+    await run({ write: true });
+
+    expect(printed()).toContain("so it is listed and never written: 4:11");
+    expect(printed()).not.toContain("shown");
+  });
+
+  it("points a 404 at the API address and its version too", async () => {
+    await write({ "templates/welcome.tsx": template(BARE) });
+    answer = () => json(404, { error: "Not found" });
+
+    await expect(run()).rejects.toMatchObject({
+      code: "NOT_AVAILABLE",
+      suggestion: expect.stringMatching(/WRAPS_API_URL.*version/),
+    });
+  });
+});
+
+describe("files the write must not lose or take", () => {
+  it("reports a temporary file it can't remove, and carries on", async () => {
+    await threeTemplates();
+    const fs =
+      await vi.importActual<typeof import("node:fs/promises")>(
+        "node:fs/promises"
+      );
+    const busy = () =>
+      Object.assign(new Error("EBUSY: resource busy"), { code: "EBUSY" });
+    vi.mocked(rename).mockImplementation(async (from, to) => {
+      if (String(to).endsWith("b.tsx")) {
+        throw busy();
+      }
+      await fs.rename(from, to);
+    });
+    vi.mocked(rm).mockImplementation(async (path, options) => {
+      if (String(path).includes(".b.tsx.")) {
+        throw busy();
+      }
+      await fs.rm(path, options);
+    });
+    setJsonMode(true);
+
+    try {
+      await run({ write: true, json: true });
+    } finally {
+      vi.mocked(rename).mockImplementation(fs.rename);
+      vi.mocked(rm).mockImplementation(fs.rm);
+    }
+
+    const out = envelope();
+    expect(out.error?.code).toBe("MIGRATION_INCOMPLETE");
+    expect(out.data?.files.map((f) => f.written)).toEqual([true, false, true]);
+    expect(out.data?.files[1].error?.message).toMatch(
+      /could not be written \(EBUSY\)\. A temporary file was left at wraps\/templates\/\.b\.tsx\..+\.tmp: delete it\./
+    );
+  });
+
+  it("refuses a read-only file", async () => {
+    await write({ "templates/welcome.tsx": template(BARE) });
+    const file = join(project.root, "wraps/templates/welcome.tsx");
+    await chmod(file, 0o444);
+
+    await expect(run({ write: true })).rejects.toMatchObject({
+      code: "MIGRATION_INCOMPLETE",
+    });
+
+    await expectUntouched("welcome.tsx");
+    expect((await lstat(file)).mode % 0o1000).toBe(0o444);
+    expect(printed()).toContain("it is read-only, so it was not written");
+  });
+});
+
+describe("kept as they are", () => {
+  it("keeps a byte order mark and CRLF line endings", async () => {
+    const bom = String.fromCharCode(0xfeff);
+    const crlf = (source: string) => bom + source.replaceAll("\n", "\r\n");
+    await write({ "templates/welcome.tsx": crlf(template(BARE)) });
+
+    await run({ write: true });
+
+    expect(
+      await readFile(join(project.root, "wraps/templates/welcome.tsx"))
+    ).toEqual(Buffer.from(crlf(template("      <p>{firstName}</p>")), "utf-8"));
+  });
+
+  it.each([
+    ["no source", { migrated: [], skipped: [] }],
+    ["a site with no position", { source: "x", migrated: [{}], skipped: [] }],
+    ["no skipped list", { source: "x", migrated: [] }],
+  ])("writes nothing for a 200 with %s", async (_name, body) => {
+    await write({ "templates/welcome.tsx": template(BARE) });
+    answer = () => json(200, body);
+
+    await expect(run({ write: true })).rejects.toMatchObject({
+      code: "API_ERROR",
+    });
+
+    await expectUntouched("welcome.tsx");
+  });
+
+  it("sends a file named twice once", async () => {
+    await write({ "templates/welcome.tsx": template(BARE) });
+
+    await run({
+      files: ["wraps/templates/welcome.tsx", "templates/welcome.tsx"],
+      write: true,
+    });
+
+    expect(sentPaths()).toEqual(["templates/welcome.tsx"]);
+  });
+
+  it.each([
+    [
+      "a dynamic import",
+      {
+        "templates/digest.tsx":
+          'export default async () => (await import("./welcome")).default;\n',
+      },
+      "wraps/templates/digest.tsx",
+    ],
+    [
+      "an index file",
+      {
+        "templates/digest.tsx": importing("./shared"),
+        "templates/shared/index.ts": 'export { default } from "../welcome";\n',
+      },
+      "wraps/templates/shared/index.ts",
+    ],
+  ])(
+    "refuses a template imported through %s",
+    async (_name, files, importer) => {
+      await write({ ...files, "templates/welcome.tsx": template(BARE) });
+
+      await expect(run({ write: true })).rejects.toMatchObject({
+        code: "MIGRATION_INCOMPLETE",
+      });
+
+      await expectUntouched("welcome.tsx");
+      expect(printed()).toContain(
+        `wraps/templates/welcome.tsx: ${importer} imports it, so it was not sent`
+      );
+    }
+  );
+});
+
+describe("the project's own package name", () => {
+  const WELCOME = { "templates/welcome.tsx": template(BARE) };
+
+  it.each([
+    ["the name", "acme", "acme"],
+    ["a path under the name", "acme", "acme/emails/welcome"],
+    ["a scoped name", "@acme/mail", "@acme/mail/welcome"],
+  ])("sends nothing when a template imports %s", async (_what, name, spec) => {
+    await write({
+      ...WELCOME,
+      "templates/digest.tsx": importing(spec),
+      "../package.json": JSON.stringify({ name }),
+    });
+
+    await expect(run({ write: true })).rejects.toMatchObject({
+      code: "IMPORTS_UNREADABLE",
+      message: expect.stringContaining(
+        `wraps/templates/digest.tsx imports "${spec}"`
+      ),
+    });
+
+    expect(sent).toEqual([]);
+    await expectUntouched("welcome.tsx");
+  });
+
+  it("reads the name from wraps/package.json first", async () => {
+    await write({
+      ...WELCOME,
+      "templates/digest.tsx": importing("emails/welcome"),
+      "package.json": JSON.stringify({ name: "emails" }),
+      "../package.json": JSON.stringify({ name: "acme" }),
+    });
+
+    await expect(run({ write: true })).rejects.toMatchObject({
+      code: "IMPORTS_UNREADABLE",
+    });
+  });
+
+  it.each([
+    ["another package is imported", JSON.stringify({ name: "acme" })],
+    ["package.json has no name", "{}"],
+    ["there is no package.json", null],
+  ])("goes ahead when %s", async (_when, manifest) => {
+    if (manifest === null) {
+      await rm(join(project.root, "package.json"), { force: true });
+    } else {
+      await write({ "../package.json": manifest });
+    }
+    await write({
+      ...WELCOME,
+      "templates/digest.tsx": [
+        'import { Html } from "acme-ui";',
+        "export default function Digest() {",
+        "  return <Html />;",
+        "}",
+        "",
+      ].join("\n"),
+    });
+
+    await run({ write: true });
+
+    expect(await project.read("templates/welcome.tsx")).toContain(
+      "{firstName}"
+    );
   });
 });
