@@ -37,6 +37,7 @@ import {
   unwrap,
 } from "./parse";
 import { buttonPaddingProblem, isBlockedName, propProblem } from "./props";
+import { lowerChildren, lowerProp } from "./symbolic";
 import type { Issue, ModuleSet } from "./types";
 import {
   assertKey,
@@ -1239,9 +1240,10 @@ function build(
   rt: Runtime,
   tag: Tag,
   props: Record<string, unknown>,
-  kids: unknown[],
+  children: unknown[],
   nodeId?: string
 ): unknown {
+  let kids = children;
   if ("fn" in tag) {
     const p = nullObject();
     for (const k of Object.keys(props)) {
@@ -1255,6 +1257,13 @@ function build(
       p.children = undefined;
     }
     return tag.fn(p);
+  }
+  if (rt.symbolic) {
+    // Before the allowlist and the caps below, so they see what React gets.
+    for (const k of Object.keys(props)) {
+      props[k] = lowerProp(rt, props[k]);
+    }
+    kids = lowerChildren(rt, kids);
   }
   for (const k of Object.keys(props)) {
     const problem = propProblem(tag.name, k, props[k]);

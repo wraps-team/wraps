@@ -11,7 +11,14 @@ import {
 } from "./interpreter";
 import { type ParsedEntry, parseEntry } from "./parse";
 import type { Issue, ModuleSet } from "./types";
-import { BudgetExceeded, LIMITS, nullObject, PROPS, toDomain } from "./values";
+import {
+  BudgetExceeded,
+  LIMITS,
+  nullObject,
+  PROPS,
+  symbolicValue,
+  toDomain,
+} from "./values";
 import { verifyHtml } from "./verify";
 
 export type RenderOptions = {
@@ -75,13 +82,15 @@ const VARIABLE_NAME = /^[A-Za-z_$][\w$.]*$/;
 function trackingProps(
   accessed: Set<string>,
   provided: Record<string, unknown> | undefined,
-  dropped: { count: number }
+  dropped: { count: number },
+  symbolic: boolean
 ): Record<string, unknown> {
   // Test data enters the closed value domain (values.ts) once, here.
   const data =
     provided === undefined
       ? undefined
       : (toDomain(provided) as Record<string, unknown>);
+  const vars = new Map<string, object>();
   const proxy = new Proxy(nullObject(), {
     get: (_target, prop) => {
       if (typeof prop === "symbol") {
@@ -98,6 +107,17 @@ function trackingProps(
         } else if (/^[a-zA-Z]/.test(name)) {
           dropped.count += 1;
         }
+      }
+      if (symbolic) {
+        let v = vars.get(name);
+        if (v === undefined) {
+          v = symbolicValue({ kind: "var", name });
+          // The names kept in `accessed` are bounded; the others aren't.
+          if (accessed.has(name)) {
+            vars.set(name, v);
+          }
+        }
+        return v;
       }
       if (data === undefined) {
         return `{{${name}}}`;
@@ -150,7 +170,12 @@ export function evaluate(
     const moduleScope = runtime.module(moduleSet.entry).scope;
     result.moduleScope = moduleScope;
     const fnScope = new Scope(moduleScope);
-    const props = trackingProps(accessed, options.props, dropped);
+    const props = trackingProps(
+      accessed,
+      options.props,
+      dropped,
+      runtime.symbolic
+    );
     parsed.params.forEach((p, i) => {
       bindPattern(runtime, p as t.Node, i === 0 ? props : undefined, fnScope);
     });
