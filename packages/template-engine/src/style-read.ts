@@ -1,5 +1,5 @@
-// What the next `setStyle` write would change, read from an element's props.
-// Precedence is that of `styleOutcome` in apply.ts: change one, change the other.
+// An element's current value for a style key, looked up in the order `setStyle` writes in
+// (`styleOutcome` in apply.ts: change one, change the other).
 // Browser code imports this through `./style-read`, so it imports only `./tailwind-style`.
 
 import { classTokenOf, TAILWIND_STYLE_KEYS } from "./tailwind-style";
@@ -17,7 +17,7 @@ export type StyleRead =
   | { kind: "value"; value: string; from: "inline" | "class" }
   /** A named Tailwind token with no CSS value here (`p-4`, `text-red-500`, `font-bold`). */
   | { kind: "token"; token: string }
-  /** `setStyle` would refuse to write the key. */
+  /** A non-literal `style` or entry, or a literal that isn't text or a number. */
   | { kind: "code"; reason: string };
 
 /** A class token's CSS value: what is inside `x-[...]`, or the word of a text alignment. */
@@ -34,6 +34,24 @@ function readToken(key: string, token: string): StyleRead {
   return { kind: "token", token };
 }
 
+/**
+ * An inline literal. A template can hold any literal here, objects that can't be
+ * turned into a string included.
+ */
+function readLiteral(key: string, value: unknown): StyleRead {
+  if (typeof value === "string" || typeof value === "number") {
+    return { kind: "value", value: String(value), from: "inline" };
+  }
+  // JSON drops an `undefined` value, so it reads like `null`.
+  if (value === null || value === undefined) {
+    return { kind: "unset" };
+  }
+  return {
+    kind: "code",
+    reason: `style.${key} isn't text or a number; edit it as code`,
+  };
+}
+
 export function readStyle(props: StyleProps, key: string): StyleRead {
   const style = props.find((p) => p.name === "style");
   if (style && style.kind !== "style") {
@@ -45,7 +63,7 @@ export function readStyle(props: StyleProps, key: string): StyleRead {
   const entry = style?.entries?.find((e) => e.key === key);
   if (entry) {
     return entry.kind === "literal"
-      ? { kind: "value", value: String(entry.value), from: "inline" }
+      ? readLiteral(key, entry.value)
       : {
           kind: "code",
           reason: `style.${key} is ${entry.kind}, not a literal; edit it as code`,

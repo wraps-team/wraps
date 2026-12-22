@@ -135,14 +135,49 @@ describe("readStyle", () => {
     );
   });
 
-  it("reads the inline entry, not the class, when both set the key", () => {
+  it("reads the inline entry, not the class, when both set the key, as setStyle writes it", () => {
     const ms = tpl('className="p-[4px]" style={{ padding: 8 }}');
     expect(read(ms, "padding")).toEqual({
       kind: "value",
       value: "8",
       from: "inline",
     });
+    const out = write(ms, "padding", "24px").files[ENTRY];
+    expect(out).toContain('style={{ padding: "24px" }}');
+    expect(out).toContain('className="p-[4px]"');
   });
+
+  it("reads the last of two tokens for a key, both of which setStyle rewrites", () => {
+    const ms = tpl('className="p-2 text-sm p-4"');
+    expect(read(ms, "padding")).toEqual({ kind: "token", token: "p-4" });
+    const out = write(ms, "padding", "12px");
+    expect(out.files[ENTRY]).toContain('className="p-[12px] text-sm p-[12px]"');
+    expect(read(out, "padding")).toMatchObject({ value: "12px" });
+  });
+
+  const notShowable = {
+    kind: "code",
+    reason: "style.padding isn't text or a number; edit it as code",
+  };
+
+  it.each([
+    ["{}", notShowable],
+    ["[{}]", notShowable],
+    ["true", notShowable],
+    ["{ toString: 1, valueOf: 1 }", notShowable],
+    ["null", { kind: "unset" }],
+    ["undefined", { kind: "unset" }],
+  ])(
+    "reads an entry of %s the same from parse's props and from their JSON",
+    (literal, expected) => {
+      const ms = tpl(`className="p-4" style={{ padding: ${literal} }}`);
+      const { props } = textOf(ms);
+      expect(readStyle(props, "padding")).toEqual(expected);
+      expect(readStyle(JSON.parse(JSON.stringify(props)), "padding")).toEqual(
+        expected
+      );
+    }
+  );
 
   it("reads the first of two entries for a key, the one setStyle rewrites", () => {
     const ms = tpl('style={{ color: "#111111", color: "#222222" }}');
