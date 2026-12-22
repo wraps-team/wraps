@@ -191,6 +191,7 @@ This is guarantee (c) in practice.
 `test/fixtures/corpus/` is a copy of `wraps/templates`.
 - Every template must render HTML, text and variables byte-identical to the esbuild reference, with no issues.
 - `compiledHtml` and `compiledText` must equal the CLI push pipeline's.
+- Both hold in default mode, for every template. In symbolic mode each template must equal the frozen golden, except those in `PROP_CONDITIONAL_TEMPLATES` (`test/corpus.test.ts`): site-kit's `Shell` tests their `preferencesUrl`, so their output gains one `{{#if preferencesUrl}}` block and must equal the golden without its tags. The list is closed; any other difference is a bug, not a new entry.
 - Ops round-trip through their inverse on a sample of nodes per template; `test:corpus-full` runs every node, in 2-3 minutes.
 
 When `wraps/templates` changes, re-copy it and keep the gate green. That includes `EXPECTED_REQUIRED` (the 23 required pairs) and the `toHaveLength(46)` in `test/variable-schema.test.ts`, the corpus schema snapshot `test/__snapshots__/corpus-variable-schema.json` (`vitest -u`), and the frozen golden `test/__snapshots__/corpus-compiled.json`: update all of them in the same change. `vitest -u` doesn't touch the golden. Commit the re-copied fixtures, then rewrite it from this folder with `../../node_modules/.bin/tsx test/scripts/freeze-corpus-goldens.ts --replace` and review its diff; the same command with `--symbolic` added rewrites `test/__snapshots__/corpus-variable-schema-symbolic.json`.

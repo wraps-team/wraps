@@ -12,6 +12,7 @@ import {
 import { clearFileCache } from "../src/parse";
 import { CORPUS, loadFiles } from "./helpers";
 import { guardIntrinsics } from "./intrinsics";
+import { SPIKE_CASES } from "./symbolic-spike-cases";
 
 guardIntrinsics();
 
@@ -707,6 +708,33 @@ describe("a warm renderer", () => {
       expect(
         await Promise.all([compile(ms), compile(ms, { symbolic: true })])
       ).toEqual([coldDefault, coldSymbolic]);
+    }
+  );
+});
+
+describe("a corpus template rewritten with conditionals on props", () => {
+  const files = loadFiles(CORPUS);
+
+  it.each(SPIKE_CASES)(
+    "$entry compiles as its original",
+    async ({ entry: path, edits }) => {
+      const original = files[path] as string;
+      let source = original;
+      for (const [find, replace] of edits) {
+        expect(source.split(find), find).toHaveLength(2);
+        source = source.replace(find, () => replace);
+      }
+      const want = await symbolic({ entry: path, files });
+      const got = await symbolic({
+        entry: path,
+        files: { ...files, [path]: source },
+      });
+      expect(got.issues).toEqual([]);
+      expect(got.compiledHtml).toBe(want.compiledHtml);
+      expect(got.compiledText).toBe(want.compiledText);
+      // The same variables. Their order follows the first read, which moved.
+      const names = (r: typeof got) => r.variables.map((v) => v.name).sort();
+      expect(names(got)).toEqual(names(want));
     }
   );
 });
