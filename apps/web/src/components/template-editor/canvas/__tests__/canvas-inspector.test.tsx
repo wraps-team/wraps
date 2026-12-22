@@ -12,6 +12,7 @@ import {
   within,
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import type { ComponentProps } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { CanvasNode, CanvasTree } from "../canvas-api";
 import { CanvasInspector } from "../canvas-inspector";
@@ -91,10 +92,12 @@ const tree: CanvasTree = {
   ],
 };
 
+type Lock = ComponentProps<typeof CanvasInspector>["lock"];
+
 /** Runs each queued builder against the tree with the selection given, like the hook. */
 function mount(
   selectedId: string | null,
-  locked = false,
+  lock: Lock = null,
   applied: () => boolean = () => true
 ) {
   const edits: CanvasEdit[] = [];
@@ -108,18 +111,18 @@ function mount(
     return Promise.resolve(e !== null && applied());
   });
   const onOpenCode = vi.fn();
-  const element = (isLocked: boolean) => (
+  const element = (locked: Lock) => (
     <CanvasInspector
       edit={edit}
-      locked={isLocked}
+      lock={locked}
       onOpenCode={onOpenCode}
       opError={null}
       selectedId={selectedId}
       tree={tree}
     />
   );
-  const view = render(element(locked));
-  const rerender = (isLocked: boolean) => view.rerender(element(isLocked));
+  const view = render(element(lock));
+  const rerender = (next: Lock) => view.rerender(element(next));
   return { edits, structural, onOpenCode, edit, rerender };
 }
 
@@ -466,7 +469,7 @@ describe("CanvasInspector", () => {
 
   it("a value that isn't applied can be committed again: Enter is refused, then blur sends it", async () => {
     let applied = false;
-    const { edits } = mount("0.0.0#h", false, () => applied);
+    const { edits } = mount("0.0.0#h", null, () => applied);
     const box = screen.getByLabelText("Text") as HTMLTextAreaElement;
     box.focus();
     fireEvent.change(box, { target: { value: "New title" } });
@@ -480,7 +483,7 @@ describe("CanvasInspector", () => {
   });
 
   it("a value that isn't applied leaves an unfocused field: it shows the tree's value again", async () => {
-    const { edits } = mount("0.0.0#h", false, () => false);
+    const { edits } = mount("0.0.0#h", null, () => false);
     const box = screen.getByLabelText("Text") as HTMLTextAreaElement;
     fireEvent.change(box, { target: { value: "Never applied" } });
     fireEvent.blur(box);
@@ -1162,7 +1165,6 @@ describe("CanvasInspector", () => {
     render(
       <CanvasInspector
         edit={edit}
-        locked={false}
         onOpenCode={vi.fn()}
         opError={null}
         selectedId="0.0.1#t"
@@ -1175,36 +1177,46 @@ describe("CanvasInspector", () => {
     expect(screen.queryByRole("menuitem", { name: "Text" })).toBeNull();
   });
 
-  it("disables every edit and action control while a structural change is pending", () => {
-    const { rerender } = mount("0.0.2#btn");
-    openGroup("Background");
-    rerender(true);
-    expect(screen.getByText("Applying the change...")).toBeTruthy();
-    const controls = [
-      screen.getByLabelText("Label"),
-      screen.getByLabelText("Link"),
-      screen.getByLabelText("Padding"),
-      screen.getByLabelText("Font size"),
-      screen.getByLabelText("Text colour"),
-      screen.getByLabelText("Background colour"),
-      ...[
-        "Align left",
-        "Align center",
-        "Align right",
-        "Move up",
-        "Move down",
-        "Insert below",
-        "Delete",
-      ].map((name) => screen.getByRole("button", { name })),
-    ];
-    for (const control of controls) {
-      expect(control.matches(":disabled")).toBe(true);
+  it.each([
+    ["applying", "Applying the change..."],
+    ["text", "Finish the text edit to use these controls."],
+    ["refused", "Fix the text or press Esc, then try again."],
+  ] as const)(
+    "a %s lock disables every edit and action control and says why",
+    (lock, copy) => {
+      const { rerender } = mount("0.0.2#btn");
+      openGroup("Background");
+      rerender(lock);
+      expect(screen.getByRole("status").textContent).toBe(copy);
+      const controls = [
+        screen.getByLabelText("Label"),
+        screen.getByLabelText("Link"),
+        screen.getByLabelText("Padding"),
+        screen.getByLabelText("Font size"),
+        screen.getByLabelText("Text colour"),
+        screen.getByLabelText("Background colour"),
+        screen.getByRole("combobox", { name: "Weight" }),
+        ...[
+          "Align left",
+          "Align center",
+          "Align right",
+          "Split sides: padding",
+          "Background",
+          "Move up",
+          "Move down",
+          "Insert below",
+          "Delete",
+        ].map((name) => screen.getByRole("button", { name })),
+      ];
+      for (const control of controls) {
+        expect(control.matches(":disabled")).toBe(true);
+      }
     }
-  });
+  );
 
   it("enables the controls when nothing is pending", () => {
     mount("0.0.2#btn");
-    expect(screen.queryByText("Applying the change...")).toBeNull();
+    expect(screen.queryByRole("status")).toBeNull();
     expect(screen.getByLabelText("Label").matches(":disabled")).toBe(false);
     expect(
       screen.getByRole("button", { name: "Delete" }).matches(":disabled")

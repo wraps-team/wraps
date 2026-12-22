@@ -22,7 +22,7 @@ import {
   resolveFrameId,
 } from "./canvas-api";
 import { CanvasFrame } from "./canvas-frame";
-import { CanvasInspector } from "./canvas-inspector";
+import { CanvasInspector, type InspectorLock } from "./canvas-inspector";
 import {
   type CanvasNotice,
   type FlushResult,
@@ -123,7 +123,7 @@ export function CanvasView({
         <CanvasInspector
           edit={canvas.edit}
           inlineRefusal={canvas.inlineRefusal}
-          locked={canvas.structuralPending}
+          lock={lockOf(canvas.textEdit?.phase, canvas.structuralPending)}
           onEditText={editText}
           onOpenCode={onOpenCode}
           opError={canvas.opError}
@@ -222,6 +222,23 @@ export function CanvasView({
       </ResizablePanel>
     </ResizablePanelGroup>
   );
+}
+
+/**
+ * Why the inspector is off, matching when `edit` refuses. A `pending` text edit
+ * doesn't count: an edit ends it.
+ */
+function lockOf(
+  phase: string | undefined,
+  structuralPending: boolean
+): InspectorLock {
+  if (phase === "open" || phase === "saving") {
+    return "text";
+  }
+  if (phase === "refused") {
+    return "refused";
+  }
+  return structuralPending ? "applying" : null;
 }
 
 function reasonsOf(tree: CanvasTree): string[] {

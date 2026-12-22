@@ -26,7 +26,25 @@ import {
 } from "./insert-items";
 import { CommitInput, TextField } from "./inspector-fields";
 import { StyleGroups } from "./style-groups";
-import type { CanvasEdit, EditBuilder, EditOptions } from "./use-canvas-editor";
+import {
+  type CanvasEdit,
+  type EditBuilder,
+  type EditOptions,
+  NOTICES,
+} from "./use-canvas-editor";
+
+/** What the controls say while they are off, per reason. */
+const LOCKS = {
+  applying: "Applying the change...",
+  text: "Finish the text edit to use these controls.",
+  refused: NOTICES.fixText,
+};
+
+/**
+ * Why every edit control is off: a structural edit or undo is pending
+ * (`applying`), or a text edit is open or saving (`text`), or was refused.
+ */
+export type InspectorLock = keyof typeof LOCKS | null;
 
 /** The node's only child, when it is one plain text node (what `setText` accepts). */
 function plainText(tree: CanvasTree, node: CanvasNode): string | null {
@@ -42,8 +60,7 @@ type CanvasInspectorProps = {
   selectedId: string | null;
   /** Resolves whether the edit was applied (false when refused, dropped or failed). */
   edit: (build: EditBuilder, options?: EditOptions) => Promise<boolean>;
-  /** A structural edit or undo is pending: every edit control is disabled. */
-  locked?: boolean;
+  lock?: InspectorLock;
   opError: string | null;
   onOpenCode: () => void;
   /** Opens a rich-text edit of the selected block in the canvas. */
@@ -63,7 +80,7 @@ export function CanvasInspector({
   tree,
   selectedId,
   edit,
-  locked = false,
+  lock = null,
   opError,
   onOpenCode,
   onEditText,
@@ -157,13 +174,16 @@ export function CanvasInspector({
 
   return (
     <InspectorShell opError={opError} title={tag === "Img" ? "Image" : tag}>
-      {locked ? (
+      {lock ? (
         <output className="block text-muted-foreground text-xs">
-          Applying the change...
+          {LOCKS[lock]}
         </output>
       ) : null}
       {/* Disabling the fieldset disables every control in it. */}
-      <fieldset className="flex min-w-0 flex-col gap-4" disabled={locked}>
+      <fieldset
+        className="flex min-w-0 flex-col gap-4"
+        disabled={lock !== null}
+      >
         {node.childIds.length > 0 || isTextBlock || tag === "Button" ? (
           <Section title="Content">
             {onEditText ? (
