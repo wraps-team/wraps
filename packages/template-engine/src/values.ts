@@ -180,6 +180,29 @@ export function symbolicInfo(v: unknown): SymbolicInfo | undefined {
   return typeof v === "object" && v !== null ? SYMBOLIC.get(v) : undefined;
 }
 
+/**
+ * Refuse a symbolic value at a site that reads, compares, converts or tests
+ * what it is given. `what` names the site.
+ */
+export function refuseSymbolic(v: unknown, what: string): void {
+  const s = symbolicInfo(v);
+  if (s !== undefined) {
+    throw new Unsupported(
+      `${what} on a ${s.kind === "var" ? "variable" : "conditional value"} isn't supported`
+    );
+  }
+}
+
+/**
+ * A value as a condition, wherever JavaScript tests one: a symbolic value is
+ * an object, so it would always be true. Conditionals on a variable are
+ * `conditional`'s (symbolic.ts).
+ */
+export function truthy(v: unknown): boolean {
+  refuseSymbolic(v, "a condition outside `?:`, `&&`, `||` and `??`");
+  return Boolean(v);
+}
+
 /** The variable's placeholder, as default mode's props Proxy writes it. */
 export function varText(v: VarInfo): string {
   v.shown = true;
@@ -258,8 +281,9 @@ export function readMember(obj: unknown, rawKey: unknown): unknown {
   if (typeof obj === "object" && obj !== null) {
     const symbolic = symbolicInfo(obj);
     if (symbolic !== undefined) {
-      if (symbolic.kind !== "var") {
-        throw new Unsupported(`property .${key} of a conditional value`);
+      if (symbolic.kind !== "var" || key === "length") {
+        refuseSymbolic(obj, `\`.${key}\``);
+        return;
       }
       symbolic.readForMember = true;
       return symbolicValue({
@@ -289,6 +313,7 @@ export function domainEntries(v: unknown, what: string): [string, unknown][] {
   if (v === null || v === undefined) {
     return [];
   }
+  refuseSymbolic(v, what);
   if (typeof v !== "object") {
     throw new Unsupported(`${what} of a ${typeof v}`);
   }
@@ -317,10 +342,10 @@ export function toStr(v: unknown, depth = 0): string {
   }
   const symbolic = symbolicInfo(v);
   if (symbolic !== undefined) {
-    if (symbolic.kind !== "var") {
-      throw new Unsupported("a conditional value converted to a string");
+    if (symbolic.kind === "var") {
+      return varText(symbolic);
     }
-    return varText(symbolic);
+    refuseSymbolic(v, "a string conversion");
   }
   if (Array.isArray(v)) {
     if (depth > 32) {
@@ -351,6 +376,7 @@ export function toNum(v: unknown): number {
   if (isPrimitive(v)) {
     return Number(v);
   }
+  refuseSymbolic(v, "arithmetic");
   throw new Unsupported("arithmetic on an object or function");
 }
 
@@ -447,6 +473,7 @@ function toJsonAt(
   if (typeof v !== "object") {
     throw new Unsupported(`testData holds a ${typeof v}`);
   }
+  refuseSymbolic(v, "testData");
   if (ELEMENTS.has(v)) {
     throw new Unsupported("testData holds a React element");
   }

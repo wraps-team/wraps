@@ -325,7 +325,7 @@ describe("what a condition may test", () => {
     const fill = (s: string) =>
       `<b>{${s.replaceAll("X", "<i>1</i>").replaceAll("Y", "<u>2</u>")}}</b>`;
     expect(await issues(entry(fill(form), options))).toEqual([
-      `a condition on two variables isn't supported: write \`${form}\` as \`${rewrite}\``,
+      `a compound condition isn't supported: write \`${form}\` as \`${rewrite}\``,
     ]);
 
     // The rewrite the message names renders what the original would, for

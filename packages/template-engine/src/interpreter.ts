@@ -60,10 +60,12 @@ import {
   markInterp,
   nullObject,
   readMember,
+  refuseSymbolic,
   STEP_UNITS,
   symbolicInfo,
   toNum,
   toStr,
+  truthy,
   Unsupported,
   type VarInfo,
 } from "./values";
@@ -688,6 +690,10 @@ export function bindPattern(
           continue;
         }
         let key: unknown;
+        if (prop.computed || prop.key.type !== "Identifier") {
+          // `readMember` can't tell these from a dotted read.
+          refuseSymbolic(value, "a destructuring key that isn't a plain name");
+        }
         if (prop.computed) {
           key = evalExpr(rt, prop.key, scope);
         } else if (prop.key.type === "Identifier") {
@@ -753,7 +759,7 @@ export function execBlock(
           value: st.argument ? evalExpr(rt, st.argument, scope) : undefined,
         };
       case "IfStatement": {
-        const branch = evalExpr(rt, st.test, scope)
+        const branch = truthy(evalExpr(rt, st.test, scope))
           ? st.consequent
           : st.alternate;
         if (branch) {
@@ -828,14 +834,20 @@ function compare(a: unknown, b: unknown): [number, number] | [string, string] {
   return [toNum(a), toNum(b)];
 }
 
+function same(a: unknown, b: unknown, what: string): boolean {
+  refuseSymbolic(a, what);
+  refuseSymbolic(b, what);
+  return a === b;
+}
+
 const BIN: Record<string, (rt: Runtime, a: unknown, b: unknown) => unknown> = {
   "+": plus,
   "-": (_rt, a, b) => toNum(a) - toNum(b),
   "*": (_rt, a, b) => toNum(a) * toNum(b),
   "/": (_rt, a, b) => toNum(a) / toNum(b),
   "%": (_rt, a, b) => toNum(a) % toNum(b),
-  "===": (_rt, a, b) => a === b,
-  "!==": (_rt, a, b) => a !== b,
+  "===": (_rt, a, b) => same(a, b, "`===`"),
+  "!==": (_rt, a, b) => !same(a, b, "`!==`"),
   "<": (_rt, a, b) => {
     const [x, y] = compare(a, b);
     return x < y;
@@ -912,7 +924,7 @@ function readTest(
       : undefined;
   throw new Unsupported(
     compound
-      ? `a condition on two variables isn't supported: write \`${compound[0]}\` as \`${compound[1]}\``
+      ? `a compound condition isn't supported: write \`${compound[0]}\` as \`${compound[1]}\``
       : "a conditional value can't be tested: only a variable itself can"
   );
 }
@@ -1084,6 +1096,9 @@ export function evalExpr(rt: Runtime, node: t.Node, scope: Scope): unknown {
         }
         throw new Unsupported("member of null");
       }
+      if (e.computed) {
+        refuseSymbolic(obj, "a computed read");
+      }
       const key = propertyKey(rt, e, scope);
       if (
         obj instanceof Lazy ||
@@ -1102,7 +1117,7 @@ export function evalExpr(rt: Runtime, node: t.Node, scope: Scope): unknown {
       if (rt.symbolic) {
         return symbolicConditional(rt, e, scope);
       }
-      return evalExpr(rt, e.test, scope)
+      return truthy(evalExpr(rt, e.test, scope))
         ? evalExpr(rt, e.consequent, scope)
         : evalExpr(rt, e.alternate, scope);
     case "LogicalExpression": {
@@ -1133,6 +1148,7 @@ export function evalExpr(rt: Runtime, node: t.Node, scope: Scope): unknown {
         case "+":
           return toNum(v);
         case "typeof":
+          refuseSymbolic(v, "`typeof`");
           return typeof v;
         default:
           throw new Unsupported(`unary ${e.operator}`);
@@ -1223,6 +1239,7 @@ function evalCall(
       }
       throw new Unsupported("call on null");
     }
+    refuseSymbolic(recv, `\`.${name}()\``);
     if (isRecord(recv)) {
       // A template function stored as an object's own property.
       const own = readMember(recv, name);
@@ -1354,6 +1371,7 @@ function checkForReact(
     }
     return;
   }
+  refuseSymbolic(v, child ? "a child" : "a prop value");
   if (child || !isRecord(v) || Object.hasOwn(v, "$$typeof")) {
     throw new Unsupported(
       child

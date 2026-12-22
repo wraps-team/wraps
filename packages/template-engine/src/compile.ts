@@ -7,7 +7,13 @@ import { issueMessage } from "./interpreter";
 import { type ParsedEntry, parseEntry } from "./parse";
 import { evaluate, renderEvaluated } from "./render";
 import type { Issue, ModuleSet } from "./types";
-import { BudgetExceeded, LIMITS, toJson, Unsupported } from "./values";
+import {
+  BudgetExceeded,
+  LIMITS,
+  refuseSymbolic,
+  toJson,
+  Unsupported,
+} from "./values";
 import {
   deriveVariableSchema,
   type VariableSchemaEntry,
@@ -206,7 +212,10 @@ async function compileOrThrow(
       if (!ev.runtime.hasExport(moduleSet.entry, name)) {
         return;
       }
-      return ev.runtime.exported(moduleSet.entry, name);
+      // A component can assign a prop to a module-level `let` it exports.
+      const value = ev.runtime.exported(moduleSet.entry, name);
+      refuseSymbolic(value, "an export");
+      return value;
     } catch (err) {
       const message =
         err instanceof BudgetExceeded ? err.message : issueMessage(err);
