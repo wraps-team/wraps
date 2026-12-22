@@ -910,7 +910,7 @@ function lastSeen(
   row: RemoteTemplate | undefined
 ): Pick<CompiledTemplate, "ifMatch" | "ifUpdatedAt"> {
   const { remoteHash, updatedAt } = entry ?? {};
-  // Such an API still takes an edit made between that read and the write.
+  // Such an API still takes an edit made after that read, or if the read failed.
   const unseen =
     writtenElsewhere(row?.lastEditedFrom) &&
     (row?.updatedAt === undefined || row.updatedAt !== updatedAt);
