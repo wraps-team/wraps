@@ -57,6 +57,11 @@ export function createFakeApi() {
     hasLibrary: true,
     /** true: an API that drops `ifMatch` and sends no hash or write time. */
     old: false,
+    /**
+     * true: an API with `ifMatch` but not `ifUpdatedAt`. Its batch replies
+     * carry no `updatedAt`, and its batch conflicts no `lastEditedFrom`.
+     */
+    noIfUpdatedAt: false,
   };
 
   function pushOne(body: any) {
@@ -71,7 +76,8 @@ export function createFakeApi() {
         conflict =
           ifMatch === "empty" ||
           sha(existing.source) !== ifMatch ||
-          (body.ifUpdatedAt !== undefined &&
+          (!state.noIfUpdatedAt &&
+            body.ifUpdatedAt !== undefined &&
             !byPush &&
             body.ifUpdatedAt !== (existing.updatedAt ?? SEEDED_AT));
       }
@@ -185,8 +191,14 @@ export function createFakeApi() {
     }
     if (key === "POST /v1/templates/push/batch") {
       const results = request.body.templates.map(pushOne);
-      const conflicts = results.filter((r: any) => r.conflict);
-      const done = results.filter((r: any) => !r.conflict);
+      const without = (key: string) => (r: any) =>
+        state.noIfUpdatedAt ? { ...r, [key]: undefined } : r;
+      const conflicts = results
+        .filter((r: any) => r.conflict)
+        .map(without("lastEditedFrom"));
+      const done = results
+        .filter((r: any) => !r.conflict)
+        .map(without("updatedAt"));
       return conflicts.length > 0
         ? json(409, { error: "conflict", conflicts, results: done })
         : json(200, { results: done });

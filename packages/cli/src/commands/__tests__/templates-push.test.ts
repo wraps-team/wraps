@@ -945,6 +945,19 @@ describe("templatesPush with shared library files", () => {
     expect(printed()).toContain(`${FOOTER}: receipt, welcome`);
   });
 
+  it("tells how to force past a library conflict one template at a time", async () => {
+    await pushed();
+    api.library.set(FOOTER, {
+      source: footer("theirs"),
+      lastEditedFrom: "cli",
+    });
+    await project.write(FOOTER, footer("mine"));
+
+    await templatesPush({});
+
+    expect(printed()).toContain("wraps email templates push <slug> --force");
+  });
+
   it("treats no answer to an upload as failed and records nothing", async () => {
     api.on("PUT", /library\/file/, () => {
       throw new DOMException("The operation timed out.", "TimeoutError");
@@ -1232,6 +1245,13 @@ describe("templatesPush with shared library files", () => {
         await templatesPush({});
 
         expect(printed()).toContain("was changed since your last push or pull");
+        expect(printed()).toContain(
+          "wraps email templates pull --out-dir <dir>"
+        );
+        expect(printed()).toContain(
+          "wraps email templates push welcome --force"
+        );
+        expect(printed()).not.toContain("Use --force to overwrite");
         expect(printed()).not.toContain("edited on the dashboard");
         expect(sentToSes()).toEqual(count === 2 ? ["receipt"] : []);
         expect(api.templates.get("welcome")?.source).toBe(standalone("theirs"));
@@ -1304,8 +1324,14 @@ describe("templatesPush with shared library files", () => {
           source: importer("Welcome"),
         });
         expect(printed()).toContain("welcome was edited on the dashboard");
-        expect(printed()).toContain("Pull first, or use --force");
+        expect(printed()).toContain(
+          "Pull first, or overwrite it with wraps email templates push welcome --force"
+        );
+        expect(printed()).toContain(
+          "subject, preview text, email type or variable"
+        );
         expect(printed()).toContain("or the next push replaces it");
+        expect(printed()).not.toContain("Use --force to overwrite");
         expect(printed()).not.toContain("was changed since");
         expect(sentToSes()).toEqual(count === 2 ? ["receipt"] : []);
         expect((await project.lockfile()).templates.welcome).toEqual(before);
@@ -1393,6 +1419,88 @@ describe("templatesPush with shared library files", () => {
 
       expect(api.templates.get("welcome")?.subject).toBe("Retitled");
       expect(process.exitCode).toBe(1);
+    });
+
+    it("says in --json why each template was refused", async () => {
+      await pushed();
+      api.retitle("welcome", "Retitled");
+      api.templates.set("receipt", {
+        id: "tpl-receipt",
+        source: standalone("theirs"),
+        lastEditedFrom: "cli",
+      });
+      await project.write("templates/welcome.tsx", importer("mine"));
+      await project.write("templates/receipt.tsx", importer("mine too"));
+
+      const result = await pushJson();
+
+      expect(result.data.conflicts).toEqual([
+        {
+          slug: "receipt",
+          lastEditedFrom: "cli",
+          reason: "changed by another push",
+        },
+        {
+          slug: "welcome",
+          lastEditedFrom: "dashboard",
+          reason: "edited on the dashboard",
+        },
+      ]);
+      expect(result.error?.message).toContain(
+        "receipt (changed by another push), welcome (edited on the dashboard)"
+      );
+      expect(result.error?.suggestion).toContain("email type");
+      expect(result.error?.suggestion).toContain(
+        "wraps email templates push <slug> --force"
+      );
+    });
+
+    describe("against an API that ignores ifUpdatedAt", () => {
+      beforeEach(() => {
+        api.state.noIfUpdatedAt = true;
+      });
+
+      for (const count of [1, 2]) {
+        it(`doesn't overwrite a dashboard subject edit after a push recorded its time (${count === 1 ? "one" : "batch"})`, async () => {
+          await pushed();
+          // A single push is the reply that carries updatedAt there.
+          await project.write("templates/welcome.tsx", importer("v2"));
+          await templatesPush({});
+          api.retitle("welcome", "Retitled");
+          await project.write("templates/welcome.tsx", importer("v3"));
+          if (count === 2) {
+            await project.write("templates/receipt.tsx", importer("r3"));
+          }
+          process.exitCode = undefined;
+
+          await templatesPush({});
+
+          expect(api.templates.get("welcome")).toMatchObject({
+            subject: "Retitled",
+            source: importer("v2"),
+          });
+          expect(process.exitCode).toBe(1);
+        });
+      }
+
+      it("names the reason for a refused batch that doesn't say where the edit was made", async () => {
+        await pushed();
+        api.retitle("welcome", "Retitled");
+        await project.write("templates/welcome.tsx", importer("mine"));
+        await project.write("templates/receipt.tsx", importer("mine too"));
+
+        const result = await pushJson();
+
+        expect(result.error?.code).toBe("CONFLICT");
+        expect(result.data.conflicts).toEqual([
+          {
+            slug: "welcome",
+            lastEditedFrom: "dashboard",
+            reason: "edited on the dashboard",
+          },
+        ]);
+        expect(api.templates.get("welcome")?.subject).toBe("Retitled");
+      });
     });
 
     it("keeps today's wording against an API that doesn't compare hashes", async () => {

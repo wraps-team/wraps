@@ -699,6 +699,7 @@ describe("templatesPull", () => {
     const env = expectSuccess("email.templates.pull");
     expect(Object.keys(env.data ?? {}).sort()).toEqual([
       "dryRun",
+      "editedElsewhere",
       "files",
       "library",
       "outDir",
@@ -1087,6 +1088,8 @@ describe("templatesPull in a project, with shared library files", () => {
 
   type PullData = {
     files: Array<{ slug: string; written: boolean }>;
+    skipped: Array<{ slug: string; reason: string }>;
+    editedElsewhere: Array<{ slug: string; lastEditedFrom: string }>;
     library: {
       files: Array<{ path: string; exists: boolean; written: boolean }>;
       skipped: Array<{ path: string; reason: string }>;
@@ -1313,6 +1316,9 @@ describe("templatesPull in a project, with shared library files", () => {
       expect.stringContaining("your next push replaces"),
     ]);
     expect(warned()[0]).toContain("welcome");
+    expect(warned()[0]).toContain(
+      "subject, preview text, email type and variables"
+    );
     vi.mocked(log.warn).mockClear();
     await templatesPull({});
     expect(warned()).toEqual([]);
@@ -1334,6 +1340,50 @@ describe("templatesPull in a project, with shared library files", () => {
       });
     });
   }
+
+  for (const dryRun of [false, true]) {
+    it(`lists in --json the templates the dashboard wrote last${dryRun ? ", in a dry run too" : ", every time"}`, async () => {
+      await pull();
+      await push();
+      expect((await pull({ dryRun })).data.editedElsewhere).toEqual([]);
+      api.retitle("welcome", "Retitled");
+      const listed = [{ slug: "welcome", lastEditedFrom: "dashboard" }];
+
+      expect((await pull({ dryRun })).data.editedElsewhere).toEqual(listed);
+      expect((await pull({ dryRun })).data.editedElsewhere).toEqual(listed);
+    });
+  }
+
+  it("skips both of two template slugs that differ only in case", async () => {
+    api.templates.set("Welcome", {
+      id: "tpl_upper",
+      source: welcome("Other"),
+      lastEditedFrom: "api",
+    });
+
+    const env = await pull();
+
+    expect(env.data.files).toEqual([]);
+    expect(env.data.skipped).toMatchObject([
+      { slug: "welcome", reason: expect.stringContaining("only in case") },
+      { slug: "Welcome", reason: expect.stringContaining("only in case") },
+    ]);
+    expect(exists("templates/welcome.tsx")).toBe(false);
+    expect(exists("templates/Welcome.tsx")).toBe(false);
+  });
+
+  it("doesn't overwrite a dashboard subject edit on an API that ignores ifUpdatedAt", async () => {
+    api.state.noIfUpdatedAt = true;
+    await pull();
+    await push();
+    api.retitle("welcome", "Retitled");
+    await project.write("templates/welcome.tsx", welcome("mine"));
+
+    await push();
+
+    expect(api.templates.get("welcome")?.subject).toBe("Retitled");
+    expect(process.exitCode).toBe(1);
+  });
 
   it("needs --yes for a file that exists, differs and has no lockfile record", async () => {
     await project.write(FOOTER, footer("local"));

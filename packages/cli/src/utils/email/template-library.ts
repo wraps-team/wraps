@@ -353,7 +353,7 @@ export type LibraryAction =
   | { kind: "conflict"; error: WrapsError };
 
 const PULL_OR_FORCE =
-  "`wraps email templates pull` lists the local files that differ from the server before it overwrites any. To replace the server's copy with yours, push with --force.";
+  "`wraps email templates pull` lists the local files that differ from the server before it overwrites any. To replace the server's copy with yours, push one template that imports it: `wraps email templates push <slug> --force`.";
 
 export function changedError(path: string): WrapsError {
   return new WrapsError(

@@ -32,7 +32,10 @@ import {
   listServerLibrary,
   sha256Hex,
 } from "../../../utils/email/template-library.js";
-import { sesTemplateNameFor } from "../../../utils/email/template-push-state.js";
+import {
+  sesTemplateNameFor,
+  writtenElsewhere,
+} from "../../../utils/email/template-push-state.js";
 import {
   checkApiTarget,
   resolveApiTarget,
@@ -1108,6 +1111,12 @@ function planPullFiles(
   const files: PulledFile[] = [];
   const skipped: SkippedRow[] = [];
   const slugs = new Set<string>();
+  // Two slugs that differ only in case are one file on macOS and Windows.
+  const spellings = new Map<string, number>();
+  for (const slug of new Set(rows.map((row) => row.slug))) {
+    const folded = slug?.toLowerCase() ?? "";
+    spellings.set(folded, (spellings.get(folded) ?? 0) + 1);
+  }
   for (const row of rows) {
     const slug = row.slug ?? null;
     if (!slug) {
@@ -1119,6 +1128,14 @@ function planPullFiles(
         id: row.id,
         slug,
         reason: "slug cannot be used as a file name",
+      });
+      continue;
+    }
+    if ((spellings.get(slug.toLowerCase()) ?? 0) > 1) {
+      skipped.push({
+        id: row.id,
+        slug,
+        reason: "another template's slug differs from it only in case",
       });
       continue;
     }
@@ -1381,8 +1398,8 @@ async function recordPull(
       const remoteHash = sha256Hex(source);
       const entry = lockfile.templates[slug];
       if (
-        (lastEditedFrom === "dashboard" || lastEditedFrom === "api") &&
-        entry?.updatedAt !== updatedAt
+        writtenElsewhere(lastEditedFrom) &&
+        (updatedAt === undefined || entry?.updatedAt !== updatedAt)
       ) {
         editedElsewhere.push(slug);
       }
@@ -1523,12 +1540,12 @@ export async function templatesPull(
     if (!(await writePulledFiles(command, [...files, ...library.files]))) {
       return;
     }
-    const editedElsewhere = record
+    const newlyEdited = record
       ? await recordPull(wrapsDir, outDir, record, files, library.files)
       : [];
-    if (editedElsewhere.length > 0 && !isJsonMode()) {
+    if (newlyEdited.length > 0 && !isJsonMode()) {
       log.warn(
-        `Last edited on the dashboard or through the API: ${editedElsewhere.join(", ")}. A pull brings back the source only, so check the subject and preview text there: your next push replaces them with your file's.`
+        `Last edited on the dashboard or through the API: ${newlyEdited.join(", ")}. A pull brings back the source only, so check the subject, preview text, email type and variables there: your next push replaces them with your file's.`
       );
     }
   }
@@ -1545,6 +1562,10 @@ export async function templatesPull(
         written,
       })),
       skipped,
+      // Every run, dry ones too: a script can't have missed it the first time.
+      editedElsewhere: files
+        .filter((f) => writtenElsewhere(f.lastEditedFrom))
+        .map(({ slug, lastEditedFrom }) => ({ slug, lastEditedFrom })),
       library: {
         files: library.files.map(({ libraryPath, exists, written }) => ({
           path: libraryPath,

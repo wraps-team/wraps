@@ -62,6 +62,11 @@ export function nextTemplateEntry(input: {
   };
 }
 
+/** True for a `lastEditedFrom` that isn't a push: the dashboard or the API. */
+export function writtenElsewhere(lastEditedFrom: unknown): boolean {
+  return lastEditedFrom === "dashboard" || lastEditedFrom === "api";
+}
+
 /** What the dashboard said about one template in a push. */
 export type TemplateApiResult = {
   slug: string;
@@ -71,6 +76,8 @@ export type TemplateApiResult = {
   success: boolean;
   /** The dashboard refused: the template was edited there since the last push. */
   conflict?: boolean;
+  /** On a conflict, where the server says the template was last written. */
+  lastEditedFrom?: string | null;
   /** No dashboard is configured, so nothing was sent. Not a failure. */
   skipped?: boolean;
 };

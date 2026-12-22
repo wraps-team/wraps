@@ -30,6 +30,7 @@ import {
   summarizeTemplatePush,
   type TemplateApiResult,
   templatesForSes,
+  writtenElsewhere,
 } from "../../../utils/email/template-push-state.js";
 import { renderTemplateWithProxy } from "../../../utils/email/template-render.js";
 import {
@@ -144,11 +145,7 @@ export async function templatesPush(options: TemplatesPushOptions) {
     lockfile.workflows = {};
     lockfile.library = {};
   }
-  const remoteTemplateSlugs = await fetchRemoteTemplateSlugs(
-    target,
-    progress,
-    org?.id
-  );
+  const remoteTemplates = await fetchRemoteTemplates(target, progress, org?.id);
 
   // Compile templates
   const compiled: CompiledTemplate[] = [];
@@ -167,7 +164,7 @@ export async function templatesPush(options: TemplatesPushOptions) {
     // Also check if template exists remotely - if deleted from dashboard, re-push it
     // When a dashboard is configured, a failed dashboard sync is retried (remoteHash mismatch)
     const existsRemotely =
-      remoteTemplateSlugs === null || remoteTemplateSlugs.has(slug);
+      remoteTemplates === null || remoteTemplates.has(slug);
 
     if (
       isTemplateUnchanged({
@@ -193,7 +190,9 @@ export async function templatesPush(options: TemplatesPushOptions) {
       );
       compiled.push({
         ...result,
-        ...(options.force ? {} : lastSeen(lockfile.templates[slug])),
+        ...(options.force
+          ? {}
+          : lastSeen(lockfile.templates[slug], remoteTemplates?.get(slug))),
       });
       progress.succeed(`Compiled ${pc.cyan(slug)}`);
     } catch (err) {
@@ -437,9 +436,20 @@ export async function templatesPush(options: TemplatesPushOptions) {
         library,
       });
     } else if (templateConflicts.length > 0 || changedFiles.length > 0) {
+      const conflicts = templateConflicts.map((slug) => {
+        // An older API's batch reply doesn't say; the list read before does.
+        const lastEditedFrom =
+          apiResults.find((r) => r.slug === slug)?.lastEditedFrom ??
+          remoteTemplates?.get(slug)?.lastEditedFrom;
+        return {
+          slug,
+          lastEditedFrom: lastEditedFrom ?? null,
+          reason: conflictReason(lastEditedFrom),
+        };
+      });
       const messages = [
-        templateConflicts.length > 0
-          ? `${templateConflicts.length} template(s) were changed elsewhere since the last push: ${templateConflicts.join(", ")}`
+        conflicts.length > 0
+          ? `${conflicts.length} template(s) were changed elsewhere since the last push: ${conflicts.map((c) => `${c.slug} (${c.reason})`).join(", ")}`
           : "",
         changedFiles.length > 0
           ? `${changedFiles.length} library file(s) were changed elsewhere: ${changedFiles.map((c) => c.path).join(", ")}`
@@ -447,8 +457,12 @@ export async function templatesPush(options: TemplatesPushOptions) {
       ].filter(Boolean);
       jsonError(
         "email.templates.push",
-        { code: "CONFLICT", message: messages.join(". ") },
-        { library }
+        {
+          code: "CONFLICT",
+          message: messages.join(". "),
+          ...(conflicts.length > 0 ? { suggestion: RESOLVE_CONFLICTS } : {}),
+        },
+        { conflicts, library }
       );
     } else {
       const names = [
@@ -476,10 +490,10 @@ export async function templatesPush(options: TemplatesPushOptions) {
     }
     if (templateConflicts.length > 0) {
       clack.log.error(
-        `${templateConflicts.length} template(s) skipped because they were changed elsewhere. Use --force to overwrite.`
+        `${templateConflicts.length} template(s) skipped because they were changed elsewhere. To overwrite one, run its command:`
       );
       for (const slug of templateConflicts) {
-        console.log(`  ${pc.yellow("!")} ${pc.cyan(slug)}`);
+        console.log(`  ${pc.yellow("!")} ${pc.cyan(slug)}: ${forceOne(slug)}`);
       }
     }
     printLibraryEffects(library);
@@ -506,6 +520,9 @@ export async function templatesPush(options: TemplatesPushOptions) {
     process.exitCode = 1;
   }
 }
+
+const RESOLVE_CONFLICTS =
+  "Run `wraps email templates pull`, then push again (`pull --out-dir <dir>` writes the server's version elsewhere), or overwrite one template with `wraps email templates push <slug> --force`. A pull brings back the source only: copy a changed subject, preview text, email type or variable into your file first, or the push replaces it.";
 
 /** The templates a library file held back, and those it left behind in SES. */
 function printLibraryEffects(library: LibraryReport): void {
@@ -827,11 +844,11 @@ async function pushToSES(
 
 // ── API Remote Check ──
 
-async function fetchRemoteTemplateSlugs(
+async function fetchRemoteTemplates(
   target: ApiTarget,
   progress: DeploymentProgress,
   orgId?: string
-): Promise<Set<string> | null> {
+): Promise<Map<string, RemoteTemplate> | null> {
   const { apiBase, token } = target;
   if (!(apiBase && token)) {
     // Unreachable control plane = can't check remote, assume all exist
@@ -857,8 +874,10 @@ async function fetchRemoteTemplateSlugs(
       return null;
     }
 
-    const data = (await resp.json()) as { templates: Array<{ slug: string }> };
-    return new Set(data.templates.map((t) => t.slug));
+    const data = (await resp.json()) as {
+      templates: Array<RemoteTemplate & { slug: string }>;
+    };
+    return new Map(data.templates.map((t) => [t.slug, t]));
     // baseline:allow-next-line no-swallowed-errors — network error falls back to local detection
   } catch {
     // Network error = can't check remote, fall back to local-only detection
@@ -871,16 +890,31 @@ async function fetchRemoteTemplateSlugs(
 
 // ── API Push ──
 
+/** A template as `GET /pull` lists it before a push. */
+type RemoteTemplate = {
+  lastEditedFrom?: string | null;
+  updatedAt?: string;
+};
+
 /**
  * What the lockfile says the dashboard held, to send with a push. The hash
  * covers the source only, so it goes with the write time or not at all:
  * alone it would let a push replace a subject edited on the dashboard.
+ *
+ * Neither is sent over a dashboard or API write the lockfile hasn't seen: an
+ * API without `ifUpdatedAt` would drop it and take the push, while with
+ * neither it refuses. A row without `updatedAt` counts as unseen.
  */
 function lastSeen(
-  entry: LockfileTemplateEntry | undefined
+  entry: LockfileTemplateEntry | undefined,
+  row: RemoteTemplate | undefined
 ): Pick<CompiledTemplate, "ifMatch" | "ifUpdatedAt"> {
   const { remoteHash, updatedAt } = entry ?? {};
-  return isSourceHash(remoteHash) && isServerTime(updatedAt)
+  // Such an API still takes an edit made between that read and the write.
+  const unseen =
+    writtenElsewhere(row?.lastEditedFrom) &&
+    (row?.updatedAt === undefined || row.updatedAt !== updatedAt);
+  return !unseen && isSourceHash(remoteHash) && isServerTime(updatedAt)
     ? { ifMatch: remoteHash, ifUpdatedAt: updatedAt }
     : {};
 }
@@ -914,6 +948,22 @@ function alreadyStored(t: CompiledTemplate, refusal: Refusal): boolean {
   );
 }
 
+/** The command that overwrites one template and nothing else. */
+const forceOne = (slug: string) => `wraps email templates push ${slug} --force`;
+
+/** Why a template was refused, for `--json`. */
+function conflictReason(lastEditedFrom: string | null | undefined): string {
+  if (lastEditedFrom === "dashboard") {
+    return "edited on the dashboard";
+  }
+  if (lastEditedFrom === "api") {
+    return "edited through the API";
+  }
+  return lastEditedFrom === "cli"
+    ? "changed by another push"
+    : "changed on the server";
+}
+
 /**
  * The line for a refused template, or undefined for the wording an API that
  * doesn't compare hashes gets (it reports no current one, and a pull there
@@ -927,13 +977,12 @@ function refusedMessage(
     return;
   }
   const from = refusal.lastEditedFrom;
-  if (from === "dashboard" || from === "api") {
-    const where = from === "api" ? "through the API" : "on the dashboard";
-    return `${pc.cyan(t.slug)} was edited ${where}. Pull first, or use ${pc.bold("--force")} to overwrite. A pull brings back the source only: copy a changed subject or preview text into your file, or the next push replaces it.`;
+  if (writtenElsewhere(from)) {
+    return `${pc.cyan(t.slug)} was ${conflictReason(from)}. Pull first, or overwrite it with ${pc.bold(forceOne(t.slug))}. A pull brings back the source only: copy a changed subject, preview text, email type or variable into your file, or the next push replaces it.`;
   }
   return t.ifMatch === undefined
     ? undefined
-    : `${pc.cyan(t.slug)} was changed since your last push or pull. Use ${pc.bold("--force")} to overwrite.`;
+    : `${pc.cyan(t.slug)} was changed since your last push or pull. See the server's version with ${pc.bold("wraps email templates pull --out-dir <dir>")}, or overwrite it with ${pc.bold(forceOne(t.slug))}.`;
 }
 
 /** Templates per `POST /v1/templates/push/batch` request (API Gateway stops at 30 s). */
@@ -994,10 +1043,15 @@ async function pushBatchChunk(
           });
           continue;
         }
-        results.push({ slug: c.slug, success: false, conflict: true });
+        results.push({
+          slug: c.slug,
+          success: false,
+          conflict: true,
+          lastEditedFrom: c.lastEditedFrom,
+        });
         progress.fail(
           (!force && sent && refusedMessage(sent, c)) ||
-            `${pc.cyan(c.slug)} was edited on the dashboard. Use ${pc.bold("--force")} to overwrite.`
+            `${pc.cyan(c.slug)} was edited on the dashboard. Overwrite it with ${pc.bold(forceOne(c.slug))}.`
         );
       }
       for (const { slug, id, updatedAt } of data.results ?? []) {
@@ -1155,10 +1209,15 @@ export async function pushToAPI(
           });
           progress.succeed(`Synced ${pc.cyan(t.slug)} to dashboard`);
         } else {
-          results.push({ slug: t.slug, success: false, conflict: true });
+          results.push({
+            slug: t.slug,
+            success: false,
+            conflict: true,
+            lastEditedFrom: refusal.lastEditedFrom,
+          });
           progress.fail(
             (!force && refusedMessage(t, refusal)) ||
-              `${pc.cyan(t.slug)} was edited on the dashboard since your last push. Use ${pc.bold("--force")} to overwrite.`
+              `${pc.cyan(t.slug)} was edited on the dashboard since your last push. Overwrite it with ${pc.bold(forceOne(t.slug))}.`
           );
         }
       } else if (resp.ok) {
