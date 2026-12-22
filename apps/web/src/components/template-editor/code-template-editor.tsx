@@ -37,6 +37,7 @@ import {
   fetchTree,
   isVisualEditable,
 } from "./canvas/canvas-api";
+import type { FlushResult } from "./canvas/use-canvas-editor";
 import {
   type AIApplyOutcome,
   CodeTemplateAIPanel,
@@ -106,7 +107,7 @@ export function CodeTemplateEditor({
   }, [chosenView, tree.isFetched, tree.data]);
   const view = chosenView ?? "design";
   // The Visual view's keep-now, set while it is mounted.
-  const canvasFlushRef = useRef<(() => Promise<boolean>) | null>(null);
+  const canvasFlushRef = useRef<(() => Promise<FlushResult>) | null>(null);
   const [showSendTestModal, setShowSendTestModal] = useState(false);
   const [showVersionHistory, setShowVersionHistory] = useState(false);
   const [showCelebration, setShowCelebration] = useState(false);
@@ -141,6 +142,10 @@ export function CodeTemplateEditor({
   const keptNotLoadedRef = useRef(false);
   const reloadKeptRef = useRef<(() => Promise<boolean>) | null>(null);
 
+  // Set while "Save failed" stands for a refused text edit the island still
+  // holds (an exit stopped on it), and only then.
+  const textHeldErrorRef = useRef(false);
+
   /**
    * Keeps the Visual view's open draft, when it is mounted. False when the
    * draft is still open (a 429, a failure, or a conflict that dropped it), or
@@ -159,19 +164,25 @@ export function CodeTemplateEditor({
       return true;
     }
     setSaveStatus("saving");
-    const closed = await flush();
-    if (closed) {
+    const left = await flush();
+    textHeldErrorRef.current = left === "text";
+    if (left === "saved") {
       setSaveStatus((s) => (s === "saving" ? "saved" : s));
     } else {
       setSaveStatus("error");
     }
-    return closed;
+    return left === "saved";
   }, []);
 
-  // An exit stopped by a refused text edit showed "Save failed"; once that
-  // edit is discarded or saved, nothing it held is unsaved.
-  const clearRefusedSaveStatus = useCallback(() => {
-    setSaveStatus((s) => (s === "error" ? "saved" : s));
+  // A refused text edit ended: discarded or saved, nothing it held is
+  // unsaved, so the "Save failed" it caused clears; lost with its frame, it
+  // stays.
+  const clearRefusedSaveStatus = useCallback((lost: boolean) => {
+    const held = textHeldErrorRef.current;
+    textHeldErrorRef.current = false;
+    if (held && !lost) {
+      setSaveStatus((s) => (s === "error" ? "saved" : s));
+    }
   }, []);
 
   // A conflict toast acts on the tab that raised it: dismiss it when the tab
@@ -419,21 +430,24 @@ export function CodeTemplateEditor({
   // Refetch the template and move the base to it. Source and hash come from
   // the same response, and the code view remounts from them.
   // Bounded like the canvas's own calls: a Visual keep, and a text edit's
-  // save behind it, wait on this.
+  // save behind it, wait on this. A timeout also aborts the request, so the
+  // next reload sends a new one instead of joining the hung one.
   const reloadBase = useCallback(async () => {
+    const queryKey = templateKeys.detail(orgSlug, templateId);
     let timer: ReturnType<typeof setTimeout> | undefined;
     const timedOut = new Promise<never>((_, reject) => {
-      timer = setTimeout(
-        () => reject(new Error("Timed out loading the template")),
-        EDITOR_TIMEOUT_MS
-      );
+      timer = setTimeout(() => {
+        queryClient.cancelQueries({ queryKey, exact: true });
+        reject(new Error("Timed out loading the template"));
+      }, EDITOR_TIMEOUT_MS);
     });
     const latest = await Promise.race([
       queryClient.fetchQuery({
-        queryKey: templateKeys.detail(orgSlug, templateId),
-        queryFn: async () => {
+        queryKey,
+        queryFn: async ({ signal }) => {
           const response = await fetch(
-            `/api/${orgSlug}/emails/templates/${templateId}`
+            `/api/${orgSlug}/emails/templates/${templateId}`,
+            { signal }
           );
           if (!response.ok) {
             throw new Error("Failed to load template");
@@ -461,11 +475,17 @@ export function CodeTemplateEditor({
       queryClient.invalidateQueries({
         queryKey: templateKeys.detail(orgSlug, templateId),
       });
-      setSaveStatus("saved");
+      // A refused text edit the island still holds isn't saved by a keep.
+      if (!textHeldErrorRef.current) {
+        setSaveStatus("saved");
+      }
       setLastSavedAt(new Date());
       return true;
     } catch {
       keptNotLoadedRef.current = true;
+      // This "Save failed" stands for the kept source, not a held text edit:
+      // the edit ending doesn't clear it.
+      textHeldErrorRef.current = false;
       setSaveStatus("error");
       return false;
     }

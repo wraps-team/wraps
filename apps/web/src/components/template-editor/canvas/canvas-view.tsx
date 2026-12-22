@@ -11,10 +11,10 @@ import {
   type RefObject,
   useCallback,
   useEffect,
-  useRef,
   useState,
 } from "react";
 import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
 import {
   type CanvasTree,
   isVisualEditable,
@@ -23,7 +23,11 @@ import {
 } from "./canvas-api";
 import { CanvasFrame } from "./canvas-frame";
 import { CanvasInspector } from "./canvas-inspector";
-import { useCanvasEditor } from "./use-canvas-editor";
+import {
+  type CanvasNotice,
+  type FlushResult,
+  useCanvasEditor,
+} from "./use-canvas-editor";
 
 const WIDTHS = { desktop: 600, mobile: 375 } as const;
 type Device = keyof typeof WIDTHS;
@@ -34,9 +38,12 @@ type CanvasViewProps = {
   /** After each keep: the editor reloads the template so Code and AI see it. */
   onKept: (result: KeepResult) => Promise<boolean> | boolean;
   /** Set to the canvas's flush while mounted; a view switch awaits it. */
-  flushRef: RefObject<(() => Promise<boolean>) | null>;
-  /** A text edit the engine refused has ended (Escape, or a retry that saved): nothing is left unsaved. */
-  onRefusedTextEnded: () => void;
+  flushRef: RefObject<(() => Promise<FlushResult>) | null>;
+  /**
+   * A text edit that was refused has ended: saved or discarded (Escape), so
+   * nothing it held is left unsaved, or `lost` with its frame.
+   */
+  onRefusedTextEnded: (lost: boolean) => void;
   onOpenCode: () => void;
 };
 
@@ -53,19 +60,14 @@ export function CanvasView({
   onRefusedTextEnded,
   onOpenCode,
 }: CanvasViewProps) {
-  const canvas = useCanvasEditor({ orgSlug, templateId, onKept });
+  const canvas = useCanvasEditor({
+    orgSlug,
+    templateId,
+    onKept,
+    onRefusedTextEnded,
+  });
   const [device, setDevice] = useState<Device>("desktop");
-  const { flush, textEdit } = canvas;
-
-  const wasRefused = useRef(false);
-  useEffect(() => {
-    if (textEdit?.phase === "refused") {
-      wasRefused.current = true;
-    } else if (textEdit === null && wasRefused.current) {
-      wasRefused.current = false;
-      onRefusedTextEnded();
-    }
-  }, [textEdit, onRefusedTextEnded]);
+  const { flush } = canvas;
 
   useEffect(() => {
     flushRef.current = flush;
@@ -92,7 +94,7 @@ export function CanvasView({
   if (!canvas.tree) {
     return canvas.treeError ? (
       <Unavailable
-        notice={canvas.notice?.message ?? null}
+        notice={canvas.notice}
         onOpenCode={onOpenCode}
         reasons={[canvas.treeError]}
         title="This template can't be loaded in the visual editor"
@@ -107,7 +109,7 @@ export function CanvasView({
   if (!isVisualEditable(canvas.tree)) {
     return (
       <Unavailable
-        notice={canvas.notice?.message ?? null}
+        notice={canvas.notice}
         onOpenCode={onOpenCode}
         reasons={reasonsOf(canvas.tree)}
         title="This template can only be edited as code"
@@ -264,14 +266,23 @@ function Unavailable({
   title: string;
   reasons: string[];
   /** The canvas's notice, such as a text edit lost when the frame went away. */
-  notice: string | null;
+  notice: CanvasNotice | null;
   onOpenCode: () => void;
 }) {
   return (
     <div className="flex flex-1 items-center justify-center p-8">
       <div className="max-w-md space-y-3">
         <h2 className="font-medium text-base">{title}</h2>
-        <output className="block text-sm">{notice}</output>
+        {notice ? (
+          <output
+            className={cn(
+              "block text-sm",
+              notice.tone === "error" && "text-destructive"
+            )}
+          >
+            {notice.message}
+          </output>
+        ) : null}
         {reasons.length > 0 ? (
           <ul className="list-inside list-disc space-y-1 text-muted-foreground text-sm">
             {reasons.map((reason) => (

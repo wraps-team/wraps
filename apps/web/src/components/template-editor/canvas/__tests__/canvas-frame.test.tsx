@@ -112,6 +112,7 @@ describe("CanvasFrame", () => {
         type: "wraps-canvas:commit",
         id: "0.0#h",
         runs: [{ type: "text", text: "x", marks: [] }],
+        seq: 1,
         nonce: old,
       },
       w
@@ -125,7 +126,7 @@ describe("CanvasFrame", () => {
     expect(props.onSelect).toHaveBeenCalledWith("0.0#h");
   });
 
-  it("passes an edit request on with its resolved id, the island's messages with the id it sent, and drops runs that don't parse", () => {
+  it("passes an edit request on with its resolved id, the island's messages with the id it sent, and drops runs that don't parse or a commit with no seq", () => {
     const { send, props } = mount();
     const runs = [
       { type: "text", text: "Hi ", marks: [] },
@@ -133,7 +134,7 @@ describe("CanvasFrame", () => {
     ];
     send({ type: "wraps-canvas:edit-request", id: "0.0#old" });
     send({ type: "wraps-canvas:editing", id: "0.0#h" });
-    send({ type: "wraps-canvas:commit", id: "0.0#h", runs });
+    send({ type: "wraps-canvas:commit", id: "0.0#h", runs, seq: 1 });
     send({ type: "wraps-canvas:cancelled", id: "0.0#h" });
     send({ type: "wraps-canvas:island-error", message: "boom" });
     // A run the inline schema doesn't know, and an id that isn't in the tree.
@@ -141,20 +142,24 @@ describe("CanvasFrame", () => {
       type: "wraps-canvas:commit",
       id: "0.0#h",
       runs: [{ type: "html", html: "<b>x</b>", marks: [] }],
+      seq: 2,
     });
+    // A commit must say which it is, so the answer can name it.
+    send({ type: "wraps-canvas:commit", id: "0.0#h", runs });
+    send({ type: "wraps-canvas:commit", id: "0.0#h", runs, seq: "3" });
     send({ type: "wraps-canvas:island-error", message: "x".repeat(201) });
     send({ type: "wraps-canvas:held", id: "0.0#h", extra: true });
     // An edit request for an id the tree doesn't have is dropped; the island's messages name the session's block
     // even once the tree moved on (after a 409), and the session checks them.
     send({ type: "wraps-canvas:edit-request", id: "9.9#zz" });
-    send({ type: "wraps-canvas:commit", id: "9.9#zz", runs });
+    send({ type: "wraps-canvas:commit", id: "9.9#zz", runs, seq: 4 });
     send({ type: "wraps-canvas:cancelled", id: "9.9#zz" });
     send({ type: "wraps-canvas:held", id: "9.9#zz" });
     expect(props.edits.onEditRequest.mock.calls).toEqual([["0.0#h"]]);
     expect(props.edits.onEditing.mock.calls).toEqual([["0.0#h"]]);
     expect(props.edits.onCommit.mock.calls).toEqual([
-      ["0.0#h", runs],
-      ["9.9#zz", runs],
+      ["0.0#h", runs, 1],
+      ["9.9#zz", runs, 4],
     ]);
     expect(props.edits.onCancelled.mock.calls).toEqual([["0.0#h"], ["9.9#zz"]]);
     expect(props.edits.onHeld.mock.calls).toEqual([["9.9#zz"]]);

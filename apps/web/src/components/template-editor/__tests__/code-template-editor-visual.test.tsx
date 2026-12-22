@@ -148,6 +148,7 @@ vi.mock("../code-template-toolbar", () => ({
     view,
     views,
     saveStatus,
+    lastSavedAt,
     onViewChange,
     onPublish,
     onSendTest,
@@ -157,6 +158,7 @@ vi.mock("../code-template-toolbar", () => ({
     view: string;
     views?: string[];
     saveStatus: string;
+    lastSavedAt?: Date;
     onViewChange: (v: string) => void;
     onPublish: () => void;
     onSendTest: () => void;
@@ -166,6 +168,7 @@ vi.mock("../code-template-toolbar", () => ({
     <div>
       <output aria-label="current view">{view}</output>
       <output aria-label="save status">{saveStatus}</output>
+      <output aria-label="last saved">{lastSavedAt ? "set" : ""}</output>
       <button onClick={onPublish} type="button">
         publish
       </button>
@@ -737,6 +740,7 @@ describe("CodeTemplateEditor: the Visual view", () => {
       fromFrame(frame, {
         type: "wraps-canvas:commit",
         id: "0.0#h",
+        seq: 1,
         runs: [{ type: "text", text: "Welcome {{x}}", marks: [] }],
       });
       await waitFor(() =>
@@ -753,10 +757,10 @@ describe("CodeTemplateEditor: the Visual view", () => {
       });
       return {
         api,
-        /** Nothing told the island to drop the text, and the frame kept its document. */
         /** Escape in the island: it tells the dashboard the edit was discarded. */
         escape: () =>
           fromFrame(frame, { type: "wraps-canvas:cancelled", id: "0.0#h" }),
+        /** Nothing told the island to drop the text, and the frame kept its document. */
         expectTextKept: () => {
           expect(commands("wraps-canvas:cancel")).toHaveLength(0);
           expect(commands("wraps-canvas:saved")).toHaveLength(0);
@@ -840,6 +844,132 @@ describe("CodeTemplateEditor: the Visual view", () => {
       await waitFor(() => expect(saveStatus()).toBe("saved"));
     });
 
+    it("the Save failed an exit showed stays when the refused text is lost with its frame", async () => {
+      await refusedSession();
+      fireEvent.click(screen.getByText("publish"));
+      await settled();
+      expect(saveStatus()).toBe("error");
+      // A new document in the frame: the island and the text in it are gone.
+      act(() => {
+        screen.getByTitle("Template canvas").dispatchEvent(new Event("load"));
+      });
+      expect(await screen.findByText(NOTICES.editLost)).toBeTruthy();
+      expect(saveStatus()).toBe("error");
+    });
+
+    /**
+     * A refused text edit that an exit stopped on ("Save failed"), then the
+     * tab goes hidden: the draft is kept (keepalive) and the editor reloads
+     * the kept template, which fails when `reloadFails`.
+     */
+    async function keepWhileTextHeld(reloadFails: boolean) {
+      let opCalls = 0;
+      const api = stubApi(editableTree, undefined, () => {
+        opCalls += 1;
+        return opCalls === 1
+          ? Promise.resolve(
+              json(200, { seq: 1, turnId: "t", bundleHash: "bh-1" })
+            )
+          : REFUSAL();
+      });
+      const reloads = () =>
+        api.of((c) => c.url === "/api/acme/emails/templates/t1");
+      if (reloadFails) {
+        const stubbed = globalThis.fetch;
+        vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+          const response = await stubbed(url, init);
+          return url === "/api/acme/emails/templates/t1"
+            ? json(500, { error: "db timeout" })
+            : response;
+        });
+      }
+      renderEditor();
+      const frame = (await screen.findByTitle(
+        "Template canvas"
+      )) as HTMLIFrameElement;
+      await waitFor(() => expect(frameNonce(frame)).toBeTruthy());
+      const first = frameNonce(frame);
+      // An op lands first, so a draft is open for the keep.
+      await centreHeading(api);
+      await waitFor(() => expect(frameNonce(frame)).not.toBe(first));
+      act(() => {
+        frame.dispatchEvent(new Event("load"));
+      });
+      const posted = vi.spyOn(frame.contentWindow as Window, "postMessage");
+      posted.mockImplementation((m) => {
+        if ((m as { type?: string }).type === "wraps-canvas:finish") {
+          queueMicrotask(() =>
+            fromFrame(frame, { type: "wraps-canvas:held", id: "0.0#h" })
+          );
+        }
+      });
+      fromFrame(frame, { type: "wraps-canvas:edit-request", id: "0.0#h" });
+      await waitFor(() =>
+        expect(
+          posted.mock.calls.filter(
+            ([m]) => (m as { type?: string }).type === "wraps-canvas:edit"
+          )
+        ).toHaveLength(1)
+      );
+      fromFrame(frame, { type: "wraps-canvas:editing", id: "0.0#h" });
+      fromFrame(frame, {
+        type: "wraps-canvas:commit",
+        id: "0.0#h",
+        seq: 1,
+        runs: [{ type: "text", text: "Welcome {{x}}", marks: [] }],
+      });
+      await waitFor(() => expect(opCalls).toBe(2));
+      fireEvent.click(screen.getByText("tab code"));
+      await settled();
+      expect(saveStatus()).toBe("error");
+      expect(currentView()).toBe("visual");
+
+      Object.defineProperty(document, "visibilityState", {
+        configurable: true,
+        get: () => "hidden",
+      });
+      try {
+        act(() => {
+          document.dispatchEvent(new Event("visibilitychange"));
+        });
+        await waitFor(() => expect(keepsOf(api)).toHaveLength(1));
+        await waitFor(() => expect(reloads()).toHaveLength(1));
+      } finally {
+        Object.defineProperty(document, "visibilityState", {
+          configurable: true,
+          get: () => "visible",
+        });
+      }
+      return { api, frame, reloads };
+    }
+
+    it("the Save failed an exit showed stays through a keep made while the island still holds the refused text", async () => {
+      await keepWhileTextHeld(false);
+      // The keep's reload landed (it marks the last save), and still no "saved".
+      await waitFor(() =>
+        expect(screen.getByLabelText("last saved").textContent).toBe("set")
+      );
+      expect(saveStatus()).toBe("error");
+    });
+
+    it("a kept template that couldn't be reloaded keeps Save failed after the refused text edit is discarded", async () => {
+      const { frame, reloads } = await keepWhileTextHeld(true);
+      // The next exit tries the reload again, so the first one was recorded as failed.
+      fireEvent.click(screen.getByText("tab code"));
+      await waitFor(() => expect(reloads()).toHaveLength(2));
+      await waitFor(() =>
+        expect(toast.error).toHaveBeenCalledWith(
+          "Saved, but couldn't load the saved version",
+          expect.anything()
+        )
+      );
+      expect(currentView()).toBe("visual");
+      // Escape in the island: the refused text is discarded, but the kept source still isn't loaded.
+      fromFrame(frame, { type: "wraps-canvas:cancelled", id: "0.0#h" });
+      await act(async () => {});
+      expect(saveStatus()).toBe("error");
+    });
+
     it("Send test doesn't open the modal", async () => {
       const s = await refusedSession();
       fireEvent.click(screen.getByText("send test"));
@@ -911,6 +1041,53 @@ describe("CodeTemplateEditor: the Visual view", () => {
     }
   });
 
+  it("a template reload that timed out is aborted, so the next try sends a new request instead of waiting on the hung one", async () => {
+    const api = stubApi(editableTree);
+    const inner = globalThis.fetch;
+    const reloads: Array<AbortSignal | undefined> = [];
+    let hang = true;
+    vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
+      if (url !== "/api/acme/emails/templates/t1") {
+        return inner(url, init);
+      }
+      const signal = init?.signal ?? undefined;
+      reloads.push(signal);
+      if (!hang) {
+        return inner(url, init);
+      }
+      // Hangs until aborted, as a real request would.
+      return new Promise<Response>((_, reject) => {
+        signal?.addEventListener("abort", () =>
+          reject(new DOMException("aborted", "AbortError"))
+        );
+      });
+    });
+    renderEditor();
+    await centreHeading(api);
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      fireEvent.click(screen.getByText("tab code"));
+      await waitFor(() => expect(keepsOf(api)).toHaveLength(1));
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(EDITOR_TIMEOUT_MS);
+      });
+      await waitFor(() => expect(saveStatus()).toBe("error"));
+      expect(reloads).toHaveLength(1);
+      expect(reloads[0]?.aborted).toBe(true);
+
+      hang = false;
+      fireEvent.click(screen.getByText("tab code"));
+      const source = (await screen.findByLabelText(
+        "source"
+      )) as HTMLTextAreaElement;
+      expect(reloads).toHaveLength(2);
+      expect(source.value).toBe("kept source");
+      expect(currentView()).toBe("code");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("a text save whose draft_limit keep can't load the saved version ends refused with retry, not stuck saving", async () => {
     let opCalls = 0;
     const api = stubApi(editableTree, undefined, () => {
@@ -958,6 +1135,7 @@ describe("CodeTemplateEditor: the Visual view", () => {
       fromFrame(frame, {
         type: "wraps-canvas:commit",
         id: "0.0#h",
+        seq: 1,
         runs: [{ type: "text", text: "Welcome back", marks: [] }],
       });
       await waitFor(() => expect(keepsOf(api)).toHaveLength(1));

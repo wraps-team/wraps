@@ -13,6 +13,7 @@ import {
   CHANGED_ELSEWHERE,
   COULDNT_SAVE,
   FINISH_TIMEOUT_MS,
+  type FlushResult,
   IDLE_KEEP_MS,
   KEEP_RETRY_MS,
   NOTICES,
@@ -740,23 +741,23 @@ describe("useCanvasEditor", () => {
     expect(h.onKept).toHaveBeenCalledTimes(1);
   });
 
-  it("flush resolves false while the keep didn't land, and true once it did", async () => {
+  it("flush resolves keep while the keep didn't land, and saved once it did", async () => {
     const h = await mount();
     await selectHeading(h);
     await styleSelected(h, "textAlign", "center");
     await tick();
     api.s.override = (c) =>
       c.path.endsWith("/keep") ? { status: 429, body: {} } : undefined;
-    let closed: boolean | undefined;
+    let closed: FlushResult | undefined;
     await act(async () => {
       closed = await h.result.current.flush();
     });
-    expect(closed).toBe(false);
+    expect(closed).toBe("keep");
     api.s.override = undefined;
     await act(async () => {
       closed = await h.result.current.flush();
     });
-    expect(closed).toBe(true);
+    expect(closed).toBe("saved");
     expect(api.keeps()).toHaveLength(2);
   });
 
@@ -791,24 +792,24 @@ describe("useCanvasEditor", () => {
     expect(api.keeps()).toHaveLength(2);
   });
 
-  it("flush resolves false when a keep 409 drops the edits", async () => {
+  it("flush resolves keep when a keep 409 drops the edits", async () => {
     const h = await mount();
     await selectHeading(h);
     await styleSelected(h, "textAlign", "center");
     await tick();
     api.s.override = (c) =>
       c.path.endsWith("/keep") ? { status: 409, body: {} } : undefined;
-    let closed: boolean | undefined;
+    let closed: FlushResult | undefined;
     await act(async () => {
       closed = await h.result.current.flush();
     });
-    expect(closed).toBe(false);
+    expect(closed).toBe("keep");
     expect(h.result.current.notice?.message).toBe(NOTICES.droppedElsewhere);
     // Nothing is left open now, so the next flush has nothing to lose.
     await act(async () => {
       closed = await h.result.current.flush();
     });
-    expect(closed).toBe(true);
+    expect(closed).toBe("saved");
   });
 
   it("an unmount keep that gets a 429 arms no retry on the unmounted canvas", async () => {
@@ -1102,7 +1103,7 @@ describe("useCanvasEditor", () => {
         return undefined;
       };
       // The edit is made while the keep is out, so it queues behind it.
-      let flushed: Promise<boolean> = Promise.resolve(true);
+      let flushed: Promise<FlushResult> = Promise.resolve("keep");
       let queued: Promise<boolean> = Promise.resolve(true);
       await act(async () => {
         flushed = h.result.current.flush();
@@ -1111,7 +1112,7 @@ describe("useCanvasEditor", () => {
         );
       });
       await tick();
-      await expect(flushed).resolves.toBe(false);
+      await expect(flushed).resolves.toBe("keep");
       await expect(queued).resolves.toBe(false);
       expect(api.ops()).toHaveLength(1);
       expect(h.result.current.notice?.message).toBe(NOTICES.blockChanged);
@@ -1130,7 +1131,7 @@ describe("useCanvasEditor", () => {
         return undefined;
       };
       // The edit is made while the keep is out, so it queues behind it.
-      let flushed: Promise<boolean> = Promise.resolve(false);
+      let flushed: Promise<FlushResult> = Promise.resolve("keep");
       let queued: Promise<boolean> = Promise.resolve(true);
       await act(async () => {
         flushed = h.result.current.flush();
@@ -1139,7 +1140,7 @@ describe("useCanvasEditor", () => {
         );
       });
       await tick();
-      await expect(flushed).resolves.toBe(true);
+      await expect(flushed).resolves.toBe("saved");
       await expect(queued).resolves.toBe(false);
       expect(api.ops()).toHaveLength(1);
     });
@@ -1479,7 +1480,7 @@ describe("useCanvasEditor", () => {
     await expect(applied).resolves.toBe(false);
   });
 
-  it("a keep that never answers times out: flush resolves false", async () => {
+  it("a keep that never answers times out: flush resolves keep", async () => {
     const h = await mount();
     await selectHeading(h);
     await styleSelected(h, "textAlign", "center");
@@ -1488,7 +1489,7 @@ describe("useCanvasEditor", () => {
       c.path.endsWith("/keep")
         ? new Promise<Reply>(() => undefined)
         : undefined;
-    let settled: boolean | null = null;
+    let settled: FlushResult | null = null;
     await act(async () => {
       h.result.current.flush().then((ok) => {
         settled = ok;
@@ -1497,7 +1498,7 @@ describe("useCanvasEditor", () => {
     await tick(SLOW_TIMEOUT_MS - 1);
     expect(settled).toBeNull();
     await tick(1);
-    expect(settled).toBe(false);
+    expect(settled).toBe("keep");
   });
   describe("a failed render or tree read never leaves the canvas stuck or pointing at another block", () => {
     /** Undo after one edit: blocks move, so the frame is shifted until a render lands. */
@@ -1862,6 +1863,8 @@ describe("useCanvasEditor text edits", () => {
     const posted: FrameCommand[] = [];
     let island: { id: string; state: "editing" | "saving" | "refused" } | null =
       null;
+    // Numbers the stand-in island's commits, as the island does.
+    let commits = 0;
     const edits = () => h.result.current.frameEdits;
     const channel = {
       post: vi.fn((c: FrameCommand) => {
@@ -1885,7 +1888,8 @@ describe("useCanvasEditor text edits", () => {
             edits().onHeld(id);
           } else if (state === "editing" && onFinish === "commit") {
             island.state = "saving";
-            edits().onCommit(id, RUNS);
+            commits += 1;
+            edits().onCommit(id, RUNS, commits);
           } else if (state === "editing") {
             island = null;
             edits().onCancelled(id);
@@ -1927,7 +1931,8 @@ describe("useCanvasEditor text edits", () => {
         const at = island;
         if (at && at.state !== "saving") {
           at.state = "saving";
-          act(() => edits().onCommit(at.id, runs));
+          commits += 1;
+          act(() => edits().onCommit(at.id, runs, commits));
         }
       },
       /** Escape in the island. */
@@ -1975,8 +1980,8 @@ describe("useCanvasEditor text edits", () => {
     expect(frame.channel.focus).toHaveBeenCalled();
     expect(h.result.current.textEdit).toEqual({ phase: "open", id });
     await act(async () => {
-      h.result.current.frameEdits.onCommit(id, RUNS);
-      h.result.current.frameEdits.onCommit(id, RUNS);
+      h.result.current.frameEdits.onCommit(id, RUNS, 1);
+      h.result.current.frameEdits.onCommit(id, RUNS, 2);
     });
     await tick(RENDER_DEBOUNCE_MS);
     expect(api.ops().map((c) => (c.body as { ops: unknown[] }).ops)).toEqual([
@@ -2017,14 +2022,14 @@ describe("useCanvasEditor text edits", () => {
   it("drops a commit with no session, for another block, or after the session ended", async () => {
     const h = await mount();
     bindFrame(h);
-    act(() => h.result.current.frameEdits.onCommit(block(), RUNS));
+    act(() => h.result.current.frameEdits.onCommit(block(), RUNS, 1));
     await openEdit(h);
-    act(() => h.result.current.frameEdits.onCommit("0.0#a1", RUNS));
+    act(() => h.result.current.frameEdits.onCommit("0.0#a1", RUNS, 1));
     act(() => h.result.current.frameEdits.onCancelled("0.0#a1"));
     expect(h.result.current.textEdit?.phase).toBe("open");
     act(() => h.result.current.frameEdits.onCancelled(block()));
     expect(h.result.current.textEdit).toBeNull();
-    act(() => h.result.current.frameEdits.onCommit(block(), RUNS));
+    act(() => h.result.current.frameEdits.onCommit(block(), RUNS, 1));
     await tick();
     expect(api.ops()).toHaveLength(0);
   });
@@ -2075,12 +2080,12 @@ describe("useCanvasEditor text edits", () => {
     const h = await mount();
     bindFrame(h, "commit");
     await openEdit(h);
-    let kept: Promise<boolean> = Promise.resolve(false);
+    let kept: Promise<FlushResult> = Promise.resolve("keep");
     await act(async () => {
       kept = h.result.current.flush();
     });
     await tick();
-    await expect(kept).resolves.toBe(true);
+    await expect(kept).resolves.toBe("saved");
     expect(setInlines()).toHaveLength(1);
     const order = api.s.calls
       .filter((c) => c.path === "/ops" || c.path.endsWith("/keep"))
@@ -2095,7 +2100,7 @@ describe("useCanvasEditor text edits", () => {
     await openEdit(h);
     const id = block();
     await act(async () => {
-      h.result.current.frameEdits.onCommit(id, REFUSED_RUNS);
+      h.result.current.frameEdits.onCommit(id, REFUSED_RUNS, 1);
     });
     await tick();
     return {
@@ -2120,7 +2125,9 @@ describe("useCanvasEditor text edits", () => {
       "wraps-canvas:finish",
       "wraps-canvas:saved",
     ]);
-    expect(frame.answers()).toEqual([{ type: "wraps-canvas:saved", id }]);
+    expect(frame.answers()).toEqual([
+      { type: "wraps-canvas:saved", id, seq: expect.any(Number) },
+    ]);
     expect(setInlines()).toHaveLength(1);
     expect(h.result.current.textEdit).toBeNull();
   });
@@ -2136,7 +2143,7 @@ describe("useCanvasEditor text edits", () => {
     await tick();
     expect(h.result.current.textEdit).toEqual({ phase: "saving", id });
     // A second commit while saving is dropped.
-    act(() => h.result.current.frameEdits.onCommit(id, RUNS));
+    act(() => h.result.current.frameEdits.onCommit(id, RUNS, 1));
     await tick(RENDER_DEBOUNCE_MS);
     expect(setInlines()).toHaveLength(1);
     expect(frame.answers()).toEqual([]);
@@ -2145,7 +2152,9 @@ describe("useCanvasEditor text edits", () => {
       release();
     });
     await tick();
-    expect(frame.answers()).toEqual([{ type: "wraps-canvas:saved", id }]);
+    expect(frame.answers()).toEqual([
+      { type: "wraps-canvas:saved", id, seq: expect.any(Number) },
+    ]);
     expect(h.result.current.textEdit).toBeNull();
     expect(api.renders()).toHaveLength(renders + 1);
   });
@@ -2183,7 +2192,7 @@ describe("useCanvasEditor text edits", () => {
     expect(h.result.current.selectedId).toBe(block());
   });
 
-  it("a commit the engine refuses keeps the island open with the reason: no render, no reload, and flush resolves false without keeping", async () => {
+  it("a commit the engine refuses keeps the island open with the reason: no render, no reload, and flush resolves text without keeping", async () => {
     const h = await mount();
     await selectHeading(h);
     await styleSelected(h, "padding", "8px");
@@ -2194,6 +2203,7 @@ describe("useCanvasEditor text edits", () => {
     expect(frame.answers()).toEqual([
       {
         type: "wraps-canvas:refused",
+        seq: expect.any(Number),
         id,
         reason: "<A> only takes plain text",
         retry: true,
@@ -2202,12 +2212,12 @@ describe("useCanvasEditor text edits", () => {
     expect(h.result.current.textEdit).toEqual({ phase: "refused", id });
     expect(h.result.current.opError).toBeNull();
     expect(api.renders()).toHaveLength(renders);
-    let flushed: Promise<boolean> = Promise.resolve(true);
+    let flushed: Promise<FlushResult> = Promise.resolve("keep");
     await act(async () => {
       flushed = h.result.current.flush();
     });
     await tick();
-    await expect(flushed).resolves.toBe(false);
+    await expect(flushed).resolves.toBe("text");
     expect(h.result.current.notice?.message).toBe(NOTICES.fixText);
     // The unchanged runs aren't sent again, and the draft isn't kept without them.
     expect(setInlines()).toHaveLength(1);
@@ -2230,14 +2240,18 @@ describe("useCanvasEditor text edits", () => {
     frame.enter(REFUSED_RUNS);
     await tick();
     expect(setInlines()).toHaveLength(2);
-    expect(frame.answers().at(-1)).toEqual({ type: "wraps-canvas:saved", id });
+    expect(frame.answers().at(-1)).toEqual({
+      type: "wraps-canvas:saved",
+      id,
+      seq: expect.any(Number),
+    });
     expect(h.result.current.textEdit).toBeNull();
-    let flushed: Promise<boolean> = Promise.resolve(false);
+    let flushed: Promise<FlushResult> = Promise.resolve("keep");
     await act(async () => {
       flushed = h.result.current.flush();
     });
     await tick();
-    await expect(flushed).resolves.toBe(true);
+    await expect(flushed).resolves.toBe("saved");
     expect(api.keeps()).toHaveLength(1);
   });
 
@@ -2310,7 +2324,7 @@ describe("useCanvasEditor text edits", () => {
       return CONFLICT;
     };
     await act(async () => {
-      h.result.current.frameEdits.onCommit(id, RUNS);
+      h.result.current.frameEdits.onCommit(id, RUNS, 1);
     });
     await tick();
     return id;
@@ -2343,6 +2357,7 @@ describe("useCanvasEditor text edits", () => {
     expect(frame.answers()).toEqual([
       {
         type: "wraps-canvas:refused",
+        seq: expect.any(Number),
         id,
         reason: CHANGED_ELSEWHERE,
         retry: true,
@@ -2357,30 +2372,35 @@ describe("useCanvasEditor text edits", () => {
     expect((api.ops().at(-1)?.body as { bundleHash: string }).bundleHash).toBe(
       "hash-elsewhere"
     );
-    expect(frame.answers().at(-1)).toEqual({ type: "wraps-canvas:saved", id });
+    expect(frame.answers().at(-1)).toEqual({
+      type: "wraps-canvas:saved",
+      id,
+      seq: expect.any(Number),
+    });
     expect(h.result.current.textEdit).toBeNull();
     // The render held since the 409 runs once the session ends.
     expect(api.renders().length).toBeGreaterThan(renders);
   });
 
-  it("a 409 whose tree no longer has the block: refused without retry, flush resolves false, and Escape closes and renders", async () => {
+  it("a 409 whose tree no longer has the block: refused without retry, flush resolves text, and Escape closes and renders", async () => {
     const h = await mount();
     const frame = bindFrame(h);
     const id = await conflictedCommit(h, () => elsewhere("0.1#gone"));
     expect(frame.answers()).toEqual([
       {
         type: "wraps-canvas:refused",
+        seq: expect.any(Number),
         id,
         reason: CHANGED_ELSEWHERE,
         retry: false,
       },
     ]);
-    let flushed: Promise<boolean> = Promise.resolve(true);
+    let flushed: Promise<FlushResult> = Promise.resolve("keep");
     await act(async () => {
       flushed = h.result.current.flush();
     });
     await tick();
-    await expect(flushed).resolves.toBe(false);
+    await expect(flushed).resolves.toBe("text");
     expect(setInlines()).toHaveLength(1);
     const renders = api.renders().length;
     frame.escape();
@@ -2398,6 +2418,7 @@ describe("useCanvasEditor text edits", () => {
     expect(frame.answers()).toEqual([
       {
         type: "wraps-canvas:refused",
+        seq: expect.any(Number),
         id,
         reason: CHANGED_ELSEWHERE,
         retry: false,
@@ -2408,6 +2429,342 @@ describe("useCanvasEditor text edits", () => {
     await tick();
     expect(setInlines()).toHaveLength(1);
     expect(h.result.current.textEdit).toBeNull();
+  });
+
+  it("a 409 whose tree read fails: refused with Couldn't save and retry, and Enter sends it again at the hash it held", async () => {
+    const h = await mount();
+    const frame = bindFrame(h);
+    await openEdit(h);
+    const id = block();
+    const held = h.result.current.tree?.bundleHash;
+    api.s.override = (c) => {
+      if (c.path === "/ops") {
+        // Another editor saved: the server is at a hash this session never read.
+        api.s.version++;
+        api.s.override = (d) => {
+          if (d.path.startsWith("/tree")) {
+            api.s.override = undefined;
+            return { status: 500, body: { error: "internal" } };
+          }
+          return undefined;
+        };
+        return CONFLICT;
+      }
+      return undefined;
+    };
+    frame.enter(RUNS);
+    await tick();
+    expect(frame.answers()).toEqual([
+      {
+        type: "wraps-canvas:refused",
+        id,
+        reason: COULDNT_SAVE,
+        retry: true,
+        seq: expect.any(Number),
+      },
+    ]);
+    expect(h.result.current.textEdit).toEqual({ phase: "refused", id });
+    frame.enter(RUNS);
+    await tick();
+    expect(setInlines()).toHaveLength(2);
+    // Nothing was adopted: the retry sends the hash the session held.
+    expect((api.ops().at(-1)?.body as { bundleHash: string }).bundleHash).toBe(
+      held
+    );
+    expect(frame.answers().at(-1)).toEqual({
+      type: "wraps-canvas:saved",
+      id,
+      seq: expect.any(Number),
+    });
+  });
+
+  it("a 409 whose tree read lands but the block's text read fails: refused without retry", async () => {
+    const h = await mount();
+    const frame = bindFrame(h);
+    await openEdit(h);
+    const id = block();
+    api.s.override = (c) => {
+      if (c.path !== "/ops") {
+        return undefined;
+      }
+      api.s.override = (d) => {
+        if (d.path.startsWith("/tree")) {
+          return { status: 200, body: elsewhere(id) };
+        }
+        if (d.path.startsWith("/inline")) {
+          api.s.override = undefined;
+          return { status: 500, body: { error: "internal" } };
+        }
+        return undefined;
+      };
+      return CONFLICT;
+    };
+    frame.enter(RUNS);
+    await tick();
+    expect(frame.answers()).toEqual([
+      {
+        type: "wraps-canvas:refused",
+        seq: expect.any(Number),
+        id,
+        reason: CHANGED_ELSEWHERE,
+        retry: false,
+      },
+    ]);
+    expect(h.result.current.tree?.bundleHash).toBe("hash-elsewhere");
+  });
+
+  describe("a 409 compares the block's runs with their marks' keys", () => {
+    /** A link kept from the block's source: its key is where its element starts. */
+    const linked = (key: string) => [
+      { type: "text", text: "Read ", marks: [] },
+      {
+        type: "text",
+        text: "the guide",
+        marks: [{ type: "link", href: "https://example.com", key }],
+      },
+    ];
+
+    /** The session opens on `linked("e12")`, then its commit 409s and the block reads `after`. */
+    async function conflictOverLink(h: Hook, after: unknown[]) {
+      const frame = bindFrame(h);
+      api.s.override = (c) => {
+        if (!c.path.startsWith("/inline")) {
+          return undefined;
+        }
+        api.s.override = undefined;
+        return {
+          status: 200,
+          body: {
+            ok: true,
+            bundleHash: `hash-${api.s.version}`,
+            blockId: block(),
+            runs: linked("e12"),
+            stringOnly: false,
+            plainOnly: false,
+            stringOnlyKeys: [],
+            newStringOnlyMarks: [],
+            keyNodeIds: { e12: `0.1.0#l${api.s.version}` },
+            variables: [],
+          },
+        };
+      };
+      const id = await conflictedCommit(
+        h,
+        (blockId) => elsewhere(blockId),
+        after
+      );
+      return { frame, id };
+    }
+
+    it("only the mark's key moved (its element starts elsewhere now): refused without retry", async () => {
+      const h = await mount();
+      const { frame, id } = await conflictOverLink(h, linked("e14"));
+      expect(frame.answers()).toEqual([
+        {
+          type: "wraps-canvas:refused",
+          seq: expect.any(Number),
+          id,
+          reason: CHANGED_ELSEWHERE,
+          retry: false,
+        },
+      ]);
+    });
+
+    it("the same runs and key: refused with retry", async () => {
+      const h = await mount();
+      const { frame, id } = await conflictOverLink(h, linked("e12"));
+      expect(frame.answers()).toEqual([
+        {
+          type: "wraps-canvas:refused",
+          seq: expect.any(Number),
+          id,
+          reason: CHANGED_ELSEWHERE,
+          retry: true,
+        },
+      ]);
+    });
+  });
+
+  /**
+   * A commit queued behind a keep that 409s: the keep drops the draft and
+   * takes in the template as another editor left it (the block still there,
+   * with `runs`), which drops the commit's target before any `/ops` is sent.
+   * The keep is the retry of one that got a 429 after the session started.
+   */
+  async function commitBehindAKeepConflict(h: Hook, runs: unknown[]) {
+    const frame = bindFrame(h);
+    await selectHeading(h);
+    await styleSelected(h, "padding", "8px");
+    await tick(RENDER_DEBOUNCE_MS);
+    let answerKeep: (reply: Reply) => void = () => undefined;
+    api.s.override = (c) =>
+      c.path.endsWith("/keep")
+        ? new Promise<Reply>((resolve) => {
+            answerKeep = resolve;
+          })
+        : undefined;
+    await tick(IDLE_KEEP_MS);
+    expect(api.keeps()).toHaveLength(1);
+    await act(async () => {
+      h.result.current.requestEdit(block());
+    });
+    await act(async () => {
+      answerKeep({ status: 429, body: { error: "rate_limited" } });
+    });
+    await tick();
+    expect(h.result.current.textEdit?.phase).toBe("open");
+    const id = block();
+    await tick(KEEP_RETRY_MS);
+    expect(api.keeps()).toHaveLength(2);
+    frame.enter(RUNS);
+    await tick();
+    expect(h.result.current.textEdit?.phase).toBe("saving");
+    api.s.override = refreshedTo(id, elsewhere(id), runs);
+    await act(async () => {
+      answerKeep(CONFLICT);
+    });
+    await tick();
+    // The target was dropped: the commit never reached the API.
+    expect(setInlines()).toHaveLength(0);
+    return { frame, id };
+  }
+
+  it("a commit whose target a keep's conflict dropped, with the block's text changed elsewhere: refused without retry", async () => {
+    const h = await mount();
+    const { frame, id } = await commitBehindAKeepConflict(h, [
+      { type: "text", text: "Hello from elsewhere", marks: [] },
+    ]);
+    expect(frame.answers()).toEqual([
+      expect.objectContaining({
+        type: "wraps-canvas:refused",
+        id,
+        retry: false,
+      }),
+    ]);
+    expect(h.result.current.textEdit).toEqual({ phase: "refused", id });
+  });
+
+  it("a commit whose target a keep's conflict dropped, with the block's text unchanged: refused with retry, and Enter saves it", async () => {
+    const h = await mount();
+    const { frame, id } = await commitBehindAKeepConflict(h, HELLO);
+    expect(frame.answers()).toEqual([
+      expect.objectContaining({
+        type: "wraps-canvas:refused",
+        id,
+        retry: true,
+      }),
+    ]);
+    frame.enter(RUNS);
+    await tick();
+    expect(setInlines()).toHaveLength(1);
+    expect(frame.answers().at(-1)).toEqual({
+      type: "wraps-canvas:saved",
+      id,
+      seq: expect.any(Number),
+    });
+  });
+
+  /**
+   * A keep that 429ed as the session opened retries while it is open, and its
+   * 409 takes in the template as another editor left it, before Enter: the
+   * block's id still resolves, with `runs` as its text there.
+   */
+  async function keepConflictWhileOpen(h: Hook, runs: unknown[]) {
+    const frame = bindFrame(h);
+    await selectHeading(h);
+    await styleSelected(h, "padding", "8px");
+    await tick(RENDER_DEBOUNCE_MS);
+    let answerKeep: (reply: Reply) => void = () => undefined;
+    api.s.override = (c) =>
+      c.path.endsWith("/keep")
+        ? new Promise<Reply>((resolve) => {
+            answerKeep = resolve;
+          })
+        : undefined;
+    await tick(IDLE_KEEP_MS);
+    await act(async () => {
+      h.result.current.requestEdit(block());
+    });
+    await act(async () => {
+      answerKeep({ status: 429, body: { error: "rate_limited" } });
+    });
+    await tick();
+    expect(h.result.current.textEdit?.phase).toBe("open");
+    const id = block();
+    await tick(KEEP_RETRY_MS);
+    expect(api.keeps()).toHaveLength(2);
+    api.s.override = refreshedTo(id, elsewhere(id), runs);
+    await act(async () => {
+      answerKeep(CONFLICT);
+    });
+    await tick();
+    expect(h.result.current.textEdit).toEqual({ phase: "open", id });
+    return { frame, id };
+  }
+
+  it("a changed template taken in while the island is open, with the block's text changed elsewhere: Enter is refused without retry and sends nothing", async () => {
+    const h = await mount();
+    const { frame, id } = await keepConflictWhileOpen(h, [
+      { type: "text", text: "Hello from elsewhere", marks: [] },
+    ]);
+    frame.enter(RUNS);
+    await tick();
+    expect(setInlines()).toHaveLength(0);
+    expect(frame.answers()).toEqual([
+      expect.objectContaining({
+        type: "wraps-canvas:refused",
+        id,
+        reason: CHANGED_ELSEWHERE,
+        retry: false,
+      }),
+    ]);
+    expect(h.result.current.textEdit).toEqual({ phase: "refused", id });
+  });
+
+  it("a changed template taken in while the island is open, and the block's text can't be read: Couldn't save, with retry, and the next Enter compares again", async () => {
+    const h = await mount();
+    const { frame, id } = await keepConflictWhileOpen(h, HELLO);
+    const unchanged = api.s.override;
+    api.s.override = (c) =>
+      c.path.startsWith("/inline")
+        ? { status: 500, body: { error: "internal", message: "db timeout" } }
+        : undefined;
+    frame.enter(RUNS);
+    await tick();
+    expect(setInlines()).toHaveLength(0);
+    expect(frame.answers()).toEqual([
+      expect.objectContaining({
+        type: "wraps-canvas:refused",
+        id,
+        reason: COULDNT_SAVE,
+        retry: true,
+      }),
+    ]);
+    api.s.override = unchanged;
+    const reads = api.inlines().length;
+    frame.enter(RUNS);
+    await tick();
+    expect(api.inlines()).toHaveLength(reads + 1);
+    expect(setInlines()).toHaveLength(1);
+    expect(frame.answers().at(-1)).toEqual({
+      type: "wraps-canvas:saved",
+      id,
+      seq: expect.any(Number),
+    });
+  });
+
+  it("a changed template taken in while the island is open, with the block's text unchanged: Enter saves at the new bundleHash", async () => {
+    const h = await mount();
+    const { frame, id } = await keepConflictWhileOpen(h, HELLO);
+    frame.enter(RUNS);
+    await tick();
+    expect(setInlines()).toHaveLength(1);
+    expect(api.ops().at(-1)?.body).toMatchObject({
+      bundleHash: "hash-elsewhere",
+    });
+    expect(frame.answers()).toEqual([
+      { type: "wraps-canvas:saved", id, seq: expect.any(Number) },
+    ]);
   });
 
   it("refused, Enter, refused again, then Escape: each refusal keeps the island open, and Escape ends the session so exits go ahead", async () => {
@@ -2424,44 +2781,86 @@ describe("useCanvasEditor text edits", () => {
     expect(h.result.current.textEdit).toEqual({ phase: "refused", id });
     frame.escape();
     expect(h.result.current.textEdit).toBeNull();
-    let flushed: Promise<boolean> = Promise.resolve(false);
+    let flushed: Promise<FlushResult> = Promise.resolve("keep");
     await act(async () => {
       flushed = h.result.current.flush();
     });
     await tick();
-    await expect(flushed).resolves.toBe(true);
+    await expect(flushed).resolves.toBe("saved");
     expect(setInlines()).toHaveLength(2);
   });
 
+  /**
+   * Every reason the island shows is written for the person: the engine's own
+   * refusal of the runs, or one of these. No API or developer text.
+   */
   it.each([
     [
       "a 429",
       {
         status: 429,
-        body: { error: "rate_limited", message: "Too many changes" },
+        body: { error: "Compile rate limit exceeded: 60 per minute" },
       },
-      "Too many changes",
+      "Too many changes at once",
+      true,
     ],
     [
-      "a 422 draft_open",
+      // The template with the runs in it didn't parse or hash: other text may
+      // go in, so Enter may send again.
+      "a 422 invalid_op naming no op (the template with the runs didn't parse)",
       {
         status: 422,
         body: {
           error: "invalid_op",
-          message: "turn t has an open draft",
+          message: 'Unexpected token, expected "}" (12:4)',
           opIndex: null,
         },
       },
-      "turn t has an open draft",
+      "The template can't take this edit",
+      true,
+    ],
+    [
+      // The route's own check of the op, before the engine: its text is the schema's.
+      "a 422 invalid_op whose op didn't pass the op schema",
+      {
+        status: 422,
+        body: {
+          error: "invalid_op",
+          message:
+            "op 0 is invalid: Invalid input; Too big: expected string to have <=2048 characters",
+          opIndex: 0,
+        },
+      },
+      "The template can't take this edit",
+      true,
+    ],
+    [
+      "a 422 draft_limit with no draft open",
+      {
+        status: 422,
+        body: {
+          error: "draft_limit",
+          message: "at most 20 open drafts per template; keep or discard one",
+        },
+      },
+      "Too many unsaved edits are open on this template",
+      false,
     ],
     [
       "another failure",
       { status: 422, body: { error: "validation", message: "Bad runs" } },
-      "Bad runs",
+      COULDNT_SAVE,
+      true,
+    ],
+    [
+      "a 500",
+      { status: 500, body: { error: "internal", message: "db timeout" } },
+      COULDNT_SAVE,
+      true,
     ],
   ] as const)(
-    "%s keeps the island open with the reason and retry, and shows no op error",
-    async (_name, reply, reason) => {
+    "%s keeps the island open with a reason for the person, and shows no op error",
+    async (_name, reply, reason, retry) => {
       const h = await mount();
       const frame = bindFrame(h);
       api.s.override = (c) => (c.path === "/ops" ? reply : undefined);
@@ -2471,12 +2870,129 @@ describe("useCanvasEditor text edits", () => {
       frame.enter(RUNS);
       await tick();
       expect(frame.answers()).toEqual([
-        { type: "wraps-canvas:refused", id, reason, retry: true },
+        {
+          type: "wraps-canvas:refused",
+          id,
+          reason,
+          retry,
+          seq: expect.any(Number),
+        },
       ]);
+      expect(h.result.current.textEdit).toEqual({ phase: "refused", id });
       expect(h.result.current.opError).toBeNull();
       expect(api.renders()).toHaveLength(renders);
+      expect(api.keeps()).toHaveLength(0);
     }
   );
+
+  it("a draft_limit whose keep fails: Couldn't save, with retry, and the island keeps the text", async () => {
+    const h = await mount();
+    const frame = bindFrame(h);
+    await selectHeading(h);
+    await styleSelected(h, "padding", "8px");
+    await tick(RENDER_DEBOUNCE_MS);
+    api.s.override = (c) => {
+      if (c.path === "/ops") {
+        return {
+          status: 422,
+          body: {
+            error: "draft_limit",
+            message: "at most 100 changes per draft; keep or discard it",
+          },
+        };
+      }
+      if (c.path.endsWith("/keep")) {
+        return { status: 500, body: { error: "internal" } };
+      }
+      return undefined;
+    };
+    await openEdit(h);
+    const id = block();
+    frame.enter(RUNS);
+    await tick();
+    expect(api.keeps()).toHaveLength(1);
+    expect(frame.answers()).toEqual([
+      {
+        type: "wraps-canvas:refused",
+        id,
+        reason: COULDNT_SAVE,
+        retry: true,
+        seq: expect.any(Number),
+      },
+    ]);
+    expect(h.result.current.textEdit).toEqual({ phase: "refused", id });
+  });
+
+  it("an ops reply that doesn't parse is refused as Couldn't save, and stays a refusal: nothing to undo", async () => {
+    const h = await mount();
+    const frame = bindFrame(h);
+    api.s.override = (c) =>
+      c.path === "/ops"
+        ? { status: 200, body: { unexpected: true } }
+        : undefined;
+    await openEdit(h);
+    const id = block();
+    frame.enter(RUNS);
+    await tick();
+    expect(frame.answers()).toEqual([
+      expect.objectContaining({
+        type: "wraps-canvas:refused",
+        id,
+        reason: COULDNT_SAVE,
+      }),
+    ]);
+    expect(h.result.current.textEdit?.phase).toBe("refused");
+    expect(h.result.current.canUndo).toBe(false);
+  });
+
+  it("an ops reply that doesn't parse, whose re-read takes in a moved template: refused without retry, the edit may have landed", async () => {
+    const h = await mount();
+    const frame = bindFrame(h);
+    await openEdit(h);
+    const id = block();
+    api.s.override = (c) => {
+      if (c.path !== "/ops") {
+        return undefined;
+      }
+      // The op landed (the hash moved), but the reply isn't one the editor reads.
+      api.s.override = refreshedTo(id, elsewhere(id), [
+        { type: "text", text: "Hello there", marks: [] },
+      ]);
+      return { status: 200, body: { unexpected: true } };
+    };
+    frame.enter(RUNS);
+    await tick();
+    expect(frame.answers()).toEqual([
+      expect.objectContaining({
+        type: "wraps-canvas:refused",
+        id,
+        reason: COULDNT_SAVE,
+        retry: false,
+      }),
+    ]);
+    expect(setInlines()).toHaveLength(1);
+  });
+
+  it("an ops reply that doesn't parse, whose re-read finds the template as it was: refused with retry", async () => {
+    const h = await mount();
+    const frame = bindFrame(h);
+    api.s.override = (c) =>
+      c.path === "/ops"
+        ? { status: 200, body: { unexpected: true } }
+        : undefined;
+    await openEdit(h);
+    const id = block();
+    frame.enter(RUNS);
+    await tick();
+    expect(frame.answers()).toEqual([
+      expect.objectContaining({
+        type: "wraps-canvas:refused",
+        id,
+        reason: COULDNT_SAVE,
+        retry: true,
+      }),
+    ]);
+  });
 
   it("an op that never answers times out into Couldn't save, never stuck saving", async () => {
     const h = await mount();
@@ -2490,12 +3006,18 @@ describe("useCanvasEditor text edits", () => {
     expect(h.result.current.textEdit).toEqual({ phase: "saving", id });
     await tick(1);
     expect(frame.answers()).toEqual([
-      { type: "wraps-canvas:refused", id, reason: COULDNT_SAVE, retry: true },
+      {
+        type: "wraps-canvas:refused",
+        id,
+        reason: COULDNT_SAVE,
+        retry: true,
+        seq: expect.any(Number),
+      },
     ]);
     expect(h.result.current.textEdit).toEqual({ phase: "refused", id });
   });
 
-  it("a finish the frame never answers refuses with Couldn't save: no cancel, no keep, flush resolves false", async () => {
+  it("a finish the frame never answers refuses with Couldn't save: no cancel, no keep, flush resolves text", async () => {
     const h = await mount();
     const frame = bindFrame(h, "silent");
     await selectHeading(h);
@@ -2503,14 +3025,14 @@ describe("useCanvasEditor text edits", () => {
     await tick(RENDER_DEBOUNCE_MS);
     await openEdit(h);
     const id = block();
-    let kept: Promise<boolean> = Promise.resolve(true);
+    let kept: Promise<FlushResult> = Promise.resolve("keep");
     await act(async () => {
       kept = h.result.current.flush();
     });
     await tick(FINISH_TIMEOUT_MS - 1);
     expect(frame.answers()).toEqual([]);
     await tick(1);
-    await expect(kept).resolves.toBe(false);
+    await expect(kept).resolves.toBe("text");
     expect(frame.answers()).toEqual([
       { type: "wraps-canvas:refused", id, reason: COULDNT_SAVE, retry: true },
     ]);
@@ -2522,17 +3044,106 @@ describe("useCanvasEditor text edits", () => {
     expect(h.result.current.textEdit).toEqual({ phase: "refused", id });
   });
 
+  /** A flush whose finish wait runs out; resolves its outcome. */
+  async function flushTimedOut(h: Hook) {
+    let flushed: Promise<FlushResult> = Promise.resolve("keep");
+    await act(async () => {
+      flushed = h.result.current.flush();
+    });
+    await tick(FINISH_TIMEOUT_MS);
+    return flushed;
+  }
+
+  it("each finish the frame never answers refuses again, so an island still waiting on a dropped commit hears back", async () => {
+    const h = await mount();
+    const frame = bindFrame(h, "silent");
+    await openEdit(h);
+    const refusal = {
+      type: "wraps-canvas:refused",
+      id: block(),
+      reason: COULDNT_SAVE,
+      retry: true,
+    };
+    await expect(flushTimedOut(h)).resolves.toBe("text");
+    expect(frame.answers()).toEqual([refusal]);
+    await expect(flushTimedOut(h)).resolves.toBe("text");
+    expect(frame.answers()).toEqual([refusal, refusal]);
+  });
+
+  it("a finish the frame never answers after a refusal without retry refuses again without retry, for the same reason", async () => {
+    const h = await mount();
+    const frame = bindFrame(h, "silent");
+    const id = await conflictedCommit(h, () => elsewhere("0.1#gone"));
+    expect(frame.answers()).toHaveLength(1);
+    await expect(flushTimedOut(h)).resolves.toBe("text");
+    expect(frame.answers().slice(1)).toEqual([
+      {
+        type: "wraps-canvas:refused",
+        id,
+        reason: CHANGED_ELSEWHERE,
+        retry: false,
+      },
+    ]);
+  });
+
+  it("a finish the frame answers held isn't refused again", async () => {
+    const h = await mount();
+    const frame = bindFrame(h);
+    await refusedCommit(h);
+    expect(frame.answers()).toHaveLength(1);
+    await expect(flushTimedOut(h)).resolves.toBe("text");
+    expect(frame.answers()).toHaveLength(1);
+  });
+
+  it("an answer names the commit it answers: a refusal echoes its seq", async () => {
+    const h = await mount();
+    const frame = bindFrame(h);
+    api.s.override = (c) => (c.path === "/ops" ? REFUSAL : undefined);
+    await openEdit(h);
+    const id = block();
+    act(() => h.result.current.frameEdits.onCommit(id, REFUSED_RUNS, 4));
+    await tick();
+    expect(frame.answers()).toEqual([
+      expect.objectContaining({ type: "wraps-canvas:refused", id, seq: 4 }),
+    ]);
+  });
+
+  it("a commit that reaches the editor after its finish timed out is saved under its own seq; the timeout's refusal names none", async () => {
+    const h = await mount();
+    const frame = bindFrame(h, "silent");
+    await openEdit(h);
+    const id = block();
+    await act(async () => {
+      h.result.current.flush();
+    });
+    // 1. The frame doesn't answer finish in time: refused, for no commit.
+    await tick(FINISH_TIMEOUT_MS);
+    expect(frame.answers()).toEqual([
+      { type: "wraps-canvas:refused", id, reason: COULDNT_SAVE, retry: true },
+    ]);
+    // 2-4. The island took finish late and committed; the editor saves that commit and answers it by seq.
+    act(() => h.result.current.frameEdits.onCommit(id, RUNS, 7));
+    await tick();
+    expect(setInlines()).toHaveLength(1);
+    expect(frame.answers().at(-1)).toEqual({
+      type: "wraps-canvas:saved",
+      id,
+      seq: 7,
+    });
+    expect(h.result.current.textEdit).toBeNull();
+  });
+
   it("a press then an exit with a silent frame share one finish, and both learn it wasn't saved", async () => {
     const h = await mount();
     const frame = bindFrame(h, "silent");
     await openEdit(h);
-    let kept: Promise<boolean> = Promise.resolve(true);
+    let kept: Promise<FlushResult> = Promise.resolve("keep");
     await act(async () => {
       window.dispatchEvent(new Event("pointerdown"));
       kept = h.result.current.flush();
     });
     await tick(FINISH_TIMEOUT_MS);
-    await expect(kept).resolves.toBe(false);
+    await expect(kept).resolves.toBe("text");
     expect(
       frame.posted.filter((c) => c.type === "wraps-canvas:finish")
     ).toHaveLength(1);
@@ -2672,50 +3283,63 @@ describe("useCanvasEditor text edits", () => {
     expect(h.result.current.textEdit).toBeNull();
     expect(h.result.current.notice?.message).toBe(NOTICES.editLost);
     // Its commit, if one still arrives, is dropped.
-    act(() => h.result.current.frameEdits.onCommit(block(), RUNS));
+    act(() => h.result.current.frameEdits.onCommit(block(), RUNS, 1));
     await tick();
     expect(setInlines()).toHaveLength(0);
   });
 
-  it("a frame that unmounts ends the session as lost: the flush waiting on it resolves false, the next one true", async () => {
+  it("a frame that unmounts ends the session as lost: the flush waiting on it resolves lost, the next one saved", async () => {
     const h = await mount();
     const frame = bindFrame(h, "silent");
     await openEdit(h);
-    let waiting: Promise<boolean> = Promise.resolve(true);
+    let waiting: Promise<FlushResult> = Promise.resolve("keep");
     await act(async () => {
       waiting = h.result.current.flush();
     });
     frame.unbind();
     await tick();
-    await expect(waiting).resolves.toBe(false);
+    await expect(waiting).resolves.toBe("lost");
     expect(h.result.current.textEdit).toBeNull();
     expect(h.result.current.notice?.message).toBe(NOTICES.editLost);
-    let next: Promise<boolean> = Promise.resolve(false);
+    let next: Promise<FlushResult> = Promise.resolve("keep");
     await act(async () => {
       next = h.result.current.flush();
     });
     await tick();
-    await expect(next).resolves.toBe(true);
+    await expect(next).resolves.toBe("saved");
   });
 
   it("a 409 that leaves the template code-only unmounts the frame: the refused session ends as lost and edits unlock", async () => {
     const h = await mount();
     const frame = bindFrame(h);
-    await conflictedCommit(h, (blockId) => ({
+    const id = await conflictedCommit(h, (blockId) => ({
       ...elsewhere(blockId),
       codeOnly: true,
     }));
     expect(h.result.current.textEdit?.phase).toBe("refused");
+    // A render asked for while the refused session holds renders.
+    const renders = api.renders().length;
+    act(() => h.result.current.retryRender());
+    await tick(RENDER_DEBOUNCE_MS);
+    expect(api.renders()).toHaveLength(renders);
     // The view shows "only as code" in place of the frame.
     frame.unbind();
     expect(h.result.current.textEdit).toBeNull();
     expect(h.result.current.notice?.message).toBe(NOTICES.editLost);
-    let flushed: Promise<boolean> = Promise.resolve(false);
+    await tick(RENDER_DEBOUNCE_MS);
+    expect(api.renders()).toHaveLength(renders + 1);
+    act(() => h.result.current.select(id));
+    const ops = api.ops().length;
+    const { applied } = await queueEdit(h, padding);
+    await tick();
+    await expect(applied).resolves.toBe(true);
+    expect(api.ops()).toHaveLength(ops + 1);
+    let flushed: Promise<FlushResult> = Promise.resolve("keep");
     await act(async () => {
       flushed = h.result.current.flush();
     });
     await tick();
-    await expect(flushed).resolves.toBe(true);
+    await expect(flushed).resolves.toBe("saved");
   });
 
   it("a save the frame unmounts during shows the loss only if the save fails", async () => {
@@ -2734,18 +3358,35 @@ describe("useCanvasEditor text edits", () => {
     expect(h.result.current.notice).toBeNull();
   });
 
-  it("an editor unmounting with a flush waiting on its session resolves that flush false and sends nothing more", async () => {
+  it("a save the frame unmounts during that then fails shows the loss", async () => {
+    const h = await mount();
+    const frame = bindFrame(h);
+    await openEdit(h);
+    // The save's answer never comes, so it times out after the unbind.
+    api.s.override = (c) =>
+      c.path === "/ops" ? new Promise<Reply>(() => undefined) : undefined;
+    frame.enter(RUNS);
+    await tick();
+    expect(h.result.current.textEdit?.phase).toBe("saving");
+    frame.unbind();
+    expect(h.result.current.textEdit).toBeNull();
+    expect(h.result.current.notice).toBeNull();
+    await tick(EDITOR_TIMEOUT_MS);
+    expect(h.result.current.notice?.message).toBe(NOTICES.editLost);
+  });
+
+  it("an editor unmounting with a flush waiting on its session resolves that flush lost and sends nothing more", async () => {
     const h = await mount();
     bindFrame(h, "silent");
     await openEdit(h);
-    let waiting: Promise<boolean> = Promise.resolve(true);
+    let waiting: Promise<FlushResult> = Promise.resolve("keep");
     await act(async () => {
       waiting = h.result.current.flush();
     });
     const calls = api.s.calls.length;
     h.unmount();
     await tick(FINISH_TIMEOUT_MS + EDITOR_TIMEOUT_MS);
-    await expect(waiting).resolves.toBe(false);
+    await expect(waiting).resolves.toBe("lost");
     expect(api.s.calls.slice(calls).filter((c) => !c.keepalive)).toEqual([]);
   });
 
@@ -2763,8 +3404,8 @@ describe("useCanvasEditor text edits", () => {
   /**
    * The session as a table: each phase it can be in, each event that can
    * reach it there, and the phase it settles in. "refused" names whether
-   * Enter may send again; "n/a" is an event that can't happen in that phase
-   * (see the last test). After every cell, whatever is left of the
+   * Enter may send again; "n/a" is an event the row can't drive in that
+   * phase (see the last tests). After every cell, whatever is left of the
    * session still lets every exit go ahead (see `exitsWork`).
    */
   describe("a text session, phase x event", () => {
@@ -2850,7 +3491,7 @@ describe("useCanvasEditor text edits", () => {
 
     /** Starts a flush; `done` is its outcome. */
     const flush = async (s: Session) => {
-      let done: Promise<boolean> = Promise.resolve(false);
+      let done: Promise<FlushResult> = Promise.resolve("keep");
       await act(async () => {
         done = s.h.result.current.flush();
       });
@@ -2863,7 +3504,7 @@ describe("useCanvasEditor text edits", () => {
     > = {
       commit: {
         run: (s) =>
-          act(() => s.h.result.current.frameEdits.onCommit(s.id, RUNS)),
+          act(() => s.h.result.current.frameEdits.onCommit(s.id, RUNS, 1)),
       },
       saved: { run: (s) => s.answerOp() },
       "refused, retry": { run: (s) => s.answerOp(REFUSAL) },
@@ -2906,6 +3547,10 @@ describe("useCanvasEditor text edits", () => {
         },
       },
       // The 409's tree is code-only, so the view swaps the frame for "only as code".
+      // Only a save has a 409, so the row is driven while saving. A code-only tree
+      // can reach the other phases too (a keep queued before the session, the
+      // tree-retry timer); there its effect is the same unbind, which the
+      // "frame unbind" row covers in every phase.
       "tree not editable": {
         run: async (s) => {
           api.s.override = refreshedTo(s.id, {
@@ -2966,7 +3611,7 @@ describe("useCanvasEditor text edits", () => {
       const { done } = await flush(s);
       // A text read still out for a pending session gives up first.
       await tick(EDITOR_TIMEOUT_MS);
-      await expect(done).resolves.toBe(true);
+      await expect(done).resolves.toBe("saved");
       expect(s.h.result.current.textEdit).toBeNull();
     }
 
@@ -2995,24 +3640,33 @@ describe("useCanvasEditor text edits", () => {
       }
     );
 
-    it("every n/a cell is an event that can't happen in that phase", () => {
-      // Why each can't happen: no save is out unless the session is saving,
-      // and only a save's 409 re-reads the tree during a session (renders
-      // and the tab-return refresh wait for it to end).
-      const onlyWhileSaving = [
-        "saved",
-        "refused, retry",
-        "refused, no retry (409, text changed)",
-        "op timeout",
-        "tree not editable",
-      ];
+    const OP_ANSWERS = [
+      "saved",
+      "refused, retry",
+      "refused, no retry (409, text changed)",
+      "op timeout",
+    ];
+
+    it("an n/a cell is an op's answer outside saving, or a code-only tree outside saving, whose unbind the frame unbind row covers", () => {
+      const na = cells.filter((c) => c.settled === "n/a");
+      expect(na.every((c) => c.phase !== "saving")).toBe(true);
       expect(
-        cells
-          .filter((c) => c.settled === "n/a")
-          .every(
-            (c) => onlyWhileSaving.includes(c.event) && c.phase !== "saving"
-          )
+        na.every(
+          (c) => OP_ANSWERS.includes(c.event) || c.event === "tree not editable"
+        )
       ).toBe(true);
+      const unbind = TABLE["frame unbind"] as Settled[];
+      expect(unbind.every((settled) => settled !== "n/a")).toBe(true);
     });
+
+    it.each(PHASES)(
+      "%s: a save is out only while saving, so an op's answer has nothing to reach in any other phase",
+      async (phase) => {
+        const s = await reach(phase, "commit");
+        // Each save sent has had its answer, but the one a saving session waits on.
+        const out = api.ops().length - s.frame.answers().length;
+        expect(out).toBe(phase === "saving" ? 1 : 0);
+      }
+    );
   });
 });

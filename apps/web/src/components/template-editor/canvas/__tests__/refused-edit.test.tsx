@@ -190,7 +190,7 @@ function frame(h: Hook) {
       for (const m of inbox.splice(0)) {
         const edits = h.result.current.frameEdits;
         if (m.type === "wraps-canvas:commit") {
-          edits.onCommit(m.id, m.runs);
+          edits.onCommit(m.id, m.runs, m.seq);
         } else if (m.type === "wraps-canvas:cancelled") {
           edits.onCancelled(m.id);
         } else if (m.type === "wraps-canvas:held") {
@@ -345,7 +345,14 @@ function expectKeptOpen(
   const { h, f, typed, block } = r;
   expect(r.after).toBe(r.before);
   expect(f.answers()).toEqual([
-    { type: "wraps-canvas:refused", id: block.blockId, reason, retry: true },
+    // The answer names the island's commit: its first.
+    {
+      type: "wraps-canvas:refused",
+      id: block.blockId,
+      reason,
+      retry: true,
+      seq: 1,
+    },
   ]);
   expect(h.result.current.textEdit).toEqual({
     phase: "refused",

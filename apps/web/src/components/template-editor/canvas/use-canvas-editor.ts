@@ -105,6 +105,32 @@ export const COULDNT_SAVE = "Couldn't save";
 export const CHANGED_ELSEWHERE = "The template changed elsewhere";
 /** A text edit's block isn't in the tree any more. */
 const BLOCK_CHANGED = "That block changed elsewhere";
+/** A text edit's commit hit the compile budget. */
+const TOO_MANY_CHANGES = "Too many changes at once";
+/** The open-drafts cap: other drafts of this template are open, and a keep of this one can't help. */
+const TOO_MANY_DRAFTS = "Too many unsaved edits are open on this template";
+/**
+ * A 422 `invalid_op` naming no op (the template, or the template with the
+ * runs in it, didn't parse or hash), or an op the op schema turned down.
+ */
+const CANT_TAKE_EDIT = "The template can't take this edit";
+
+/**
+ * Why an edit wasn't applied, and when a text edit's runs may be sent again
+ * (Enter, after the refusal; see `saveText`):
+ * - `resolves`: no tree that could hold other text was taken in, so whenever
+ *   the block is still in the tree;
+ * - `unchanged`: a changed tree was taken in, so only if the block still has
+ *   the text the edit started from (see `textUnchanged`);
+ * - `never`: no text can be saved until something else changes (the
+ *   open-drafts cap).
+ */
+type Failure = { reason: string; retry: "resolves" | "unchanged" | "never" };
+
+const failed = (
+  reason: string,
+  retry: Failure["retry"] = "resolves"
+): Failure => ({ reason, retry });
 
 /**
  * The ops that keep every block's index path: only after these is an id
@@ -244,11 +270,28 @@ type Options = {
    * (the editor couldn't reload the kept template) makes the flush fail.
    */
   onKept?: (result: KeepResult) => Promise<boolean> | boolean;
+  /**
+   * A text edit that was refused at least once has ended: saved or
+   * discarded (Escape), or `lost` with its frame or document.
+   */
+  onRefusedTextEnded?: (lost: boolean) => void;
 };
+
+/**
+ * What a flush left unsaved:
+ * - `saved`: nothing;
+ * - `text`: a refused text edit, still open in the island with the person's
+ *   text (it ends when they fix it or press Escape);
+ * - `lost`: the text edit it waited on was lost with its frame;
+ * - `keep`: the draft's keep didn't land (or its template didn't reload).
+ */
+export type FlushResult = "saved" | "text" | "lost" | "keep";
 
 const newTurnId = () => crypto.randomUUID();
 
 const OP_PREFIX = /^op \d+ \([^)]*\): /;
+/** The route's own check of an op against the op schema: its text is the schema's, not for the person. */
+const OP_SCHEMA = /^op \d+ is invalid: /;
 
 /**
  * The engine's reason when it refused an op (422 `invalid_op` naming the op;
@@ -262,7 +305,11 @@ function refusalOf(r: ApiResult): string | null {
   if (typeof opIndex !== "number") {
     return null;
   }
-  return (messageOf(r.body) ?? "").replace(OP_PREFIX, "") || "refused";
+  const message = messageOf(r.body) ?? "";
+  if (OP_SCHEMA.test(message)) {
+    return CANT_TAKE_EDIT;
+  }
+  return message.replace(OP_PREFIX, "") || "refused";
 }
 
 /** The API's inline read (`GET /v1/templates/:id/inline`). */
@@ -304,10 +351,14 @@ type TextSession = {
   id: string | null;
   /** The block's runs the edit started from, once open. */
   runs: InlineRun[] | null;
+  /** The bundleHash those runs were read at, or last found unchanged at (see `textUnchanged`). */
+  hash?: string;
   /** Waiting for the session to save or end: true when nothing typed is left unsaved, false on a refusal. */
   waiters: Array<(saved: boolean) => void>;
   /** The wait for the frame's answer to `finish`, while one is out. */
   finishTimer?: ReturnType<typeof setTimeout>;
+  /** The last refusal, once there was one: the finish timeout posts it again. */
+  refused?: { reason: string; retry: boolean };
 };
 
 function isTextField(target: EventTarget | null): boolean {
@@ -375,7 +426,7 @@ function createSession(queryClient: QueryClient, initial: Options) {
   const pendingTargets = new Set<Target>();
   let structural = 0;
   let text: TextSession | null = null;
-  // Held while a text session is pending or open, run when it ends.
+  // Held while a text session is pending, open, saving or refused; run when it ends.
   let renderDue = false;
   let visibleDue = false;
   let channel: FrameChannel | null = null;
@@ -830,20 +881,21 @@ function createSession(queryClient: QueryClient, initial: Options) {
     target: Target,
     retried: boolean,
     quiet = false
-  ): Promise<string | null> {
+  ): Promise<Failure | null> {
     if (target.dropped) {
       if (!quiet) {
         set({ notice: { tone: "error", message: NOTICES.blockChanged } });
       }
-      return BLOCK_CHANGED;
+      // Dropped because a changed tree was taken in (see `adoptTree`).
+      return failed(BLOCK_CHANGED, "unchanged");
     }
     const tree = state.tree;
     if (!tree || tree.rootId === null || bundleHash === null) {
-      return COULDNT_SAVE;
+      return failed(COULDNT_SAVE);
     }
     const edit = build({ targetId: target.id, tree });
     if (!edit) {
-      return BLOCK_CHANGED;
+      return failed(BLOCK_CHANGED);
     }
     if (!quiet) {
       set({ opError: null });
@@ -856,12 +908,19 @@ function createSession(queryClient: QueryClient, initial: Options) {
     if (r.status === 200) {
       const parsed = opsResponseSchema.safeParse(r.body);
       if (!parsed.success) {
-        const unparsed = "The change was applied but the response didn't parse";
         if (!quiet) {
-          set({ opError: unparsed });
+          set({
+            opError: "The change was applied but the response didn't parse",
+          });
         }
-        await refreshTree({ adoptHash: true });
-        return unparsed;
+        const held = bundleHash;
+        const tree = await refreshTree({ adoptHash: true });
+        // Still a refusal: `open` and `seqs` don't move on a reply not understood.
+        // A moved tree may hold the op (or other text): retry only over unchanged text.
+        return failed(
+          COULDNT_SAVE,
+          tree !== null && tree.bundleHash !== held ? "unchanged" : "resolves"
+        );
       }
       open = true;
       seqs.push(parsed.data.seq);
@@ -878,23 +937,24 @@ function createSession(queryClient: QueryClient, initial: Options) {
       return null;
     }
     if (r.status === 409) {
-      await refreshTree({ adoptHash: true });
+      const refreshed = await refreshTree({ adoptHash: true });
       if (!quiet) {
         set({ notice: { tone: "info", message: NOTICES.refreshed } });
       }
-      return CHANGED_ELSEWHERE;
+      // With no tree read, the hash held is the old one: sending again
+      // 409s again and re-reads, so it can't land over another change.
+      return refreshed
+        ? failed(CHANGED_ELSEWHERE, "unchanged")
+        : failed(COULDNT_SAVE);
     }
     // A full draft: keep it, then retry under the new turnId. With no open
-    // draft the limit is the open-drafts cap, and a keep can't help. Only
-    // when the keep itself landed: a keep 409 dropped the draft's edits.
-    if (
-      r.status === 422 &&
-      errorCodeOf(r.body) === "draft_limit" &&
-      !retried &&
-      open &&
-      (await keepTask(false)) &&
-      !open
-    ) {
+    // draft (or once kept) the limit is the open-drafts cap, and a keep can't
+    // help. Only when the keep itself landed: a keep 409 dropped the draft's
+    // edits.
+    const draftLimit =
+      r.status === 422 && errorCodeOf(r.body) === "draft_limit";
+    const draftCap = draftLimit && (retried || !open);
+    if (draftLimit && !draftCap && (await keepTask(false)) && !open) {
       return editTask(build, target, true, quiet);
     }
     // Status 0 (a timeout or a network failure) doesn't prove the op wasn't
@@ -905,10 +965,24 @@ function createSession(queryClient: QueryClient, initial: Options) {
     if (!quiet) {
       set({ opError: message ?? "Couldn't apply the change" });
     }
-    if (r.status === 0) {
-      return COULDNT_SAVE;
+    // A text edit's island shows only reasons written for the person: the
+    // engine's refusal of the runs, or one of these.
+    const refusal = refusalOf(r);
+    if (refusal !== null) {
+      return failed(refusal);
     }
-    return refusalOf(r) ?? message ?? COULDNT_SAVE;
+    if (draftCap) {
+      return failed(TOO_MANY_DRAFTS, "never");
+    }
+    if (r.status === 422 && errorCodeOf(r.body) === "invalid_op") {
+      // Other text may go in, so the person may fix the text and send again.
+      return failed(CANT_TAKE_EDIT);
+    }
+    if (r.status === 429) {
+      return failed(TOO_MANY_CHANGES);
+    }
+    // A keep that 409ed took in a changed tree and dropped the target.
+    return failed(COULDNT_SAVE, target.dropped ? "unchanged" : "resolves");
   }
 
   /** Trusts the API's `lastSeq`: every seq above it is no longer staged. */
@@ -1006,6 +1080,9 @@ function createSession(queryClient: QueryClient, initial: Options) {
     set({ textEdit: null });
     if (session) {
       settle(session, !lost);
+      if (session.refused) {
+        opts.onRefusedTextEnded?.(lost);
+      }
     }
     if (renderDue) {
       renderDue = false;
@@ -1023,11 +1100,16 @@ function createSession(queryClient: QueryClient, initial: Options) {
   /**
    * The session's commit wasn't saved: the island goes back to editing with
    * the person's text and `reason`. Enter sends it again only with `retry`
-   * (its block is still in the tree, and after a 409 still has the text the
-   * edit started from); either way Escape discards it.
+   * (see `Failure`); either way Escape discards it.
    */
-  function refuseText(session: TextSession, reason: string, retry: boolean) {
+  function refuseText(
+    session: TextSession,
+    reason: string,
+    retry: boolean,
+    seq?: number
+  ) {
     session.phase = "refused";
+    session.refused = { reason, retry };
     set({ textEdit: { phase: "refused", id: session.id } });
     if (session.id !== null) {
       channel?.post({
@@ -1035,6 +1117,7 @@ function createSession(queryClient: QueryClient, initial: Options) {
         id: session.id,
         reason,
         retry,
+        ...(seq === undefined ? {} : { seq }),
       });
     }
     settle(session, false);
@@ -1066,25 +1149,35 @@ function createSession(queryClient: QueryClient, initial: Options) {
   }
 
   /**
-   * After a 409 and the tree read that followed it: whether the session's
-   * block still has the text the edit started from, at the bundleHash now
-   * held. Only then may Enter send the edit again; a block's id covers its
-   * tag and literal props, not its text, so another editor may have changed
-   * the text under the same id.
+   * After a changed tree was taken in: whether the session's block still has
+   * the text the edit started from, at the bundleHash now held. Only then may
+   * the edit be sent; a block's id covers its tag and literal props, not its
+   * text, so another editor may have changed the text under the same id.
+   * When it has, the session's hash moves to the one held now. Null when the
+   * block's text couldn't be read.
    */
-  async function textUnchanged(session: TextSession, id: string) {
+  async function textUnchanged(
+    session: TextSession,
+    id: string
+  ): Promise<boolean | null> {
     if (!state.tree?.nodes.some((n) => n.id === id)) {
       return false;
     }
     const r = await readInline(id);
     const parsed = inlineReadSchema.safeParse(r.status === 200 ? r.body : null);
-    const read = parsed.success && parsed.data.ok ? parsed.data : null;
-    return (
+    if (!parsed.success) {
+      return null;
+    }
+    const read = parsed.data.ok ? parsed.data : null;
+    const same =
       read !== null &&
       read.blockId === id &&
       read.bundleHash === bundleHash &&
-      JSON.stringify(read.runs) === JSON.stringify(session.runs)
-    );
+      JSON.stringify(read.runs) === JSON.stringify(session.runs);
+    if (same) {
+      session.hash = read.bundleHash;
+    }
+    return same;
   }
 
   async function openText(session: TextSession, requested: string) {
@@ -1155,6 +1248,7 @@ function createSession(queryClient: QueryClient, initial: Options) {
     session.phase = "open";
     session.id = read.blockId;
     session.runs = read.runs;
+    session.hash = read.bundleHash;
     set({ textEdit: { phase: "open", id: read.blockId } });
     channel.focus();
     channel.post({
@@ -1183,7 +1277,8 @@ function createSession(queryClient: QueryClient, initial: Options) {
    * Resolves true when nothing typed is left unsaved, false when the island
    * stays open with text that isn't saved. When the frame doesn't answer
    * `finish` within `FINISH_TIMEOUT_MS`, an open session is refused with
-   * "Couldn't save" (a refused one keeps its reason).
+   * "Couldn't save", and a refused one is refused again as it was: the island
+   * may be read-only, waiting on a commit that never got here.
    */
   function finishText(): Promise<boolean> {
     const session = text;
@@ -1203,11 +1298,11 @@ function createSession(queryClient: QueryClient, initial: Options) {
         if (text !== session || session.phase === "saving") {
           return;
         }
-        if (session.phase === "open") {
-          refuseText(session, COULDNT_SAVE, true);
-        } else {
-          settle(session, false);
-        }
+        const { reason, retry } = session.refused ?? {
+          reason: COULDNT_SAVE,
+          retry: true,
+        };
+        refuseText(session, reason, retry);
       }, FINISH_TIMEOUT_MS);
       channel?.post({ type: "wraps-canvas:finish" });
     }
@@ -1223,7 +1318,12 @@ function createSession(queryClient: QueryClient, initial: Options) {
    * `refuseText`). Settled inside the queued task, so a keep queued after the
    * commit runs only once the session's outcome is known.
    */
-  function saveText(session: TextSession, id: string, runs: InlineRun[]) {
+  function saveText(
+    session: TextSession,
+    id: string,
+    runs: InlineRun[],
+    seq: number
+  ) {
     clearTimeout(session.finishTimer);
     session.finishTimer = undefined;
     session.phase = "saving";
@@ -1243,13 +1343,26 @@ function createSession(queryClient: QueryClient, initial: Options) {
             select: { kind: "block", path: pathOf(targetId) },
           };
     enqueue(async () => {
-      let failure: string | null = COULDNT_SAVE;
-      // After a 409, whether Enter may send the same runs again (see `textUnchanged`).
-      let unchanged: boolean | null = null;
+      let failure: Failure | null = failed(COULDNT_SAVE);
+      // After a changed tree was taken in, whether the block's text is still the session's.
+      let unchanged = false;
       try {
+        // A changed tree taken in since the text was read (a keep's or a
+        // retry's conflict): send only over the text the edit started from.
+        if (!target.dropped && session.hash !== bundleHash) {
+          const same = await textUnchanged(session, id);
+          if (same !== true) {
+            // Unread, the hash stays put, so the next Enter compares again.
+            failure =
+              same === null
+                ? failed(COULDNT_SAVE)
+                : failed(CHANGED_ELSEWHERE, "unchanged");
+            return;
+          }
+        }
         failure = await editTask(build, target, false, true);
-        if (failure === CHANGED_ELSEWHERE && text === session) {
-          unchanged = await textUnchanged(session, id);
+        if (failure?.retry === "unchanged" && text === session) {
+          unchanged = (await textUnchanged(session, id)) === true;
         }
       } finally {
         pendingTargets.delete(target);
@@ -1259,14 +1372,15 @@ function createSession(queryClient: QueryClient, initial: Options) {
             set({ notice: { tone: "error", message: NOTICES.editLost } });
           }
         } else if (failure === null) {
-          channel?.post({ type: "wraps-canvas:saved", id });
+          channel?.post({ type: "wraps-canvas:saved", id, seq });
           endText();
         } else {
-          refuseText(
-            session,
-            failure,
-            unchanged ?? state.tree?.nodes.some((n) => n.id === id) ?? false
-          );
+          const retry = {
+            resolves: state.tree?.nodes.some((n) => n.id === id) ?? false,
+            unchanged,
+            never: false,
+          }[failure.retry];
+          refuseText(session, failure.reason, retry, seq);
         }
       }
     });
@@ -1363,24 +1477,29 @@ function createSession(queryClient: QueryClient, initial: Options) {
     keep,
     /**
      * Saves an open text edit (see `finishText`), then keeps the open draft;
-     * resolves whether the edits landed (see `keepTask`). A text edit that
-     * isn't saved makes it resolve false without keeping: the island stays
-     * open with the text, and the caller stops.
+     * resolves what is left unsaved (see `FlushResult`, and `keepTask`). A
+     * text edit that isn't saved makes it resolve without keeping: the island
+     * stays open with the text, and the caller stops.
      */
-    flush(): Promise<boolean> {
+    flush(): Promise<FlushResult> {
+      const keepDraft = () =>
+        enqueue(() => keepTask(false)).then(
+          (kept): FlushResult => (kept ? "saved" : "keep")
+        );
       if (!text) {
         // Queued now, so an edit made after it queues behind it.
-        return enqueue(() => keepTask(false));
+        return keepDraft();
       }
       return finishText().then((saved) => {
-        if (!saved) {
-          // A session that ended as lost already said so.
-          if (text) {
-            set({ notice: { tone: "error", message: NOTICES.fixText } });
-          }
-          return false;
+        if (saved) {
+          return keepDraft();
         }
-        return enqueue(() => keepTask(false));
+        // A session that ended as lost already said so.
+        if (!text) {
+          return "lost";
+        }
+        set({ notice: { tone: "error", message: NOTICES.fixText } });
+        return "text";
       });
     },
     /** Re-read the tree when the page comes back; re-render if it moved. */
@@ -1423,9 +1542,11 @@ function createSession(queryClient: QueryClient, initial: Options) {
      * The frame's commit, for the session's block only, while the island is
      * editing (open, or refused and sent again): the session saves it (see
      * `saveText`). The frame passes the id it was sent, unresolved: the
-     * session's own id is the check, also once the tree has moved on.
+     * session's own id is the check, also once the tree has moved on. The
+     * answer (`saved` or `refused`) echoes the commit's `seq`; the finish
+     * timeout's `refused` names none, so the island can tell them apart.
      */
-    frameCommit(id: string, runs: InlineRun[]) {
+    frameCommit(id: string, runs: InlineRun[], seq: number) {
       const session = text;
       if (
         session?.id !== id ||
@@ -1433,7 +1554,7 @@ function createSession(queryClient: QueryClient, initial: Options) {
       ) {
         return;
       }
-      saveText(session, id, runs);
+      saveText(session, id, runs, seq);
     },
     /** The island discarded the edit (Escape, or `finish` with nothing changed). */
     frameCancelled(id: string) {

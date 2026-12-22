@@ -13,6 +13,7 @@ import {
   createIsland,
   type EditPayload,
   type IslandMessage,
+  SAVE_DEADLINE_MS,
 } from "../island/island";
 import { cleanPastedHTML } from "../island/paste";
 import { docToRuns, makeSchema, runsToDoc } from "../island/schema";
@@ -205,6 +206,7 @@ describe("an edit session", () => {
           payload().runs[1],
           { type: "text", text: " now.", marks: [] },
         ],
+        seq: 1,
       },
     ]);
     // Saving: still mounted, read-only, and Enter, Escape, a finish or a blur sends nothing more.
@@ -217,7 +219,12 @@ describe("an edit session", () => {
     key(view, "Escape");
     island.finish();
     expect(sent).toHaveLength(2);
-    island.answer({ type: "wraps-canvas:saved", id: "0.1#aaaaaa", nonce: "n" });
+    island.answer({
+      type: "wraps-canvas:saved",
+      id: "0.1#aaaaaa",
+      nonce: "n",
+      seq: 1,
+    });
     expect(island.active()).toBe(false);
     expect(el.textContent).toBe("Please Read the guide now.");
     expect(el.hasAttribute("contenteditable")).toBe(false);
@@ -502,13 +509,22 @@ describe("an edit session", () => {
 describe("a refused commit", () => {
   const REASON = "<A> only takes plain text";
   const ID = "0.1#aaaaaa";
-  const refused = (retry = true) => ({
+  /** The dashboard's refusal of commit `seq` (the first, by default). */
+  const refused = (retry = true, seq = 1) => ({
     type: "wraps-canvas:refused",
     id: ID,
     reason: REASON,
     retry,
     nonce: "n",
+    seq,
   });
+  const commitsOf = (sent: IslandMessage[]) =>
+    sent.filter(
+      (m): m is Extract<IslandMessage, { type: "wraps-canvas:commit" }> =>
+        m.type === "wraps-canvas:commit"
+    );
+  /** The seq of the last commit sent. */
+  const lastSeq = (sent: IslandMessage[]) => commitsOf(sent).at(-1)?.seq;
 
   /** Mounts, types, presses Enter, and has the dashboard refuse it. */
   function refusedMount(retry = true) {
@@ -541,9 +557,10 @@ describe("a refused commit", () => {
     expect(m.view.hasFocus()).toBe(true);
     // The caret is in the block again, so the note's Enter acts: the same runs go once more.
     key(m.view, "Enter");
-    const commits = m.sent.filter((s) => s.type === "wraps-canvas:commit");
+    const commits = commitsOf(m.sent);
     expect(commits).toHaveLength(2);
-    expect(commits[1]).toEqual(commits[0]);
+    expect(commits[1]?.runs).toEqual(commits[0]?.runs);
+    expect(commits[1]?.seq).not.toBe(commits[0]?.seq);
   });
 
   it("doesn't take focus back when the commit came from a blur, or the person has gone to the dashboard", () => {
@@ -591,14 +608,14 @@ describe("a refused commit", () => {
 
   it("only Enter sends the same runs again; a finish answers held, and sends runs changed since", () => {
     const { island, sent, view } = refusedMount();
-    const commits = () => sent.filter((m) => m.type === "wraps-canvas:commit");
+    const commits = () => commitsOf(sent);
     island.finish();
     expect(sent.at(-1)).toEqual({ type: "wraps-canvas:held", id: ID });
     expect(commits()).toHaveLength(1);
     key(view, "Enter");
     expect(commits()).toHaveLength(2);
-    expect(commits()[1]).toEqual(commits()[0]);
-    island.answer(refused());
+    expect(commits()[1]?.runs).toEqual(commits()[0]?.runs);
+    island.answer(refused(true, lastSeq(sent)));
     view.dispatch(view.state.tr.insertText("Now ", 0));
     island.finish();
     expect(commits()).toHaveLength(3);
@@ -635,23 +652,59 @@ describe("a refused commit", () => {
     ["an extra key", { ...refused(), extra: 1 }],
     [
       "a missing key",
-      { type: "wraps-canvas:refused", id: ID, reason: REASON, nonce: "n" },
+      {
+        type: "wraps-canvas:refused",
+        id: ID,
+        reason: REASON,
+        nonce: "n",
+        seq: 1,
+      },
     ],
     ["retry as a string", { ...refused(), retry: "true" }],
     ["reason as a number", { ...refused(), reason: 1 }],
     [
       "no nonce",
-      { type: "wraps-canvas:refused", id: ID, reason: REASON, retry: true },
+      {
+        type: "wraps-canvas:refused",
+        id: ID,
+        reason: REASON,
+        retry: true,
+        seq: 1,
+      },
     ],
     ["another block's id", { ...refused(), id: "0.2#cccccc" }],
+    ["seq as a string", { ...refused(), seq: "1" }],
+    ["another commit's seq", refused(true, 2)],
+    // The finish timeout's refusal names no commit: it can't answer one that is saving.
+    [
+      "no seq",
+      {
+        type: "wraps-canvas:refused",
+        id: ID,
+        reason: REASON,
+        retry: true,
+        nonce: "n",
+      },
+    ],
     [
       "saved with an extra key",
-      { type: "wraps-canvas:saved", id: ID, nonce: "n", reason: REASON },
+      {
+        type: "wraps-canvas:saved",
+        id: ID,
+        nonce: "n",
+        seq: 1,
+        reason: REASON,
+      },
     ],
     [
       "saved for another block",
-      { type: "wraps-canvas:saved", id: "0.2#cccccc", nonce: "n" },
+      { type: "wraps-canvas:saved", id: "0.2#cccccc", nonce: "n", seq: 1 },
     ],
+    [
+      "saved for another commit",
+      { type: "wraps-canvas:saved", id: ID, nonce: "n", seq: 2 },
+    ],
+    ["saved with no seq", { type: "wraps-canvas:saved", id: ID, nonce: "n" }],
     ["an unknown type", { type: "wraps-canvas:other", id: ID, nonce: "n" }],
   ])("drops an answer with %s: the island stays saving", (_name, answer) => {
     const m = mount();
@@ -663,6 +716,149 @@ describe("a refused commit", () => {
     expect(bar().root.querySelector("[role=status]")?.textContent).toBe(
       "Saving..."
     );
+  });
+});
+
+describe("answers name the commit they answer", () => {
+  const ID = "0.1#aaaaaa";
+  const timedOut = {
+    type: "wraps-canvas:refused",
+    id: ID,
+    reason: "Couldn't save",
+    retry: true,
+    nonce: "n",
+  };
+
+  it("a refusal for no commit (the dashboard's finish timed out) arriving after a late commit leaves it saving, and that commit's saved tears down", () => {
+    const m = mount();
+    m.view.dispatch(m.view.state.tr.insertText("Please ", 0));
+    // The frame was slow: the island takes the dashboard's finish only now, and commits.
+    m.island.finish();
+    const commit = m.sent.at(-1) as Extract<
+      IslandMessage,
+      { type: "wraps-canvas:commit" }
+    >;
+    expect(commit.type).toBe("wraps-canvas:commit");
+    // The dashboard's timeout refusal, posted before that commit reached it.
+    m.island.answer(timedOut);
+    expect(m.view.editable).toBe(false);
+    expect(bar().root.querySelector("[role=status]")?.textContent).toBe(
+      "Saving..."
+    );
+    // The dashboard saved the late commit and says so for its seq.
+    m.island.answer({
+      type: "wraps-canvas:saved",
+      id: ID,
+      nonce: "n",
+      seq: commit.seq,
+    });
+    expect(m.island.active()).toBe(false);
+  });
+
+  it("a refusal for no commit while editing is taken: the island shows it, still editable", () => {
+    const m = mount();
+    m.view.dispatch(m.view.state.tr.insertText("Please ", 0));
+    m.island.answer(timedOut);
+    expect(m.view.editable).toBe(true);
+    expect(bar().root.querySelector("[role=alert]")?.textContent).toBe(
+      "Not saved: Couldn't save. Press Enter to try again, or Esc to discard."
+    );
+  });
+});
+
+describe("a commit the dashboard doesn't answer", () => {
+  const ID = "0.1#aaaaaa";
+  const LATE =
+    "Couldn't confirm the save. Your text is kept; click elsewhere in the dashboard to try again.";
+  type Commit = Extract<IslandMessage, { type: "wraps-canvas:commit" }>;
+  const commitsOf = (sent: IslandMessage[]) =>
+    sent.filter((m): m is Commit => m.type === "wraps-canvas:commit");
+  const status = () => bar().root.querySelector("[role=status]")?.textContent;
+  const note = () => bar().root.querySelector("[role=alert]")?.textContent;
+
+  /** Mounts, types, presses Enter, and lets the save run out of time with no answer. */
+  function timedOut() {
+    vi.useFakeTimers();
+    const m = mount();
+    m.view.dispatch(m.view.state.tr.insertText("Please ", 0));
+    key(m.view, "Enter");
+    vi.advanceTimersByTime(SAVE_DEADLINE_MS);
+    return { ...m, first: commitsOf(m.sent)[0] as Commit };
+  }
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("after the deadline stays read-only with the text, says the save isn't confirmed, and Escape does nothing", () => {
+    vi.useFakeTimers();
+    const m = mount();
+    m.view.dispatch(m.view.state.tr.insertText("Please ", 0));
+    key(m.view, "Enter");
+    vi.advanceTimersByTime(SAVE_DEADLINE_MS - 1);
+    expect(status()).toBe("Saving...");
+    vi.advanceTimersByTime(1);
+    expect(m.view.editable).toBe(false);
+    expect(status()).toBe(LATE);
+    expect(m.view.state.doc.textContent).toBe("Please Read the guide now.");
+    const before = m.sent.length;
+    key(m.view, "Escape");
+    key(m.view, "Enter");
+    expect(m.sent.slice(before)).toEqual([]);
+    expect(m.island.active()).toBe(true);
+  });
+
+  it("a commit answered in time doesn't run out of time later", () => {
+    vi.useFakeTimers();
+    const m = mount();
+    m.view.dispatch(m.view.state.tr.insertText("Please ", 0));
+    key(m.view, "Enter");
+    const seq = commitsOf(m.sent)[0]?.seq;
+    m.island.answer({
+      type: "wraps-canvas:refused",
+      id: ID,
+      nonce: "n",
+      reason: "Too many changes at once",
+      retry: true,
+      seq,
+    });
+    vi.advanceTimersByTime(SAVE_DEADLINE_MS);
+    expect(note()).toBe(
+      "Not saved: Too many changes at once. Press Enter to try again, or Esc to discard."
+    );
+  });
+
+  it("the dashboard's saved for that commit, arriving after the deadline, closes the island over the text it sent", () => {
+    const { island, view, el, first } = timedOut();
+    // Nothing could be typed in the meantime.
+    expect(view.editable).toBe(false);
+    island.answer({
+      type: "wraps-canvas:saved",
+      id: ID,
+      nonce: "n",
+      seq: first.seq,
+    });
+    expect(island.active()).toBe(false);
+    expect(el.textContent).toBe("Please Read the guide now.");
+  });
+
+  it("a refusal for no commit after the deadline (the dashboard held none: the commit was dropped) makes it editable, and Enter sends it again", () => {
+    const { island, view, sent } = timedOut();
+    island.answer({
+      type: "wraps-canvas:refused",
+      id: ID,
+      nonce: "n",
+      reason: "Couldn't save",
+      retry: true,
+    });
+    expect(view.editable).toBe(true);
+    expect(note()).toBe(
+      "Not saved: Couldn't save. Press Enter to try again, or Esc to discard."
+    );
+    key(view, "Enter");
+    const commits = commitsOf(sent);
+    expect(commits).toHaveLength(2);
+    expect(commits[1]?.runs).toEqual(commits[0]?.runs);
   });
 });
 

@@ -57,25 +57,34 @@ export type EditPayload = {
 
 export type IslandMessage =
   | { type: "wraps-canvas:editing"; id: string }
-  | { type: "wraps-canvas:commit"; id: string; runs: InlineRun[] }
+  /** `seq` numbers the island's commits; the dashboard's answer names it. */
+  | { type: "wraps-canvas:commit"; id: string; runs: InlineRun[]; seq: number }
   | { type: "wraps-canvas:cancelled"; id: string }
   /** `finish` after a refusal, with nothing it may send: the text stays, still not saved. */
   | { type: "wraps-canvas:held"; id: string };
 
+/**
+ * `saved` and `refused` name the commit they answer by its `seq`. A `refused` with no `seq` answers no commit: the
+ * dashboard's wait for `finish` timed out before one reached it.
+ */
 type Answer =
-  | { type: "wraps-canvas:saved"; id: string; nonce: string }
+  | { type: "wraps-canvas:saved"; id: string; nonce: string; seq: number }
   | {
       type: "wraps-canvas:refused";
       id: string;
       reason: string;
       retry: boolean;
       nonce: string;
+      seq?: number;
     };
 
-const ANSWER_KEYS = {
-  "wraps-canvas:saved": ["id", "nonce", "type"],
-  "wraps-canvas:refused": ["id", "nonce", "reason", "retry", "type"],
-} as const;
+const ANSWER_KEYS: Record<Answer["type"], string[][]> = {
+  "wraps-canvas:saved": [["id", "nonce", "seq", "type"]],
+  "wraps-canvas:refused": [
+    ["id", "nonce", "reason", "retry", "seq", "type"],
+    ["id", "nonce", "reason", "retry", "type"],
+  ],
+};
 
 /**
  * The dashboard's answer to a commit, as the frame script hands it on (it already checked the document's nonce):
@@ -87,15 +96,15 @@ function parseAnswer(m: unknown): Answer | null {
     return null;
   }
   const a = m as Record<string, unknown>;
-  const keys =
-    typeof a.type === "string"
-      ? ANSWER_KEYS[a.type as keyof typeof ANSWER_KEYS]
-      : undefined;
+  const shapes = Object.hasOwn(ANSWER_KEYS, a.type as string)
+    ? ANSWER_KEYS[a.type as Answer["type"]]
+    : undefined;
+  const keys = Object.keys(a).sort().join();
   if (
-    !keys ||
-    Object.keys(a).sort().join() !== keys.join() ||
+    !shapes?.some((shape) => shape.join() === keys) ||
     typeof a.id !== "string" ||
-    typeof a.nonce !== "string"
+    typeof a.nonce !== "string" ||
+    ("seq" in a && !Number.isInteger(a.seq))
   ) {
     return null;
   }
@@ -202,11 +211,25 @@ type Session = {
   field: "link" | "variable" | null;
   /** A commit was sent and the dashboard hasn't answered: the block is read-only. */
   saving: boolean;
+  /** The last commit's `seq`: only an answer naming it is taken. */
+  seq: number;
   /** The caret was in the block when the commit was sent (an Enter, not a blur or a press elsewhere). */
   hadFocus: boolean;
   /** The dashboard refused the last commit: why, whether Enter may send it again, and the runs it refused. */
   refused: { reason: string; retry: boolean; runs: string } | null;
+  /** Marks the saving commit as late (see `SAVE_DEADLINE_MS`). */
+  deadline?: ReturnType<typeof setTimeout>;
+  /** The saving commit ran out of time: the dashboard's refusal for no commit is taken too. */
+  late: boolean;
 };
+
+/**
+ * How long a commit waits for the dashboard's answer before the island says it couldn't confirm the save. The
+ * island stays read-only with the text: the dashboard may still be saving it, and ends the edit when it does.
+ * If the commit was dropped on the way, the dashboard holds no commit, so a press elsewhere runs out its
+ * `finish` and it refuses for no commit (also when it had refused before), which makes the island editable again.
+ */
+export const SAVE_DEADLINE_MS = 60_000;
 
 const refusedNote = (reason: string, retry: boolean) =>
   retry
@@ -255,6 +278,8 @@ export function createIsland(): IslandApi {
     createElement.call(doc, tag) as HTMLElementTagNameMap[K];
 
   let cur: Session | null = null;
+  // Numbers every commit this island sends, across sessions, so no answer can name another session's commit.
+  let commits = 0;
   let styled = false;
 
   function injectStyles() {
@@ -545,7 +570,9 @@ export function createIsland(): IslandApi {
       const note = make("div");
       note.className = "status";
       setAttr.call(note, "role", "status");
-      note.textContent = "Saving...";
+      note.textContent = cur.late
+        ? "Couldn't confirm the save. Your text is kept; click elsewhere in the dashboard to try again."
+        : "Saving...";
       append.call(bar, note);
       placeBar(view);
       return;
@@ -970,8 +997,10 @@ export function createIsland(): IslandApi {
       menu,
       field: null,
       saving: false,
+      seq: 0,
       hadFocus: false,
       refused: null,
+      late: false,
     };
     view.focus();
     const placed = at ? selectionAt(view, at) : null;
@@ -986,6 +1015,7 @@ export function createIsland(): IslandApi {
       return;
     }
     const { view, el, saved, host } = cur;
+    clearTimeout(cur.deadline);
     const kept = keepDom ? copyChildren(el) : saved.nodes;
     view.destroy();
     replaceChildren.call(el, ...kept);
@@ -1022,33 +1052,66 @@ export function createIsland(): IslandApi {
       cancel();
       return;
     }
+    commits += 1;
+    const seq = commits;
+    cur.seq = seq;
+    cur.late = false;
     cur.saving = true;
     cur.hadFocus = view.hasFocus();
     cur.field = null;
     view.setProps({ editable: () => false });
     renderBar(view);
-    send({ type: "wraps-canvas:commit", id: payload.id, runs });
+    send({ type: "wraps-canvas:commit", id: payload.id, runs, seq });
+    clearTimeout(cur.deadline);
+    cur.deadline = setTimeout(() => {
+      if (cur?.saving && cur.seq === seq) {
+        cur.late = true;
+        renderBar(cur.view);
+      }
+    }, SAVE_DEADLINE_MS);
   }
 
+  /**
+   * Takes an answer only for the commit that is saving (its `seq`), or a refusal for no commit while none is: a
+   * timeout's refusal that crossed a late commit doesn't make the island editable under that commit's save.
+   * Once the commit ran out of time, a refusal for no commit is taken too: the dashboard refuses for no commit
+   * only from its `finish` timeout, with the edit open or already refused. It holds no commit then, so this one
+   * was dropped.
+   */
   function answer(message: unknown) {
     const m = parseAnswer(message);
     if (!(m && cur) || m.id !== cur.payload.id) {
       return;
     }
-    if (m.type === "wraps-canvas:saved") {
-      if (cur.saving) {
-        teardown(true);
-      }
+    const taken = cur.saving
+      ? m.seq === cur.seq || (cur.late && m.seq === undefined)
+      : m.seq === undefined;
+    if (!taken) {
       return;
     }
-    // Editable again with the person's text and the reason. Going read-only dropped the caret to the frame's
-    // body; it goes back only if it was in the block and is still there, so that Enter or Esc acts on the note.
-    // A refusal after a blur or a press in the dashboard doesn't pull the person back into the frame.
+    clearTimeout(cur.deadline);
+    cur.late = false;
+    if (m.type === "wraps-canvas:saved") {
+      teardown(true);
+      return;
+    }
+    refuse(m.reason, m.retry);
+  }
+
+  /**
+   * Editable again with the person's text and the reason. Going read-only dropped the caret to the frame's
+   * body; it goes back only if it was in the block and is still there, so that Enter or Esc acts on the note.
+   * A refusal after a blur or a press in the dashboard doesn't pull the person back into the frame.
+   */
+  function refuse(reason: string, retry: boolean) {
+    if (!cur) {
+      return;
+    }
     const { view, hints, hadFocus } = cur;
     cur.saving = false;
     cur.refused = {
-      reason: m.reason,
-      retry: m.retry,
+      reason,
+      retry,
       runs: JSON.stringify(docToRuns(view.state.doc, hints)),
     };
     view.setProps({ editable: () => true });
