@@ -350,7 +350,7 @@ function VariableMapperRow({
       </div>
 
       <RadioGroup
-        onValueChange={(value: "static" | "contact") => {
+        onValueChange={(value) => {
           if (value === "static") {
             onUpdate({ type: "static", value: staticValue });
           } else {

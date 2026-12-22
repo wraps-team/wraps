@@ -152,55 +152,53 @@ export function NavMain({
           ) : (
             // Expanded: show collapsible with sub-items
             <Collapsible
-              asChild
               className="group/collapsible"
               key={item.title}
               onOpenChange={() => toggleSection(item.title)}
               open={isSectionOpen(item.title)}
+              render={<SidebarMenuItem />}
             >
-              <SidebarMenuItem>
-                <CollapsibleTrigger asChild>
-                  <SidebarMenuButton tooltip={item.title}>
-                    <item.icon />
-                    <span
-                      className={cn(
-                        "min-w-0 flex-1 truncate",
-                        groupActive && "font-medium"
-                      )}
-                    >
-                      {item.title}
-                    </span>
-                    {groupActive && !isSectionOpen(item.title) && (
-                      <span
-                        aria-hidden="true"
-                        className="size-1.5 shrink-0 rounded-full bg-sidebar-indicator"
-                        data-slot="sidebar-group-indicator"
-                      />
-                    )}
-                    <ChevronRight className="transition-transform duration-200 group-data-[state=open]/collapsible:rotate-90" />
-                  </SidebarMenuButton>
-                </CollapsibleTrigger>
-                <CollapsibleContent>
-                  <SidebarMenuSub>
-                    {item.items.map((subItem) => {
-                      const active = isSubItemActive(subItem.url, item.items);
-                      return (
-                        <SidebarMenuSubItem key={subItem.title}>
-                          <SidebarMenuSubButton asChild isActive={active}>
-                            <Link
-                              aria-current={active ? "page" : undefined}
-                              href={subItem.url}
-                              prefetch={false}
-                            >
-                              <span>{subItem.title}</span>
-                            </Link>
-                          </SidebarMenuSubButton>
-                        </SidebarMenuSubItem>
-                      );
-                    })}
-                  </SidebarMenuSub>
-                </CollapsibleContent>
-              </SidebarMenuItem>
+              <CollapsibleTrigger
+                render={<SidebarMenuButton tooltip={item.title} />}
+              >
+                <item.icon />
+                <span
+                  className={cn(
+                    "min-w-0 flex-1 truncate",
+                    groupActive && "font-medium"
+                  )}
+                >
+                  {item.title}
+                </span>
+                {groupActive && !isSectionOpen(item.title) && (
+                  <span
+                    aria-hidden="true"
+                    className="size-1.5 shrink-0 rounded-full bg-sidebar-indicator"
+                    data-slot="sidebar-group-indicator"
+                  />
+                )}
+                <ChevronRight className="transition-transform duration-200 group-data-open/collapsible:rotate-90" />
+              </CollapsibleTrigger>
+              <CollapsibleContent>
+                <SidebarMenuSub>
+                  {item.items.map((subItem) => {
+                    const active = isSubItemActive(subItem.url, item.items);
+                    return (
+                      <SidebarMenuSubItem key={subItem.title}>
+                        <SidebarMenuSubButton asChild isActive={active}>
+                          <Link
+                            aria-current={active ? "page" : undefined}
+                            href={subItem.url}
+                            prefetch={false}
+                          >
+                            <span>{subItem.title}</span>
+                          </Link>
+                        </SidebarMenuSubButton>
+                      </SidebarMenuSubItem>
+                    );
+                  })}
+                </SidebarMenuSub>
+              </CollapsibleContent>
             </Collapsible>
           );
         })}

@@ -10,7 +10,7 @@ import { faqItems } from "./faq-items";
 
 export function FaqAccordion() {
   return (
-    <Accordion collapsible type="single">
+    <Accordion>
       {faqItems.map((item) => (
         <AccordionItem key={item.value} value={item.value}>
           <AccordionTrigger className="cursor-pointer text-left">

@@ -52,70 +52,70 @@ export function NavMain({
       <SidebarMenu>
         {items.map((item) => (
           <Collapsible
-            asChild
             className="group/collapsible"
             defaultOpen={shouldBeOpen(item)}
             key={item.title}
+            render={<SidebarMenuItem />}
           >
-            <SidebarMenuItem>
-              {item.items?.length ? (
-                <>
-                  <CollapsibleTrigger asChild>
+            {item.items?.length ? (
+              <>
+                <CollapsibleTrigger
+                  render={
                     <SidebarMenuButton
                       className="cursor-pointer"
                       tooltip={item.title}
-                    >
-                      {item.icon && <item.icon />}
-                      <span>{item.title}</span>
-                      <ChevronRight className="ml-auto transition-transform duration-200 group-data-[state=open]/collapsible:rotate-90" />
-                    </SidebarMenuButton>
-                  </CollapsibleTrigger>
-                  <CollapsibleContent>
-                    <SidebarMenuSub>
-                      {item.items?.map((subItem) => (
-                        <SidebarMenuSubItem key={subItem.title}>
-                          <SidebarMenuSubButton
-                            asChild
-                            className="cursor-pointer"
-                            isActive={pathname === subItem.url}
-                          >
-                            <Link
-                              href={subItem.url}
-                              rel={
-                                item.title === "Auth Pages" ||
-                                item.title === "Errors"
-                                  ? "noopener noreferrer"
-                                  : undefined
-                              }
-                              target={
-                                item.title === "Auth Pages" ||
-                                item.title === "Errors"
-                                  ? "_blank"
-                                  : undefined
-                              }
-                            >
-                              <span>{subItem.title}</span>
-                            </Link>
-                          </SidebarMenuSubButton>
-                        </SidebarMenuSubItem>
-                      ))}
-                    </SidebarMenuSub>
-                  </CollapsibleContent>
-                </>
-              ) : (
-                <SidebarMenuButton
-                  asChild
-                  className="cursor-pointer"
-                  isActive={pathname === item.url}
-                  tooltip={item.title}
+                    />
+                  }
                 >
-                  <Link href={item.url}>
-                    {item.icon && <item.icon />}
-                    <span>{item.title}</span>
-                  </Link>
-                </SidebarMenuButton>
-              )}
-            </SidebarMenuItem>
+                  {item.icon && <item.icon />}
+                  <span>{item.title}</span>
+                  <ChevronRight className="ml-auto transition-transform duration-200 group-data-open/collapsible:rotate-90" />
+                </CollapsibleTrigger>
+                <CollapsibleContent>
+                  <SidebarMenuSub>
+                    {item.items?.map((subItem) => (
+                      <SidebarMenuSubItem key={subItem.title}>
+                        <SidebarMenuSubButton
+                          asChild
+                          className="cursor-pointer"
+                          isActive={pathname === subItem.url}
+                        >
+                          <Link
+                            href={subItem.url}
+                            rel={
+                              item.title === "Auth Pages" ||
+                              item.title === "Errors"
+                                ? "noopener noreferrer"
+                                : undefined
+                            }
+                            target={
+                              item.title === "Auth Pages" ||
+                              item.title === "Errors"
+                                ? "_blank"
+                                : undefined
+                            }
+                          >
+                            <span>{subItem.title}</span>
+                          </Link>
+                        </SidebarMenuSubButton>
+                      </SidebarMenuSubItem>
+                    ))}
+                  </SidebarMenuSub>
+                </CollapsibleContent>
+              </>
+            ) : (
+              <SidebarMenuButton
+                asChild
+                className="cursor-pointer"
+                isActive={pathname === item.url}
+                tooltip={item.title}
+              >
+                <Link href={item.url}>
+                  {item.icon && <item.icon />}
+                  <span>{item.title}</span>
+                </Link>
+              </SidebarMenuButton>
+            )}
           </Collapsible>
         ))}
       </SidebarMenu>
