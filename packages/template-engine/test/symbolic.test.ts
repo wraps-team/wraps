@@ -665,6 +665,11 @@ describe("`+` on variables", () => {
     ["(a || b) + b", "{ a, b }"],
     ["(a ? b : 'none') + b", "{ a, b }"],
     ["(a ? 1 : 'none') + b", "{ a, b }"],
+    // With `a` unset, null + 100 is a sum.
+    ["(a ? 'x' : null) + b", "{ a, b }"],
+    ["(a ? 'x' : null) + b", "{ a, b }: { a: string; b: number }"],
+    ["(a && 'x') + b", "{ a, b }"],
+    ["(a && 'x') + b", "{ a, b }: { a: string; b: number }"],
   ])("is refused unless it surely joins text: %s, %s", async (sum, props) => {
     const ms = entry(`<b>{${sum}}</b>`, { props, top: "type Money = number;" });
     expect(await issues(ms)).toEqual([ADDS]);
@@ -678,6 +683,7 @@ describe("`+` on variables", () => {
     ["a + b", "{ a, b }: { a: string; b: string }", "{{a}}{{b}}"],
     ["a + b", "{ a, b }: { a: number; b?: string }", "{{a}}{{b}}"],
     ["(a ? 'x' : 'y') + b", "{ a, b }", "{{#if a}}x{{else}}y{{/if}}{{b}}"],
+    ["(a ? 'x' : '') + b", "{ a, b }", "{{#if a}}x{{/if}}{{b}}"],
     [
       "(a || 'y') + b",
       "{ a, b }: { a: string; b: number }",

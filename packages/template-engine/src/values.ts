@@ -154,7 +154,10 @@ export type TextBlockInfo = {
    */
   readonly hasNumber: boolean;
   readonly hasBoolean: boolean;
-  /** Every branch is a string or shows nothing, so `+` joins it. */
+  /**
+   * Every branch is a string, so `+` joins it. A branch that shows nothing
+   * doesn't count: `null + 100` is a sum.
+   */
   readonly isString: boolean;
   /** Undefined when a branch is: a default would apply then. */
   readonly mayBeUndefined: boolean;

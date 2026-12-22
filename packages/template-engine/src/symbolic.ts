@@ -87,7 +87,7 @@ function textBranch(v: unknown): TextBranch | null {
     isString: true,
   };
   if (v === null || v === undefined) {
-    return { ...plain, text: "" };
+    return { ...plain, text: "", isString: false };
   }
   if (typeof v === "boolean") {
     return { ...plain, text: "", hasBoolean: true, isString: false };
