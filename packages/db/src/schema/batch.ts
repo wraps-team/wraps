@@ -377,15 +377,20 @@ export const messageSend = pgTable(
     createdAt: timestamp("created_at").defaultNow().notNull(),
   },
   (table) => [
-    index("message_send_org_idx").on(table.organizationId),
     index("message_send_contact_idx").on(table.contactId),
-    index("message_send_channel_idx").on(table.channel),
     index("message_send_batch_idx").on(table.batchSendId),
+    // FK indexes for ON DELETE SET NULL: without them, deleting a template or
+    // an AWS account scans all of message_send. Partial, because most rows
+    // carry neither id. Created out-of-band via packages/db/scripts/index-manifest.ts
+    // (CONCURRENTLY) — schema declared here as source of truth.
+    index("message_send_email_template_idx")
+      .on(table.emailTemplateId)
+      .where(sql`email_template_id IS NOT NULL`),
+    index("message_send_aws_account_idx")
+      .on(table.awsAccountId)
+      .where(sql`aws_account_id IS NOT NULL`),
     index("message_send_workflow_execution_idx").on(table.workflowExecutionId),
-    index("message_send_status_idx").on(table.batchSendId, table.status),
     uniqueIndex("message_send_message_id_idx").on(table.messageId),
-    index("message_send_source_type_idx").on(table.sourceType),
-    index("message_send_created_at_idx").on(table.createdAt),
     // Composite index for email log pagination queries (org-scoped, sorted by createdAt)
     // Created in production via packages/db/scripts/create-email-log-index.ts
     // (CONCURRENTLY) — schema declared here as source of truth.

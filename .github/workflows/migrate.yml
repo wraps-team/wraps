@@ -114,6 +114,10 @@ jobs:
       # pg_index.indisvalid so a partial build fails the deploy rather than
       # being skipped forever by IF NOT EXISTS.
       #
+      # The same script also runs DROPPED_INDEXES (DROP INDEX CONCURRENTLY IF
+      # EXISTS) after the creates, for indexes the schema no longer declares,
+      # and fails the deploy if one is still present afterwards.
+      #
       # DATABASE_DIRECT_URL is preferred by resolveDirectDatabaseUrl and must
       # point at the direct (non-pooled) endpoint; a transaction-mode pooler
       # rejects CONCURRENTLY with "cannot run inside a transaction block".

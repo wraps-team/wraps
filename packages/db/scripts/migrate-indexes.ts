@@ -4,8 +4,10 @@
  * Run AFTER `db:migrate`:
  *   pnpm --filter @wraps/db db:migrate-indexes
  *
- * Safe to run any time — every statement is CONCURRENTLY + IF NOT EXISTS, so
- * it takes no blocking locks and re-runs cost nothing.
+ * Safe to run any time — every statement is CONCURRENTLY + IF NOT EXISTS (or
+ * IF EXISTS for drops), so it takes no blocking locks and re-runs cost nothing.
+ * Creates run first; DROPPED_INDEXES run last, so a replaced index is never
+ * dropped before its replacement exists.
  *
  * Two failure modes this exists to make visible:
  *
@@ -33,7 +35,11 @@ import {
   migrationHint,
   resolveDirectDatabaseUrl,
 } from "../src/connection-url";
-import { CONCURRENT_INDEXES, INDEX_PREREQUISITES } from "./index-manifest";
+import {
+  CONCURRENT_INDEXES,
+  DROPPED_INDEXES,
+  INDEX_PREREQUISITES,
+} from "./index-manifest";
 
 dotenv.config({ path: "../../apps/web/.env.local" });
 dotenv.config({ path: "../../.env" });
@@ -127,6 +133,33 @@ async function run() {
     }
 
     if (missing.length > 0 || invalid.length > 0 || failed.length > 0) {
+      console.error("skipping drops: creates not all valid");
+      process.exit(1);
+    }
+
+    for (const index of DROPPED_INDEXES) {
+      try {
+        console.log(`dropping ${index.name} (CONCURRENTLY)...`);
+        await pool.query(index.ddl);
+      } catch (err) {
+        console.error(`  ${index.name} DROP FAILED: ${describe(err)}`);
+        failed.push(index.name);
+      }
+    }
+
+    // A drop that failed partway leaves the index present and INVALID.
+    const { rows: leftover } = await pool.query<{ relname: string }>(
+      `SELECT c.relname FROM pg_class c JOIN pg_index i ON i.indexrelid = c.oid
+       WHERE c.relname = ANY($1::text[])`,
+      [DROPPED_INDEXES.map((i) => i.name)]
+    );
+    if (leftover.length > 0) {
+      console.error(
+        `STILL PRESENT after drop: ${leftover.map((r) => r.relname).join(", ")}\n  Re-run db:migrate-indexes to finish the drop.`
+      );
+    }
+
+    if (failed.length > 0 || leftover.length > 0) {
       process.exit(1);
     }
   } finally {

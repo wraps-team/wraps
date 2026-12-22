@@ -243,9 +243,8 @@ export async function getBroadcastSendOutcomesForBatches(
 
 /**
  * Skipped recipients per broadcast, for callers that need only that count
- * (the API's batch routes, the finished notification). Filtering on the
- * status keeps the read inside the (batch_send_id, 'skipped') range of
- * message_send_status_idx instead of aggregating every row of the batch.
+ * (the API's batch routes, the finished notification). The read enters
+ * through message_send_batch_idx and filters the batch's rows on status.
  * A broadcast with no skipped rows is absent from the map.
  */
 export async function countBroadcastSkipped(
@@ -296,7 +295,7 @@ export type BroadcastRecipientRow = {
 /**
  * Per-recipient outcomes for one broadcast. Scoped by BOTH batchSendId and
  * organizationId — never by batch id alone. Backed by the existing
- * message_send_status_idx (batch_send_id, status) index.
+ * message_send_batch_idx (batch_send_id) index.
  */
 export async function listBroadcastRecipients(
   batchId: string,

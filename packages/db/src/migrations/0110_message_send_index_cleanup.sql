@@ -1,0 +1,15 @@
+-- NOTE: the five DROP INDEX statements drizzle generated for message_send
+-- (message_send_org_idx, message_send_channel_idx, message_send_status_idx,
+-- message_send_source_type_idx, message_send_created_at_idx) and the two
+-- CREATE INDEX statements for message_send_email_template_idx and
+-- message_send_aws_account_idx are stripped. A drizzle migration runs in one
+-- transaction, which rejects CREATE INDEX CONCURRENTLY and would hold an
+-- ACCESS EXCLUSIVE lock on message_send for the plain DROP INDEX. Both run
+-- out-of-band, CONCURRENTLY, from packages/db/scripts/index-manifest.ts
+-- (CONCURRENT_INDEXES and DROPPED_INDEXES) via
+-- `pnpm --filter @wraps/db db:migrate-indexes`, after this migration.
+--
+-- Leave room on heap pages for in-place (HOT) updates of the webhook status
+-- columns. Applies to newly written pages only; takes SHARE UPDATE EXCLUSIVE.
+-- Added by hand after drizzle-kit generate.
+ALTER TABLE "message_send" SET (fillfactor = 90);
