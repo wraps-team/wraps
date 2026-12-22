@@ -24,8 +24,11 @@ export async function resolvePushOrg(params: {
   flagOrg?: string;
   configOrg: string;
   yes?: boolean;
+  /** `templates pull` reads from the same org, and has no `--org` flag. */
+  action?: "push" | "pull";
 }): Promise<OrgInfo | null> {
-  const { target, flagOrg, configOrg, yes } = params;
+  const { target, flagOrg, configOrg, yes, action = "push" } = params;
+  const pulling = action === "pull";
 
   if (!target.token) {
     return null;
@@ -44,7 +47,7 @@ export async function resolvePushOrg(params: {
   if (!orgs || orgs.length === 0) {
     if (!isJsonMode()) {
       clack.log.info(
-        'Organization list not available — run "wraps auth login" to refresh it. Pushing to your active organization.'
+        `Organization list not available — run "wraps auth login" to refresh it. ${pulling ? "Pulling from" : "Pushing to"} your active organization.`
       );
     }
     return null;
@@ -72,7 +75,7 @@ export async function resolvePushOrg(params: {
     throw new WrapsError(
       `No organization "${wanted}" in your account`,
       "ORG_NOT_FOUND",
-      `Available: ${orgs.map((o) => o.slug).join(", ")}. Pass --org <slug>, fix org in wraps/wraps.config.ts, or run "wraps auth login" if you joined it recently.`
+      `Available: ${orgs.map((o) => o.slug).join(", ")}. ${pulling ? "Fix" : "Pass --org <slug>, fix"} org in wraps/wraps.config.ts, or run "wraps auth login" if you joined it recently.`
     );
   }
 
@@ -81,7 +84,9 @@ export async function resolvePushOrg(params: {
   // Always ask, even with a single org: a placeholder like 'my-org' must
   // never resolve silently.
   const selected = await clack.select({
-    message: "Which organization should this push go to?",
+    message: pulling
+      ? "Which organization should this pull come from?"
+      : "Which organization should this push go to?",
     options: orgs.map((org) => ({
       value: org.id,
       label: org.name,

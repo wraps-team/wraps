@@ -12,12 +12,28 @@ import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { log } from "@clack/prompts";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  afterAll,
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
+import {
+  createFakeApi,
+  createProject,
+  type FakeApi,
+  type Project,
+  sha,
+} from "../../../__tests__/helpers/fake-templates-api.js";
 import {
   checkApiTarget,
   resolveApiTarget,
 } from "../../../utils/shared/api-target.js";
 import { setJsonMode } from "../../../utils/shared/json-output.js";
+import { templatesPush } from "../templates/push.js";
 import {
   templatesDelete,
   templatesDuplicate,
@@ -28,6 +44,28 @@ import {
 } from "../templates/remote.js";
 
 vi.mock("@clack/prompts");
+vi.mock("../../../telemetry/events.js", () => ({ trackCommand: vi.fn() }));
+vi.mock("../../../utils/shared/aws.js", () => ({
+  validateAWSCredentialsWithDetails: vi.fn(async () => ({
+    identity: { accountId: "123456789012" },
+  })),
+}));
+vi.mock("../../../utils/shared/region-resolver.js", () => ({
+  resolveRegionForCommand: vi.fn(async () => "us-east-1"),
+}));
+vi.mock("@aws-sdk/client-sesv2", () => {
+  class Command {
+    constructor(readonly input: unknown) {}
+  }
+  return {
+    SESv2Client: class {
+      send = async () => ({});
+      destroy() {}
+    },
+    CreateEmailTemplateCommand: class extends Command {},
+    UpdateEmailTemplateCommand: class extends Command {},
+  };
+});
 vi.mock("../../../utils/shared/api-target.js", () => ({
   resolveApiTarget: vi.fn(),
   checkApiTarget: vi.fn(),
@@ -662,6 +700,7 @@ describe("templatesPull", () => {
     expect(Object.keys(env.data ?? {}).sort()).toEqual([
       "dryRun",
       "files",
+      "library",
       "outDir",
       "skipped",
     ]);
@@ -1000,5 +1039,369 @@ describe("templatesDelete", () => {
       token: "wraps_flag_token",
     });
     expectSuccess("email.templates.delete");
+  });
+});
+
+describe("templatesPull in a project, with shared library files", () => {
+  const FOOTER = "components/footer.tsx";
+  const footer = (text: string) =>
+    `export function Footer() {\n  return <p>${text}</p>;\n}\n`;
+  const welcome = (text: string) =>
+    [
+      'import { Footer } from "../components/footer";',
+      'export const subject = "Hello";',
+      `export default function Welcome() {\n  return <div>${text}<Footer /></div>;\n}`,
+      "",
+    ].join("\n");
+
+  let api: FakeApi;
+  let project: Project;
+  let previousCwd: string;
+  // Removed together at the end: esbuild's service process keeps the cwd it
+  // started in, and every build fails once that directory is gone.
+  const projects: Project[] = [];
+
+  beforeEach(async () => {
+    api = createFakeApi();
+    vi.stubGlobal("fetch", vi.fn(api.fetch));
+    project = await createProject();
+    projects.push(project);
+    previousCwd = process.cwd();
+    process.chdir(project.root);
+    api.templates.set("welcome", {
+      id: "tpl_welcome",
+      source: welcome("Welcome"),
+      lastEditedFrom: "dashboard",
+    });
+    api.library.set(FOOTER, {
+      source: footer("v1"),
+      lastEditedFrom: "dashboard",
+    });
+  });
+
+  afterEach(() => {
+    process.chdir(previousCwd);
+  });
+
+  afterAll(() => Promise.all(projects.map((p) => p.remove())));
+
+  type PullData = {
+    files: Array<{ slug: string; written: boolean }>;
+    library: {
+      files: Array<{ path: string; exists: boolean; written: boolean }>;
+      skipped: Array<{ path: string; reason: string }>;
+    };
+  };
+
+  async function pull(options: Parameters<typeof templatesPull>[0] = {}) {
+    logSpy.mockClear();
+    process.exitCode = undefined;
+    setJsonMode(true);
+    await templatesPull(options);
+    const env = envelope();
+    return { ...env, data: env.data as unknown as PullData };
+  }
+
+  async function push() {
+    process.exitCode = undefined;
+    api.requests.length = 0;
+    setJsonMode(true);
+    await templatesPush({});
+  }
+
+  const exists = (path: string) => existsSync(join(project.wraps, path));
+
+  it("writes library files under wraps/ and records what the server holds", async () => {
+    const env = await pull();
+
+    expect(env.success).toBe(true);
+    expect(await project.read(FOOTER)).toBe(footer("v1"));
+    expect(await project.read("templates/welcome.tsx")).toBe(
+      welcome("Welcome")
+    );
+    expect(env.data.library).toEqual({
+      files: [{ path: FOOTER, exists: false, written: true }],
+      skipped: [],
+    });
+    const lockfile = await project.lockfile();
+    expect(lockfile.org).toBe("acme");
+    expect(lockfile.library).toEqual({
+      [FOOTER]: { remoteHash: sha(footer("v1")), localHash: sha(footer("v1")) },
+    });
+    expect(lockfile.templates.welcome).toEqual({
+      localHash: "",
+      remoteHash: sha(welcome("Welcome")),
+      sesTemplateName: "welcome",
+      lastPushed: "",
+    });
+  });
+
+  it("is followed by a push with no conflict, for templates and library files", async () => {
+    await pull();
+
+    await push();
+
+    expect(process.exitCode).toBeUndefined();
+    expect(api.requests.filter((r) => r.method === "PUT")).toEqual([]);
+    expect(api.requests.find((r) => r.method === "POST")?.body).toMatchObject({
+      slug: "welcome",
+      ifMatch: sha(welcome("Welcome")),
+    });
+  });
+
+  it("writes nothing and doesn't refuse when nothing changed", async () => {
+    await pull();
+
+    const env = await pull();
+
+    expect(env.success).toBe(true);
+    expect(env.data.files).toMatchObject([{ written: false }]);
+    expect(env.data.library.files).toEqual([
+      { path: FOOTER, exists: true, written: false },
+    ]);
+  });
+
+  it("updates files that haven't been edited since the last sync, without --yes", async () => {
+    await pull();
+    api.templates.set("welcome", {
+      id: "tpl_welcome",
+      source: welcome("Server v2"),
+      lastEditedFrom: "dashboard",
+    });
+    api.library.set(FOOTER, {
+      source: footer("v2"),
+      lastEditedFrom: "dashboard",
+    });
+
+    const env = await pull();
+
+    expect(env.success).toBe(true);
+    expect(await project.read(FOOTER)).toBe(footer("v2"));
+    expect(await project.read("templates/welcome.tsx")).toBe(
+      welcome("Server v2")
+    );
+  });
+
+  for (const file of [FOOTER, "templates/welcome.tsx"]) {
+    it(`needs --yes to overwrite a locally changed ${file}, and writes nothing without it`, async () => {
+      await pull();
+      const lockfile = await project.lockfile();
+      api.library.set(FOOTER, {
+        source: footer("server"),
+        lastEditedFrom: "dashboard",
+      });
+      api.templates.set("welcome", {
+        id: "tpl_welcome",
+        source: welcome("server"),
+        lastEditedFrom: "dashboard",
+      });
+      await project.write(file, "// my edit\n");
+
+      const refused = await pull();
+
+      expect(refused.success).toBe(false);
+      expect(refused.error?.code).toBe("WOULD_OVERWRITE");
+      expect(refused.error?.message).toContain(file);
+      expect(await project.read(file)).toBe("// my edit\n");
+      // The unedited file wasn't written either.
+      expect(await project.read(FOOTER)).not.toBe(footer("server"));
+      expect(await project.lockfile()).toEqual(lockfile);
+
+      const forced = await pull({ yes: true });
+
+      expect(forced.success).toBe(true);
+      expect(await project.read(FOOTER)).toBe(footer("server"));
+      expect(await project.read("templates/welcome.tsx")).toBe(
+        welcome("server")
+      );
+    });
+  }
+
+  it("leaves a refused pull's server changes in conflict for the next push", async () => {
+    await pull();
+    await push();
+    api.templates.set("welcome", {
+      id: "tpl_welcome",
+      source: welcome("server"),
+      lastEditedFrom: "dashboard",
+    });
+    await project.write("templates/welcome.tsx", welcome("mine"));
+
+    await pull();
+    await push();
+
+    expect(process.exitCode).toBe(1);
+    expect(api.templates.get("welcome")?.source).toBe(welcome("server"));
+  });
+
+  it("needs --yes for a file that exists, differs and has no lockfile record", async () => {
+    await project.write(FOOTER, footer("local"));
+
+    const env = await pull();
+
+    expect(env.error?.code).toBe("WOULD_OVERWRITE");
+    expect(await project.read(FOOTER)).toBe(footer("local"));
+    expect(exists("templates/welcome.tsx")).toBe(false);
+  });
+
+  it("skips a path from the server that would leave wraps/ or replace a template or the config", async () => {
+    const bad = [
+      "../escape.tsx",
+      "/tmp/absolute.tsx",
+      "components/../../escape.tsx",
+      "Templates/welcome.tsx",
+      "WRAPS.config.ts",
+    ];
+    for (const path of bad) {
+      api.library.set(path, { source: "x", lastEditedFrom: "api" });
+    }
+
+    const env = await pull();
+
+    expect(env.success).toBe(true);
+    expect(env.data.library.skipped.map((s) => s.path).sort()).toEqual(
+      [...bad].sort()
+    );
+    expect(env.data.library.files.map((f) => f.path)).toEqual([FOOTER]);
+    expect(existsSync(join(project.root, "escape.tsx"))).toBe(false);
+    expect(await project.read("wraps.config.ts")).toContain("acme");
+    expect(await project.read("templates/welcome.tsx")).toBe(
+      welcome("Welcome")
+    );
+  });
+
+  it("skips two paths that differ only in case", async () => {
+    api.library.set("components/Footer.tsx", {
+      source: footer("other"),
+      lastEditedFrom: "api",
+    });
+
+    const env = await pull();
+
+    expect(env.data.library.skipped.map((s) => s.path).sort()).toEqual([
+      "components/Footer.tsx",
+      FOOTER,
+    ]);
+    expect(env.data.library.files).toEqual([]);
+    expect(exists(FOOTER)).toBe(false);
+  });
+
+  it("hashes the source it downloaded, not the hash the server reports", async () => {
+    api.on("GET", /library\/file/, () =>
+      Response.json({ source: footer("v1"), sourceHash: "0".repeat(64) })
+    );
+
+    await pull();
+
+    expect((await project.lockfile()).library[FOOTER].remoteHash).toBe(
+      sha(footer("v1"))
+    );
+  });
+
+  it("leaves the library and the lockfile alone with --out-dir", async () => {
+    const out = join(project.root, "elsewhere");
+
+    const env = await pull({ outDir: out });
+
+    expect(env.success).toBe(true);
+    expect(exists(FOOTER)).toBe(false);
+    expect(api.calls().filter((c) => c.includes("library"))).toEqual([]);
+    expect(existsSync(join(project.wraps, ".wraps", "lockfile.json"))).toBe(
+      false
+    );
+  });
+
+  it("says it skips the library with --out-dir", async () => {
+    setJsonMode(false);
+
+    await templatesPull({ outDir: join(project.root, "elsewhere") });
+
+    expect(
+      vi.mocked(log.info).mock.calls.map(([m]) => String(m))
+    ).toContainEqual(expect.stringContaining("not pulled with --out-dir"));
+  });
+
+  it("pulls templates as before from an API without the library", async () => {
+    api.state.hasLibrary = false;
+
+    const env = await pull();
+
+    expect(env.success).toBe(true);
+    expect(env.data.library).toEqual({ files: [], skipped: [] });
+    expect(await project.read("templates/welcome.tsx")).toBe(
+      welcome("Welcome")
+    );
+  });
+
+  it("writes nothing when a library file can't be downloaded", async () => {
+    api.on("GET", /library\/file/, () => new Response("boom", { status: 500 }));
+
+    const env = await pull();
+
+    expect(env.success).toBe(false);
+    expect(env.error?.code).toBe("LIBRARY_SERVER_ERROR");
+    expect(exists("templates/welcome.tsx")).toBe(false);
+  });
+
+  it("writes nothing and records nothing in a dry run", async () => {
+    const env = await pull({ dryRun: true });
+
+    expect(env.data.library.files).toEqual([
+      { path: FOOTER, exists: false, written: false },
+    ]);
+    expect(exists(FOOTER)).toBe(false);
+    expect(existsSync(join(project.wraps, ".wraps", "lockfile.json"))).toBe(
+      false
+    );
+  });
+
+  it("asks the organization in wraps.config.ts and forgets another org's lockfile entries", async () => {
+    vi.mocked(checkApiTarget).mockReturnValue({
+      ok: true,
+      target: {
+        apiBase: API,
+        appUrl: "https://app.test",
+        token: TOKEN,
+        selfhosted: false,
+        loginCommand: "wraps auth login",
+        tokenType: "session",
+        organizations: [{ id: "org_2", slug: "acme", name: "Acme" }],
+      },
+    });
+    await project.setLockfile({
+      org: "other",
+      templates: {
+        gone: { localHash: "a", sesTemplateName: "gone", lastPushed: "" },
+      },
+      library: { "old.ts": { remoteHash: "h", localHash: "h" } },
+    });
+
+    await pull();
+
+    expect(api.requests.map((r) => r.org)).toEqual(
+      api.requests.map(() => "org_2")
+    );
+    const lockfile = await project.lockfile();
+    expect(Object.keys(lockfile.templates)).toEqual(["welcome"]);
+    expect(Object.keys(lockfile.library)).toEqual([FOOTER]);
+  });
+
+  it("records no template hash when push reads another templates folder", async () => {
+    await project.write(
+      "wraps.config.ts",
+      'export default { org: "acme", templatesDir: "./emails" };\n'
+    );
+
+    await pull();
+
+    expect((await project.lockfile()).templates).toEqual({});
+  });
+
+  it("records no template hash for a slug that also has a .ts file", async () => {
+    await project.write("templates/welcome.ts", "// the other one\n");
+
+    await pull();
+
+    expect((await project.lockfile()).templates).toEqual({});
   });
 });
