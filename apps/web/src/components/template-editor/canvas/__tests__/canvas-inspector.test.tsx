@@ -12,7 +12,7 @@ import {
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { CanvasTree } from "../canvas-api";
+import type { CanvasNode, CanvasTree } from "../canvas-api";
 import { CanvasInspector } from "../canvas-inspector";
 import type {
   CanvasEdit,
@@ -119,6 +119,12 @@ function mount(
   );
   return { edits, structural, onOpenCode, edit };
 }
+
+/** The test tree with these props on the first `<Text>`. */
+const textWith = (props: CanvasNode["props"]): CanvasTree => ({
+  ...tree,
+  nodes: tree.nodes.map((n) => (n.id === "0.0.1#t" ? { ...n, props } : n)),
+});
 
 const commitInput = (label: string, value: string) => {
   const input = screen.getByLabelText(label);
@@ -493,6 +499,51 @@ describe("CanvasInspector", () => {
     expect(screen.getByLabelText("Background").parentElement?.textContent).toBe(
       "bg-blue-500"
     );
+  });
+
+  it("a style written as code disables its field and says so", () => {
+    render(
+      <CanvasInspector
+        edit={vi.fn()}
+        onOpenCode={vi.fn()}
+        opError={null}
+        selectedId="0.0.1#t"
+        tree={textWith([
+          {
+            name: "style",
+            kind: "style",
+            entries: [
+              { key: "padding", kind: "ref" },
+              { key: "color", kind: "code" },
+            ],
+          },
+        ])}
+      />
+    );
+    const padding = screen.getByLabelText("Padding (px)");
+    expect(padding.matches(":disabled")).toBe(true);
+    expect(screen.getByLabelText("Text colour").matches(":disabled")).toBe(true);
+    expect(screen.getAllByText("Set in code")).toHaveLength(2);
+    expect(screen.getByLabelText("Font size (px)").matches(":disabled")).toBe(
+      false
+    );
+  });
+
+  it("reads the token the next write would change: the last one that sets the property", () => {
+    render(
+      <CanvasInspector
+        edit={vi.fn()}
+        onOpenCode={vi.fn()}
+        opError={null}
+        selectedId="0.0.1#t"
+        tree={textWith([
+          { name: "className", kind: "literal", value: "p-[4px] p-[16px]" },
+        ])}
+      />
+    );
+    expect(
+      (screen.getByLabelText("Padding (px)") as HTMLInputElement).value
+    ).toBe("16");
   });
 
   it("marks move, delete and insert as structural, and field edits not", async () => {
