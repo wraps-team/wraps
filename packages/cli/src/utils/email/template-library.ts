@@ -9,7 +9,7 @@
  */
 import { createHash } from "node:crypto";
 import { readFile, realpath } from "node:fs/promises";
-import { join, relative, sep } from "node:path";
+import { dirname, join, relative, sep } from "node:path";
 import type { UsableApiTarget } from "../shared/api-target.js";
 import { WrapsError } from "../shared/errors.js";
 import type { LockfileLibraryEntry } from "../shared/lockfile.js";
@@ -40,7 +40,10 @@ export type LibraryDiscovery = {
   ignored: Array<{ path: string; reason: string }>;
 };
 
-type ImportGraph = Record<string, { imports: Array<{ path: string }> }>;
+type ImportGraph = Record<
+  string,
+  { imports: Array<{ path: string; external?: boolean }> }
+>;
 
 const slugOf = (file: string) => file.replace(/\.tsx?$/, "");
 
@@ -116,7 +119,26 @@ type TemplateImporters = {
   importers: Map<string, string[]>;
   /** Templates, relative to `wraps/`, whose imports couldn't be read. */
   unreadable: string[];
+  /** Imports by the project's own package name, which the graph can't follow. */
+  unfollowed: Array<{ importer: string; specifier: string }>;
 };
+
+/** The `name` in the nearest package.json at or above `dir`, if it has one. */
+async function packageName(dir: string): Promise<string | undefined> {
+  for (let at = dir; ; at = dirname(at)) {
+    try {
+      const { name } = JSON.parse(
+        await readFile(join(at, "package.json"), "utf-8")
+      );
+      return typeof name === "string" && name ? name : undefined;
+    } catch (err) {
+      const { code } = err as NodeJS.ErrnoException;
+      if (code !== "ENOENT" || at === dirname(at)) {
+        return;
+      }
+    }
+  }
+}
 
 /**
  * Who imports each template: other templates, and the files templates import.
@@ -144,24 +166,37 @@ export async function templateImporters(input: {
 
   const found = new Map<string, Set<string>>();
   const unreadable = new Set<string>();
-  const byKey = new Map<string, string>();
+  // Several names on a case-sensitive disk can share a key: all of them count.
+  const byKey = new Map<string, string[]>();
   for (const file of input.templates) {
     try {
-      byKey.set(await keyOf(file), file);
+      const key = await keyOf(file);
+      byKey.set(key, [...(byKey.get(key) ?? []), file]);
       // baseline:allow-next-line no-swallowed-errors — a broken link, reported as unreadable
     } catch {
       unreadable.add(`${dir}/${file}`);
     }
   }
+  const own = await packageName(root);
+  const unfollowed = new Map<string, { importer: string; specifier: string }>();
   for (const tsconfigRaw of [EVERY_IMPORT, undefined]) {
     const { graph, failed } = await importGraph(root, entries, tsconfigRaw);
     for (const entry of failed) {
       unreadable.add(entry);
     }
     for (const [importer, { imports }] of Object.entries(graph)) {
-      for (const { path } of imports) {
-        const file = byKey.get(path.toLowerCase());
-        if (file && importer.toLowerCase() !== path.toLowerCase()) {
+      for (const { path, external } of imports) {
+        if (external && own && (path === own || path.startsWith(`${own}/`))) {
+          unfollowed.set(`${importer} ${path}`, { importer, specifier: path });
+        }
+        const files = byKey.get(path.toLowerCase()) ?? [];
+        // A file that imports itself is not an importer. With two names that
+        // differ only in case, esbuild resolves either spelling to one of them,
+        // so what looks like a self-import may be an import of the other.
+        if (importer === path && files.length < 2) {
+          continue;
+        }
+        for (const file of files) {
           const who = found.get(file) ?? new Set<string>();
           found.set(file, who.add(importer));
         }
@@ -173,6 +208,7 @@ export async function templateImporters(input: {
       [...found].map(([file, who]) => [file, [...who].sort()])
     ),
     unreadable: [...unreadable].sort(),
+    unfollowed: [...unfollowed.values()],
   };
 }
 

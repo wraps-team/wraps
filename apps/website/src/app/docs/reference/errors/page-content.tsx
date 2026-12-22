@@ -775,7 +775,7 @@ const CLI_ERROR_SECTIONS: ErrorSection[] = [
         message:
           "Migrating template variables is not available for this account",
         solution:
-          "Raised by wraps email templates migrate-variables. If you belong to several organizations, check org in wraps/wraps.config.ts; an API key uses its own organization",
+          "Raised by wraps email templates migrate-variables. If you belong to several organizations, check org in wraps/wraps.config.ts; an API key uses its own organization. If you set WRAPS_API_URL or run your own API, check the address and that its version has this command",
       },
       {
         code: "MIGRATION_INCOMPLETE",
@@ -791,9 +791,16 @@ const CLI_ERROR_SECTIONS: ErrorSection[] = [
       },
       {
         code: "IMPORTS_UNREADABLE",
-        message: "Could not read the imports of <files>",
+        message:
+          "Could not read the imports of <files>, or a file imports by the project's own package name",
         solution:
-          "Fix the imports or syntax errors in the named files, then run wraps email templates migrate-variables again",
+          "Fix the imports or syntax errors in the named files, or import by a relative path, then run wraps email templates migrate-variables again",
+      },
+      {
+        code: "INTERRUPTED",
+        message: "Interrupted (SIGINT or SIGTERM); exit code 130 or 143",
+        solution:
+          "Raised by wraps email templates migrate-variables. The message says which files were written and which were not. Run the command again",
       },
       {
         code: "LIBRARY_CONFLICT",

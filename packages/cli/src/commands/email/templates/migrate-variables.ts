@@ -5,13 +5,15 @@
  * The API does the rewrite (the CLI has no parser for it). This command edits
  * customers' files, so: nothing is written without `--write`, only `bare` sites
  * are ever written, every answer is in before the first write, and a file that
- * changed since it was sent is left alone. Source, diffs, variable names and
+ * changed since it was sent is left alone. SIGINT and SIGTERM stop it between
+ * files. Source, diffs, variable names and
  * paths go to the terminal only, never to telemetry.
  */
 
 import { randomUUID } from "node:crypto";
-import { existsSync } from "node:fs";
+import { constants, existsSync } from "node:fs";
 import {
+  access,
   chmod,
   lstat,
   readFile,
@@ -78,6 +80,8 @@ const FLAGS = new Set([
   "--token",
   "--verbose",
 ]);
+const EXIT_CODES = { SIGINT: 130, SIGTERM: 143 } as const;
+type Signal = keyof typeof EXIT_CODES;
 
 type Site = { line: number; column: number };
 
@@ -98,6 +102,8 @@ type FileResult = {
 
 type Job = {
   result: FileResult;
+  /** How the terminal names it: a path the user can open. */
+  name: string;
   file: string;
   /** What was read and sent: the write is refused unless disk still has it. */
   bytes?: Buffer;
@@ -116,10 +122,62 @@ function refuse(job: Job, code: string, message: string): void {
   job.result.error = { code, message };
 }
 
-const newJob = (path: string, file: string): Job => ({
+const newJob = (path: string, file: string, name = label(path)): Job => ({
   result: { path, written: false, migrated: [], skipped: [] },
+  name,
   file,
 });
+
+/**
+ * Catches SIGINT and SIGTERM between `start` and `stop`. A clack spinner listens
+ * for both without exiting, which also switches off Node's own exit: without
+ * this a signal would print "Canceled" and the run would go on to edit files.
+ */
+function signalWatch() {
+  let signal: Signal | undefined;
+  let wake!: () => void;
+  const arrived = new Promise<void>((done) => {
+    wake = done;
+  });
+  const handle = (received: Signal) => {
+    signal ??= received;
+    wake();
+  };
+  return {
+    arrived,
+    get signal() {
+      return signal;
+    },
+    start() {
+      process.on("SIGINT", handle);
+      process.on("SIGTERM", handle);
+    },
+    stop() {
+      process.off("SIGINT", handle);
+      process.off("SIGTERM", handle);
+    },
+  };
+}
+
+type SignalWatch = ReturnType<typeof signalWatch>;
+
+const list = (jobs: Job[]): string =>
+  jobs.map((j) => j.name).join(", ") || "none";
+
+function interrupted(signal: Signal, jobs: Job[], write: boolean): WrapsError {
+  const written = jobs.filter((j) => j.result.written);
+  const outcome =
+    written.length === 0
+      ? "Nothing was written."
+      : `Written: ${list(written)}. Not written: ${list(jobs.filter((j) => j.result.error))}.`;
+  return new WrapsError(
+    `Interrupted (${signal}). ${outcome}`,
+    "INTERRUPTED",
+    "Run the command again.",
+    undefined,
+    { dryRun: !write, files: jobs.map((j) => j.result) }
+  );
+}
 
 /**
  * An unknown flag takes the next argument as its value, so a misspelled one
@@ -135,15 +193,20 @@ function checkFlags(options: TemplatesMigrateVariablesOptions): void {
   const argv = options.argv ?? [];
   for (let i = 0; i < argv.length && argv[i] !== "--"; i++) {
     const token = argv[i];
-    if (token === "--token") {
-      i++;
+    if (token === "--token" || token.startsWith("--token=")) {
+      // The parser takes no value that starts with a dash: what follows is a
+      // flag of its own, and reading it as the value would hide it from here.
+      const value =
+        token === "--token" ? argv[++i] : token.slice("--token=".length);
+      if (!value || value.startsWith("-")) {
+        throw errors.invalidFlagUsage(
+          "--token needs a value. Nothing was sent or written.",
+          "Pass the key after --token, or leave --token out to use WRAPS_API_KEY or your saved sign-in."
+        );
+      }
       continue;
     }
-    if (
-      token.startsWith("-") &&
-      !token.startsWith("--token=") &&
-      !FLAGS.has(token)
-    ) {
+    if (token.startsWith("-") && !FLAGS.has(token)) {
       const name = token.split("=")[0];
       throw errors.invalidFlagUsage(
         `migrate-variables doesn't take ${FLAGS.has(name) ? token : name}. Nothing was sent or written.`,
@@ -180,7 +243,12 @@ async function selectFiles(
       continue;
     }
     const inWraps = posix(relative(wrapsDir, path));
-    const job = newJob(inWraps.startsWith("..") ? name : inWraps, file);
+    const asTyped =
+      !found ||
+      inWraps === ".." ||
+      inWraps.startsWith("../") ||
+      isAbsolute(inWraps);
+    const job = asTyped ? newJob(name, file, name) : newJob(inWraps, file);
     refuse(
       job,
       found ? "NOT_A_TEMPLATE" : "NOT_FOUND",
@@ -197,7 +265,9 @@ async function selectFiles(
 async function readTemplate(
   job: Job,
   templatesDir: string,
-  importers: string[] | undefined
+  importers: string[] | undefined,
+  /** Templates whose names differ from this one's only in case. */
+  twins: string[]
 ): Promise<void> {
   const path = join(templatesDir, job.file);
   if ((await lstat(path)).isSymbolicLink()) {
@@ -209,10 +279,14 @@ async function readTemplate(
     return;
   }
   if (importers) {
+    const or =
+      twins.length > 0
+        ? ` or a file whose name differs only in case (${twins.map((t) => label(`templates/${t}`)).join(", ")})`
+        : "";
     refuse(
       job,
       "IMPORTED",
-      `${importers.map(label).join(", ")} ${importers.length === 1 ? "imports" : "import"} it, so it was not sent: rewriting it could drop a variable that an importing file doesn't pass, such as an unsubscribe link.`
+      `${importers.map(label).join(", ")} ${importers.length === 1 ? "imports" : "import"} it${or}, so it was not sent: rewriting it could drop a variable that an importing file doesn't pass, such as an unsubscribe link.`
     );
     return;
   }
@@ -268,7 +342,7 @@ function apiError(
     return new WrapsError(
       `Migrating template variables is not available for this account. ${nothing}`,
       "NOT_AVAILABLE",
-      "If you belong to several organizations, check `org` in wraps/wraps.config.ts. An API key uses its own organization."
+      "If you belong to several organizations, check `org` in wraps/wraps.config.ts. An API key uses its own organization. If you set WRAPS_API_URL or run your own API, check the address and that its version has this command."
     );
   }
   if (status === 429) {
@@ -364,8 +438,40 @@ async function send(
 }
 
 /**
+ * Whether the user protected the file. The rename needs only the directory's
+ * permission, so it would replace a read-only file. The mode bits also catch
+ * root, and `access` a file that someone else owns.
+ */
+function isReadOnly(path: string, mode: number): Promise<boolean> {
+  // biome-ignore lint/suspicious/noBitwiseOperators: the write permission bits
+  if ((mode & 0o222) === 0) {
+    return Promise.resolve(true);
+  }
+  return access(path, constants.W_OK).then(
+    () => false,
+    () => true
+  );
+}
+
+/** A clean-up that fails is reported on its file: it must not end the run. */
+async function removeTemporary(job: Job, temporary: string): Promise<void> {
+  try {
+    await rm(temporary, { force: true });
+  } catch {
+    const left = `A temporary file was left at ${label(`templates/${basename(temporary)}`)}: delete it.`;
+    const { error } = job.result;
+    refuse(
+      job,
+      error?.code ?? "TEMP_FILE_LEFT",
+      error ? `${error.message} ${left}` : left
+    );
+  }
+}
+
+/**
  * Replace the file with the rewrite, through a temporary file so a failure
- * can't leave half a template. Refused when disk no longer holds what was sent.
+ * can't leave half a template. Refused when the file is read-only, or when disk
+ * no longer holds what was sent.
  */
 async function writeTemplate(
   job: Job,
@@ -375,6 +481,14 @@ async function writeTemplate(
   const temporary = join(dirname(path), `.${job.file}.${randomUUID()}.tmp`);
   try {
     const { mode } = await lstat(path);
+    if (await isReadOnly(path, mode)) {
+      refuse(
+        job,
+        "READ_ONLY",
+        "it is read-only, so it was not written. Make it writable, then run the command again."
+      );
+      return;
+    }
     await writeFile(temporary, next, { encoding: "utf-8", flag: "wx" });
     await chmod(temporary, mode % 0o1_0000);
     // The last thing before the swap.
@@ -394,9 +508,12 @@ async function writeTemplate(
   } catch (err) {
     refuse(job, "WRITE_FAILED", `it could not be written (${errorCode(err)}).`);
   } finally {
-    await rm(temporary, { force: true });
+    await removeTemporary(job, temporary);
   }
 }
+
+const rewrites = ({ answer, bytes }: Job): boolean =>
+  answer !== undefined && answer.source !== bytes?.toString("utf-8");
 
 async function apply(job: Job, templatesDir: string): Promise<void> {
   const { answer, bytes } = job;
@@ -442,8 +559,8 @@ function printDiff(job: Job): void {
 }
 
 function printFile(job: Job, write: boolean): void {
-  const { path, written, migrated, skipped, error } = job.result;
-  const name = label(path);
+  const { written, migrated, skipped, error } = job.result;
+  const { name } = job;
   if (error) {
     clack.log.error(`${name}: ${error.message}`);
     return;
@@ -468,13 +585,16 @@ function printFile(job: Job, write: boolean): void {
   const lines: string[] = [];
   if (bare.length > 0 && (written || !write)) {
     lines.push(
-      `${written ? "Wrote" : "--write would write"} ${count(bare.length)}: ${positions(bare)}`
+      written
+        ? `Wrote ${count(bare.length)}: ${positions(bare)}`
+        : `--write would write ${count(bare.length)} (estimate): ${positions(bare)}`
     );
   }
   if (engineOnly.length > 0) {
     const one = engineOnly.length === 1;
+    const how = write ? "listed" : "shown";
     lines.push(
-      `${count(engineOnly.length)} ${one ? "needs" : "need"} the new template mode, which isn't on yet, so ${one ? "it is" : "they are"} shown and never written: ${positions(engineOnly)}`
+      `${count(engineOnly.length)} ${one ? "needs" : "need"} the new template mode, which isn't on yet, so ${one ? "it is" : "they are"} ${how} and never written: ${positions(engineOnly)}`
     );
   }
   for (const s of skipped) {
@@ -503,7 +623,7 @@ function summary(jobs: Job[], write: boolean): string {
   const writable = jobs.filter(
     (j) => !j.result.error && j.result.migrated.some((m) => m.kind === "bare")
   ).length;
-  return `Dry run: no template was changed. --write edits files in place, and would edit ${writable} of them. Review the diff before pushing.`;
+  return `Dry run: no template was changed. --write edits files in place, and would edit ${writable} of them (an estimate). Review the diff before pushing.`;
 }
 
 function incomplete(jobs: Job[], write: boolean): WrapsError | null {
@@ -511,11 +631,9 @@ function incomplete(jobs: Job[], write: boolean): WrapsError | null {
   if (failed.length === 0) {
     return null;
   }
-  const list = (which: Job[]) =>
-    which.map((j) => label(j.result.path)).join(", ") || "none";
   return new WrapsError(
     write
-      ? `${failed.length} file(s) had a problem. Written: ${list(jobs.filter((j) => j.result.written))}. Not written: ${list(failed)}.`
+      ? `${failed.length} file(s) had a problem. Written: ${list(jobs.filter((j) => j.result.written))}. Not written: ${list(failed.filter((j) => !j.result.written))}.`
       : `${failed.length} file(s) could not be migrated: ${list(failed)}.`,
     "MIGRATION_INCOMPLETE",
     "See each file's reason, fix it, then run the command again.",
@@ -527,7 +645,8 @@ function incomplete(jobs: Job[], write: boolean): WrapsError | null {
 /** Run the command, filling `jobs` with what happens to each file. */
 async function migrate(
   options: TemplatesMigrateVariablesOptions,
-  jobs: Job[]
+  jobs: Job[],
+  signals: SignalWatch
 ): Promise<void> {
   checkFlags(options);
   const write = options.write === true;
@@ -585,7 +704,7 @@ async function migrate(
   );
   const selected = jobs.filter((j) => !j.result.error);
   if (selected.length > 0) {
-    const { importers, unreadable } = await templateImporters({
+    const { importers, unreadable, unfollowed } = await templateImporters({
       wrapsDir,
       templatesDir,
       templates,
@@ -597,18 +716,53 @@ async function migrate(
         "Fix the imports or syntax errors in those files, then run the command again."
       );
     }
+    if (unfollowed.length > 0) {
+      const found = unfollowed
+        .map((u) => `${label(u.importer)} imports "${u.specifier}"`)
+        .join("; ");
+      throw new WrapsError(
+        `${found}, by this project's own package name. This command can't follow that, so there is no telling which templates are safe to rewrite. Nothing was sent or written.`,
+        "IMPORTS_UNREADABLE",
+        "Import by a relative path instead, then run the command again."
+      );
+    }
     for (const job of selected) {
-      await readTemplate(job, templatesDir, importers.get(job.file));
+      const twins = templates.filter(
+        (t) => t !== job.file && t.toLowerCase() === job.file.toLowerCase()
+      );
+      await readTemplate(job, templatesDir, importers.get(job.file), twins);
     }
   }
 
+  signals.start();
+  try {
+    await sendAndWrite({ target, orgId: org?.id }, jobs, {
+      templatesDir,
+      write,
+      signals,
+    });
+  } finally {
+    signals.stop();
+  }
+}
+
+async function sendAndWrite(
+  to: LibraryTarget,
+  jobs: Job[],
+  run: { templatesDir: string; write: boolean; signals: SignalWatch }
+): Promise<void> {
+  const { templatesDir, write, signals } = run;
   const sending = jobs.filter((j) => j.bytes);
   if (sending.length > 0) {
     await new DeploymentProgress().execute(
       `Sending ${sending.length} template(s) to Wraps`,
       async () => {
         for (const job of sending) {
-          await send({ target, orgId: org?.id }, job, write);
+          // A signal doesn't wait for the request in flight.
+          await Promise.race([send(to, job, write), signals.arrived]);
+          if (signals.signal) {
+            throw interrupted(signals.signal, jobs, write);
+          }
         }
       }
     );
@@ -617,7 +771,11 @@ async function migrate(
   // Each file is announced as soon as it is written.
   for (const job of jobs) {
     if (write && !job.result.error) {
-      await apply(job, templatesDir);
+      if (signals.signal && rewrites(job)) {
+        refuse(job, "INTERRUPTED", "not written: the run was interrupted.");
+      } else {
+        await apply(job, templatesDir);
+      }
     }
     if (!isJsonMode()) {
       printFile(job, write);
@@ -625,6 +783,9 @@ async function migrate(
   }
   if (!isJsonMode()) {
     clack.outro(summary(jobs, write));
+  }
+  if (signals.signal) {
+    throw interrupted(signals.signal, jobs, write);
   }
 }
 
@@ -634,6 +795,7 @@ export async function templatesMigrateVariables(
   const startTime = Date.now();
   const write = options.write === true;
   const jobs: Job[] = [];
+  const signals = signalWatch();
   const track = (success: boolean) =>
     trackCommand(TRACKED, {
       success,
@@ -644,20 +806,26 @@ export async function templatesMigrateVariables(
     });
 
   try {
-    await migrate(options, jobs);
+    await migrate(options, jobs, signals);
     const error = incomplete(jobs, write);
     if (error) {
       throw error;
     }
   } catch (error) {
     track(false);
-    if (!(isJsonMode() && error instanceof WrapsError)) {
+    // An interrupted run is reported here: it has its own exit code.
+    const { signal } = signals;
+    if (!(error instanceof WrapsError && (signal || isJsonMode()))) {
       throw error;
     }
     const { code, message, suggestion, data } = error;
     trackError(code, TRACKED);
-    jsonError(COMMAND, { code, message, suggestion }, data);
-    process.exitCode = 1;
+    if (isJsonMode()) {
+      jsonError(COMMAND, { code, message, suggestion }, data);
+    } else {
+      clack.log.error(`${message}\n${suggestion}`);
+    }
+    process.exitCode = signal ? EXIT_CODES[signal] : 1;
     return;
   }
 

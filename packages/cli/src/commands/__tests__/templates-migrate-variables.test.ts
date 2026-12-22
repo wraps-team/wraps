@@ -255,7 +255,7 @@ describe("dry run (the default)", () => {
     await run();
 
     const out = printed();
-    expect(out).toContain("--write would write 1 site: 4:11");
+    expect(out).toContain("--write would write 1 site (estimate): 4:11");
     expect(out).toContain(
       "1 site needs the new template mode, which isn't on yet, so it is shown and never written: 5:11"
     );
@@ -291,7 +291,7 @@ describe("--write", () => {
     expect(out).toContain("Edited wraps/templates/welcome.tsx in place");
     expect(out).toContain("+      <p>{firstName}</p>");
     expect(out).toContain(
-      "1 site needs the new template mode, which isn't on yet, so it is shown and never written: 5:11"
+      "1 site needs the new template mode, which isn't on yet, so it is listed and never written: 5:11"
     );
     expect(out).toContain("Review the diff before pushing.");
   });
@@ -306,7 +306,7 @@ describe("--write", () => {
     expect(vi.mocked(rename)).not.toHaveBeenCalled();
     const out = printed();
     expect(out).toContain("wraps/templates/welcome.tsx: not changed");
-    expect(out).toContain("so it is shown and never written: 4:11");
+    expect(out).toContain("so it is listed and never written: 4:11");
     expect(process.exitCode).toBeUndefined();
   });
 
