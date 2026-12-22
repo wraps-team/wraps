@@ -3,7 +3,7 @@
 // exhaust memory or CPU. Every payload here is harmless (a marker string or
 // `typeof process`), and afterEach checks no intrinsic prototype was touched.
 import { describe, expect, it } from "vitest";
-import { LIMITS, type ModuleSet, render } from "../src/index";
+import { compile, LIMITS, type ModuleSet, render } from "../src/index";
 import { guardIntrinsics } from "./intrinsics";
 
 const MARK = "PWNED_MARKER";
@@ -397,5 +397,308 @@ export default function T() { return <Html><Text>safe-before</Text><Text>{String
       },
     });
     expect(out.issues.map((i) => i.message).join(" ")).toContain("cycle");
+  });
+});
+
+// Symbolic mode adds three opaque values to the domain: a variable, a
+// conditional with text branches and one with elements. A site that treated
+// one as ordinary data would compile a wrong branch or a renamed variable
+// with no issue, so each site refuses them.
+describe("symbolic values are refused wherever they aren't text or elements", () => {
+  const VALUES = {
+    variable: "x",
+    text: "(x ? 'a' : 'b')",
+    elements: "(x && <i>a</i>)",
+  } as const;
+  type Kind = keyof typeof VALUES;
+  const KINDS = Object.keys(VALUES) as Kind[];
+
+  function template(body: string, preamble = "", top = ""): ModuleSet {
+    const ms = entry(body, preamble, "Html, Text, Button, Section");
+    const source = ms.files["templates/t.tsx"] as string;
+    ms.files["templates/t.tsx"] = source
+      .replace(
+        "export default function T()",
+        `${top}\nexport default function T({ x }: { x: string })`
+      )
+      .replace("safe-before", "safe-before {x}");
+    return ms;
+  }
+
+  async function messages(ms: ModuleSet) {
+    const out = await compile(ms, { symbolic: true });
+    return {
+      messages: out.issues.map((i) => i.message),
+      safe:
+        out.compiledHtml.includes("safe-before") &&
+        out.compiledHtml.includes("safe-after"),
+    };
+  }
+
+  // [the site, the expression around V, what the issue calls it]
+  const SITES: [string, string, string][] = [
+    ["length", "V.length", "`.length`"],
+    ["a computed read", "V['a']", "a computed read"],
+    ["a computed index", "V[0]", "a computed read"],
+    ["an object spread", "Object.keys({ ...V }).length", "object spread"],
+    ["Object.keys", "Object.keys(V).length", "Object.keys/values/entries"],
+    ["Object.values", "Object.values(V).length", "Object.keys/values/entries"],
+    [
+      "Object.entries",
+      "Object.entries(V).length",
+      "Object.keys/values/entries",
+    ],
+    ["Array.isArray", "Array.isArray(V) ? 'a' : 'b'", "Array.isArray()"],
+    ["Math", "Math.max(V, 1)", "Math.max()"],
+    [
+      "Boolean()",
+      "Boolean(V) ? <i>a</i> : <u>b</u>",
+      "a condition outside `?:`, `&&`, `||` and `??`",
+    ],
+    ["Number()", "Number(V)", "arithmetic"],
+    ["===", "V === 'a' ? 'a' : 'b'", "`===`"],
+    ["=== on the right", "'a' === V ? 'a' : 'b'", "`===`"],
+    ["!==", "V !== 'a' ? 'a' : 'b'", "`!==`"],
+    ["<", "V < 1 ? 'a' : 'b'", "arithmetic"],
+    [">", "V > 'a' ? 'a' : 'b'", "arithmetic"],
+    ["<=", "1 <= V ? 'a' : 'b'", "arithmetic"],
+    [">=", "V >= 1 ? 'a' : 'b'", "arithmetic"],
+    ["-", "V - 1", "arithmetic"],
+    ["*", "2 * V", "arithmetic"],
+    ["unary -", "-V", "arithmetic"],
+    ["unary +", "+V", "arithmetic"],
+    ["typeof", "typeof V", "`typeof`"],
+    ["a string method", "V.toLowerCase()", "`.toLowerCase()`"],
+    ["toString", "V.toString()", "`.toString()`"],
+    ["an array method", "V.map((a: string) => a)", "`.map()`"],
+    [
+      "an argument of a string method",
+      "'abc'.includes(V) ? 'a' : 'b'",
+      "an argument of `.includes()`",
+    ],
+    ["a replacement", "'abc'.replace('a', V)", "an argument of `.replace()`"],
+    ["a separator", "['a', 'b'].join(V)", "an argument of `.join()`"],
+    ["an argument of concat", "['a'].concat(V)", "an argument of `.concat()`"],
+    [
+      "an initial value",
+      "['a'].reduce((a) => a, V)",
+      "an argument of `.reduce()`",
+    ],
+    ["an argument of toFixed", "(1).toFixed(V)", "an argument of `.toFixed()`"],
+    [
+      "the value includes looks for",
+      "['a'].includes(V) ? 'a' : 'b'",
+      "an argument of `.includes()`",
+    ],
+    [
+      "the value indexOf looks for",
+      "['a'].indexOf(V)",
+      "an argument of `.indexOf()`",
+    ],
+    [
+      "an element includes compares",
+      "[V].includes('a') ? 'a' : 'b'",
+      "`.includes()`",
+    ],
+    ["an element indexOf compares", "[V].indexOf('a')", "`.indexOf()`"],
+    ...["filter", "some", "every", "find"].map(
+      (m): [string, string, string] => [
+        `a ${m} callback`,
+        `String(['a'].${m}(() => V))`,
+        "a condition outside `?:`, `&&`, `||` and `??`",
+      ]
+    ),
+    ["an if", "pick(V)", "a condition outside `?:`, `&&`, `||` and `??`"],
+  ];
+  const PICK =
+    "const pick = (v: string) => { if (v) { return 'a'; } return 'b'; };";
+  const LABEL = {
+    variable: "a variable",
+    text: "a conditional value",
+    elements: "a conditional value",
+  };
+
+  it.each(
+    SITES.flatMap(([site, expression, what]) =>
+      KINDS.map((kind) => ({ site, kind, expression, what }))
+    )
+  )("$site: $kind", async ({ kind, expression, what }) => {
+    const e = expression.replaceAll("V", VALUES[kind]);
+    expect(await messages(template(`<Text>{${e}}</Text>`, PICK))).toEqual({
+      messages: [`${what} on ${LABEL[kind]} isn't supported`],
+      safe: true,
+    });
+  });
+
+  // Sites whose own check already refuses anything but the value they take.
+  it.each(
+    (
+      [
+        ["a spread into an array", "[...V]", "spread of a non-array"],
+        ["an object key", "Object.keys({ [V]: 1 }).length", "object key"],
+        [
+          "a member key",
+          "({ a: 1 })[V]",
+          "member key must be a string or a number",
+        ],
+        ["a call", "(V)()", undefined],
+      ] as [string, string, string | undefined][]
+    ).flatMap(([site, expression, message]) =>
+      KINDS.map((kind) => ({ site, kind, expression, message }))
+    )
+  )("$site: $kind", async ({ kind, expression, message }) => {
+    const e = expression.replaceAll("V", VALUES[kind]);
+    const out = await messages(template(`<Text>{${e}}</Text>`));
+    expect(out.safe).toBe(true);
+    expect(out.messages).toEqual([message ?? expect.any(String)]);
+  });
+
+  it.each(KINDS)("destructuring, spreads and tags: %s", async (kind) => {
+    const v = VALUES[kind];
+    const label = LABEL[kind];
+    const keyed = `a destructuring key that isn't a plain name on ${label} isn't supported`;
+    const cases: [string, string, string][] = [
+      ["", `const { ["firstName"]: f } = ${v};`, keyed],
+      ["", `const { 0: z } = ${v};`, keyed],
+      ["", `const { "first-name": f } = ${v};`, keyed],
+      [
+        "",
+        `const { length } = ${v};`,
+        `\`.length\` on ${label} isn't supported`,
+      ],
+      [
+        "",
+        `const { ...rest } = ${v};`,
+        `rest pattern on ${label} isn't supported`,
+      ],
+      ["", `const [first] = ${v};`, "array destructuring of a non-array"],
+      ["<b {...V} />", "", `prop spread on ${label} isn't supported`],
+      [
+        "<b style={{ ...V }} />",
+        "",
+        `style spread on ${label} isn't supported`,
+      ],
+      [
+        "<Tag />",
+        `const Tag = ${v};`,
+        "<Tag> is not an allowed or template-defined component",
+      ],
+    ];
+    for (const [body, preamble, message] of cases) {
+      expect(
+        await messages(template(body.replace("V", v), preamble)),
+        `${preamble}${body}`
+      ).toEqual({ messages: [message], safe: true });
+    }
+  });
+
+  it.each(["text", "elements"] as const)(
+    "a member, a string conversion and a test of a conditional: %s",
+    async (kind) => {
+      const v = VALUES[kind];
+      const converted =
+        "a string conversion on a conditional value isn't supported";
+      const cases: [string, string][] = [
+        [`${v}.name`, "`.name` on a conditional value isn't supported"],
+        [`String(${v})`, converted],
+        [`[${v}].join()`, converted],
+        [`\`\${[${v}]}\``, converted],
+        [
+          "held ? 'a' : 'b'",
+          "a conditional value can't be tested: only a variable itself can",
+        ],
+        [
+          "held || 'b'",
+          "a conditional value can't be tested: only a variable itself can",
+        ],
+      ];
+      for (const [e, message] of cases) {
+        expect(
+          await messages(template(`<Text>{${e}}</Text>`, `const held = ${v};`)),
+          e
+        ).toEqual({ messages: [message], safe: true });
+      }
+    }
+  );
+
+  it("a default, for a conditional that may be undefined", async () => {
+    const top = "const or = (v = 'd') => v;";
+    for (const v of ["(x ? 'a' : undefined)", "(x && <i>a</i>)"]) {
+      expect(
+        await messages(template(`<Text>{or(${v})}</Text>`, "", top)),
+        v
+      ).toEqual({
+        messages: [
+          "a default for a conditional value that may be undefined isn't supported: write the default in the conditional",
+        ],
+        safe: true,
+      });
+    }
+  });
+
+  it("refuses the reads that would pick a wrong branch or rename a variable", async () => {
+    for (const e of [
+      '(x ? "VIP" : "").toLowerCase()',
+      '(x ? "Pro" : "Free") === "Pro" ? "a" : "b"',
+      '(x ? "a" : "bb").length',
+    ]) {
+      const out = await messages(template(`<Text>{${e}}</Text>`));
+      expect(out.messages, e).toHaveLength(1);
+    }
+  });
+
+  it("keeps default mode's text for a method on a template literal", async () => {
+    // A limit both modes share: the method changes the placeholder's name.
+    const ms = template(
+      // biome-ignore lint/suspicious/noTemplateCurlyInString: template source
+      "<Text>{`${x}`.toUpperCase()}{[x, x].join(' ')}</Text>"
+    );
+    const out = await compile(ms, { symbolic: true });
+    expect(out.issues).toEqual([]);
+    expect(out.compiledHtml).toContain("{{X}}<!-- -->{{x}} {{x}}");
+    expect(out.compiledHtml).toBe((await compile(ms)).compiledHtml);
+  });
+
+  it("refuses a conditional a library component tests again", async () => {
+    const panel = `const Panel = ({ label, children }: { label?: string; children: string }) => (
+  <Section>{label ? <Text>{label}</Text> : null}{children}</Section>
+);`;
+    expect(
+      await messages(
+        template('<Panel label={x ? "A" : ""}>a</Panel>', "", panel)
+      )
+    ).toEqual({
+      messages: [
+        "a conditional value can't be tested: only a variable itself can",
+      ],
+      safe: true,
+    });
+  });
+
+  it.each(KINDS)("an export: %s", async (kind) => {
+    const ms = template("<Text>a</Text>", `held = ${VALUES[kind]};`);
+    ms.files["templates/t.tsx"] =
+      `let held = "none";\nexport { held as subject, held as previewText, held as testData };\n${ms.files["templates/t.tsx"]}`;
+    const out = await compile(ms, { symbolic: true });
+    expect(out.issues).toEqual(
+      ["subject", "previewText", "testData"].map((name) => ({
+        at: `export ${name}`,
+        message: `an export on ${LABEL[kind]} isn't supported`,
+      }))
+    );
+    expect(out.testData).toEqual({});
+  });
+
+  it.each(KINDS)("inside testData: %s", async (kind) => {
+    const ms = template("<Text>a</Text>", `held = { a: [${VALUES[kind]}] };`);
+    ms.files["templates/t.tsx"] =
+      `let held = {};\nexport { held as testData };\n${ms.files["templates/t.tsx"]}`;
+    const out = await compile(ms, { symbolic: true });
+    expect(out.issues).toEqual([
+      {
+        at: "export testData",
+        message: `testData on ${LABEL[kind]} isn't supported`,
+      },
+    ]);
   });
 });

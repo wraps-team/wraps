@@ -31,7 +31,13 @@ export type VariableSchemaEntry = {
   label?: string;
 };
 
-type Member = { optional: boolean; type: VariableSchemaEntry["type"] };
+type Member = {
+  optional: boolean;
+  type: VariableSchemaEntry["type"];
+  /** The type, or a member of its union, is a number or a boolean. */
+  mayBeNumber: boolean;
+  mayBeBoolean: boolean;
+};
 
 const EXAMPLE_MAX = 1024;
 
@@ -100,7 +106,7 @@ function exampleOf(
  * `Props` the derivation can read: no annotation, an imported type,
  * `Readonly<…>`, an intersection, a generic, or a `const X: FC<Props>`.
  */
-function propsMembers(
+export function propsMembers(
   parsed: Pick<ParsedEntry, "file" | "params">
 ): Map<string, Member> | null {
   const param = parsed.params[0];
@@ -178,6 +184,8 @@ function membersOf(elements: readonly t.TSTypeElement[]): Map<string, Member> {
     members.set(key, {
       optional: el.optional === true || allowsMissing(type),
       type: primitiveOf(type),
+      mayBeNumber: mayBe(type, "number"),
+      mayBeBoolean: mayBe(type, "boolean"),
     });
   }
   return members;
@@ -190,6 +198,31 @@ function allowsMissing(type: t.TSType | undefined): boolean {
       (u) => u.type === "TSUndefinedKeyword" || u.type === "TSNullKeyword"
     )
   );
+}
+
+/** Whether a type allows a number or a boolean, `number | null` and `0 | 1` included. */
+function mayBe(
+  type: t.TSType | undefined,
+  primitive: "number" | "boolean"
+): boolean {
+  switch (type?.type) {
+    case "TSNumberKeyword":
+      return primitive === "number";
+    case "TSBooleanKeyword":
+      return primitive === "boolean";
+    case "TSLiteralType":
+      return type.literal.type === "BooleanLiteral"
+        ? primitive === "boolean"
+        : primitive === "number" &&
+            (type.literal.type === "NumericLiteral" ||
+              type.literal.type === "UnaryExpression");
+    case "TSParenthesizedType":
+      return mayBe(type.typeAnnotation, primitive);
+    case "TSUnionType":
+      return type.types.some((u) => mayBe(u, primitive));
+    default:
+      return false;
+  }
 }
 
 function primitiveOf(type: t.TSType | undefined): Member["type"] {

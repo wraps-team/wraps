@@ -57,9 +57,19 @@ This is guarantee (a). `src/` never hands template code to the JavaScript engine
   - arrays and null-prototype objects the interpreter built;
   - interpreter functions;
   - the props Proxy;
-  - React elements the interpreter built (a `WeakSet`).
+  - React elements the interpreter built (a `WeakSet`);
+  - in symbolic mode only, `Var`, `TextBlock` and `Block` values: empty frozen objects marked in a `WeakMap` that holds what they stand for (`SymbolicInfo`, kinds `var`, `text` and `elements`). See "Symbolic mode" below.
 
   Elements are opaque. Property reads take own data properties only. `isRecord` requires a null prototype, so engine objects such as module bindings never count as data. `constructor`, `prototype`, `__proto__` and `$$typeof` are refused as identifiers, keys and members.
+- **Symbolic mode (`compile(moduleSet, { symbolic: true })`, `src/symbolic.ts`).** Opt-in and off by default; no production code passes it, and `render` never does. The engine emits every variable itself, so a conditional on a prop compiles to an `{{#if}}` block with both branches instead of keeping one.
+  - A prop read is a `Var`, and so is a dotted read of one (`contact.firstName`). `?:`, `&&`, `||`, `??` and a direct `!x` on a `Var` make a `TextBlock` (every branch is text: one handlebars string) or a `Block` (a branch has elements: opaque). Only `build()` writes them out, for HTML tags and React Email components; a template's own components receive the values.
+  - Any other site that reads, compares, converts or tests a value must refuse all three: call `refuseSymbolic`, or `truthy` for a condition. They are objects, so a site that forgets compiles a wrong branch with no issue, which `verifyHtml` can't see. Add each new site to the matrix in `test/sandbox.test.ts`.
+  - Both branches are evaluated, so a branch can't assign an outer variable or call `.reverse()`.
+  - Known limits:
+    - a template literal or `+` over bare `Var`s and plain strings is a plain string holding `{{x}}`, as in default mode, so `` `${x}`.toLowerCase() `` renames the variable, `===` compares placeholder text, and a fallback is dropped because the string is always truthy (`` `${x}` || "there" ``, `[first, last].join(" ") || "there"`);
+    - a destructuring default (`{ name = "there" }`) never applies, because a `Var` is never `undefined` (on a conditional that may be `undefined` it is an issue);
+    - an attribute whose branch shows nothing is written empty, not left out: `border={x ? 1 : undefined}` gives `border=""`, which HTML reads as 1px, and `<Html lang={x ? "fr" : undefined}>` loses the component's `en`;
+    - a compound condition (`a && b ? X : Y`) is an issue that names the nested form to write.
 - **Methods (`src/natives.ts`).** These are our own per-type tables. Arguments must be primitives, or a template function where a callback goes. Results are capped. Nothing is ever looked up on a native receiver: never write `recv[name]`. Walk template arrays with index loops.
 - **Adding a method or global.** Add it to a table in `natives.ts` with the same checks, plus a hostile case in `test/sandbox.test.ts`. Never pass a native object or function into the domain.
 - **Props (`src/props.ts`).** Each React Email component and HTML tag has a prop allowlist (`propProblem`). `render` checks it before React sees an element, and `apply` checks it before `setProp` writes an attribute.
@@ -182,9 +192,10 @@ This is guarantee (c) in practice.
 `test/fixtures/corpus/` is a copy of `wraps/templates`.
 - Every template must render HTML, text and variables byte-identical to the esbuild reference, with no issues.
 - `compiledHtml` and `compiledText` must equal the CLI push pipeline's.
+- Both hold in default mode, for every template. In symbolic mode each template must equal the frozen golden, except those in `PROP_CONDITIONAL_TEMPLATES` (`test/corpus.test.ts`): site-kit's `Shell` tests their `preferencesUrl`, so their output gains one `{{#if preferencesUrl}}` block and must equal the golden without its tags. The list is closed; any other difference is a bug, not a new entry.
 - Ops round-trip through their inverse on a sample of nodes per template; `test:corpus-full` runs every node, in 2-3 minutes.
 
-When `wraps/templates` changes, re-copy it and keep the gate green. That includes `EXPECTED_REQUIRED` (the 23 required pairs) and the `toHaveLength(46)` in `test/variable-schema.test.ts`, and the corpus schema snapshot `test/__snapshots__/corpus-variable-schema.json` (`vitest -u`): update all of them in the same change.
+When `wraps/templates` changes, re-copy it and keep the gate green. That includes `EXPECTED_REQUIRED` (the 23 required pairs) and the `toHaveLength(46)` in `test/variable-schema.test.ts`, the corpus schema snapshot `test/__snapshots__/corpus-variable-schema.json` (`vitest -u`), and the frozen golden `test/__snapshots__/corpus-compiled.json`: update all of them in the same change. `vitest -u` doesn't touch the golden. Commit the re-copied fixtures, then rewrite it from this folder with `../../node_modules/.bin/tsx test/scripts/freeze-corpus-goldens.ts --replace` and review its diff; the same command with `--symbolic` added rewrites `test/__snapshots__/corpus-variable-schema-symbolic.json`.
 
 ## Commands
 

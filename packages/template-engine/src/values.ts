@@ -6,7 +6,8 @@
 //     namespaces, component props, provided props converted by `toDomain`);
 //   - the props Proxy of the entry component (`PROPS`);
 //   - interpreter functions (`isInterp`);
-//   - React elements the interpreter built (`ELEMENTS`), which are opaque.
+//   - React elements the interpreter built (`ELEMENTS`), which are opaque;
+//   - in symbolic mode only, the values of `SymbolicInfo`, opaque too.
 // Property reads take own data properties only, and methods run from the
 // tables in natives.ts, never through a lookup on a native receiver. So no
 // template can reach a native object, a prototype or a native function.
@@ -117,13 +118,115 @@ export const ELEMENTS = new WeakSet<object>();
 /** The entry component's props Proxy (render.ts): reads go through its `get` trap. */
 export const PROPS = new WeakSet<object>();
 
+// Symbolic mode's values (compile's `symbolic` option). The value a template
+// holds is an empty frozen object, and what it stands for lives here, so a
+// site that doesn't know about these values finds nothing to read. symbolic.ts
+// builds the conditionals and writes all three out for React.
+
+/** A template variable: a prop read. */
+export type VarInfo = {
+  readonly kind: "var";
+  /** `firstName`, or a dotted read of one (`contact.firstName`). */
+  readonly name: string;
+  /** The entry's `Props` type allows a number, or a boolean (never set on a dotted name). */
+  readonly mayBeNumber: boolean;
+  readonly mayBeBoolean: boolean;
+  /** The entry's `Props` type is `string`, so `+` joins it (also never set on a dotted name). */
+  readonly isString: boolean;
+  /**
+   * The output names it: `{{name}}` or `{{#if name}}`. A variable read only
+   * for a member (`contact` in `contact.firstName`) isn't one a send supplies.
+   */
+  shown: boolean;
+  readForMember: boolean;
+};
+
+/** A conditional whose branches are all text, already written as handlebars. */
+export type TextBlockInfo = {
+  readonly kind: "text";
+  readonly text: string;
+  /** Blocks nested in it, itself included. */
+  readonly depth: number;
+  /**
+   * A branch is a number, or true or false. Written as text it no longer
+   * behaves like one: `+` adds numbers, a style gives a number its `px`, and
+   * an attribute may write true and false where a child shows nothing.
+   */
+  readonly hasNumber: boolean;
+  readonly hasBoolean: boolean;
+  /**
+   * Every branch is a string, so `+` joins it. A branch that shows nothing
+   * doesn't count: `null + 100` is a sum.
+   */
+  readonly isString: boolean;
+  /** Undefined when a branch is: a default would apply then. */
+  readonly mayBeUndefined: boolean;
+};
+
+/** A conditional with elements in a branch; only `lowerChildren` opens it. */
+export type ElementBlockInfo = {
+  readonly kind: "elements";
+  /** The variable tested. */
+  readonly test: string;
+  readonly whenSet: unknown;
+  readonly otherwise: unknown;
+  readonly depth: number;
+  /** As in `TextBlockInfo`. */
+  readonly mayBeUndefined: boolean;
+};
+
+export type SymbolicInfo = VarInfo | TextBlockInfo | ElementBlockInfo;
+
+const SYMBOLIC = new WeakMap<object, SymbolicInfo>();
+
+/** The opaque value a template holds for `info`. */
+export function symbolicValue(info: SymbolicInfo): object {
+  const v = Object.freeze(nullObject());
+  SYMBOLIC.set(v, info);
+  return v;
+}
+
+/** What a symbolic value stands for; undefined for every other value. */
+export function symbolicInfo(v: unknown): SymbolicInfo | undefined {
+  return typeof v === "object" && v !== null ? SYMBOLIC.get(v) : undefined;
+}
+
+/**
+ * Refuse a symbolic value at a site that reads, compares, converts or tests
+ * what it is given. `what` names the site.
+ */
+export function refuseSymbolic(v: unknown, what: string): void {
+  const s = symbolicInfo(v);
+  if (s !== undefined) {
+    throw new Unsupported(
+      `${what} on a ${s.kind === "var" ? "variable" : "conditional value"} isn't supported`
+    );
+  }
+}
+
+/**
+ * A value as a condition, wherever JavaScript tests one: a symbolic value is
+ * an object, so it would always be true. Conditionals on a variable are
+ * `conditional`'s (symbolic.ts).
+ */
+export function truthy(v: unknown): boolean {
+  refuseSymbolic(v, "a condition outside `?:`, `&&`, `||` and `??`");
+  return Boolean(v);
+}
+
+/** The variable's placeholder, as default mode's props Proxy writes it. */
+export function varText(v: VarInfo): string {
+  v.shown = true;
+  return `{{${v.name}}}`;
+}
+
 export function nullObject(): Record<string, unknown> {
   return Object.create(null) as Record<string, unknown>;
 }
 
 /**
  * A null-prototype object the interpreter built (not an array, element, the
- * props Proxy, or an engine object such as a module binding).
+ * props Proxy, a symbolic value, or an engine object such as a module binding).
  */
 export function isRecord(v: unknown): v is Record<string, unknown> {
   return (
@@ -132,6 +235,7 @@ export function isRecord(v: unknown): v is Record<string, unknown> {
     !Array.isArray(v) &&
     !ELEMENTS.has(v) &&
     !PROPS.has(v) &&
+    !SYMBOLIC.has(v) &&
     Object.getPrototypeOf(v) === null
   );
 }
@@ -186,6 +290,28 @@ export function readMember(obj: unknown, rawKey: unknown): unknown {
     throw new Unsupported(`property .${key} of an array`);
   }
   if (typeof obj === "object" && obj !== null) {
+    const symbolic = symbolicInfo(obj);
+    if (symbolic !== undefined) {
+      if (symbolic.kind !== "var" || key === "length") {
+        refuseSymbolic(obj, `\`.${key}\``);
+        return;
+      }
+      if (symbolic.name.length + 1 + key.length > LIMITS.variableName) {
+        throw new Unsupported(
+          `a variable's name is longer than ${LIMITS.variableName} characters`
+        );
+      }
+      symbolic.readForMember = true;
+      return symbolicValue({
+        kind: "var",
+        name: `${symbolic.name}.${key}`,
+        mayBeNumber: false,
+        mayBeBoolean: false,
+        isString: false,
+        shown: false,
+        readForMember: false,
+      });
+    }
     if (ELEMENTS.has(obj)) {
       throw new Unsupported(
         `property .${key} of a React element (elements are opaque)`
@@ -204,6 +330,7 @@ export function domainEntries(v: unknown, what: string): [string, unknown][] {
   if (v === null || v === undefined) {
     return [];
   }
+  refuseSymbolic(v, what);
   if (typeof v !== "object") {
     throw new Unsupported(`${what} of a ${typeof v}`);
   }
@@ -229,6 +356,13 @@ export function toStr(v: unknown, depth = 0): string {
   }
   if (isPrimitive(v)) {
     return String(v);
+  }
+  const symbolic = symbolicInfo(v);
+  if (symbolic !== undefined) {
+    if (symbolic.kind === "var") {
+      return varText(symbolic);
+    }
+    refuseSymbolic(v, "a string conversion");
   }
   if (Array.isArray(v)) {
     if (depth > 32) {
@@ -259,6 +393,7 @@ export function toNum(v: unknown): number {
   if (isPrimitive(v)) {
     return Number(v);
   }
+  refuseSymbolic(v, "arithmetic");
   throw new Unsupported("arithmetic on an object or function");
 }
 
@@ -355,6 +490,7 @@ function toJsonAt(
   if (typeof v !== "object") {
     throw new Unsupported(`testData holds a ${typeof v}`);
   }
+  refuseSymbolic(v, "testData");
   if (ELEMENTS.has(v)) {
     throw new Unsupported("testData holds a React element");
   }

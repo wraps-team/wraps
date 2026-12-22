@@ -8,7 +8,13 @@ import {
   transformVariablesForSes,
 } from "@wraps/template-render";
 import { describe, expect, it } from "vitest";
-import { compile, parse, render, verifyHtml } from "../src/index";
+import {
+  compile,
+  parse,
+  render,
+  type VariableSchemaEntry,
+  verifyHtml,
+} from "../src/index";
 import {
   type CorpusGolden,
   corpusGoldenEntry,
@@ -133,5 +139,99 @@ describe("corpus golden", () => {
 
   it.each(templates)("%s compiles and renders as the golden", async (entry) => {
     expect(await corpusGoldenEntry(entry, files)).toEqual(golden[entry]);
+  });
+});
+
+/**
+ * The templates whose symbolic output may differ from the golden: they pass
+ * `preferencesUrl` to site-kit's `Shell`, which shows its link only when the
+ * prop is set. Default mode keeps the link; symbolic mode writes the
+ * condition. The list is closed: any other difference is a bug.
+ */
+const PROP_CONDITIONAL_TEMPLATES = new Set(
+  [
+    "2026-08-update",
+    "2026-09-update",
+    "2026-10-update",
+    "2026-11-update",
+    "welcome-series-aws-setup",
+    "welcome-series-last-call",
+    "welcome-series-mobile-rescue",
+    "welcome-series-product-updates",
+    "welcome-series-quickstart",
+    "welcome-series-reactivate",
+    "welcome-series-tips",
+    "welcome-series-welcome",
+  ].map((name) => `templates/${name}.tsx`)
+);
+
+const OPEN = "{{#if preferencesUrl}}";
+const CLOSE = "{{/if}}";
+const SEPARATOR = "<!-- -->";
+
+/**
+ * `text` without its one `{{#if preferencesUrl}}` block's tags, and without
+ * the separator React wrote right after each. Everything else stays, so any
+ * other difference still shows.
+ */
+function withoutPreferencesBlock(text: string): string {
+  const parts = text.split(OPEN);
+  if (parts.length !== 2) {
+    throw new Error(`${parts.length - 1} preferencesUrl blocks, expected 1`);
+  }
+  const [before, rest] = parts as [string, string];
+  const end = rest.indexOf(CLOSE);
+  const unseparated = (s: string) =>
+    s.startsWith(SEPARATOR) ? s.slice(SEPARATOR.length) : s;
+  return (
+    before +
+    unseparated(rest.slice(0, end)) +
+    unseparated(rest.slice(end + CLOSE.length))
+  );
+}
+
+describe("corpus in symbolic mode", () => {
+  const golden = JSON.parse(readFileSync(GOLDEN_PATH, "utf8")) as CorpusGolden;
+  const KEYWORDS = new Set(["else", "if", "this", "each"]);
+
+  it("lists exactly the templates that pass preferencesUrl to Shell", () => {
+    const passes = templates.filter((entry) =>
+      /<Shell\b[^>]*\spreferencesUrl=/.test(files[entry] as string)
+    );
+    expect(passes).toEqual([...PROP_CONDITIONAL_TEMPLATES]);
+  });
+
+  it.each(templates)("%s", async (entry) => {
+    const want = golden[entry];
+    if (want === undefined) {
+      throw new Error("not in the golden");
+    }
+    const out = await compile({ entry, files }, { symbolic: true });
+    const listed = PROP_CONDITIONAL_TEMPLATES.has(entry);
+    const same = listed ? withoutPreferencesBlock : (s: string) => s;
+    expect(out.issues).toEqual([]);
+    expect(same(out.compiledHtml)).toBe(want.compiledHtml);
+    expect(same(out.compiledText)).toBe(want.compiledText);
+    expect(verifyHtml(out.compiledHtml)).toEqual([]);
+
+    const real = (entries: unknown) =>
+      (entries as Array<{ name: string }>).filter((v) => !KEYWORDS.has(v.name));
+    expect(out.variables).toEqual(real(want.variables));
+    expect(out.variableSchema).toEqual(
+      real(want.variableSchema) as VariableSchemaEntry[]
+    );
+    expect({
+      subject: out.subject,
+      previewText: out.previewText ?? null,
+      emailType: out.emailType,
+      testData: out.testData,
+      codeOnly: out.codeOnly,
+    }).toEqual({
+      subject: want.subject,
+      previewText: want.previewText,
+      emailType: want.emailType,
+      testData: want.testData,
+      codeOnly: want.codeOnly,
+    });
   });
 });

@@ -11,7 +11,16 @@ import {
 } from "./interpreter";
 import { type ParsedEntry, parseEntry } from "./parse";
 import type { Issue, ModuleSet } from "./types";
-import { BudgetExceeded, LIMITS, nullObject, PROPS, toDomain } from "./values";
+import {
+  BudgetExceeded,
+  LIMITS,
+  nullObject,
+  PROPS,
+  symbolicInfo,
+  symbolicValue,
+  toDomain,
+} from "./values";
+import { propsMembers } from "./variable-schema";
 import { verifyHtml } from "./verify";
 
 export type RenderOptions = {
@@ -27,6 +36,9 @@ export type RenderOptions = {
    */
   nodeIds?: boolean;
 };
+
+/** `render`'s options, plus `compile`'s symbolic mode, which `render` never sets. */
+type EvaluateOptions = RenderOptions & { symbolic?: boolean };
 
 export type RenderResult = {
   html: string;
@@ -69,10 +81,19 @@ export const INTERNAL_PROPS = new Set([
 /** A prop name worth reporting as a variable; longer names and later ones past the cap are counted, not kept. */
 const VARIABLE_NAME = /^[A-Za-z_$][\w$.]*$/;
 
+/** Symbolic mode's side of the props Proxy. */
+type SymbolicProps = {
+  /** The members of the entry's `Props` type. */
+  members: ReturnType<typeof propsMembers>;
+  /** One value per name kept in `accessed`. */
+  vars: Map<string, object>;
+};
+
 function trackingProps(
   accessed: Set<string>,
   provided: Record<string, unknown> | undefined,
-  dropped: { count: number }
+  dropped: { count: number },
+  symbolic: SymbolicProps | null
 ): Record<string, unknown> {
   // Test data enters the closed value domain (values.ts) once, here.
   const data =
@@ -95,6 +116,26 @@ function trackingProps(
         } else if (/^[a-zA-Z]/.test(name)) {
           dropped.count += 1;
         }
+      }
+      if (symbolic !== null) {
+        let v = symbolic.vars.get(name);
+        if (v === undefined) {
+          const member = symbolic.members?.get(name);
+          v = symbolicValue({
+            kind: "var",
+            name,
+            mayBeNumber: member?.mayBeNumber === true,
+            mayBeBoolean: member?.mayBeBoolean === true,
+            isString: member?.type === "string",
+            shown: false,
+            readForMember: false,
+          });
+          // The names kept in `accessed` are bounded; the others aren't.
+          if (accessed.has(name)) {
+            symbolic.vars.set(name, v);
+          }
+        }
+        return v;
       }
       if (data === undefined) {
         return `{{${name}}}`;
@@ -119,16 +160,21 @@ export type Evaluated = {
 /** Interpret the entry component into a React element. Never throws for template problems. */
 export function evaluate(
   moduleSet: ModuleSet,
-  options: RenderOptions,
+  options: EvaluateOptions,
   parsed: ParsedEntry = parseEntry(moduleSet)
 ): Evaluated {
   const runtime = new Runtime(
     moduleSet.files,
     parsed.closure.files,
-    options.nodeIds === true
+    options.nodeIds === true,
+    // Test data wins: with props given, every read has a value.
+    options.symbolic === true && options.props === undefined
   );
   runtime.issues.push(...parsed.issues);
   const accessed = new Set<string>();
+  const symbolic: SymbolicProps | null = runtime.symbolic
+    ? { members: propsMembers(parsed), vars: new Map() }
+    : null;
   const dropped = { count: 0 };
   const result: Evaluated = {
     parsed,
@@ -145,7 +191,7 @@ export function evaluate(
     const moduleScope = runtime.module(moduleSet.entry).scope;
     result.moduleScope = moduleScope;
     const fnScope = new Scope(moduleScope);
-    const props = trackingProps(accessed, options.props, dropped);
+    const props = trackingProps(accessed, options.props, dropped, symbolic);
     parsed.params.forEach((p, i) => {
       bindPattern(runtime, p as t.Node, i === 0 ? props : undefined, fnScope);
     });
@@ -168,6 +214,12 @@ export function evaluate(
         : (issueMessage(err) ?? `render failed: ${String(err)}`);
     runtime.issues.push({ at: "root", message });
   }
+  for (const [name, v] of symbolic?.vars ?? []) {
+    const s = symbolicInfo(v);
+    if (s?.kind === "var" && s.readForMember && !s.shown) {
+      accessed.delete(name);
+    }
+  }
   return result;
 }
 
@@ -189,7 +241,10 @@ export async function render(
 ): Promise<RenderResult> {
   let ev: Evaluated;
   try {
-    ev = evaluate(moduleSet, options);
+    ev = evaluate(moduleSet, {
+      props: options.props,
+      nodeIds: options.nodeIds,
+    });
   } catch (err) {
     return {
       html: "",
@@ -215,6 +270,15 @@ export async function renderEvaluated(ev: Evaluated): Promise<RenderResult> {
     });
   }
   if (ev.element === null || ev.element === undefined) {
+    return {
+      html: "",
+      text: "",
+      variables: templateVariables(ev.accessed),
+      issues,
+    };
+  }
+  if (symbolicInfo(ev.element) !== undefined) {
+    issues.push({ at: "root", message: "a conditional at the template root" });
     return {
       html: "",
       text: "",

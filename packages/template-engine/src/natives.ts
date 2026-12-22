@@ -14,8 +14,10 @@ import {
   isInterp,
   isPrimitive,
   LIMITS,
+  refuseSymbolic,
   toNum,
   toStr,
+  truthy,
   Unsupported,
 } from "./values";
 
@@ -276,7 +278,7 @@ const ARRAY_METHODS = new Map<
       const f = callback(fn, "filter");
       const out = new Out(m);
       each(a, (x, i) => {
-        if (f(x, i, a)) {
+        if (truthy(f(x, i, a))) {
           out.push(x);
         }
       });
@@ -297,7 +299,7 @@ const ARRAY_METHODS = new Map<
     (_m, a, [fn]) => {
       const f = callback(fn, "some");
       for (let i = 0; i < a.length; i++) {
-        if (f(a[i], i, a)) {
+        if (truthy(f(a[i], i, a))) {
           return true;
         }
       }
@@ -309,7 +311,7 @@ const ARRAY_METHODS = new Map<
     (_m, a, [fn]) => {
       const f = callback(fn, "every");
       for (let i = 0; i < a.length; i++) {
-        if (!f(a[i], i, a)) {
+        if (!truthy(f(a[i], i, a))) {
           return false;
         }
       }
@@ -321,7 +323,7 @@ const ARRAY_METHODS = new Map<
     (_m, a, [fn]) => {
       const f = callback(fn, "find");
       for (let i = 0; i < a.length; i++) {
-        if (f(a[i], i, a)) {
+        if (truthy(f(a[i], i, a))) {
           return a[i];
         }
       }
@@ -394,6 +396,7 @@ const ARRAY_METHODS = new Map<
       m.charge(a.length);
       for (let i = 0; i < a.length; i++) {
         const x = a[i];
+        refuseSymbolic(x, "`.includes()`");
         if (x === v || (Number.isNaN(x) && Number.isNaN(v))) {
           return true;
         }
@@ -406,6 +409,7 @@ const ARRAY_METHODS = new Map<
     (m, a, [v]) => {
       m.charge(a.length);
       for (let i = 0; i < a.length; i++) {
+        refuseSymbolic(a[i], "`.indexOf()`");
         if (a[i] === v) {
           return i;
         }
@@ -463,10 +467,14 @@ export function nativeMethod(
     return null;
   }
   const f = fn;
-  return (m, args) => f(m, recv as never, args);
+  return (m, args) => {
+    each(args, (arg) => refuseSymbolic(arg, `an argument of \`.${name}()\``));
+    return f(m, recv as never, args);
+  };
 }
 
 function numbers(args: unknown[], name: string): number[] {
+  each(args, (arg) => refuseSymbolic(arg, `${name}()`));
   prims(args, name);
   const out: number[] = [];
   each(args, (a) => {
@@ -479,7 +487,7 @@ function numbers(args: unknown[], name: string): number[] {
 export const GLOBAL_CALLS = new Map<string, Static>([
   ["String", (m, [v]) => str(m, v === undefined ? "" : toStr(v))],
   ["Number", (_m, [v]) => (v === undefined ? 0 : toNum(v))],
-  ["Boolean", (_m, [v]) => Boolean(v)],
+  ["Boolean", (_m, [v]) => truthy(v)],
 ]);
 
 function list(
@@ -523,6 +531,14 @@ export const GLOBAL_NS = new Map<string, Map<string, Static>>([
   ],
   [
     "Array",
-    new Map<string, Static>([["isArray", (_m, [v]) => Array.isArray(v)]]),
+    new Map<string, Static>([
+      [
+        "isArray",
+        (_m, [v]) => {
+          refuseSymbolic(v, "Array.isArray()");
+          return Array.isArray(v);
+        },
+      ],
+    ]),
   ],
 ]);

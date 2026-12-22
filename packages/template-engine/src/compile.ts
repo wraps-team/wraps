@@ -7,7 +7,13 @@ import { issueMessage } from "./interpreter";
 import { type ParsedEntry, parseEntry } from "./parse";
 import { evaluate, renderEvaluated } from "./render";
 import type { Issue, ModuleSet } from "./types";
-import { BudgetExceeded, LIMITS, toJson, Unsupported } from "./values";
+import {
+  BudgetExceeded,
+  LIMITS,
+  refuseSymbolic,
+  toJson,
+  Unsupported,
+} from "./values";
 import {
   deriveVariableSchema,
   type VariableSchemaEntry,
@@ -35,6 +41,16 @@ export function cliCanonicalVars(
   }
   return vars;
 }
+
+export type CompileOptions = {
+  /**
+   * Emit every template variable from the engine: a prop read is a variable,
+   * and a conditional on one compiles to an `{{#if}}` block holding both
+   * branches. Off by default: a prop is then the string `{{name}}`, always
+   * truthy, as in the CLI's push.
+   */
+  symbolic?: boolean;
+};
 
 export type CompileResult = {
   /** SES-ready HTML: rendered with placeholder props, then `transformVariablesForSes`. */
@@ -71,14 +87,15 @@ const VARIABLE = /\{\{([a-zA-Z0-9_.]+)(?:\|([^}]{0,256}))?\}\}/g;
 /**
  * The CLI's `extractVariables` + `mergeVariables` (packages/cli push.ts),
  * plus the SES name of every variable with a `|fallback` at any occurrence
- * (the variable schema's `required` rule).
+ * (the variable schema's `required` rule). Names in `skip` aren't reported.
  */
 function mergeVariables(
   html: string,
-  accessed: string[]
+  accessed: string[],
+  skip: ReadonlySet<string>
 ): { vars: TemplateVariable[]; fallbackSesNames: Set<string> } {
   const vars: TemplateVariable[] = [];
-  const seen = new Set<string>();
+  const seen = new Set<string>(skip);
   const fallbackSesNames = new Set<string>();
   for (const m of html.matchAll(VARIABLE)) {
     const name = m[1] as string;
@@ -99,6 +116,13 @@ function mergeVariables(
   }
   return { vars, fallbackSesNames };
 }
+
+const NONE: ReadonlySet<string> = new Set();
+/**
+ * Handlebars keywords, which `VARIABLE` reads as names (`{{else}}`). Default
+ * mode reports them, as the CLI's push does; symbolic mode doesn't.
+ */
+const KEYWORDS: ReadonlySet<string> = new Set(["else", "if", "this", "each"]);
 
 function slugOf(entry: string): string {
   const base = entry.slice(entry.lastIndexOf("/") + 1);
@@ -125,8 +149,11 @@ function failed(slug: string, issue: Issue): CompileResult {
  * props, read the module exports, transform for SES), without executing any
  * template code. Never throws: anything unexpected becomes an issue.
  */
-export async function compile(moduleSet: ModuleSet): Promise<CompileResult> {
-  return (await compileParts(moduleSet)).result;
+export async function compile(
+  moduleSet: ModuleSet,
+  options: CompileOptions = {}
+): Promise<CompileResult> {
+  return (await compileParts(moduleSet, options)).result;
 }
 
 /**
@@ -141,10 +168,11 @@ export type CompileParts = {
 };
 
 export async function compileParts(
-  moduleSet: ModuleSet
+  moduleSet: ModuleSet,
+  options: CompileOptions = {}
 ): Promise<CompileParts> {
   try {
-    return await compileOrThrow(moduleSet);
+    return await compileOrThrow(moduleSet, options.symbolic === true);
   } catch (err) {
     return {
       result: failed(slugOf(moduleSet.entry), {
@@ -157,7 +185,10 @@ export async function compileParts(
   }
 }
 
-async function compileOrThrow(moduleSet: ModuleSet): Promise<CompileParts> {
+async function compileOrThrow(
+  moduleSet: ModuleSet,
+  symbolic: boolean
+): Promise<CompileParts> {
   const slug = slugOf(moduleSet.entry);
   let parsed: ParsedEntry;
   try {
@@ -172,7 +203,7 @@ async function compileOrThrow(moduleSet: ModuleSet): Promise<CompileParts> {
       fallbackSesNames: new Set(),
     };
   }
-  const ev = evaluate(moduleSet, {}, parsed);
+  const ev = evaluate(moduleSet, { symbolic }, parsed);
   const rendered = await renderEvaluated(ev);
   const issues = rendered.issues;
 
@@ -181,7 +212,10 @@ async function compileOrThrow(moduleSet: ModuleSet): Promise<CompileParts> {
       if (!ev.runtime.hasExport(moduleSet.entry, name)) {
         return;
       }
-      return ev.runtime.exported(moduleSet.entry, name);
+      // A component can assign a prop to a module-level `let` it exports.
+      const value = ev.runtime.exported(moduleSet.entry, name);
+      refuseSymbolic(value, "an export");
+      return value;
     } catch (err) {
       const message =
         err instanceof BudgetExceeded ? err.message : issueMessage(err);
@@ -230,7 +264,11 @@ async function compileOrThrow(moduleSet: ModuleSet): Promise<CompileParts> {
     rendered.text,
     cliCanonicalVars(html, ev.accessed)
   );
-  const merged = mergeVariables(html, rendered.variables);
+  const merged = mergeVariables(
+    html,
+    rendered.variables,
+    symbolic ? KEYWORDS : NONE
+  );
   let variables = merged.vars;
   const longName = variables.find((v) => v.name.length > LIMITS.variableName);
   if (variables.length > LIMITS.variables || longName) {

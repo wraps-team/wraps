@@ -56,6 +56,9 @@ const FORMS = {
   ),
 };
 
+/** The option that turns symbolic mode on, or the type that carries it. */
+const SYMBOLIC = /\bsymbolic\b|\bCompileOptions\b/;
+
 function importers(dir: string) {
   return sources(path.join(ROOT, dir))
     .map((file) => {
@@ -84,6 +87,26 @@ describe("who may import the engine's compile or render", () => {
 
   it("nothing under packages/template-store/src, in any form", () => {
     expect(importers("packages/template-store/src")).toEqual([]);
+  });
+
+  it("nothing turns on the engine's symbolic mode", () => {
+    // Push still compiles in default mode, where a conditional on a prop
+    // keeps one branch. Turning symbolic mode on for one caller changes what
+    // is stored and sent, so it has to change this test on purpose.
+    const uses = [
+      "apps/api/src",
+      "apps/web/src",
+      "packages/template-store/src",
+      "packages/cli/src",
+    ].flatMap((dir) =>
+      sources(path.join(ROOT, dir))
+        .filter((file) => SYMBOLIC.test(readFileSync(file, "utf8")))
+        .map((file) => path.relative(ROOT, file))
+    );
+    expect(uses).toEqual([]);
+    expect(SYMBOLIC.test("compile(moduleSet, { symbolic: true })")).toBe(true);
+    expect(SYMBOLIC.test("const options: CompileOptions = {}")).toBe(true);
+    expect(SYMBOLIC.test("symbolicate the stack trace")).toBe(false);
   });
 
   it("the patterns catch every import form", () => {
