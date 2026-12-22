@@ -1,43 +1,58 @@
 "use client";
 
-import * as AlertDialogPrimitive from "@radix-ui/react-alert-dialog";
+import {
+  AlertDialogBackdrop,
+  AlertDialogClose,
+  AlertDialogContent as AlertDialogContentRoot,
+  AlertDialogDescription as AlertDialogDescriptionRoot,
+  AlertDialog as AlertDialogRoot,
+  AlertDialogTitle as AlertDialogTitleRoot,
+  AlertDialogTrigger as AlertDialogTriggerRoot,
+} from "@ui-sdk/react/alert-dialog";
 import { buttonVariants } from "@wraps/ui/components/ui/button";
+import { usePopupContainer } from "@wraps/ui/lib/popup-container";
+import { partRender } from "@wraps/ui/lib/render";
 import { cn } from "@wraps/ui/lib/utils";
 import type * as React from "react";
 
 function AlertDialog({
   ...props
-}: React.ComponentProps<typeof AlertDialogPrimitive.Root>) {
-  return <AlertDialogPrimitive.Root data-slot="alert-dialog" {...props} />;
+}: React.ComponentProps<typeof AlertDialogRoot>) {
+  const container = usePopupContainer();
+  return <AlertDialogRoot container={container} {...props} />;
 }
 
 function AlertDialogTrigger({
+  render,
   ...props
-}: React.ComponentProps<typeof AlertDialogPrimitive.Trigger>) {
+}: React.ComponentProps<typeof AlertDialogTriggerRoot>) {
   return (
-    <AlertDialogPrimitive.Trigger data-slot="alert-dialog-trigger" {...props} />
-  );
-}
-
-function AlertDialogPortal({
-  ...props
-}: React.ComponentProps<typeof AlertDialogPrimitive.Portal>) {
-  return (
-    <AlertDialogPrimitive.Portal data-slot="alert-dialog-portal" {...props} />
+    <AlertDialogTriggerRoot
+      render={partRender({
+        slot: "alert-dialog-trigger",
+        tag: "button",
+        render,
+        button: true,
+      })}
+      {...props}
+    />
   );
 }
 
 function AlertDialogOverlay({
   className,
+  render,
   ...props
-}: React.ComponentProps<typeof AlertDialogPrimitive.Overlay>) {
+}: Omit<React.ComponentProps<typeof AlertDialogBackdrop>, "className"> & {
+  className?: string;
+}) {
   return (
-    <AlertDialogPrimitive.Overlay
+    <AlertDialogBackdrop
       className={cn(
-        "data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 fixed inset-0 z-50 bg-black/50 data-[state=closed]:animate-out data-[state=open]:animate-in",
+        "data-closed:fade-out-0 data-open:fade-in-0 fixed inset-0 z-50 bg-black/50 data-closed:animate-out data-open:animate-in",
         className
       )}
-      data-slot="alert-dialog-overlay"
+      render={partRender({ slot: "alert-dialog-overlay", tag: "div", render })}
       {...props}
     />
   );
@@ -46,19 +61,21 @@ function AlertDialogOverlay({
 function AlertDialogContent({
   className,
   ...props
-}: React.ComponentProps<typeof AlertDialogPrimitive.Content>) {
+}: Omit<React.ComponentProps<typeof AlertDialogContentRoot>, "className"> & {
+  className?: string;
+}) {
   return (
-    <AlertDialogPortal>
+    <>
       <AlertDialogOverlay />
-      <AlertDialogPrimitive.Content
+      <AlertDialogContentRoot
         className={cn(
-          "data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95 fixed top-[50%] left-[50%] z-50 grid w-full max-w-[calc(100%-2rem)] translate-x-[-50%] translate-y-[-50%] gap-4 rounded-none border bg-background p-6 shadow-lg duration-200 data-[state=closed]:animate-out data-[state=open]:animate-in sm:max-w-lg",
+          "data-closed:fade-out-0 data-open:fade-in-0 data-closed:zoom-out-95 data-open:zoom-in-95 fixed top-[50%] left-[50%] z-50 grid w-full max-w-[calc(100%-2rem)] translate-x-[-50%] translate-y-[-50%] gap-4 rounded-none border bg-background p-6 shadow-lg duration-200 data-closed:animate-out data-open:animate-in sm:max-w-lg",
           className
         )}
         data-slot="alert-dialog-content"
         {...props}
       />
-    </AlertDialogPortal>
+    </>
   );
 }
 
@@ -94,9 +111,11 @@ function AlertDialogFooter({
 function AlertDialogTitle({
   className,
   ...props
-}: React.ComponentProps<typeof AlertDialogPrimitive.Title>) {
+}: Omit<React.ComponentProps<typeof AlertDialogTitleRoot>, "className"> & {
+  className?: string;
+}) {
   return (
-    <AlertDialogPrimitive.Title
+    <AlertDialogTitleRoot
       className={cn("font-semibold text-lg", className)}
       data-slot="alert-dialog-title"
       {...props}
@@ -107,9 +126,14 @@ function AlertDialogTitle({
 function AlertDialogDescription({
   className,
   ...props
-}: React.ComponentProps<typeof AlertDialogPrimitive.Description>) {
+}: Omit<
+  React.ComponentProps<typeof AlertDialogDescriptionRoot>,
+  "className"
+> & {
+  className?: string;
+}) {
   return (
-    <AlertDialogPrimitive.Description
+    <AlertDialogDescriptionRoot
       className={cn("text-muted-foreground text-sm", className)}
       data-slot="alert-dialog-description"
       {...props}
@@ -117,11 +141,14 @@ function AlertDialogDescription({
   );
 }
 
+// Radix's Action and Cancel are both Close parts that style themselves as buttons.
 function AlertDialogAction({
   className,
   variant,
+  render,
   ...props
-}: React.ComponentProps<typeof AlertDialogPrimitive.Action> & {
+}: Omit<React.ComponentProps<typeof AlertDialogClose>, "className"> & {
+  className?: string;
   variant?:
     | "default"
     | "destructive"
@@ -131,8 +158,9 @@ function AlertDialogAction({
     | "link";
 }) {
   return (
-    <AlertDialogPrimitive.Action
+    <AlertDialogClose
       className={cn(buttonVariants({ variant }), className)}
+      render={partRender({ tag: "button", render, button: true })}
       {...props}
     />
   );
@@ -140,11 +168,15 @@ function AlertDialogAction({
 
 function AlertDialogCancel({
   className,
+  render,
   ...props
-}: React.ComponentProps<typeof AlertDialogPrimitive.Cancel>) {
+}: Omit<React.ComponentProps<typeof AlertDialogClose>, "className"> & {
+  className?: string;
+}) {
   return (
-    <AlertDialogPrimitive.Cancel
+    <AlertDialogClose
       className={cn(buttonVariants({ variant: "outline" }), className)}
+      render={partRender({ tag: "button", render, button: true })}
       {...props}
     />
   );
@@ -152,7 +184,6 @@ function AlertDialogCancel({
 
 export {
   AlertDialog,
-  AlertDialogPortal,
   AlertDialogOverlay,
   AlertDialogTrigger,
   AlertDialogContent,

@@ -436,16 +436,19 @@ export function CommandSearch({ open, onOpenChange }: CommandSearchProps) {
     : 0;
 
   return (
-    <Dialog onOpenChange={onOpenChange} open={open}>
-      <DialogContent
-        className="max-w-[640px] overflow-hidden p-0"
-        onEscapeKeyDown={(event) => {
-          if (askQuestion !== null) {
-            event.preventDefault();
-            setAskQuestion(null);
-          }
-        }}
-      >
+    <Dialog
+      onOpenChange={(next, details) => {
+        // Escape in the Ask panel leaves the panel, not the dialog.
+        if (!next && details.reason === "escape-key" && askQuestion !== null) {
+          details.cancel();
+          setAskQuestion(null);
+          return;
+        }
+        onOpenChange(next);
+      }}
+      open={open}
+    >
+      <DialogContent className="max-w-[640px] overflow-hidden p-0">
         <DialogTitle className="sr-only">Command Search</DialogTitle>
         {askQuestion !== null && orgSlug ? (
           <AskPanel

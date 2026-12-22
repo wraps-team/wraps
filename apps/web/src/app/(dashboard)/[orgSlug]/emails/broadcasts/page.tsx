@@ -80,8 +80,11 @@ export default async function SendPage({
             <EmptyDescription>{batchesResult.error}</EmptyDescription>
           </EmptyHeader>
           <EmptyContent>
-            <Button asChild variant="outline">
-              <Link href={`/${orgSlug}/emails/broadcasts`}>Try again</Link>
+            <Button
+              render={<Link href={`/${orgSlug}/emails/broadcasts`} />}
+              variant="outline"
+            >
+              Try again
             </Button>
           </EmptyContent>
         </Empty>
@@ -106,10 +109,10 @@ export default async function SendPage({
           </EmptyHeader>
           {canManage ? (
             <EmptyContent>
-              <Button asChild>
-                <Link href={`/${orgSlug}/emails/broadcasts/new`}>
-                  Create a broadcast
-                </Link>
+              <Button
+                render={<Link href={`/${orgSlug}/emails/broadcasts/new`} />}
+              >
+                Create a broadcast
               </Button>
             </EmptyContent>
           ) : null}

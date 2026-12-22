@@ -1,6 +1,6 @@
 {
   "schemaVersion": "trace-1",
-  "createdAt": "2026-10-26T22:23:38.093Z",
+  "createdAt": "2026-12-15T07:09:08.524Z",
   "payload": {
     "actions": [
       {
@@ -42,7 +42,7 @@
     "recordedFor": {
       "testId": "tests/api-keys.e2e.ts::the%20owner%20creates%20an%20API%20key",
       "targetId": "chromium",
-      "instructionDigest": "9327f197ffea6ccc67a6e73c2df3106fa154431622ca38770e0f14f444f6f3cf",
+      "instructionDigest": "34130be333e782f069364d3467d1b3c40a717de4f782cb048950cb8b9ead43e5",
       "paramsDigest": "cd767e925690ff4596425f8639c9b2c6994503d8e49e70972502a0c2ec2bd1a7",
       "callIndex": 0,
       "agent": "default"
@@ -51,7 +51,7 @@
       "provider": "gateway",
       "model": "anthropic/claude-sonnet-5.5"
     },
-    "summary": "Created API key \"CI deploys\" in e2e-mvptoww7; \"API key created\" toast and \"API Key Created\" dialog (showing the key once) appeared.",
+    "summary": "Created API key \"CI deploys\"; the \"API Key Created\" one-time secret dialog is open and was left open.",
     "startPath": "/{{param:/workspace}}/settings/api-keys",
     "endPath": "/{{param:/workspace}}/settings/api-keys",
     "endAnchors": [
@@ -85,10 +85,6 @@
     ],
     "goneAnchors": [
       {
-        "role": "status",
-        "name": "Connect your AWS account to start sending emails. Get Started Dismiss banner"
-      },
-      {
         "role": "image",
         "name": "Wraps Logo"
       },
@@ -109,9 +105,12 @@
       },
       {
         "text": "Email"
+      },
+      {
+        "text": "Emails"
       }
     ],
-    "endWaitMs": 12560,
+    "endWaitMs": 13966,
     "keyedBy": {
       "cacheSchema": "trace-1",
       "policyVersion": "conservative/6",

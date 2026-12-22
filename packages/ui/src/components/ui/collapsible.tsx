@@ -1,30 +1,58 @@
 "use client";
 
-import * as CollapsiblePrimitive from "@radix-ui/react-collapsible";
+import {
+  CollapsiblePanel,
+  Collapsible as CollapsibleRoot,
+  CollapsibleTrigger as CollapsibleTriggerPrimitive,
+} from "@ui-sdk/react/collapsible";
+import { partRender } from "@wraps/ui/lib/render";
+import type * as React from "react";
 
 function Collapsible({
+  render,
+  onOpenChange,
   ...props
-}: React.ComponentProps<typeof CollapsiblePrimitive.Root>) {
-  return <CollapsiblePrimitive.Root data-slot="collapsible" {...props} />;
+}: React.ComponentProps<typeof CollapsibleRoot>) {
+  return (
+    <CollapsibleRoot
+      render={partRender({ slot: "collapsible", tag: "div", render })}
+      {...props}
+      onOpenChange={
+        onOpenChange
+          ? (open, details) => {
+              // Block body: UI SDK would wait on a returned Promise.
+              onOpenChange(open, details);
+            }
+          : undefined
+      }
+    />
+  );
 }
 
 function CollapsibleTrigger({
+  render,
   ...props
-}: React.ComponentProps<typeof CollapsiblePrimitive.CollapsibleTrigger>) {
+}: React.ComponentProps<typeof CollapsibleTriggerPrimitive>) {
   return (
-    <CollapsiblePrimitive.CollapsibleTrigger
-      data-slot="collapsible-trigger"
+    <CollapsibleTriggerPrimitive
+      render={partRender({
+        slot: "collapsible-trigger",
+        tag: "button",
+        render,
+        button: true,
+      })}
       {...props}
     />
   );
 }
 
 function CollapsibleContent({
+  render,
   ...props
-}: React.ComponentProps<typeof CollapsiblePrimitive.CollapsibleContent>) {
+}: React.ComponentProps<typeof CollapsiblePanel>) {
   return (
-    <CollapsiblePrimitive.CollapsibleContent
-      data-slot="collapsible-content"
+    <CollapsiblePanel
+      render={partRender({ slot: "collapsible-content", tag: "div", render })}
       {...props}
     />
   );

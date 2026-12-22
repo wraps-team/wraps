@@ -102,15 +102,13 @@ export function ExistingSesSection() {
             )}
           </button>
           <Button
-            asChild
             className="group cursor-pointer"
+            render={<Link href="/docs/cli-reference/email#connect" />}
             size="sm"
             variant="link"
           >
-            <Link href="/docs/cli-reference/email#connect">
-              Learn more about connecting existing SES
-              <ArrowRight className="ml-1 size-3 transition-transform group-hover:translate-x-0.5" />
-            </Link>
+            Learn more about connecting existing SES
+            <ArrowRight className="ml-1 size-3 transition-transform group-hover:translate-x-0.5" />
           </Button>
         </div>
       </div>

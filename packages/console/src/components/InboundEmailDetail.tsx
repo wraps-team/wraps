@@ -406,17 +406,17 @@ export function InboundEmailDetail() {
       {/* Raw Headers */}
       <Collapsible onOpenChange={setHeadersOpen} open={headersOpen}>
         <Card>
-          <CollapsibleTrigger asChild>
-            <CardHeader className="cursor-pointer">
-              <CardTitle className="flex items-center justify-between">
-                <span>Raw Headers</span>
-                {headersOpen ? (
-                  <ChevronUp className="h-4 w-4" />
-                ) : (
-                  <ChevronDown className="h-4 w-4" />
-                )}
-              </CardTitle>
-            </CardHeader>
+          <CollapsibleTrigger
+            render={<CardHeader className="cursor-pointer" />}
+          >
+            <CardTitle className="flex items-center justify-between">
+              <span>Raw Headers</span>
+              {headersOpen ? (
+                <ChevronUp className="h-4 w-4" />
+              ) : (
+                <ChevronDown className="h-4 w-4" />
+              )}
+            </CardTitle>
           </CollapsibleTrigger>
           <CollapsibleContent>
             <CardContent>

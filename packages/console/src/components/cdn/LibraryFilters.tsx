@@ -42,16 +42,16 @@ export function LibraryFilters({
       {/* Format Filters */}
       {availableFormats.length > 0 && (
         <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <Button className="gap-2" size="sm" variant="outline">
-              <Filter className="h-4 w-4" />
-              Formats
-              {activeFilterCount > 0 && (
-                <Badge className="ml-1" variant="secondary">
-                  {activeFilterCount}
-                </Badge>
-              )}
-            </Button>
+          <DropdownMenuTrigger
+            render={<Button className="gap-2" size="sm" variant="outline" />}
+          >
+            <Filter className="h-4 w-4" />
+            Formats
+            {activeFilterCount > 0 && (
+              <Badge className="ml-1" variant="secondary">
+                {activeFilterCount}
+              </Badge>
+            )}
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end" className="w-48">
             <DropdownMenuLabel>File Format</DropdownMenuLabel>

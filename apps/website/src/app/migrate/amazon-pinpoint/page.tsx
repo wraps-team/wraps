@@ -424,14 +424,19 @@ export default function MigrateFromAmazonPinpointPage() {
             )}
 
             <div className="mt-8 flex flex-wrap gap-3">
-              <Button asChild className="cursor-pointer">
-                <Link href="/docs/quickstart/email">
-                  Start the SES side
-                  <ArrowRight aria-hidden="true" className="ml-1.5 size-4" />
-                </Link>
+              <Button
+                className="cursor-pointer"
+                render={<Link href="/docs/quickstart/email" />}
+              >
+                Start the SES side
+                <ArrowRight aria-hidden="true" className="ml-1.5 size-4" />
               </Button>
-              <Button asChild className="cursor-pointer" variant="outline">
-                <Link href="/contact">Talk through your migration</Link>
+              <Button
+                className="cursor-pointer"
+                render={<Link href="/contact" />}
+                variant="outline"
+              >
+                Talk through your migration
               </Button>
             </div>
           </section>
@@ -676,14 +681,20 @@ export default function MigrateFromAmazonPinpointPage() {
               against all four, and switches you back if à la carte is cheaper.
             </p>
             <div className="flex flex-wrap gap-3">
-              <Button asChild className="cursor-pointer" variant="outline">
-                <Link href="/tools/ses-calculator">
-                  Estimate your SES cost
-                  <ArrowRight aria-hidden="true" className="ml-1.5 size-4" />
-                </Link>
+              <Button
+                className="cursor-pointer"
+                render={<Link href="/tools/ses-calculator" />}
+                variant="outline"
+              >
+                Estimate your SES cost
+                <ArrowRight aria-hidden="true" className="ml-1.5 size-4" />
               </Button>
-              <Button asChild className="cursor-pointer" variant="outline">
-                <Link href="/#pricing">See Wraps pricing</Link>
+              <Button
+                className="cursor-pointer"
+                render={<Link href="/#pricing" />}
+                variant="outline"
+              >
+                See Wraps pricing
               </Button>
             </div>
           </section>
@@ -712,16 +723,20 @@ export default function MigrateFromAmazonPinpointPage() {
         <ClosingPanel
           actions={
             <div className="flex flex-wrap gap-3">
-              <Button asChild size="lg" variant="brand">
-                <Link href="/docs/quickstart/email">
-                  Deploy SES with one command
-                  <ArrowRight aria-hidden="true" className="ml-1.5 size-4" />
-                </Link>
+              <Button
+                render={<Link href="/docs/quickstart/email" />}
+                size="lg"
+                variant="brand"
+              >
+                Deploy SES with one command
+                <ArrowRight aria-hidden="true" className="ml-1.5 size-4" />
               </Button>
-              <Button asChild size="lg" variant="outline">
-                <Link href="/compare/amazon-ses-vs-wraps">
-                  Amazon SES vs Wraps
-                </Link>
+              <Button
+                render={<Link href="/compare/amazon-ses-vs-wraps" />}
+                size="lg"
+                variant="outline"
+              >
+                Amazon SES vs Wraps
               </Button>
             </div>
           }

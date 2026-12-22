@@ -765,11 +765,12 @@ npx @wraps.dev/cli email domains verify -d acme.com`}
                 DKIM, SPF, and DMARC for the domain your auth emails send from.
                 Do this before launch, not after the first spam complaint.
               </p>
-              <Button asChild variant="outline">
-                <Link href="/docs/guides/domain-verification">
-                  Verify a domain
-                  <ArrowRight className="ml-2 h-4 w-4" />
-                </Link>
+              <Button
+                render={<Link href="/docs/guides/domain-verification" />}
+                variant="outline"
+              >
+                Verify a domain
+                <ArrowRight className="ml-2 h-4 w-4" />
               </Button>
             </CardContent>
           </Card>
@@ -783,11 +784,12 @@ npx @wraps.dev/cli email domains verify -d acme.com`}
                 account denied. Verification emails do not work until this is
                 done.
               </p>
-              <Button asChild variant="outline">
-                <Link href="/docs/guides/production-access">
-                  Request access
-                  <ArrowRight className="ml-2 h-4 w-4" />
-                </Link>
+              <Button
+                render={<Link href="/docs/guides/production-access" />}
+                variant="outline"
+              >
+                Request access
+                <ArrowRight className="ml-2 h-4 w-4" />
               </Button>
             </CardContent>
           </Card>
@@ -810,15 +812,17 @@ npx @wraps.dev/cli email domains verify -d acme.com`}
             with your Better Auth version and the <Code>onError</Code> stage you
             saw.
           </p>
-          <Button asChild>
-            <a
-              href="https://github.com/wraps-team/better-auth-wraps/issues"
-              rel="noopener noreferrer"
-              target="_blank"
-            >
-              Get Help
-              <ArrowRight className="ml-2 h-4 w-4" />
-            </a>
+          <Button
+            render={
+              <a
+                href="https://github.com/wraps-team/better-auth-wraps/issues"
+                rel="noopener noreferrer"
+                target="_blank"
+              />
+            }
+          >
+            Get Help
+            <ArrowRight className="ml-2 h-4 w-4" />
           </Button>
         </CardContent>
       </Card>

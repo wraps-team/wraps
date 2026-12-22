@@ -24,21 +24,30 @@ export function TrackedCtaPair({
 
   return (
     <div className="flex flex-wrap items-center gap-3">
-      <Button asChild className="cursor-pointer" size="lg" variant="brand">
-        <a href={SIGNUP_URL} onClick={() => track("Start free")}>
-          Start free
-        </a>
+      <Button
+        className="cursor-pointer"
+        render={<a href={SIGNUP_URL} onClick={() => track("Start free")} />}
+        size="lg"
+        variant="brand"
+      >
+        Start free
       </Button>
-      <Button asChild className="cursor-pointer" size="lg" variant="outline">
-        {internal ? (
-          <Link href={secondary.href} onClick={() => track(secondary.label)}>
-            {secondary.label}
-          </Link>
-        ) : (
-          <a href={secondary.href} onClick={() => track(secondary.label)}>
-            {secondary.label}
-          </a>
-        )}
+      <Button
+        className="cursor-pointer"
+        render={
+          internal ? (
+            <Link
+              href={secondary.href}
+              onClick={() => track(secondary.label)}
+            />
+          ) : (
+            <a href={secondary.href} onClick={() => track(secondary.label)} />
+          )
+        }
+        size="lg"
+        variant="outline"
+      >
+        {secondary.label}
       </Button>
     </div>
   );

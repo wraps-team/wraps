@@ -291,16 +291,19 @@ export default function MigrateFromPostmarkPage() {
               to work in if you go ahead.
             </p>
             <div className="mt-8 flex flex-wrap gap-3">
-              <Button asChild className="cursor-pointer">
-                <Link href="/tools/ses-calculator">
-                  Price it at your volume
-                  <ArrowRight aria-hidden="true" className="ml-1.5 size-4" />
-                </Link>
+              <Button
+                className="cursor-pointer"
+                render={<Link href="/tools/ses-calculator" />}
+              >
+                Price it at your volume
+                <ArrowRight aria-hidden="true" className="ml-1.5 size-4" />
               </Button>
-              <Button asChild className="cursor-pointer" variant="outline">
-                <Link href="/compare/postmark-vs-wraps">
-                  Postmark vs Wraps, side by side
-                </Link>
+              <Button
+                className="cursor-pointer"
+                render={<Link href="/compare/postmark-vs-wraps" />}
+                variant="outline"
+              >
+                Postmark vs Wraps, side by side
               </Button>
             </div>
           </section>
@@ -551,16 +554,20 @@ export default function MigrateFromPostmarkPage() {
         <ClosingPanel
           actions={
             <div className="flex flex-wrap gap-3">
-              <Button asChild size="lg" variant="brand">
-                <Link href="/tools/ses-calculator">
-                  Run the numbers
-                  <ArrowRight aria-hidden="true" className="ml-1.5 size-4" />
-                </Link>
+              <Button
+                render={<Link href="/tools/ses-calculator" />}
+                size="lg"
+                variant="brand"
+              >
+                Run the numbers
+                <ArrowRight aria-hidden="true" className="ml-1.5 size-4" />
               </Button>
-              <Button asChild size="lg" variant="outline">
-                <Link href="/alternatives/postmark">
-                  Other Postmark alternatives
-                </Link>
+              <Button
+                render={<Link href="/alternatives/postmark" />}
+                size="lg"
+                variant="outline"
+              >
+                Other Postmark alternatives
               </Button>
             </div>
           }

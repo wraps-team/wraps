@@ -12,14 +12,20 @@ export function CliCtaSection() {
         </p>
 
         <div className="flex flex-col justify-center gap-4 sm:flex-row">
-          <Button asChild size="lg" variant="brand">
-            <Link href="/docs/quickstart">
-              Read the Quickstart
-              <ArrowRight className="ml-2 size-4" />
-            </Link>
+          <Button
+            render={<Link href="/docs/quickstart" />}
+            size="lg"
+            variant="brand"
+          >
+            Read the Quickstart
+            <ArrowRight className="ml-2 size-4" />
           </Button>
-          <Button asChild size="lg" variant="outline">
-            <Link href="/platform">Explore the Platform</Link>
+          <Button
+            render={<Link href="/platform" />}
+            size="lg"
+            variant="outline"
+          >
+            Explore the Platform
           </Button>
         </div>
       </div>

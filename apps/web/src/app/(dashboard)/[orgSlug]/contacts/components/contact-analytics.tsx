@@ -129,16 +129,18 @@ function UpdatedAgo({ generatedAt }: { generatedAt: number }) {
 function AllTimeScope() {
   return (
     <Popover>
-      <PopoverTrigger asChild>
-        <Button
-          aria-label="What these figures cover"
-          className="-my-2"
-          size="icon-sm"
-          variant="ghost"
-        >
-          <Info className="size-3.5" />
-        </Button>
-      </PopoverTrigger>
+      <PopoverTrigger
+        render={
+          <Button
+            aria-label="What these figures cover"
+            className="-my-2"
+            size="icon-sm"
+            variant="ghost"
+          >
+            <Info className="size-3.5" />
+          </Button>
+        }
+      />
       {/* Opens upward, into the header's whitespace: anchored below, the panel
           covered the figures it exists to explain. */}
       <PopoverContent align="start" className="w-72" side="top">
@@ -250,7 +252,7 @@ function healthFilterHref(
  * state is a bare "No contacts found" with no filter context and no way back,
  * so a link that can only ever land there is worse than no link.
  *
- * `Button asChild` over a hand-styled anchor: it inherits the 40px touch target
+ * `Button render` over a hand-styled anchor: it inherits the 40px touch target
  * and the focus ring from `buttonVariants`, and the <Link> inside keeps Enter,
  * cmd-click and middle-click.
  *
@@ -308,23 +310,23 @@ function HealthStat({
 
   return (
     <Button
-      asChild
-      size="touch"
+      render={
+        <Link
+          aria-current={isCurrent ? "true" : undefined}
+          href={href}
+          onClick={onNavigate}
+          scroll={false}
+        />
+      }
       // `outline`, not `secondary`: the filled secondary surface measures 1.09:1
       // against the card, so on an ordinary screen the applied filter was
       // indistinguishable from the four that were not. `outline` keeps
       // bg-background and carries a border at --border — a non-colour affordance
       // that clears 3:1 and reads at a glance in both themes.
+      size="touch"
       variant={isCurrent ? "outline" : "ghost"}
     >
-      <Link
-        aria-current={isCurrent ? "true" : undefined}
-        href={href}
-        onClick={onNavigate}
-        scroll={false}
-      >
-        {body}
-      </Link>
+      {body}
     </Button>
   );
 }

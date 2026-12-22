@@ -325,14 +325,16 @@ export function WorkflowToolbar({
         {hasErrors && (
           <TooltipProvider>
             <Tooltip>
-              <TooltipTrigger asChild>
-                <div className="flex items-center gap-1.5 text-destructive text-sm">
-                  <AlertCircle className="h-4 w-4" />
-                  <span>
-                    {errorCount} issue{errorCount > 1 ? "s" : ""}
-                  </span>
-                </div>
-              </TooltipTrigger>
+              <TooltipTrigger
+                render={
+                  <div className="flex items-center gap-1.5 text-destructive text-sm">
+                    <AlertCircle className="h-4 w-4" />
+                    <span>
+                      {errorCount} issue{errorCount > 1 ? "s" : ""}
+                    </span>
+                  </div>
+                }
+              />
               <TooltipContent className="max-w-xs" side="bottom">
                 <ul className="space-y-1 text-xs">
                   {validationResult?.errors
@@ -356,31 +358,35 @@ export function WorkflowToolbar({
         <TooltipProvider>
           <div className="flex items-center">
             <Tooltip>
-              <TooltipTrigger asChild>
-                <Button
-                  aria-label="Undo"
-                  disabled={!canUndo}
-                  onClick={handleUndo}
-                  size="icon"
-                  variant="ghost"
-                >
-                  <Undo2 className="h-4 w-4" />
-                </Button>
-              </TooltipTrigger>
+              <TooltipTrigger
+                render={
+                  <Button
+                    aria-label="Undo"
+                    disabled={!canUndo}
+                    onClick={handleUndo}
+                    size="icon"
+                    variant="ghost"
+                  >
+                    <Undo2 className="h-4 w-4" />
+                  </Button>
+                }
+              />
               <TooltipContent side="bottom">Undo (⌘Z)</TooltipContent>
             </Tooltip>
             <Tooltip>
-              <TooltipTrigger asChild>
-                <Button
-                  aria-label="Redo"
-                  disabled={!canRedo}
-                  onClick={handleRedo}
-                  size="icon"
-                  variant="ghost"
-                >
-                  <Redo2 className="h-4 w-4" />
-                </Button>
-              </TooltipTrigger>
+              <TooltipTrigger
+                render={
+                  <Button
+                    aria-label="Redo"
+                    disabled={!canRedo}
+                    onClick={handleRedo}
+                    size="icon"
+                    variant="ghost"
+                  >
+                    <Redo2 className="h-4 w-4" />
+                  </Button>
+                }
+              />
               <TooltipContent side="bottom">Redo (⌘⇧Z)</TooltipContent>
             </Tooltip>
           </div>
@@ -389,17 +395,19 @@ export function WorkflowToolbar({
         {/* Auto-layout button */}
         <TooltipProvider>
           <Tooltip>
-            <TooltipTrigger asChild>
-              <Button
-                aria-label="Auto-layout"
-                disabled={nodeCount < 2}
-                onClick={handleAutoLayout}
-                size="icon"
-                variant="ghost"
-              >
-                <LayoutGrid className="h-4 w-4" />
-              </Button>
-            </TooltipTrigger>
+            <TooltipTrigger
+              render={
+                <Button
+                  aria-label="Auto-layout"
+                  disabled={nodeCount < 2}
+                  onClick={handleAutoLayout}
+                  size="icon"
+                  variant="ghost"
+                >
+                  <LayoutGrid className="h-4 w-4" />
+                </Button>
+              }
+            />
             <TooltipContent side="bottom">Auto-layout</TooltipContent>
           </Tooltip>
         </TooltipProvider>
@@ -407,20 +415,22 @@ export function WorkflowToolbar({
         {/* Executions link */}
         <TooltipProvider>
           <Tooltip>
-            <TooltipTrigger asChild>
-              <Button
-                aria-label="View executions"
-                asChild
-                size="icon"
-                variant="outline"
-              >
-                <Link
-                  href={`/${orgSlug}/automations/${workflow.id}/executions`}
+            <TooltipTrigger
+              render={
+                <Button
+                  aria-label="View executions"
+                  render={
+                    <Link
+                      href={`/${orgSlug}/automations/${workflow.id}/executions`}
+                    />
+                  }
+                  size="icon"
+                  variant="outline"
                 >
                   <ListChecks className="h-4 w-4" />
-                </Link>
-              </Button>
-            </TooltipTrigger>
+                </Button>
+              }
+            />
             <TooltipContent side="bottom">View executions</TooltipContent>
           </Tooltip>
         </TooltipProvider>
@@ -428,17 +438,19 @@ export function WorkflowToolbar({
         {/* Stats toggle */}
         <TooltipProvider>
           <Tooltip>
-            <TooltipTrigger asChild>
-              <Button
-                aria-label="Toggle stats"
-                disabled={currentStatus === "draft"}
-                onClick={() => setShowStats(!showStats)}
-                size="icon"
-                variant={showStats ? "secondary" : "outline"}
-              >
-                <BarChart3 className="h-4 w-4" />
-              </Button>
-            </TooltipTrigger>
+            <TooltipTrigger
+              render={
+                <Button
+                  aria-label="Toggle stats"
+                  disabled={currentStatus === "draft"}
+                  onClick={() => setShowStats(!showStats)}
+                  size="icon"
+                  variant={showStats ? "secondary" : "outline"}
+                >
+                  <BarChart3 className="h-4 w-4" />
+                </Button>
+              }
+            />
             <TooltipContent side="bottom">
               {showStats ? "Hide stats" : "Show stats"}
             </TooltipContent>
@@ -448,16 +460,18 @@ export function WorkflowToolbar({
         {/* Settings button */}
         <TooltipProvider>
           <Tooltip>
-            <TooltipTrigger asChild>
-              <Button
-                aria-label="Workflow settings"
-                onClick={toggleSettingsPanel}
-                size="icon"
-                variant={settingsPanelOpen ? "secondary" : "outline"}
-              >
-                <Settings className="h-4 w-4" />
-              </Button>
-            </TooltipTrigger>
+            <TooltipTrigger
+              render={
+                <Button
+                  aria-label="Workflow settings"
+                  onClick={toggleSettingsPanel}
+                  size="icon"
+                  variant={settingsPanelOpen ? "secondary" : "outline"}
+                >
+                  <Settings className="h-4 w-4" />
+                </Button>
+              }
+            />
             <TooltipContent side="bottom">Workflow settings</TooltipContent>
           </Tooltip>
         </TooltipProvider>
@@ -498,21 +512,23 @@ export function WorkflowToolbar({
         ) : (
           <TooltipProvider>
             <Tooltip>
-              <TooltipTrigger asChild>
-                <span>
-                  <Button
-                    disabled={isEnabling || hasErrors || isDirty}
-                    onClick={handleEnable}
-                  >
-                    {isEnabling ? (
-                      <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                    ) : (
-                      <Play className="mr-2 h-4 w-4" />
-                    )}
-                    Enable
-                  </Button>
-                </span>
-              </TooltipTrigger>
+              <TooltipTrigger
+                render={
+                  <span>
+                    <Button
+                      disabled={isEnabling || hasErrors || isDirty}
+                      onClick={handleEnable}
+                    >
+                      {isEnabling ? (
+                        <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                      ) : (
+                        <Play className="mr-2 h-4 w-4" />
+                      )}
+                      Enable
+                    </Button>
+                  </span>
+                }
+              />
               {(hasErrors || isDirty) && (
                 <TooltipContent side="bottom">
                   {hasErrors

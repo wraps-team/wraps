@@ -215,16 +215,19 @@ export default function Page() {
               changed in AWS SES&apos;s own plans this year.
             </p>
             <div className="flex flex-wrap gap-3">
-              <Button asChild>
-                <Link href="/blog/why-email-providers-cost-more-than-ses">
-                  Why providers cost more than SES
-                  <ArrowRight className="ml-2 h-4 w-4" />
-                </Link>
+              <Button
+                render={
+                  <Link href="/blog/why-email-providers-cost-more-than-ses" />
+                }
+              >
+                Why providers cost more than SES
+                <ArrowRight className="ml-2 h-4 w-4" />
               </Button>
-              <Button asChild variant="outline">
-                <Link href="/blog/ses-pricing-plans-2026">
-                  AWS SES pricing plans
-                </Link>
+              <Button
+                render={<Link href="/blog/ses-pricing-plans-2026" />}
+                variant="outline"
+              >
+                AWS SES pricing plans
               </Button>
             </div>
           </section>

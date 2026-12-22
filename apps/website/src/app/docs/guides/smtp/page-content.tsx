@@ -529,11 +529,12 @@ export default function SMTPPageContent() {
                 Move your SES account out of sandbox mode to send to any
                 recipient.
               </p>
-              <Button asChild variant="outline">
-                <Link href="/docs/guides/production-access">
-                  Request production access
-                  <ArrowRight className="ml-2 h-4 w-4" />
-                </Link>
+              <Button
+                render={<Link href="/docs/guides/production-access" />}
+                variant="outline"
+              >
+                Request production access
+                <ArrowRight className="ml-2 h-4 w-4" />
               </Button>
             </CardContent>
           </Card>
@@ -548,11 +549,12 @@ export default function SMTPPageContent() {
               <p className="mb-4 text-muted-foreground text-sm">
                 Add and verify additional sending domains for your SMTP setup.
               </p>
-              <Button asChild variant="outline">
-                <Link href="/docs/guides/domain-verification">
-                  Verify a domain
-                  <ArrowRight className="ml-2 h-4 w-4" />
-                </Link>
+              <Button
+                render={<Link href="/docs/guides/domain-verification" />}
+                variant="outline"
+              >
+                Verify a domain
+                <ArrowRight className="ml-2 h-4 w-4" />
               </Button>
             </CardContent>
           </Card>

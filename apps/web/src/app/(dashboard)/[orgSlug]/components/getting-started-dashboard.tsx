@@ -249,26 +249,28 @@ function ExpandableChecklistItem({
           isNext && "border-primary/40 ring-1 ring-primary/20"
         )}
       >
-        <CollapsibleTrigger asChild>
-          <button
-            className="flex w-full items-start gap-4 p-4 text-left hover:bg-accent/50 transition-colors rounded-t-lg"
-            type="button"
-          >
-            <ChecklistItemContent
-              description={description}
-              icon={icon}
-              isComplete={isComplete}
-              isNext={isNext}
-              isOptional={isOptional}
-              title={title}
+        <CollapsibleTrigger
+          render={
+            <button
+              className="flex w-full items-start gap-4 p-4 text-left hover:bg-accent/50 transition-colors rounded-t-lg"
+              type="button"
             />
-            <ChevronDownIcon
-              className={cn(
-                "h-5 w-5 text-muted-foreground shrink-0 transition-transform",
-                isOpen && "rotate-180"
-              )}
-            />
-          </button>
+          }
+        >
+          <ChecklistItemContent
+            description={description}
+            icon={icon}
+            isComplete={isComplete}
+            isNext={isNext}
+            isOptional={isOptional}
+            title={title}
+          />
+          <ChevronDownIcon
+            className={cn(
+              "h-5 w-5 text-muted-foreground shrink-0 transition-transform",
+              isOpen && "rotate-180"
+            )}
+          />
         </CollapsibleTrigger>
         <CollapsibleContent>
           <div className="border-t px-4 py-4">{children}</div>
@@ -554,11 +556,9 @@ function DomainVerification({
   if (verifiedDomains.length === 0) {
     return (
       <div className="space-y-3">
-        <Button asChild>
-          <Link href={`/${orgSlug}/emails/domains`}>
-            Add a sending domain
-            <ArrowRightIcon className="ml-1 h-4 w-4" />
-          </Link>
+        <Button render={<Link href={`/${orgSlug}/emails/domains`} />}>
+          Add a sending domain
+          <ArrowRightIcon className="ml-1 h-4 w-4" />
         </Button>
         <CliCommandGuide
           command="wraps email domains add -d yourdomain.com"
@@ -675,19 +675,21 @@ function RealInboxSection({
 
   return (
     <Collapsible onOpenChange={handleOpenChange} open={isOpen}>
-      <CollapsibleTrigger asChild>
-        <button
-          className="flex items-center gap-1 text-primary text-sm underline underline-offset-4"
-          type="button"
-        >
-          Send to my real inbox instead
-          <ChevronDownIcon
-            className={cn(
-              "h-3.5 w-3.5 transition-transform",
-              isOpen && "rotate-180"
-            )}
+      <CollapsibleTrigger
+        render={
+          <button
+            className="flex items-center gap-1 text-primary text-sm underline underline-offset-4"
+            type="button"
           />
-        </button>
+        }
+      >
+        Send to my real inbox instead
+        <ChevronDownIcon
+          className={cn(
+            "h-3.5 w-3.5 transition-transform",
+            isOpen && "rotate-180"
+          )}
+        />
       </CollapsibleTrigger>
       <CollapsibleContent className="pt-3">
         <div className="space-y-3 rounded-lg border p-3">
@@ -820,19 +822,25 @@ function SendFirstEmailGuide({
             "Send a test email"
           )}
         </Button>
-        <Button asChild size="sm" variant="outline">
-          <Link href={`/${orgSlug}/settings/sender-defaults`}>
-            Configure Sender Defaults
-          </Link>
+        <Button
+          render={<Link href={`/${orgSlug}/settings/sender-defaults`} />}
+          size="sm"
+          variant="outline"
+        >
+          Configure Sender Defaults
         </Button>
-        <Button asChild size="sm" variant="outline">
-          <a
-            href="https://wraps.dev/docs/quickstart/email"
-            rel="noopener noreferrer"
-            target="_blank"
-          >
-            View SDK Guide
-          </a>
+        <Button
+          render={
+            <a
+              href="https://wraps.dev/docs/quickstart/email"
+              rel="noopener noreferrer"
+              target="_blank"
+            />
+          }
+          size="sm"
+          variant="outline"
+        >
+          View SDK Guide
         </Button>
       </div>
 
@@ -1301,14 +1309,19 @@ function DeployConnectGuide({ organizationId }: { organizationId: string }) {
             <p className="text-muted-foreground text-xs">
               Need help? Free 15-minute walkthrough.
             </p>
-            <Button asChild className="mt-1.5" size="sm" variant="outline">
-              <a
-                href={CAL_BOOKING_URL}
-                rel="noopener noreferrer"
-                target="_blank"
-              >
-                Book a Setup Call
-              </a>
+            <Button
+              className="mt-1.5"
+              render={
+                <a
+                  href={CAL_BOOKING_URL}
+                  rel="noopener noreferrer"
+                  target="_blank"
+                />
+              }
+              size="sm"
+              variant="outline"
+            >
+              Book a Setup Call
             </Button>
           </div>
         </div>
@@ -1659,15 +1672,19 @@ export function GettingStartedDashboard({
                   </pre>
                 </div>
 
-                <Button asChild className="w-full" variant="outline">
-                  <a
-                    href="https://wraps.dev/docs/quickstart/email"
-                    rel="noopener noreferrer"
-                    target="_blank"
-                  >
-                    <BookOpenIcon className="mr-2 h-4 w-4" />
-                    View Full Documentation
-                  </a>
+                <Button
+                  className="w-full"
+                  render={
+                    <a
+                      href="https://wraps.dev/docs/quickstart/email"
+                      rel="noopener noreferrer"
+                      target="_blank"
+                    />
+                  }
+                  variant="outline"
+                >
+                  <BookOpenIcon className="mr-2 h-4 w-4" />
+                  View Full Documentation
                 </Button>
               </div>
             </Panel>

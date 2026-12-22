@@ -185,8 +185,8 @@ function SegmentsLoadError({
       </EmptyHeader>
       {isUnauthorized ? null : (
         <EmptyContent>
-          <Button asChild size="sm">
-            <a href={`/${orgSlug}/segments`}>Try again</a>
+          <Button render={<a href={`/${orgSlug}/segments`} />} size="sm">
+            Try again
           </Button>
         </EmptyContent>
       )}

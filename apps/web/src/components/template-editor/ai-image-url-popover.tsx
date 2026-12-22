@@ -146,19 +146,21 @@ export function AIImageUrlPopover({
       }}
       open={open}
     >
-      <PopoverTrigger asChild>
-        <Button
-          aria-label="Attach image"
-          className="h-7 w-7"
-          disabled={disabled}
-          size="icon"
-          title="Attach image"
-          type="button"
-          variant="ghost"
-        >
-          <Plus className="h-3.5 w-3.5" />
-        </Button>
-      </PopoverTrigger>
+      <PopoverTrigger
+        render={
+          <Button
+            aria-label="Attach image"
+            className="h-7 w-7"
+            disabled={disabled}
+            size="icon"
+            title="Attach image"
+            type="button"
+            variant="ghost"
+          >
+            <Plus className="h-3.5 w-3.5" />
+          </Button>
+        }
+      />
       <PopoverContent align="start" className="w-80 p-3" side="top">
         <div className="space-y-2">
           <p className="font-medium text-sm">Attach image reference</p>
@@ -212,6 +214,7 @@ export function AIImageUrlPopover({
                 className="w-full"
                 onClick={() => fileInputRef.current?.click()}
                 size="sm"
+                type="button"
                 variant="outline"
               >
                 <Upload className="mr-1.5 h-3 w-3" />
@@ -238,6 +241,7 @@ export function AIImageUrlPopover({
                   disabled={!url.trim() || isValidating}
                   onClick={handleUrlAttach}
                   size="sm"
+                  type="button"
                 >
                   {isValidating ? (
                     <>

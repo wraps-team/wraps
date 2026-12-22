@@ -28,12 +28,12 @@ export function FreeHero() {
         </div>
 
         <Button
-          asChild
           className="relative z-10 cursor-pointer after:absolute after:-inset-[2000px] after:z-[-1]"
+          render={<a href={freeTier.ctaLink} />}
           size="lg"
           variant="brand"
         >
-          <a href={freeTier.ctaLink}>{freeTier.cta}</a>
+          {freeTier.cta}
         </Button>
       </div>
     </div>

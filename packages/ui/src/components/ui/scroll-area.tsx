@@ -1,4 +1,13 @@
-import * as ScrollAreaPrimitive from "@radix-ui/react-scroll-area";
+"use client";
+
+import {
+  ScrollAreaContent,
+  ScrollAreaCorner,
+  ScrollArea as ScrollAreaRoot,
+  ScrollAreaScrollbar,
+  ScrollAreaThumb,
+  ScrollAreaViewport,
+} from "@ui-sdk/react/scroll-area";
 import { cn } from "@wraps/ui/lib/utils";
 import type * as React from "react";
 
@@ -6,22 +15,28 @@ function ScrollArea({
   className,
   children,
   ...props
-}: React.ComponentProps<typeof ScrollAreaPrimitive.Root>) {
+}: Omit<React.ComponentProps<typeof ScrollAreaRoot>, "className"> & {
+  className?: string;
+}) {
   return (
-    <ScrollAreaPrimitive.Root
+    <ScrollAreaRoot
       className={cn("relative", className)}
       data-slot="scroll-area"
       {...props}
     >
-      <ScrollAreaPrimitive.Viewport
-        className="size-full rounded-[inherit] outline-none transition-[color,box-shadow] focus-visible:outline-1 focus-visible:ring-[3px] focus-visible:ring-ring"
+      <ScrollAreaViewport
+        className="size-full overflow-x-hidden! rounded-[inherit] outline-none transition-[color,box-shadow] focus-visible:outline-1 focus-visible:ring-[3px] focus-visible:ring-ring"
         data-slot="scroll-area-viewport"
       >
-        {children}
-      </ScrollAreaPrimitive.Viewport>
+        {/* Radix wrapped the content in a table so wide content sized the
+            scroller; keep that layout. */}
+        <ScrollAreaContent className="table min-w-full">
+          {children}
+        </ScrollAreaContent>
+      </ScrollAreaViewport>
       <ScrollBar />
-      <ScrollAreaPrimitive.Corner />
-    </ScrollAreaPrimitive.Root>
+      <ScrollAreaCorner />
+    </ScrollAreaRoot>
   );
 }
 
@@ -29,11 +44,13 @@ function ScrollBar({
   className,
   orientation = "vertical",
   ...props
-}: React.ComponentProps<typeof ScrollAreaPrimitive.ScrollAreaScrollbar>) {
+}: Omit<React.ComponentProps<typeof ScrollAreaScrollbar>, "className"> & {
+  className?: string;
+}) {
   return (
-    <ScrollAreaPrimitive.ScrollAreaScrollbar
+    <ScrollAreaScrollbar
       className={cn(
-        "flex touch-none select-none p-px transition-colors",
+        "flex touch-none select-none p-px opacity-0 transition-[color,opacity] data-visible:opacity-100",
         orientation === "vertical" &&
           "h-full w-2.5 border-l border-l-transparent",
         orientation === "horizontal" &&
@@ -44,11 +61,11 @@ function ScrollBar({
       orientation={orientation}
       {...props}
     >
-      <ScrollAreaPrimitive.ScrollAreaThumb
+      <ScrollAreaThumb
         className="relative flex-1 rounded-full bg-border"
         data-slot="scroll-area-thumb"
       />
-    </ScrollAreaPrimitive.ScrollAreaScrollbar>
+    </ScrollAreaScrollbar>
   );
 }
 

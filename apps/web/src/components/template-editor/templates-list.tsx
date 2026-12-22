@@ -524,11 +524,9 @@ export function TemplatesList({ organizationId, orgSlug }: TemplatesListProps) {
           <p className="mb-4 text-muted-foreground">
             Create your first email template to get started.
           </p>
-          <Button asChild>
-            <Link href={`/${orgSlug}/emails/templates/new`}>
-              <Plus className="mr-2 h-4 w-4" />
-              Create Template
-            </Link>
+          <Button render={<Link href={`/${orgSlug}/emails/templates/new`} />}>
+            <Plus className="mr-2 h-4 w-4" />
+            Create Template
           </Button>
         </div>
       </Panel>
@@ -560,19 +558,19 @@ export function TemplatesList({ organizationId, orgSlug }: TemplatesListProps) {
 
             {/* Filters Dropdown */}
             <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button className="h-9 gap-2" variant="outline">
-                  <Filter className="h-4 w-4" />
-                  Filters
-                  {activeFilterCount > 0 && (
-                    <Badge
-                      className="ml-1 h-5 w-5 rounded-full"
-                      variant="secondary"
-                    >
-                      {activeFilterCount}
-                    </Badge>
-                  )}
-                </Button>
+              <DropdownMenuTrigger
+                render={<Button className="h-9 gap-2" variant="outline" />}
+              >
+                <Filter className="h-4 w-4" />
+                Filters
+                {activeFilterCount > 0 && (
+                  <Badge
+                    className="ml-1 h-5 w-5 rounded-full"
+                    variant="secondary"
+                  >
+                    {activeFilterCount}
+                  </Badge>
+                )}
               </DropdownMenuTrigger>
               <DropdownMenuContent align="start" className="w-56">
                 <DropdownMenuLabel>Type</DropdownMenuLabel>
@@ -663,26 +661,36 @@ export function TemplatesList({ organizationId, orgSlug }: TemplatesListProps) {
             {/* Bulk Actions - shown when templates are selected */}
             {selectedTemplateIds.length > 0 && (
               <DropdownMenu>
-                <DropdownMenuTrigger asChild>
-                  <Button className="h-9" size="sm" variant="outline">
-                    <Tags className="mr-2 h-4 w-4" />
-                    Actions ({selectedTemplateIds.length})
-                  </Button>
+                <DropdownMenuTrigger
+                  render={
+                    <Button className="h-9" size="sm" variant="outline" />
+                  }
+                >
+                  <Tags className="mr-2 h-4 w-4" />
+                  Actions ({selectedTemplateIds.length})
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="start">
-                  <DropdownMenuItem onClick={() => setBulkTypeDialogOpen(true)}>
+                  <DropdownMenuItem
+                    onSelect={() => {
+                      setBulkTypeDialogOpen(true);
+                    }}
+                  >
                     <CheckSquare className="mr-2 h-4 w-4" />
                     Change type
                   </DropdownMenuItem>
                   <DropdownMenuItem
-                    onClick={() => setBulkStatusDialogOpen(true)}
+                    onSelect={() => {
+                      setBulkStatusDialogOpen(true);
+                    }}
                   >
                     <Cloud className="mr-2 h-4 w-4" />
                     Change status
                   </DropdownMenuItem>
                   <DropdownMenuSeparator />
                   <DropdownMenuItem
-                    onClick={() => setBulkDeleteDialogOpen(true)}
+                    onSelect={() => {
+                      setBulkDeleteDialogOpen(true);
+                    }}
                     variant="destructive"
                   >
                     <Trash2 className="mr-2 h-4 w-4" />
@@ -712,11 +720,12 @@ export function TemplatesList({ organizationId, orgSlug }: TemplatesListProps) {
                 className={cn("h-4 w-4", isPending && "animate-spin")}
               />
             </Button>
-            <Button asChild size="sm">
-              <Link href={`/${orgSlug}/emails/templates/new`}>
-                <Plus className="mr-2 h-4 w-4" />
-                Create Template
-              </Link>
+            <Button
+              render={<Link href={`/${orgSlug}/emails/templates/new`} />}
+              size="sm"
+            >
+              <Plus className="mr-2 h-4 w-4" />
+              Create Template
             </Button>
           </ButtonGroup>
         </div>
@@ -1131,12 +1140,14 @@ function TemplateRow({
           <div className="flex items-center gap-3">
             {template.broadcastCount > 0 && (
               <Tooltip>
-                <TooltipTrigger asChild>
-                  <div className="flex items-center gap-1 text-muted-foreground text-sm">
-                    <Send className="h-3.5 w-3.5" />
-                    <span>{template.broadcastCount}</span>
-                  </div>
-                </TooltipTrigger>
+                <TooltipTrigger
+                  render={
+                    <div className="flex items-center gap-1 text-muted-foreground text-sm">
+                      <Send className="h-3.5 w-3.5" />
+                      <span>{template.broadcastCount}</span>
+                    </div>
+                  }
+                />
                 <TooltipContent>
                   {template.broadcastCount} broadcast
                   {template.broadcastCount !== 1 ? "s" : ""}
@@ -1145,12 +1156,14 @@ function TemplateRow({
             )}
             {template.automationCount > 0 && (
               <Tooltip>
-                <TooltipTrigger asChild>
-                  <div className="flex items-center gap-1 text-muted-foreground text-sm">
-                    <Workflow className="h-3.5 w-3.5" />
-                    <span>{template.automationCount}</span>
-                  </div>
-                </TooltipTrigger>
+                <TooltipTrigger
+                  render={
+                    <div className="flex items-center gap-1 text-muted-foreground text-sm">
+                      <Workflow className="h-3.5 w-3.5" />
+                      <span>{template.automationCount}</span>
+                    </div>
+                  }
+                />
                 <TooltipContent>
                   <div className="space-y-1">
                     <div>
@@ -1187,29 +1200,42 @@ function TemplateRow({
       <TableCell>
         <div className="opacity-0 transition-opacity group-hover:opacity-100">
           <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button aria-label="More actions" size="icon" variant="ghost">
-                {isPublishing ? (
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                ) : (
-                  <MoreHorizontal className="h-4 w-4" />
-                )}
-              </Button>
+            <DropdownMenuTrigger
+              render={
+                <Button aria-label="More actions" size="icon" variant="ghost" />
+              }
+            >
+              {isPublishing ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <MoreHorizontal className="h-4 w-4" />
+              )}
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end">
-              <DropdownMenuItem asChild>
-                <Link href={`/${orgSlug}/emails/templates/${template.id}`}>
-                  <Pencil className="mr-2 h-4 w-4" />
-                  Edit
-                </Link>
+              <DropdownMenuItem
+                render={
+                  <Link href={`/${orgSlug}/emails/templates/${template.id}`} />
+                }
+              >
+                <Pencil className="mr-2 h-4 w-4" />
+                Edit
               </DropdownMenuItem>
-              <DropdownMenuItem onClick={onDuplicate}>
+              <DropdownMenuItem
+                onSelect={() => {
+                  onDuplicate();
+                }}
+              >
                 <Copy className="mr-2 h-4 w-4" />
                 Duplicate
               </DropdownMenuItem>
               <DropdownMenuSeparator />
               {hasSubject ? (
-                <DropdownMenuItem disabled={isPublishing} onClick={onPublish}>
+                <DropdownMenuItem
+                  disabled={isPublishing}
+                  onSelect={() => {
+                    onPublish();
+                  }}
+                >
                   <Cloud className="mr-2 h-4 w-4" />
                   {isPublished ? "Update on SES" : "Publish to SES"}
                 </DropdownMenuItem>
@@ -1222,13 +1248,23 @@ function TemplateRow({
                 </DropdownMenuItem>
               )}
               {isPublished && (
-                <DropdownMenuItem disabled={isPublishing} onClick={onUnpublish}>
+                <DropdownMenuItem
+                  disabled={isPublishing}
+                  onSelect={() => {
+                    onUnpublish();
+                  }}
+                >
                   <CloudOff className="mr-2 h-4 w-4" />
                   Unpublish
                 </DropdownMenuItem>
               )}
               <DropdownMenuSeparator />
-              <DropdownMenuItem onClick={onDelete} variant="destructive">
+              <DropdownMenuItem
+                onSelect={() => {
+                  onDelete();
+                }}
+                variant="destructive"
+              >
                 <Trash2 className="mr-2 h-4 w-4" />
                 Delete
               </DropdownMenuItem>

@@ -249,14 +249,24 @@ export function TemplateEditorSection() {
 
       {/* CTA Buttons */}
       <div className="flex flex-col items-center justify-center gap-4 sm:flex-row">
-        <Button asChild className="cursor-pointer" size="lg" variant="brand">
-          <a href="https://app.wraps.dev/auth?mode=signup&plan=starter">
-            Start Building Templates
-            <ArrowRight className="ml-2 h-4 w-4" />
-          </a>
+        <Button
+          className="cursor-pointer"
+          render={
+            <a href="https://app.wraps.dev/auth?mode=signup&plan=starter" />
+          }
+          size="lg"
+          variant="brand"
+        >
+          Start Building Templates
+          <ArrowRight className="ml-2 h-4 w-4" />
         </Button>
-        <Button asChild className="cursor-pointer" size="lg" variant="outline">
-          <a href="#pricing">View Pricing</a>
+        <Button
+          className="cursor-pointer"
+          render={<a href="#pricing" />}
+          size="lg"
+          variant="outline"
+        >
+          View Pricing
         </Button>
       </div>
       <p className="mt-4 text-center text-muted-foreground text-sm">

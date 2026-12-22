@@ -80,13 +80,13 @@ export function IAMConfiguration({
 
         {selfHosted ? null : (
           <Collapsible onOpenChange={setOpen} open={open}>
-            <CollapsibleTrigger asChild>
-              <Button className="gap-1" size="sm" variant="outline">
-                <ChevronDown
-                  className={`h-4 w-4 transition-transform ${open ? "rotate-180" : ""}`}
-                />
-                Repair this role
-              </Button>
+            <CollapsibleTrigger
+              render={<Button className="gap-1" size="sm" variant="outline" />}
+            >
+              <ChevronDown
+                className={`h-4 w-4 transition-transform ${open ? "rotate-180" : ""}`}
+              />
+              Repair this role
             </CollapsibleTrigger>
             <CollapsibleContent>
               <div className="space-y-4 border-t pt-4 mt-4">
@@ -108,25 +108,30 @@ export function IAMConfiguration({
                 </div>
 
                 <div className="flex flex-wrap gap-2">
-                  <Button asChild>
-                    <a
-                      href="https://wraps.dev/byoc#what-syncs"
-                      rel="noopener noreferrer"
-                      target="_blank"
-                    >
-                      <ExternalLink className="mr-2 h-4 w-4" />
-                      View the current policy document
-                    </a>
+                  <Button
+                    render={
+                      <a
+                        href="https://wraps.dev/byoc#what-syncs"
+                        rel="noopener noreferrer"
+                        target="_blank"
+                      />
+                    }
+                  >
+                    <ExternalLink className="mr-2 h-4 w-4" />
+                    View the current policy document
                   </Button>
-                  <Button asChild variant="outline">
-                    <a
-                      href="https://console.aws.amazon.com/iam/home#/roles/wraps-console-access-role"
-                      rel="noopener noreferrer"
-                      target="_blank"
-                    >
-                      <ExternalLink className="mr-2 h-4 w-4" />
-                      Open the role in the IAM console
-                    </a>
+                  <Button
+                    render={
+                      <a
+                        href="https://console.aws.amazon.com/iam/home#/roles/wraps-console-access-role"
+                        rel="noopener noreferrer"
+                        target="_blank"
+                      />
+                    }
+                    variant="outline"
+                  >
+                    <ExternalLink className="mr-2 h-4 w-4" />
+                    Open the role in the IAM console
                   </Button>
                 </div>
 
@@ -180,17 +185,19 @@ export function IAMConfiguration({
                   </div>
                 </div>
 
-                <Button asChild>
-                  <a
-                    href={repair.stacksConsoleUrl}
-                    rel="noopener noreferrer"
-                    target="_blank"
-                  >
-                    <ExternalLink className="mr-2 h-4 w-4" />
-                    {repair.identified
-                      ? `Open the ${repair.stackName} stack`
-                      : "Open CloudFormation stacks"}
-                  </a>
+                <Button
+                  render={
+                    <a
+                      href={repair.stacksConsoleUrl}
+                      rel="noopener noreferrer"
+                      target="_blank"
+                    />
+                  }
+                >
+                  <ExternalLink className="mr-2 h-4 w-4" />
+                  {repair.identified
+                    ? `Open the ${repair.stackName} stack`
+                    : "Open CloudFormation stacks"}
                 </Button>
 
                 {repair.identified ? null : (

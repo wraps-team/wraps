@@ -488,11 +488,12 @@ export default function PageContent() {
                 Step-by-step guide for configuring AWS credentials and
                 permissions for Wraps.
               </p>
-              <Button asChild variant="outline">
-                <Link href="/docs/guides/aws-setup">
-                  View Guide
-                  <ArrowRight className="ml-2 h-4 w-4" />
-                </Link>
+              <Button
+                render={<Link href="/docs/guides/aws-setup" />}
+                variant="outline"
+              >
+                View Guide
+                <ArrowRight className="ml-2 h-4 w-4" />
               </Button>
             </CardContent>
           </Card>
@@ -506,11 +507,12 @@ export default function PageContent() {
                 Complete reference for all CLI error codes and SDK error classes
                 with solutions.
               </p>
-              <Button asChild variant="outline">
-                <Link href="/docs/reference/errors">
-                  View Reference
-                  <ArrowRight className="ml-2 h-4 w-4" />
-                </Link>
+              <Button
+                render={<Link href="/docs/reference/errors" />}
+                variant="outline"
+              >
+                View Reference
+                <ArrowRight className="ml-2 h-4 w-4" />
               </Button>
             </CardContent>
           </Card>

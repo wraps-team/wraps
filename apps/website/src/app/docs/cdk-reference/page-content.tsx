@@ -1103,15 +1103,18 @@ export default function CDKReferencePageContent() {
                 Check out the package on npm for the latest version and
                 changelog.
               </p>
-              <Button asChild variant="outline">
-                <a
-                  href="https://www.npmjs.com/package/@wraps.dev/cdk"
-                  rel="noopener noreferrer"
-                  target="_blank"
-                >
-                  View Package
-                  <ArrowRight className="ml-2 h-4 w-4" />
-                </a>
+              <Button
+                render={
+                  <a
+                    href="https://www.npmjs.com/package/@wraps.dev/cdk"
+                    rel="noopener noreferrer"
+                    target="_blank"
+                  />
+                }
+                variant="outline"
+              >
+                View Package
+                <ArrowRight className="ml-2 h-4 w-4" />
               </Button>
             </CardContent>
           </Card>
@@ -1124,11 +1127,12 @@ export default function CDKReferencePageContent() {
               <p className="mb-4 text-muted-foreground text-sm">
                 Learn how to send emails with the @wraps.dev/email SDK.
               </p>
-              <Button asChild variant="outline">
-                <Link href="/docs/sdk-reference">
-                  SDK Reference
-                  <ArrowRight className="ml-2 h-4 w-4" />
-                </Link>
+              <Button
+                render={<Link href="/docs/sdk-reference" />}
+                variant="outline"
+              >
+                SDK Reference
+                <ArrowRight className="ml-2 h-4 w-4" />
               </Button>
             </CardContent>
           </Card>
@@ -1141,15 +1145,18 @@ export default function CDKReferencePageContent() {
               <p className="mb-4 text-muted-foreground text-sm">
                 Learn more about AWS CDK and infrastructure as code.
               </p>
-              <Button asChild variant="outline">
-                <a
-                  href="https://docs.aws.amazon.com/cdk/"
-                  rel="noopener noreferrer"
-                  target="_blank"
-                >
-                  CDK Docs
-                  <ArrowRight className="ml-2 h-4 w-4" />
-                </a>
+              <Button
+                render={
+                  <a
+                    href="https://docs.aws.amazon.com/cdk/"
+                    rel="noopener noreferrer"
+                    target="_blank"
+                  />
+                }
+                variant="outline"
+              >
+                CDK Docs
+                <ArrowRight className="ml-2 h-4 w-4" />
               </Button>
             </CardContent>
           </Card>

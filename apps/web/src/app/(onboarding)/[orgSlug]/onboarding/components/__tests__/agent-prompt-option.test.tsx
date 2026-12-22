@@ -14,31 +14,9 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react";
-import { isValidElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mockWriteText = vi.fn();
-
-vi.mock("@/components/ui/button", () => ({
-  Button: ({
-    asChild,
-    children,
-    onClick,
-    ...props
-  }: {
-    asChild?: boolean;
-    children: React.ReactNode;
-    onClick?: () => void;
-    [key: string]: unknown;
-  }) =>
-    asChild && isValidElement(children) ? (
-      children
-    ) : (
-      <button onClick={onClick} type="button" {...props}>
-        {children}
-      </button>
-    ),
-}));
 
 vi.mock("lucide-react", () => ({
   BotIcon: () => <svg data-testid="bot-icon" />,

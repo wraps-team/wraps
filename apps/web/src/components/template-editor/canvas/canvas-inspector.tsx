@@ -425,17 +425,20 @@ export function CanvasInspector({
               Move down
             </Button>
             <DropdownMenu>
-              <DropdownMenuTrigger asChild disabled={!placement}>
-                <Button size="sm" variant="outline">
-                  <Plus className="h-4 w-4" />
-                  Insert below
-                </Button>
+              <DropdownMenuTrigger
+                disabled={!placement}
+                render={<Button size="sm" variant="outline" />}
+              >
+                <Plus className="h-4 w-4" />
+                Insert below
               </DropdownMenuTrigger>
               <DropdownMenuContent align="start">
                 {INSERT_ITEMS.map((item) => (
                   <DropdownMenuItem
                     key={item.label}
-                    onSelect={() => insertBelow(item.node)}
+                    onSelect={() => {
+                      void insertBelow(item.node);
+                    }}
                   >
                     {item.label}
                   </DropdownMenuItem>
@@ -444,7 +447,9 @@ export function CanvasInspector({
                 {COLUMN_COUNTS.map((count) => (
                   <DropdownMenuItem
                     key={count}
-                    onSelect={() => insertBelow({ palette: "Columns", count })}
+                    onSelect={() => {
+                      void insertBelow({ palette: "Columns", count });
+                    }}
                   >
                     {count} columns
                   </DropdownMenuItem>

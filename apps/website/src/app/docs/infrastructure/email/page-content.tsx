@@ -797,11 +797,12 @@ export default function InfrastructureEmailPageContent() {
               <p className="mb-4 text-muted-foreground text-sm">
                 All available email CLI commands and options.
               </p>
-              <Button asChild variant="outline">
-                <Link href="/docs/cli-reference/email">
-                  View CLI Docs
-                  <ArrowRight className="ml-2 h-4 w-4" />
-                </Link>
+              <Button
+                render={<Link href="/docs/cli-reference/email" />}
+                variant="outline"
+              >
+                View CLI Docs
+                <ArrowRight className="ml-2 h-4 w-4" />
               </Button>
             </CardContent>
           </Card>
@@ -814,11 +815,12 @@ export default function InfrastructureEmailPageContent() {
               <p className="mb-4 text-muted-foreground text-sm">
                 Send emails with the TypeScript SDK after deploying.
               </p>
-              <Button asChild variant="outline">
-                <Link href="/docs/sdk-reference">
-                  View SDK Docs
-                  <ArrowRight className="ml-2 h-4 w-4" />
-                </Link>
+              <Button
+                render={<Link href="/docs/sdk-reference" />}
+                variant="outline"
+              >
+                View SDK Docs
+                <ArrowRight className="ml-2 h-4 w-4" />
               </Button>
             </CardContent>
           </Card>
@@ -831,11 +833,12 @@ export default function InfrastructureEmailPageContent() {
               <p className="mb-4 text-muted-foreground text-sm">
                 Compare presets and customize your configuration.
               </p>
-              <Button asChild variant="outline">
-                <Link href="/docs/guides/configuration-presets">
-                  View Guide
-                  <ArrowRight className="ml-2 h-4 w-4" />
-                </Link>
+              <Button
+                render={<Link href="/docs/guides/configuration-presets" />}
+                variant="outline"
+              >
+                View Guide
+                <ArrowRight className="ml-2 h-4 w-4" />
               </Button>
             </CardContent>
           </Card>
@@ -862,11 +865,12 @@ export default function InfrastructureEmailPageContent() {
                 </Link>{" "}
                 instead of the CLI.
               </p>
-              <Button asChild variant="outline">
-                <Link href="/docs/cdk-reference">
-                  View CDK Docs
-                  <ArrowRight className="ml-2 h-4 w-4" />
-                </Link>
+              <Button
+                render={<Link href="/docs/cdk-reference" />}
+                variant="outline"
+              >
+                View CDK Docs
+                <ArrowRight className="ml-2 h-4 w-4" />
               </Button>
             </CardContent>
           </Card>
@@ -881,15 +885,17 @@ export default function InfrastructureEmailPageContent() {
             If you run into any issues, check our GitHub discussions or open an
             issue.
           </p>
-          <Button asChild>
-            <a
-              href="https://github.com/wraps-team/wraps/discussions"
-              rel="noopener noreferrer"
-              target="_blank"
-            >
-              Get Help
-              <ArrowRight className="ml-2 h-4 w-4" />
-            </a>
+          <Button
+            render={
+              <a
+                href="https://github.com/wraps-team/wraps/discussions"
+                rel="noopener noreferrer"
+                target="_blank"
+              />
+            }
+          >
+            Get Help
+            <ArrowRight className="ml-2 h-4 w-4" />
           </Button>
         </CardContent>
       </Card>

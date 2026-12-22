@@ -335,11 +335,12 @@ export default function EmailQuickstartPageContent() {
                 Learn about all available methods, options, and advanced
                 features.
               </p>
-              <Button asChild variant="outline">
-                <Link href="/docs/sdk-reference">
-                  View SDK Docs
-                  <ArrowRight className="ml-2 h-4 w-4" />
-                </Link>
+              <Button
+                render={<Link href="/docs/sdk-reference" />}
+                variant="outline"
+              >
+                View SDK Docs
+                <ArrowRight className="ml-2 h-4 w-4" />
               </Button>
             </CardContent>
           </Card>
@@ -352,11 +353,12 @@ export default function EmailQuickstartPageContent() {
               <p className="mb-4 text-muted-foreground text-sm">
                 Explore all CLI commands for managing your infrastructure.
               </p>
-              <Button asChild variant="outline">
-                <Link href="/docs/cli-reference">
-                  View CLI Docs
-                  <ArrowRight className="ml-2 h-4 w-4" />
-                </Link>
+              <Button
+                render={<Link href="/docs/cli-reference" />}
+                variant="outline"
+              >
+                View CLI Docs
+                <ArrowRight className="ml-2 h-4 w-4" />
               </Button>
             </CardContent>
           </Card>
@@ -371,15 +373,17 @@ export default function EmailQuickstartPageContent() {
             If you run into any issues, check our GitHub discussions or open an
             issue.
           </p>
-          <Button asChild>
-            <a
-              href="https://github.com/wraps-team/wraps/discussions"
-              rel="noopener noreferrer"
-              target="_blank"
-            >
-              Get Help
-              <ArrowRight className="ml-2 h-4 w-4" />
-            </a>
+          <Button
+            render={
+              <a
+                href="https://github.com/wraps-team/wraps/discussions"
+                rel="noopener noreferrer"
+                target="_blank"
+              />
+            }
+          >
+            Get Help
+            <ArrowRight className="ml-2 h-4 w-4" />
           </Button>
         </CardContent>
       </Card>

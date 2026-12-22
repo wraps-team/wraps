@@ -25,11 +25,11 @@ export function NavHelp() {
     <SidebarMenu>
       <SidebarMenuItem>
         <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <SidebarMenuButton className="cursor-pointer">
-              <CircleHelp className="size-4" />
-              <span>Need Help?</span>
-            </SidebarMenuButton>
+          <DropdownMenuTrigger
+            render={<SidebarMenuButton className="cursor-pointer" />}
+          >
+            <CircleHelp className="size-4" />
+            <span>Need Help?</span>
           </DropdownMenuTrigger>
           <DropdownMenuContent
             align="start"
@@ -41,31 +41,38 @@ export function NavHelp() {
               We usually respond in &lt;30 mins
             </DropdownMenuLabel>
             <DropdownMenuGroup>
-              <DropdownMenuItem asChild className="cursor-pointer">
-                <a
-                  href="https://wraps.dev/docs/quickstart"
-                  rel="noopener noreferrer"
-                  target="_blank"
-                >
-                  <BookOpen />
-                  Quick Start
-                </a>
+              <DropdownMenuItem
+                className="cursor-pointer"
+                render={
+                  <a
+                    href="https://wraps.dev/docs/quickstart"
+                    rel="noopener noreferrer"
+                    target="_blank"
+                  />
+                }
+              >
+                <BookOpen />
+                Quick Start
               </DropdownMenuItem>
-              <DropdownMenuItem asChild className="cursor-pointer">
-                <a href="mailto:support@wraps.dev">
-                  <Mail />
-                  Email support@wraps.dev
-                </a>
+              <DropdownMenuItem
+                className="cursor-pointer"
+                render={<a href="mailto:support@wraps.dev" />}
+              >
+                <Mail />
+                Email support@wraps.dev
               </DropdownMenuItem>
-              <DropdownMenuItem asChild className="cursor-pointer">
-                <a
-                  href={CAL_BOOKING_URL}
-                  rel="noopener noreferrer"
-                  target="_blank"
-                >
-                  <Calendar />
-                  Book a 15m call
-                </a>
+              <DropdownMenuItem
+                className="cursor-pointer"
+                render={
+                  <a
+                    href={CAL_BOOKING_URL}
+                    rel="noopener noreferrer"
+                    target="_blank"
+                  />
+                }
+              >
+                <Calendar />
+                Book a 15m call
               </DropdownMenuItem>
             </DropdownMenuGroup>
           </DropdownMenuContent>

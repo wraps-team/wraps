@@ -9,6 +9,7 @@
     "lint": "next lint",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
+    "test:corpus-full": "CORPUS_FULL=1 vitest run src/components/template-editor/canvas/__tests__/island-engine.test.ts",
     "test:ee": "vitest run --testNamePattern='.*' src/components/\\(ee\\) src/app/\\(dashboard\\)/\\[orgSlug\\]/\\(ee\\)",
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage"
@@ -156,7 +157,7 @@
     "@types/he": "1.2.3",
     "@types/mailparser": "3.4.6",
     "@types/node": "catalog:",
-    "@types/react": "19.2.4",
+    "@types/react": "19.2.18",
     "@types/react-dom": "19.2.3",
     "@vitest/coverage-v8": "catalog:",
     "@vitest/ui": "catalog:",

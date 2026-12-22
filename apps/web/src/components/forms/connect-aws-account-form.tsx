@@ -237,15 +237,17 @@ export function ConnectAWSAccountForm({
               </Field>
 
               <div className="space-y-2">
-                <Button asChild>
-                  <a
-                    href={cloudFormationUrl}
-                    rel="noopener noreferrer"
-                    target="_blank"
-                  >
-                    <ExternalLink className="size-4" />
-                    Deploy to AWS
-                  </a>
+                <Button
+                  render={
+                    <a
+                      href={cloudFormationUrl}
+                      rel="noopener noreferrer"
+                      target="_blank"
+                    />
+                  }
+                >
+                  <ExternalLink className="size-4" />
+                  Deploy to AWS
                 </Button>
 
                 <p className="text-muted-foreground text-sm">

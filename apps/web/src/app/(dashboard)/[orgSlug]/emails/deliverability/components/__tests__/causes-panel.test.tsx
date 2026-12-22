@@ -67,7 +67,10 @@ describe("CausesPanel", () => {
     expect(
       screen.getByText("Sends stub: bounce, 30 days, day none")
     ).toBeInTheDocument();
-    expect(screen.getByRole("radio", { name: "Broadcast" })).toBeChecked();
+    expect(screen.getByRole("button", { name: "Broadcast" })).toHaveAttribute(
+      "aria-pressed",
+      "true"
+    );
   });
 
   it("draws the card's window: a 24h range reads as 7 days", () => {
@@ -88,7 +91,7 @@ describe("CausesPanel", () => {
 
   it("groups the table by the chosen key in the URL", async () => {
     const onUrlUpdate = renderPanel();
-    await userEvent.click(screen.getByRole("radio", { name: "Template" }));
+    await userEvent.click(screen.getByRole("button", { name: "Template" }));
     const last = onUrlUpdate.mock.calls.at(-1)?.[0];
     expect(last?.searchParams.get("sends.by")).toBe("template");
     expect(last?.searchParams.get("drive")).toBeNull();
@@ -96,12 +99,15 @@ describe("CausesPanel", () => {
 
   it("reads the group-by from the URL", () => {
     renderPanel({ "sends.by": "from" });
-    expect(screen.getByRole("radio", { name: "From" })).toBeChecked();
+    expect(screen.getByRole("button", { name: "From" })).toHaveAttribute(
+      "aria-pressed",
+      "true"
+    );
   });
 
   it("shows the changes list when Changes is chosen, and sets drive=changes", async () => {
     const onUrlUpdate = renderPanel();
-    await userEvent.click(screen.getByRole("radio", { name: "Changes" }));
+    await userEvent.click(screen.getByRole("button", { name: "Changes" }));
     expect(
       screen.getByText("Changes stub: bounce, 30 days, day none")
     ).toBeInTheDocument();
@@ -122,7 +128,7 @@ describe("CausesPanel", () => {
     expect(
       screen.getByText("Sends stub: bounce, 30 days, day none")
     ).toBeInTheDocument();
-    expect(screen.queryByRole("radio", { name: "Reasons" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Reasons" })).toBeNull();
   });
 
   it("titles the panel with the metric", () => {

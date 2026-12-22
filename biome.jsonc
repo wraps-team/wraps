@@ -97,7 +97,10 @@
         "noStaticElementInteractions": "warn",
         "useFocusableInteractive": "warn",
         "useValidAnchor": "warn",
-        "useAriaPropsForRole": "warn"
+        "useAriaPropsForRole": "warn",
+        // <Button render={<a href="/x" />}>Label</Button>: the anchor's content
+        // is the Button's children, which the rule cannot see.
+        "useAnchorContent": "off"
       }
     }
   },

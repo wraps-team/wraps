@@ -12,6 +12,8 @@ Every color must come from the OKLch CSS custom property theme system (`bg-backg
 
 The root baseline bans direct `@radix-ui/*` imports in `apps/`. All Radix primitives must be wrapped here in `src/components/ui/` and exported. Apps import from `@wraps/ui/components/ui/button` etc., never from `@radix-ui/react-button` directly.
 
+The same ban covers `@ui-sdk/react` and `@ui-sdk/core` (see `no-ui-sdk-direct`): apps import the wrapper from this package, never the SDK directly.
+
 ### 3. CVA Variants for All Variant Behavior
 
 Component variants (size, color, state) use `class-variance-authority` (`cva`). Do not use conditional classname strings or manual ternaries for variant logic — keep variants in the `cva()` call so they are inspectable and composable. See `src/components/ui/button.tsx` for the established pattern.

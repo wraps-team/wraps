@@ -44,8 +44,8 @@ export default function EmailNotFound() {
           </EmptyDescription>
         </EmptyHeader>
         <EmptyContent>
-          <Button asChild size="sm">
-            <Link href={emailsHref}>Back to emails</Link>
+          <Button render={<Link href={emailsHref} />} size="sm">
+            Back to emails
           </Button>
         </EmptyContent>
       </Empty>

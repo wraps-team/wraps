@@ -5,8 +5,9 @@
  * row + notification; an invalid key → 401; the org is derived from the matched
  * awsAccount (by secret), never from the request body.
  *
- * The enforcer Lambda authenticates with its account's 32-byte webhookSecret
- * (unique per account), compared in constant time.
+ * The enforcer Lambda authenticates with its account's webhookSecret, compared
+ * in constant time. That secret is not unique: CloudFormation-connected
+ * accounts share their org's secret, so several accounts can match one key.
  */
 
 import {
@@ -464,5 +465,153 @@ describe("POST /v1/agents/webhook binds the request to the agent", () => {
 
     expect(res.status).toBe(200);
     expect((await writesInOrgA()).rows).toBe(1);
+  });
+});
+
+describe("POST /v1/agents/webhook with a webhook secret shared by several accounts", () => {
+  // Two ORG_A accounts share SHARED, as CloudFormation-connected accounts of
+  // one org do, with an agent on each. COLLIDE is held by an ORG_A account and
+  // an ORG_B account; the ORG_A one has the lower id, so it is matched first.
+  const SHARED = `${P}-shared-${"s".repeat(32)}`;
+  const COLLIDE = `${P}-collide-${"c".repeat(32)}`;
+  const SHARED_FIRST = `sh-first@${P}.example.com`;
+  const SHARED_SECOND = `sh-second@${P}.example.com`;
+  const COLLIDE_B = `co-b@${P}.example.com`;
+  let sharedFirstAgentId: string;
+  let sharedSecondAgentId: string;
+  let collideBAgentId: string;
+
+  beforeAll(async () => {
+    const now = new Date();
+    // Inserted in id order, so the sibling account comes first either way.
+    const accounts = [
+      [`${P}-aws-s1`, ORG_A, "100000000011", SHARED],
+      [`${P}-aws-s2`, ORG_A, "100000000012", SHARED],
+      [`${P}-aws-c1`, ORG_A, "100000000013", COLLIDE],
+      [`${P}-aws-c2`, ORG_B, "100000000014", COLLIDE],
+    ] as const;
+    for (const [id, organizationId, accountId, webhookSecret] of accounts) {
+      await db
+        .insert(awsAccount)
+        .values({
+          id,
+          organizationId,
+          name: id,
+          accountId,
+          region: "us-east-1",
+          roleArn: `arn:aws:iam::${accountId}:role/w`,
+          externalId: `${id}-ext`,
+          webhookSecret,
+          isVerified: true,
+          createdAt: now,
+          updatedAt: now,
+        } as typeof awsAccount.$inferInsert)
+        .onConflictDoUpdate({ target: awsAccount.id, set: { webhookSecret } });
+    }
+    const policy = {
+      maxPerHour: 20,
+      maxPerDay: 100,
+      allowedRecipients: [],
+      allowedRecipientDomains: [],
+    };
+    const agents = await db
+      .insert(agent)
+      .values([
+        {
+          organizationId: ORG_A,
+          name: "sh-first",
+          emailAddress: SHARED_FIRST,
+          domain: `${P}.example.com`,
+          awsAccountId: `${P}-aws-s1`,
+          policy,
+        },
+        {
+          organizationId: ORG_A,
+          name: "sh-second",
+          emailAddress: SHARED_SECOND,
+          domain: `${P}.example.com`,
+          awsAccountId: `${P}-aws-s2`,
+          policy,
+        },
+        {
+          organizationId: ORG_B,
+          name: "co-b",
+          emailAddress: COLLIDE_B,
+          domain: `${P}.example.com`,
+          awsAccountId: `${P}-aws-c2`,
+          policy,
+        },
+      ])
+      .returning();
+    const byAddress = new Map(agents.map((a) => [a.emailAddress, a.id]));
+    sharedFirstAgentId = byAddress.get(SHARED_FIRST) as string;
+    sharedSecondAgentId = byAddress.get(SHARED_SECOND) as string;
+    collideBAgentId = byAddress.get(COLLIDE_B) as string;
+  });
+
+  function post(
+    secret: string,
+    agentIdToSend: string,
+    from: string
+  ): Promise<Response> {
+    return app().handle(
+      new Request("http://localhost/v1/agents/webhook", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Wraps-Agent-Key": secret,
+        },
+        body: JSON.stringify({
+          agentId: agentIdToSend,
+          event: "pending_approval",
+          payload: { ...payload, from },
+          reason: "recipient not on allowlist",
+        }),
+      })
+    );
+  }
+
+  async function queuedAgentIds(organizationId: string) {
+    const rows = await db
+      .select()
+      .from(agentApprovalQueue)
+      .where(eq(agentApprovalQueue.organizationId, organizationId));
+    return rows.map((r) => r.agentId).sort();
+  }
+
+  it("authenticates the agent on every account that holds the shared secret", async () => {
+    const first = await post(SHARED, sharedFirstAgentId, SHARED_FIRST);
+    const second = await post(SHARED, sharedSecondAgentId, SHARED_SECOND);
+
+    expect([first.status, second.status]).toEqual([200, 200]);
+    expect(await queuedAgentIds(ORG_A)).toEqual(
+      [sharedFirstAgentId, sharedSecondAgentId].sort()
+    );
+  });
+
+  it("authorizes an org's own agent when its secret collides with another org's account", async () => {
+    const res = await post(COLLIDE, collideBAgentId, COLLIDE_B);
+
+    expect(res.status).toBe(200);
+    expect(await queuedAgentIds(ORG_B)).toEqual([collideBAgentId]);
+    expect(await queuedAgentIds(ORG_A)).toEqual([]);
+  });
+
+  it("refuses with 404 an agent on an account that does not hold the matched secret", async () => {
+    // agentId runs on ORG_A's aws-a, which holds neither SHARED nor COLLIDE.
+    for (const secret of [SHARED, COLLIDE]) {
+      const res = await post(secret, agentId, payload.from);
+      expect(res.status).toBe(404);
+      expect(await res.json()).toEqual({ error: "Agent not found" });
+    }
+    expect(await queuedAgentIds(ORG_A)).toEqual([]);
+    expect(await queuedAgentIds(ORG_B)).toEqual([]);
+  });
+
+  it("refuses with 401 a key no account holds", async () => {
+    const res = await post(`${SHARED}-not`, sharedSecondAgentId, SHARED_SECOND);
+
+    expect(res.status).toBe(401);
+    expect(await queuedAgentIds(ORG_A)).toEqual([]);
   });
 });

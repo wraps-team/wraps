@@ -127,16 +127,18 @@ export function LibraryTableView({
                 <TableCell>
                   <div className="flex items-center gap-3">
                     {isImage && file.url.startsWith("https://") ? (
-                      <HoverCard closeDelay={200} openDelay={100}>
-                        <HoverCardTrigger asChild>
-                          <div className="h-10 w-14 shrink-0 cursor-pointer overflow-hidden rounded border bg-muted">
-                            <img
-                              alt={filename}
-                              className="h-full w-full object-cover"
-                              src={file.url}
-                            />
-                          </div>
-                        </HoverCardTrigger>
+                      <HoverCard closeDelay={200} delay={100}>
+                        <HoverCardTrigger
+                          render={
+                            <div className="h-10 w-14 shrink-0 cursor-pointer overflow-hidden rounded border bg-muted">
+                              <img
+                                alt={filename}
+                                className="h-full w-full object-cover"
+                                src={file.url}
+                              />
+                            </div>
+                          }
+                        />
                         <HoverCardContent
                           align="start"
                           className="w-auto p-3"

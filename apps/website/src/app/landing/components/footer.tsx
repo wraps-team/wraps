@@ -33,27 +33,35 @@ export function LandingFooter() {
               Sending runs in your AWS account; you pay AWS directly.
             </p>
             <div className="flex items-center gap-2">
-              <Button asChild size="icon" variant="ghost">
-                <a
-                  aria-label="GitHub"
-                  className="cursor-pointer"
-                  href={GITHUB_URL}
-                  rel="noopener noreferrer"
-                  target="_blank"
-                >
-                  <Github aria-hidden="true" className="h-4 w-4" />
-                </a>
+              <Button
+                render={
+                  <a
+                    aria-label="GitHub"
+                    className="cursor-pointer"
+                    href={GITHUB_URL}
+                    rel="noopener noreferrer"
+                    target="_blank"
+                  />
+                }
+                size="icon"
+                variant="ghost"
+              >
+                <Github aria-hidden="true" className="h-4 w-4" />
               </Button>
-              <Button asChild size="icon" variant="ghost">
-                <a
-                  aria-label="X"
-                  className="cursor-pointer"
-                  href="https://x.com/useWraps"
-                  rel="noopener noreferrer"
-                  target="_blank"
-                >
-                  <XLogo aria-hidden="true" className="h-4 w-4" />
-                </a>
+              <Button
+                render={
+                  <a
+                    aria-label="X"
+                    className="cursor-pointer"
+                    href="https://x.com/useWraps"
+                    rel="noopener noreferrer"
+                    target="_blank"
+                  />
+                }
+                size="icon"
+                variant="ghost"
+              >
+                <XLogo aria-hidden="true" className="h-4 w-4" />
               </Button>
               <ModeToggle variant="ghost" />
             </div>

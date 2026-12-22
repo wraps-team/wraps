@@ -823,13 +823,11 @@ export function BatchForm({
       <div className="flex items-center gap-4 pb-6">
         <Button
           aria-label="Back to broadcasts"
-          asChild
+          render={<Link href={`/${orgSlug}/emails/broadcasts`} />}
           size="icon"
           variant="ghost"
         >
-          <Link href={`/${orgSlug}/emails/broadcasts`}>
-            <ArrowLeft className="h-4 w-4" />
-          </Link>
+          <ArrowLeft className="h-4 w-4" />
         </Button>
         <div>
           <h1 className="font-bold text-2xl tracking-tight">
@@ -1200,10 +1198,13 @@ function SetupStep({
         ) : (
           <div className="text-center text-muted-foreground text-sm">
             <p>No AWS accounts connected.</p>
-            <Button asChild className="mt-2" size="sm" variant="outline">
-              <Link href={`/${orgSlug}/settings/aws-accounts`}>
-                Connect AWS Account
-              </Link>
+            <Button
+              className="mt-2"
+              render={<Link href={`/${orgSlug}/settings/aws-accounts`} />}
+              size="sm"
+              variant="outline"
+            >
+              Connect AWS Account
             </Button>
           </div>
         )}
@@ -1293,22 +1294,24 @@ function ContentStep({
 
           {/* Advanced Options - Collapsible */}
           <Collapsible onOpenChange={setShowAdvanced} open={showAdvanced}>
-            <CollapsibleTrigger asChild>
-              <Button
-                className="w-full justify-between"
-                type="button"
-                variant="ghost"
-              >
-                <span className="text-muted-foreground text-sm">
-                  Advanced options
-                </span>
-                <ChevronDown
-                  className={cn(
-                    "h-4 w-4 text-muted-foreground transition-transform",
-                    showAdvanced && "rotate-180"
-                  )}
+            <CollapsibleTrigger
+              render={
+                <Button
+                  className="w-full justify-between"
+                  type="button"
+                  variant="ghost"
                 />
-              </Button>
+              }
+            >
+              <span className="text-muted-foreground text-sm">
+                Advanced options
+              </span>
+              <ChevronDown
+                className={cn(
+                  "h-4 w-4 text-muted-foreground transition-transform",
+                  showAdvanced && "rotate-180"
+                )}
+              />
             </CollapsibleTrigger>
             <CollapsibleContent className="pt-2">
               <div className="border p-4">
@@ -2590,19 +2593,21 @@ function SchedulingCard({
                   <div className="flex flex-wrap gap-3">
                     {/* Date Picker */}
                     <Popover>
-                      <PopoverTrigger asChild>
-                        <Button
-                          className="w-[180px] justify-start text-left"
-                          variant="outline"
-                        >
-                          <CalendarIcon className="mr-2 h-4 w-4" />
-                          {data.scheduledDate ? (
-                            format(data.scheduledDate, "PPP")
-                          ) : (
-                            <span>Pick a date</span>
-                          )}
-                        </Button>
-                      </PopoverTrigger>
+                      <PopoverTrigger
+                        render={
+                          <Button
+                            className="w-[180px] justify-start text-left"
+                            variant="outline"
+                          >
+                            <CalendarIcon className="mr-2 h-4 w-4" />
+                            {data.scheduledDate ? (
+                              format(data.scheduledDate, "PPP")
+                            ) : (
+                              <span>Pick a date</span>
+                            )}
+                          </Button>
+                        }
+                      />
                       <PopoverContent align="start" className="w-auto p-0">
                         <Calendar
                           disabled={(date) => date < new Date()}

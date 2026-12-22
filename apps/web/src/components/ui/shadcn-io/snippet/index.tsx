@@ -7,13 +7,7 @@ import {
   TabsTrigger,
 } from "@wraps/ui/components/ui/tabs";
 import { CheckIcon, CopyIcon } from "lucide-react";
-import {
-  type ComponentProps,
-  cloneElement,
-  type HTMLAttributes,
-  type ReactElement,
-  useState,
-} from "react";
+import { type ComponentProps, type HTMLAttributes, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
@@ -49,7 +43,6 @@ export type SnippetCopyButtonProps = ComponentProps<typeof Button> & {
 };
 
 export const SnippetCopyButton = ({
-  asChild,
   value,
   onCopy,
   onError,
@@ -75,13 +68,6 @@ export const SnippetCopyButton = ({
       setTimeout(() => setIsCopied(false), timeout);
     }, onError);
   };
-
-  if (asChild) {
-    return cloneElement(children as ReactElement, {
-      // @ts-expect-error - we know this is a button
-      onClick: copyToClipboard,
-    });
-  }
 
   const icon = isCopied ? <CheckIcon size={14} /> : <CopyIcon size={14} />;
 
@@ -120,10 +106,10 @@ export const SnippetTabsContent = ({
   ...props
 }: SnippetTabsContentProps) => (
   <TabsContent
-    asChild
     className={cn("mt-0 bg-background p-4 text-sm", className)}
     {...(props as any)}
+    render={<pre className="truncate" />}
   >
-    <pre className="truncate">{children}</pre>
+    {children}
   </TabsContent>
 );

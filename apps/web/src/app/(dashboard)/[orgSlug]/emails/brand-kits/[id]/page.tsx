@@ -279,11 +279,14 @@ export default function BrandKitEditPage() {
   return (
     <div className="px-4 lg:px-6">
       <div className="mb-6">
-        <Button asChild className="mb-4" size="sm" variant="ghost">
-          <Link href={`/${orgSlug}/emails/brand-kits`}>
-            <ArrowLeft className="mr-2 h-4 w-4" />
-            Back to Brand Kits
-          </Link>
+        <Button
+          className="mb-4"
+          render={<Link href={`/${orgSlug}/emails/brand-kits`} />}
+          size="sm"
+          variant="ghost"
+        >
+          <ArrowLeft className="mr-2 h-4 w-4" />
+          Back to Brand Kits
         </Button>
         <div className="flex items-center justify-between">
           <div>

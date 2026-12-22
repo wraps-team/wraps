@@ -68,8 +68,12 @@ export default function SegmentsError({
               Try again
             </Button>
             {orgSlug ? (
-              <Button asChild size="sm" variant="ghost">
-                <Link href={`/${orgSlug}`}>Back to dashboard</Link>
+              <Button
+                render={<Link href={`/${orgSlug}`} />}
+                size="sm"
+                variant="ghost"
+              >
+                Back to dashboard
               </Button>
             ) : null}
           </div>

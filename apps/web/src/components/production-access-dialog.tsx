@@ -10,7 +10,7 @@ import {
   DialogTitle,
   DialogTrigger,
 } from "@wraps/ui/components/ui/dialog";
-import type { ReactNode } from "react";
+import type { ReactElement } from "react";
 import { Button } from "@/components/ui/button";
 import { sesAccountDashboardUrl } from "@/lib/ses-console-url";
 import type { ProductsStatus } from "@/stores/products-store";
@@ -58,7 +58,7 @@ const FORM_FIELDS: FormField[] = [
 type ProductionAccessDialogProps = {
   region: string | null;
   review: ProductsStatus["productionAccessRequest"];
-  trigger: ReactNode;
+  trigger: ReactElement;
 };
 
 export function ProductionAccessDialog({
@@ -73,7 +73,7 @@ export function ProductionAccessDialog({
 
   return (
     <Dialog>
-      <DialogTrigger asChild>{trigger}</DialogTrigger>
+      <DialogTrigger render={trigger} />
       <DialogContent>
         <DialogHeader>
           <DialogTitle>Request SES production access</DialogTitle>
@@ -140,13 +140,14 @@ export function ProductionAccessDialog({
         </p>
 
         <DialogFooter>
-          <DialogClose asChild>
-            <Button variant="outline">Close</Button>
-          </DialogClose>
-          <Button asChild variant="brand">
-            <a href={openHref} rel="noopener noreferrer" target="_blank">
-              {openLabel}
-            </a>
+          <DialogClose render={<Button variant="outline">Close</Button>} />
+          <Button
+            render={
+              <a href={openHref} rel="noopener noreferrer" target="_blank" />
+            }
+            variant="brand"
+          >
+            {openLabel}
           </Button>
         </DialogFooter>
       </DialogContent>

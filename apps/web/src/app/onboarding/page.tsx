@@ -77,14 +77,16 @@ export default function OnboardingPage() {
             Sign out
           </Button>
           <AlertDialog>
-            <AlertDialogTrigger asChild>
-              <button
-                className="text-muted-foreground text-xs hover:text-destructive"
-                type="button"
-              >
-                Delete account
-              </button>
-            </AlertDialogTrigger>
+            <AlertDialogTrigger
+              render={
+                <button
+                  className="text-muted-foreground text-xs hover:text-destructive"
+                  type="button"
+                >
+                  Delete account
+                </button>
+              }
+            />
             <AlertDialogContent>
               <AlertDialogHeader>
                 <AlertDialogTitle>Delete your account?</AlertDialogTitle>

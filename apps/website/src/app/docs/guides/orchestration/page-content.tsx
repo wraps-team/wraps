@@ -469,11 +469,12 @@ export default function OrchestrationPageContent() {
                 Learn the full workflow DSL including triggers, conditions, and
                 all step helpers.
               </p>
-              <Button asChild variant="outline">
-                <Link href="/docs/guides/workflows">
-                  Workflow Guide
-                  <ArrowRight className="ml-2 h-4 w-4" />
-                </Link>
+              <Button
+                render={<Link href="/docs/guides/workflows" />}
+                variant="outline"
+              >
+                Workflow Guide
+                <ArrowRight className="ml-2 h-4 w-4" />
               </Button>
             </CardContent>
           </Card>
@@ -486,11 +487,12 @@ export default function OrchestrationPageContent() {
               <p className="mb-4 text-muted-foreground text-sm">
                 Full reference for the Wraps client SDK and workflow API.
               </p>
-              <Button asChild variant="outline">
-                <Link href="/docs/client-sdk-reference">
-                  SDK Reference
-                  <ArrowRight className="ml-2 h-4 w-4" />
-                </Link>
+              <Button
+                render={<Link href="/docs/client-sdk-reference" />}
+                variant="outline"
+              >
+                SDK Reference
+                <ArrowRight className="ml-2 h-4 w-4" />
               </Button>
             </CardContent>
           </Card>

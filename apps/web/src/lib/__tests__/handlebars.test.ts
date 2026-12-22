@@ -18,6 +18,26 @@ import {
   renderForPreview,
 } from "../handlebars";
 
+// CPU time (user + system, ms) of one call, the least of a few. These tests
+// check that the work grows linearly with the input, not how fast a machine is:
+// wall time also counts the time the process waited for a core, and a single
+// sample of a ~10 ms call moves by a GC pause or a scheduler stall, which made
+// the 8x ratio flake under load (95.6 against 91.3 in a full run). The minimum
+// of several CPU samples is what the code costs, whatever else is running.
+function cpuMs(run: () => void, samples = 5): number {
+  let best = Number.POSITIVE_INFINITY;
+  for (let i = 0; i < samples; i++) {
+    const before = process.cpuUsage();
+    run();
+    const d = process.cpuUsage(before);
+    best = Math.min(best, (d.user + d.system) / 1000);
+    if (best > 2000) {
+      break; // already over the absolute bound; do not repeat a runaway
+    }
+  }
+  return best;
+}
+
 describe("HANDLEBARS_KEYWORDS", () => {
   it("contains the Handlebars block-helper keyword `else`", () => {
     // The literal regression: `{{else}}` was surfacing in the variable
@@ -74,9 +94,9 @@ describe("extractHandlebarsVariables", () => {
   it("stays linear on 100k unclosed `{{a|` (bounded fallback)", () => {
     const time = (n: number) => {
       const input = "{{a|".repeat(n);
-      const start = performance.now();
-      expect(extractHandlebarsVariables(input)).toEqual([]);
-      return performance.now() - start;
+      return cpuMs(() => {
+        expect(extractHandlebarsVariables(input)).toEqual([]);
+      });
     };
     time(1000); // warm up the regex
     const small = time(25_000);
@@ -90,9 +110,9 @@ describe("extractHandlebarsVariables", () => {
   it("stays linear on one `{{a|` before a long run of whitespace", () => {
     const time = (n: number) => {
       const input = `{{a|${" ".repeat(n)}`;
-      const start = performance.now();
-      expect(extractHandlebarsVariables(input)).toEqual([]);
-      return performance.now() - start;
+      return cpuMs(() => {
+        expect(extractHandlebarsVariables(input)).toEqual([]);
+      });
     };
     time(1000);
     const small = time(25_000);
@@ -144,9 +164,9 @@ describe("extractHandlebarsVariables", () => {
   ] as const)("stays linear on %s", (_name, make) => {
     const time = (n: number) => {
       const input = make(n);
-      const start = performance.now();
-      extractHandlebarsVariables(input);
-      return performance.now() - start;
+      return cpuMs(() => {
+        extractHandlebarsVariables(input);
+      });
     };
     time(1000);
     const small = time(100_000);

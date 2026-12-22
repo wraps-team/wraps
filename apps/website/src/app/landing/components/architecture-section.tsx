@@ -84,7 +84,7 @@ function IconBox({
   if (label) {
     return (
       <Tooltip>
-        <TooltipTrigger asChild>{iconElement}</TooltipTrigger>
+        <TooltipTrigger render={iconElement} />
         <TooltipContent>{label}</TooltipContent>
       </Tooltip>
     );
@@ -761,14 +761,12 @@ export function InteractiveArchitectureDiagram({
               </p>
             </div>
             <Button
-              asChild
               className="w-full shrink-0 bg-background text-foreground hover:bg-background/90 md:w-auto"
+              render={<a href={tabContent[activeTab].ctaLink} />}
               size="lg"
             >
-              <a href={tabContent[activeTab].ctaLink}>
-                {tabContent[activeTab].ctaText}
-                <ArrowRight className="ml-2 h-4 w-4" />
-              </a>
+              {tabContent[activeTab].ctaText}
+              <ArrowRight className="ml-2 h-4 w-4" />
             </Button>
           </div>
         )}

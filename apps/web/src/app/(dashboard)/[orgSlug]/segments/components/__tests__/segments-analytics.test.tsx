@@ -13,7 +13,15 @@
  */
 
 import "@testing-library/jest-dom/vitest";
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+// The dialogs scope their queries: UI SDK makes the page behind a modal inert,
+// which jsdom does not apply to role queries, so the page's own buttons still match.
+import {
+  cleanup,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SegmentWithMeta } from "@/lib/segments";
@@ -311,7 +319,9 @@ describe("segment_created", () => {
     );
     await userEvent.type(screen.getByLabelText(/^name$/i), "VIPs");
     await userEvent.click(
-      screen.getByRole("button", { name: /^create segment$/i })
+      within(screen.getByRole("dialog")).getByRole("button", {
+        name: /^create segment$/i,
+      })
     );
 
     await waitFor(() => {
@@ -333,7 +343,9 @@ describe("segment_created", () => {
     );
     await userEvent.type(screen.getByLabelText(/^name$/i), "VIPs");
     await userEvent.click(
-      screen.getByRole("button", { name: /^create segment$/i })
+      within(screen.getByRole("dialog")).getByRole("button", {
+        name: /^create segment$/i,
+      })
     );
 
     await waitFor(() => expect(createSegment).toHaveBeenCalled());

@@ -44,12 +44,14 @@ export function CancelButton({
 
   return (
     <AlertDialog onOpenChange={setOpen} open={open}>
-      <AlertDialogTrigger asChild>
-        <Button disabled={isPending} size="sm" variant="outline">
-          <Ban className="mr-2 h-4 w-4" />
-          Cancel
-        </Button>
-      </AlertDialogTrigger>
+      <AlertDialogTrigger
+        render={
+          <Button disabled={isPending} size="sm" variant="outline">
+            <Ban className="mr-2 h-4 w-4" />
+            Cancel
+          </Button>
+        }
+      />
       <AlertDialogContent>
         <AlertDialogHeader>
           <AlertDialogTitle>Cancel execution?</AlertDialogTitle>

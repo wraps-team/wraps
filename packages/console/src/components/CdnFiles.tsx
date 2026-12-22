@@ -845,16 +845,16 @@ export function CdnFiles() {
             </Button>
             {availableFormats.length > 0 && (
               <DropdownMenu>
-                <DropdownMenuTrigger asChild>
-                  <Button size="sm" variant="ghost">
-                    <Filter className="mr-1.5 h-4 w-4" />
-                    Formats
-                    {filters.formats.length > 0 && (
-                      <Badge className="ml-1.5" variant="secondary">
-                        {filters.formats.length}
-                      </Badge>
-                    )}
-                  </Button>
+                <DropdownMenuTrigger
+                  render={<Button size="sm" variant="ghost" />}
+                >
+                  <Filter className="mr-1.5 h-4 w-4" />
+                  Formats
+                  {filters.formats.length > 0 && (
+                    <Badge className="ml-1.5" variant="secondary">
+                      {filters.formats.length}
+                    </Badge>
+                  )}
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="end" className="w-48">
                   <DropdownMenuLabel>File Format</DropdownMenuLabel>

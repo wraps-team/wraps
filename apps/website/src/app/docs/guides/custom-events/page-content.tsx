@@ -757,11 +757,13 @@ export default function CustomEventsPageContent() {
                   Create automation workflows that trigger on your custom
                   events.
                 </p>
-                <Button asChild size="sm" variant="outline">
-                  <Link href="/docs/guides/workflows">
-                    Workflow guide
-                    <ArrowRight className="ml-1 h-3 w-3" />
-                  </Link>
+                <Button
+                  render={<Link href="/docs/guides/workflows" />}
+                  size="sm"
+                  variant="outline"
+                >
+                  Workflow guide
+                  <ArrowRight className="ml-1 h-3 w-3" />
                 </Button>
               </CardContent>
             </Card>
@@ -776,11 +778,13 @@ export default function CustomEventsPageContent() {
                 <p className="mb-3 text-sm text-muted-foreground">
                   Receive real-time delivery events at your HTTPS endpoint.
                 </p>
-                <Button asChild size="sm" variant="outline">
-                  <Link href="/docs/guides/webhooks">
-                    Webhooks guide
-                    <ArrowRight className="ml-1 h-3 w-3" />
-                  </Link>
+                <Button
+                  render={<Link href="/docs/guides/webhooks" />}
+                  size="sm"
+                  variant="outline"
+                >
+                  Webhooks guide
+                  <ArrowRight className="ml-1 h-3 w-3" />
                 </Button>
               </CardContent>
             </Card>

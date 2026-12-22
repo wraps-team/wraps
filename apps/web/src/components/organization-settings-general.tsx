@@ -247,16 +247,18 @@ export function OrganizationSettingsGeneral({
                 </p>
               </div>
               <AlertDialog>
-                <AlertDialogTrigger asChild>
-                  <Button
-                    className="cursor-pointer"
-                    disabled={userRole !== "owner"}
-                    type="button"
-                    variant="destructive"
-                  >
-                    Delete Organization
-                  </Button>
-                </AlertDialogTrigger>
+                <AlertDialogTrigger
+                  render={
+                    <Button
+                      className="cursor-pointer"
+                      disabled={userRole !== "owner"}
+                      type="button"
+                      variant="destructive"
+                    >
+                      Delete Organization
+                    </Button>
+                  }
+                />
                 <AlertDialogContent>
                   <AlertDialogHeader>
                     <AlertDialogTitle>

@@ -112,44 +112,49 @@ export function LandingNavbar() {
                               </span>
                             )}
                             {group.links.map((link) => (
-                              <NavigationMenuLink asChild key={link.name}>
-                                <a
-                                  className="block cursor-pointer select-none p-3 leading-none no-underline outline-none transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:bg-accent focus-visible:text-accent-foreground focus-visible:ring-2 focus-visible:ring-ring"
-                                  href={link.href}
-                                >
-                                  <div className="mb-1 font-medium text-sm leading-none">
-                                    {link.name}
-                                  </div>
-                                  {link.description && (
-                                    <p className="text-muted-foreground text-xs leading-snug">
-                                      {link.description}
-                                    </p>
-                                  )}
-                                </a>
+                              <NavigationMenuLink
+                                key={link.name}
+                                render={
+                                  <a
+                                    className="block cursor-pointer select-none p-3 leading-none no-underline outline-none transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:bg-accent focus-visible:text-accent-foreground focus-visible:ring-2 focus-visible:ring-ring"
+                                    href={link.href}
+                                  />
+                                }
+                              >
+                                <div className="mb-1 font-medium text-sm leading-none">
+                                  {link.name}
+                                </div>
+                                {link.description && (
+                                  <p className="text-muted-foreground text-xs leading-snug">
+                                    {link.description}
+                                  </p>
+                                )}
                               </NavigationMenuLink>
                             ))}
                           </div>
                         ))}
                         {menu.feature && (
-                          <NavigationMenuLink asChild>
-                            <a
-                              className="relative flex w-52 shrink-0 flex-col gap-2 bg-terminal p-4 text-terminal-foreground no-underline outline-none hover:bg-terminal hover:text-terminal-foreground focus:bg-terminal focus:text-terminal-foreground focus-visible:bg-terminal focus-visible:text-terminal-foreground focus-visible:ring-2 focus-visible:ring-ring"
-                              href={menu.feature.href}
-                            >
-                              <WrapsMotif
-                                aria-hidden="true"
-                                className="h-6 w-6 text-brand"
+                          <NavigationMenuLink
+                            render={
+                              <a
+                                className="relative flex w-52 shrink-0 flex-col gap-2 bg-terminal p-4 text-terminal-foreground no-underline outline-none hover:bg-terminal hover:text-terminal-foreground focus:bg-terminal focus:text-terminal-foreground focus-visible:bg-terminal focus-visible:text-terminal-foreground focus-visible:ring-2 focus-visible:ring-ring"
+                                href={menu.feature.href}
                               />
-                              <span className="font-semibold text-sm">
-                                {menu.feature.name}
-                              </span>
-                              <span className="text-terminal-muted text-xs leading-snug">
-                                {menu.feature.description}
-                              </span>
-                              <span className="mt-1 font-semibold text-brand text-sm">
-                                {menu.feature.cta} &rarr;
-                              </span>
-                            </a>
+                            }
+                          >
+                            <WrapsMotif
+                              aria-hidden="true"
+                              className="h-6 w-6 text-brand"
+                            />
+                            <span className="font-semibold text-sm">
+                              {menu.feature.name}
+                            </span>
+                            <span className="text-terminal-muted text-xs leading-snug">
+                              {menu.feature.description}
+                            </span>
+                            <span className="mt-1 font-semibold text-brand text-sm">
+                              {menu.feature.cta} &rarr;
+                            </span>
                           </NavigationMenuLink>
                         )}
                       </div>
@@ -182,46 +187,57 @@ export function LandingNavbar() {
         {/* Desktop CTA */}
         <div className="hidden items-center space-x-2 xl:flex">
           <Button
-            asChild
             className="cursor-pointer"
+            render={
+              <a
+                aria-label="GitHub Repository"
+                href={GITHUB_URL}
+                rel="noopener noreferrer"
+                target="_blank"
+              />
+            }
             size="icon"
             variant="ghost"
           >
-            <a
-              aria-label="GitHub Repository"
-              href={GITHUB_URL}
-              rel="noopener noreferrer"
-              target="_blank"
-            >
-              <Github aria-hidden="true" className="h-5 w-5" />
-            </a>
+            <Github aria-hidden="true" className="h-5 w-5" />
           </Button>
-          <Button asChild className="cursor-pointer" variant="ghost">
-            <a href={SIGN_IN_URL}>Log in</a>
+          <Button
+            className="cursor-pointer"
+            render={<a href={SIGN_IN_URL} />}
+            variant="ghost"
+          >
+            Log in
           </Button>
-          <Button asChild className="cursor-pointer" variant="brand">
-            <a
-              href={SIGN_UP_URL}
-              onClick={() =>
-                trackEvent("cta_click", {
-                  location: "navbar_desktop",
-                  cta_text: "Start free",
-                })
-              }
-            >
-              Start free
-            </a>
+          <Button
+            className="cursor-pointer"
+            render={
+              <a
+                href={SIGN_UP_URL}
+                onClick={() =>
+                  trackEvent("cta_click", {
+                    location: "navbar_desktop",
+                    cta_text: "Start free",
+                  })
+                }
+              />
+            }
+            variant="brand"
+          >
+            Start free
           </Button>
         </div>
 
         {/* Mobile Menu */}
         <Sheet onOpenChange={setIsOpen} open={isOpen}>
-          <SheetTrigger asChild className="xl:hidden">
-            <Button className="cursor-pointer" size="icon" variant="ghost">
-              <Menu aria-hidden="true" className="h-5 w-5" />
-              <span className="sr-only">Toggle menu</span>
-            </Button>
-          </SheetTrigger>
+          <SheetTrigger
+            className="xl:hidden"
+            render={
+              <Button className="cursor-pointer" size="icon" variant="ghost">
+                <Menu aria-hidden="true" className="h-5 w-5" />
+                <span className="sr-only">Toggle menu</span>
+              </Button>
+            }
+          />
           <SheetContent
             className="flex h-dvh w-full flex-col gap-0 overflow-hidden p-0 sm:w-[400px] [&>button]:hidden"
             side="right"
@@ -256,19 +272,19 @@ export function LandingNavbar() {
                       />
                     </Button>
                     <Button
-                      asChild
                       className="h-8 w-8 cursor-pointer"
+                      render={
+                        <a
+                          aria-label="GitHub Repository"
+                          href={GITHUB_URL}
+                          rel="noopener noreferrer"
+                          target="_blank"
+                        />
+                      }
                       size="icon"
                       variant="ghost"
                     >
-                      <a
-                        aria-label="GitHub Repository"
-                        href={GITHUB_URL}
-                        rel="noopener noreferrer"
-                        target="_blank"
-                      >
-                        <Github aria-hidden="true" className="h-4 w-4" />
-                      </a>
+                      <Github aria-hidden="true" className="h-4 w-4" />
                     </Button>
                     <Button
                       aria-label="Close menu"
@@ -295,19 +311,21 @@ export function LandingNavbar() {
                           }
                           open={openGroup === menu.name}
                         >
-                          <CollapsibleTrigger asChild>
-                            <button
-                              className="flex w-full cursor-pointer items-center justify-between px-4 py-3 font-medium text-base focus-visible:ring-2 focus-visible:ring-ring"
-                              type="button"
-                            >
-                              {menu.name}
-                              <ChevronDown
-                                aria-hidden="true"
-                                className={`h-4 w-4 transition-transform motion-reduce:transition-none ${
-                                  openGroup === menu.name ? "rotate-180" : ""
-                                }`}
+                          <CollapsibleTrigger
+                            render={
+                              <button
+                                className="flex w-full cursor-pointer items-center justify-between px-4 py-3 font-medium text-base focus-visible:ring-2 focus-visible:ring-ring"
+                                type="button"
                               />
-                            </button>
+                            }
+                          >
+                            {menu.name}
+                            <ChevronDown
+                              aria-hidden="true"
+                              className={`h-4 w-4 transition-transform motion-reduce:transition-none ${
+                                openGroup === menu.name ? "rotate-180" : ""
+                              }`}
+                            />
                           </CollapsibleTrigger>
                           <CollapsibleContent className="space-y-1 pl-4">
                             {(menu.groups ?? []).map((group) => (
@@ -383,34 +401,34 @@ export function LandingNavbar() {
               <div className="space-y-4 border-t p-6">
                 <div className="space-y-3">
                   <Button
-                    asChild
                     className="w-full cursor-pointer"
+                    render={
+                      <a
+                        href={SIGN_UP_URL}
+                        onClick={() => {
+                          trackEvent("cta_click", {
+                            location: "navbar_mobile",
+                            cta_text: "Start free",
+                          });
+                          setIsOpen(false);
+                        }}
+                      />
+                    }
                     size="lg"
                     variant="brand"
                   >
-                    <a
-                      href={SIGN_UP_URL}
-                      onClick={() => {
-                        trackEvent("cta_click", {
-                          location: "navbar_mobile",
-                          cta_text: "Start free",
-                        });
-                        setIsOpen(false);
-                      }}
-                    >
-                      Start free
-                    </a>
+                    Start free
                   </Button>
 
                   <Button
-                    asChild
                     className="w-full cursor-pointer"
+                    render={
+                      <a href={SIGN_IN_URL} onClick={() => setIsOpen(false)} />
+                    }
                     size="lg"
                     variant="outline"
                   >
-                    <a href={SIGN_IN_URL} onClick={() => setIsOpen(false)}>
-                      Log in
-                    </a>
+                    Log in
                   </Button>
                 </div>
               </div>

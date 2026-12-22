@@ -73,16 +73,18 @@ export function ReputationScope({
 }) {
   return (
     <Popover>
-      <PopoverTrigger asChild>
-        <Button
-          aria-label={`What "${reputation.title}" measures`}
-          className="-my-2"
-          size="icon-sm"
-          variant="ghost"
-        >
-          <Info className="size-3.5" />
-        </Button>
-      </PopoverTrigger>
+      <PopoverTrigger
+        render={
+          <Button
+            aria-label={`What "${reputation.title}" measures`}
+            className="-my-2"
+            size="icon-sm"
+            variant="ghost"
+          >
+            <Info className="size-3.5" />
+          </Button>
+        }
+      />
       {/*
         Opens upward, into the header's whitespace. Anchored below or beside,
         the panel covered the two rates it exists to explain - the trigger sits

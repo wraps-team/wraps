@@ -135,6 +135,32 @@ type ToolbarProps = {
   isDirty: boolean;
 };
 
+function FamilyLabel({
+  family,
+  swatch,
+}: {
+  family: string;
+  swatch: string | undefined;
+}) {
+  return (
+    <>
+      <span
+        className="mr-2 inline-block h-3 w-3 shrink-0 rounded-full"
+        style={{ backgroundColor: swatch }}
+      />
+      <span className="capitalize">{family}</span>
+    </>
+  );
+}
+
+function FontLabel({
+  font,
+}: {
+  font: { fontFamily: string; label: string } | undefined;
+}) {
+  return <span style={{ fontFamily: font?.fontFamily }}>{font?.label}</span>;
+}
+
 export function Toolbar({
   draft,
   setAccent,
@@ -262,16 +288,21 @@ export function Toolbar({
                 value={nearestSwatch.family}
               >
                 <SelectTrigger className="w-36" id="accent-family" size="sm">
-                  <SelectValue />
+                  <SelectValue>
+                    <FamilyLabel
+                      family={nearestSwatch.family}
+                      swatch={
+                        tailwindColors[
+                          nearestSwatch.family as keyof typeof tailwindColors
+                        ]?.[500]
+                      }
+                    />
+                  </SelectValue>
                 </SelectTrigger>
                 <SelectContent>
                   {Object.entries(tailwindColors).map(([family, shades]) => (
                     <SelectItem key={family} value={family}>
-                      <span
-                        className="mr-2 inline-block h-3 w-3 shrink-0 rounded-full"
-                        style={{ backgroundColor: shades[500] }}
-                      />
-                      <span className="capitalize">{family}</span>
+                      <FamilyLabel family={family} swatch={shades[500]} />
                     </SelectItem>
                   ))}
                 </SelectContent>
@@ -343,38 +374,42 @@ export function Toolbar({
             value={bodyFontId}
           >
             <SelectTrigger className="w-40" id="body-font-select" size="sm">
-              <SelectValue />
+              <SelectValue>
+                <FontLabel
+                  font={PREFERENCE_FONTS.find((f) => f.id === bodyFontId)}
+                />
+              </SelectValue>
             </SelectTrigger>
             <SelectContent>
               {PREFERENCE_FONTS.map((font) => (
                 <SelectItem key={font.id} value={font.id}>
-                  <span style={{ fontFamily: font.fontFamily }}>
-                    {font.label}
-                  </span>
+                  <FontLabel font={font} />
                 </SelectItem>
               ))}
             </SelectContent>
           </Select>
 
           <Tooltip>
-            <TooltipTrigger asChild>
-              <Toggle
-                aria-label={
-                  linked
-                    ? "Unlink heading font from body"
-                    : "Link heading font to body"
-                }
-                onPressedChange={(pressed) => setFontsLinked(!pressed)}
-                pressed={!linked}
-                size="sm"
-              >
-                {linked ? (
-                  <Link2 className="h-3.5 w-3.5" />
-                ) : (
-                  <Unlink2 className="h-3.5 w-3.5" />
-                )}
-              </Toggle>
-            </TooltipTrigger>
+            <TooltipTrigger
+              render={
+                <Toggle
+                  aria-label={
+                    linked
+                      ? "Unlink heading font from body"
+                      : "Link heading font to body"
+                  }
+                  onPressedChange={(pressed) => setFontsLinked(!pressed)}
+                  pressed={!linked}
+                  size="sm"
+                >
+                  {linked ? (
+                    <Link2 className="h-3.5 w-3.5" />
+                  ) : (
+                    <Unlink2 className="h-3.5 w-3.5" />
+                  )}
+                </Toggle>
+              }
+            />
             <TooltipContent>
               {linked ? "Heading matches body" : "Heading font unlinked"}
             </TooltipContent>
@@ -389,14 +424,16 @@ export function Toolbar({
             value={headingFontId}
           >
             <SelectTrigger className="w-40" id="heading-font-select" size="sm">
-              <SelectValue />
+              <SelectValue>
+                <FontLabel
+                  font={PREFERENCE_FONTS.find((f) => f.id === headingFontId)}
+                />
+              </SelectValue>
             </SelectTrigger>
             <SelectContent>
               {sortedHeadingFonts.map((font) => (
                 <SelectItem key={font.id} value={font.id}>
-                  <span style={{ fontFamily: font.fontFamily }}>
-                    {font.label}
-                  </span>
+                  <FontLabel font={font} />
                 </SelectItem>
               ))}
             </SelectContent>
@@ -413,42 +450,46 @@ export function Toolbar({
           </Button>
 
           <Tooltip>
-            <TooltipTrigger asChild>
-              <Button
-                aria-label={
-                  previewMode === "light"
-                    ? "Preview dark mode"
-                    : "Preview light mode"
-                }
-                onClick={() =>
-                  onPreviewModeChange(
-                    previewMode === "light" ? "dark" : "light"
-                  )
-                }
-                size="icon"
-                variant="outline"
-              >
-                {previewMode === "light" ? (
-                  <Sun className="h-4 w-4" />
-                ) : (
-                  <Moon className="h-4 w-4" />
-                )}
-              </Button>
-            </TooltipTrigger>
+            <TooltipTrigger
+              render={
+                <Button
+                  aria-label={
+                    previewMode === "light"
+                      ? "Preview dark mode"
+                      : "Preview light mode"
+                  }
+                  onClick={() =>
+                    onPreviewModeChange(
+                      previewMode === "light" ? "dark" : "light"
+                    )
+                  }
+                  size="icon"
+                  variant="outline"
+                >
+                  {previewMode === "light" ? (
+                    <Sun className="h-4 w-4" />
+                  ) : (
+                    <Moon className="h-4 w-4" />
+                  )}
+                </Button>
+              }
+            />
             <TooltipContent>Toggle preview theme</TooltipContent>
           </Tooltip>
 
           <Tooltip>
-            <TooltipTrigger asChild>
-              <Button
-                aria-label="Check color contrast"
-                onClick={onOpenContrastCheck}
-                size="icon"
-                variant="outline"
-              >
-                <Contrast className="h-4 w-4" />
-              </Button>
-            </TooltipTrigger>
+            <TooltipTrigger
+              render={
+                <Button
+                  aria-label="Check color contrast"
+                  onClick={onOpenContrastCheck}
+                  size="icon"
+                  variant="outline"
+                >
+                  <Contrast className="h-4 w-4" />
+                </Button>
+              }
+            />
             <TooltipContent>Check color contrast</TooltipContent>
           </Tooltip>
 

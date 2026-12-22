@@ -474,11 +474,12 @@ export default function WorkflowsPageContent() {
               <p className="mb-4 text-muted-foreground text-sm">
                 Write email templates as React components for use in workflows.
               </p>
-              <Button asChild variant="outline">
-                <Link href="/docs/guides/templates">
-                  Template Guide
-                  <ArrowRight className="ml-2 h-4 w-4" />
-                </Link>
+              <Button
+                render={<Link href="/docs/guides/templates" />}
+                variant="outline"
+              >
+                Template Guide
+                <ArrowRight className="ml-2 h-4 w-4" />
               </Button>
             </CardContent>
           </Card>
@@ -493,11 +494,12 @@ export default function WorkflowsPageContent() {
                 Workflow steps deduplicate themselves. Sends from your own
                 background workers do not — here is how to make them.
               </p>
-              <Button asChild variant="outline">
-                <Link href="/docs/guides/idempotency">
-                  Idempotency Guide
-                  <ArrowRight className="ml-2 h-4 w-4" />
-                </Link>
+              <Button
+                render={<Link href="/docs/guides/idempotency" />}
+                variant="outline"
+              >
+                Idempotency Guide
+                <ArrowRight className="ml-2 h-4 w-4" />
               </Button>
             </CardContent>
           </Card>
@@ -510,11 +512,12 @@ export default function WorkflowsPageContent() {
               <p className="mb-4 text-muted-foreground text-sm">
                 Full reference for the Wraps client SDK and workflow API.
               </p>
-              <Button asChild variant="outline">
-                <Link href="/docs/client-sdk-reference">
-                  SDK Reference
-                  <ArrowRight className="ml-2 h-4 w-4" />
-                </Link>
+              <Button
+                render={<Link href="/docs/client-sdk-reference" />}
+                variant="outline"
+              >
+                SDK Reference
+                <ArrowRight className="ml-2 h-4 w-4" />
               </Button>
             </CardContent>
           </Card>

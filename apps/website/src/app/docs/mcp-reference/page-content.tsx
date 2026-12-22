@@ -1394,11 +1394,12 @@ export default function McpReferencePageContent() {
                 Deploy SES and wire a typed send-email tool into your agent
                 framework.
               </p>
-              <Button asChild variant="outline">
-                <Link href="/docs/quickstart/email/agents">
-                  View Quickstart
-                  <ArrowRight className="ml-2 h-4 w-4" />
-                </Link>
+              <Button
+                render={<Link href="/docs/quickstart/email/agents" />}
+                variant="outline"
+              >
+                View Quickstart
+                <ArrowRight className="ml-2 h-4 w-4" />
               </Button>
             </CardContent>
           </Card>
@@ -1411,11 +1412,12 @@ export default function McpReferencePageContent() {
               <p className="mb-4 text-muted-foreground text-sm">
                 Every method, option, and response shape in @wraps.dev/email.
               </p>
-              <Button asChild variant="outline">
-                <Link href="/docs/sdk-reference">
-                  View SDK Docs
-                  <ArrowRight className="ml-2 h-4 w-4" />
-                </Link>
+              <Button
+                render={<Link href="/docs/sdk-reference" />}
+                variant="outline"
+              >
+                View SDK Docs
+                <ArrowRight className="ml-2 h-4 w-4" />
               </Button>
             </CardContent>
           </Card>
@@ -1428,15 +1430,17 @@ export default function McpReferencePageContent() {
           <p className="mb-4 text-muted-foreground">
             Open an issue or join the GitHub discussions — we read every one.
           </p>
-          <Button asChild>
-            <a
-              href="https://github.com/wraps-team/wraps/discussions"
-              rel="noopener noreferrer"
-              target="_blank"
-            >
-              Get Help
-              <ArrowRight className="ml-2 h-4 w-4" />
-            </a>
+          <Button
+            render={
+              <a
+                href="https://github.com/wraps-team/wraps/discussions"
+                rel="noopener noreferrer"
+                target="_blank"
+              />
+            }
+          >
+            Get Help
+            <ArrowRight className="ml-2 h-4 w-4" />
           </Button>
         </CardContent>
       </Card>

@@ -1941,15 +1941,18 @@ export default function ClientSDKReferencePageContent() {
                 Check out the package on npm for the latest version and
                 changelog.
               </p>
-              <Button asChild variant="outline">
-                <a
-                  href="https://www.npmjs.com/package/@wraps.dev/client"
-                  rel="noopener noreferrer"
-                  target="_blank"
-                >
-                  View Package
-                  <ArrowRight className="ml-2 h-4 w-4" />
-                </a>
+              <Button
+                render={
+                  <a
+                    href="https://www.npmjs.com/package/@wraps.dev/client"
+                    rel="noopener noreferrer"
+                    target="_blank"
+                  />
+                }
+                variant="outline"
+              >
+                View Package
+                <ArrowRight className="ml-2 h-4 w-4" />
               </Button>
             </CardContent>
           </Card>
@@ -1962,15 +1965,18 @@ export default function ClientSDKReferencePageContent() {
               <p className="mb-4 text-muted-foreground text-sm">
                 Explore the source code, report issues, or contribute.
               </p>
-              <Button asChild variant="outline">
-                <a
-                  href="https://github.com/wraps-team/wraps-js"
-                  rel="noopener noreferrer"
-                  target="_blank"
-                >
-                  View Source
-                  <ArrowRight className="ml-2 h-4 w-4" />
-                </a>
+              <Button
+                render={
+                  <a
+                    href="https://github.com/wraps-team/wraps-js"
+                    rel="noopener noreferrer"
+                    target="_blank"
+                  />
+                }
+                variant="outline"
+              >
+                View Source
+                <ArrowRight className="ml-2 h-4 w-4" />
               </Button>
             </CardContent>
           </Card>
@@ -1983,11 +1989,12 @@ export default function ClientSDKReferencePageContent() {
               <p className="mb-4 text-muted-foreground text-sm">
                 Send emails directly through AWS SES with the Email SDK.
               </p>
-              <Button asChild variant="outline">
-                <Link href="/docs/sdk-reference">
-                  View Docs
-                  <ArrowRight className="ml-2 h-4 w-4" />
-                </Link>
+              <Button
+                render={<Link href="/docs/sdk-reference" />}
+                variant="outline"
+              >
+                View Docs
+                <ArrowRight className="ml-2 h-4 w-4" />
               </Button>
             </CardContent>
           </Card>

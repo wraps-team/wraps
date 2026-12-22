@@ -574,11 +574,12 @@ export default function PythonSDKReferencePageContent() {
                 The Node/TypeScript email SDK, with React Email, inbound, and
                 event tracking.
               </p>
-              <Button asChild variant="outline">
-                <Link href="/docs/sdk-reference">
-                  Email SDK Reference
-                  <ArrowRight className="ml-2 h-4 w-4" />
-                </Link>
+              <Button
+                render={<Link href="/docs/sdk-reference" />}
+                variant="outline"
+              >
+                Email SDK Reference
+                <ArrowRight className="ml-2 h-4 w-4" />
               </Button>
             </CardContent>
           </Card>
@@ -591,11 +592,12 @@ export default function PythonSDKReferencePageContent() {
                 Verify your sending domain with DKIM so mail authenticates at
                 Gmail and Yahoo.
               </p>
-              <Button asChild variant="outline">
-                <Link href="/docs/guides/domain-verification">
-                  Verify a Domain
-                  <ArrowRight className="ml-2 h-4 w-4" />
-                </Link>
+              <Button
+                render={<Link href="/docs/guides/domain-verification" />}
+                variant="outline"
+              >
+                Verify a Domain
+                <ArrowRight className="ml-2 h-4 w-4" />
               </Button>
             </CardContent>
           </Card>
@@ -609,15 +611,17 @@ export default function PythonSDKReferencePageContent() {
           <p className="mb-4 text-muted-foreground">
             Found a bug or have a feature request? Open an issue on GitHub.
           </p>
-          <Button asChild>
-            <a
-              href="https://github.com/wraps-team/wraps-py/issues"
-              rel="noopener noreferrer"
-              target="_blank"
-            >
-              Open an Issue
-              <ArrowRight className="ml-2 h-4 w-4" />
-            </a>
+          <Button
+            render={
+              <a
+                href="https://github.com/wraps-team/wraps-py/issues"
+                rel="noopener noreferrer"
+                target="_blank"
+              />
+            }
+          >
+            Open an Issue
+            <ArrowRight className="ml-2 h-4 w-4" />
           </Button>
         </CardContent>
       </Card>

@@ -436,22 +436,26 @@ export function ProductTabs() {
       </div>
 
       <div className="mt-8 flex flex-col items-center justify-center gap-4 sm:flex-row">
-        <Button asChild size="lg" variant="brand">
-          <a
-            href="https://app.wraps.dev/auth?mode=signup"
-            onClick={() =>
-              trackEvent("cta_click", {
-                location: "product_section",
-                cta_text: "Start for free",
-              })
-            }
-          >
-            Start for free
-            <ArrowRight className="ml-2 size-4" />
-          </a>
+        <Button
+          render={
+            <a
+              href="https://app.wraps.dev/auth?mode=signup"
+              onClick={() =>
+                trackEvent("cta_click", {
+                  location: "product_section",
+                  cta_text: "Start for free",
+                })
+              }
+            />
+          }
+          size="lg"
+          variant="brand"
+        >
+          Start for free
+          <ArrowRight className="ml-2 size-4" />
         </Button>
-        <Button asChild size="lg" variant="outline">
-          <Link href="/platform">Learn More</Link>
+        <Button render={<Link href="/platform" />} size="lg" variant="outline">
+          Learn More
         </Button>
       </div>
     </div>

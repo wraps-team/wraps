@@ -248,11 +248,9 @@ export default function GuidesPageContent() {
                 </div>
               </CardHeader>
               <CardContent className="pt-0">
-                <Button asChild variant="outline">
-                  <a href={guide.href}>
-                    Read Guide
-                    <ArrowRight className="ml-2 h-4 w-4" />
-                  </a>
+                <Button render={<a href={guide.href} />} variant="outline">
+                  Read Guide
+                  <ArrowRight className="ml-2 h-4 w-4" />
                 </Button>
               </CardContent>
             </Card>

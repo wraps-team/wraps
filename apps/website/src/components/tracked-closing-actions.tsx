@@ -18,30 +18,40 @@ export function TrackedClosingActions({
 }) {
   return (
     <div className="flex flex-wrap gap-3">
-      <Button asChild className="cursor-pointer" size="lg" variant="brand">
-        <a
-          href={primary.href}
-          onClick={() =>
-            trackEvent("cta_click", { location, cta_text: primary.label })
-          }
-        >
-          {primary.label}
-          <ArrowRight aria-hidden="true" className="ms-2 size-4" />
-        </a>
+      <Button
+        className="cursor-pointer"
+        render={
+          <a
+            href={primary.href}
+            onClick={() =>
+              trackEvent("cta_click", { location, cta_text: primary.label })
+            }
+          />
+        }
+        size="lg"
+        variant="brand"
+      >
+        {primary.label}
+        <ArrowRight aria-hidden="true" className="ms-2 size-4" />
       </Button>
       {secondary && (
-        <Button asChild className="cursor-pointer" size="lg" variant="outline">
-          <a
-            href={secondary.href}
-            onClick={() =>
-              trackEvent("cta_click", {
-                location,
-                cta_text: secondary.label,
-              })
-            }
-          >
-            {secondary.label}
-          </a>
+        <Button
+          className="cursor-pointer"
+          render={
+            <a
+              href={secondary.href}
+              onClick={() =>
+                trackEvent("cta_click", {
+                  location,
+                  cta_text: secondary.label,
+                })
+              }
+            />
+          }
+          size="lg"
+          variant="outline"
+        >
+          {secondary.label}
         </Button>
       )}
     </div>

@@ -9,7 +9,7 @@ test(
     const workspace = await openInWorkspace(app, browser, "/settings/api-keys");
 
     await agent.act(
-      "in the {workspace} workspace, create an API key named {name}",
+      "in the {workspace} workspace, open the Create API Key dialog, then in the Create API Key dialog type the name {name} and submit it, and leave the one-time secret dialog open",
       {
         params: { name: "CI deploys", workspace: unique(workspace) },
       }

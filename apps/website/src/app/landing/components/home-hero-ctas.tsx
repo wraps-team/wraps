@@ -13,35 +13,43 @@ const HERO_CTA_VARIANT = "hero_v2";
 export function HomeHeroCtas() {
   return (
     <div className="flex flex-wrap items-center gap-3">
-      <Button asChild size="lg" variant="brand">
-        <a
-          href="https://app.wraps.dev/auth?mode=signup"
-          onClick={() =>
-            trackEvent("cta_click", {
-              location: "hero",
-              // The label the visitor reads. Earlier heroes reported "Start
-              // building" for this button; the variant tells the two apart.
-              cta_text: "Start free",
-              cta_variant: HERO_CTA_VARIANT,
-            })
-          }
-        >
-          Start free
-        </a>
+      <Button
+        render={
+          <a
+            href="https://app.wraps.dev/auth?mode=signup"
+            onClick={() =>
+              trackEvent("cta_click", {
+                location: "hero",
+                // The label the visitor reads. Earlier heroes reported "Start
+                // building" for this button; the variant tells the two apart.
+                cta_text: "Start free",
+                cta_variant: HERO_CTA_VARIANT,
+              })
+            }
+          />
+        }
+        size="lg"
+        variant="brand"
+      >
+        Start free
       </Button>
-      <Button asChild size="lg" variant="outline">
-        <a
-          href="#how"
-          onClick={() =>
-            trackEvent("cta_click", {
-              location: "hero",
-              cta_text: "See how it works",
-              cta_variant: HERO_CTA_VARIANT,
-            })
-          }
-        >
-          See how it works
-        </a>
+      <Button
+        render={
+          <a
+            href="#how"
+            onClick={() =>
+              trackEvent("cta_click", {
+                location: "hero",
+                cta_text: "See how it works",
+                cta_variant: HERO_CTA_VARIANT,
+              })
+            }
+          />
+        }
+        size="lg"
+        variant="outline"
+      >
+        See how it works
       </Button>
     </div>
   );

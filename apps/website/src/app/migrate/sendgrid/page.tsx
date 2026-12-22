@@ -308,16 +308,19 @@ export default function MigrateFromSendGridPage() {
               all.
             </p>
             <div className="mt-8 flex flex-wrap gap-3">
-              <Button asChild className="cursor-pointer">
-                <Link href="/docs/quickstart/email">
-                  Stand up SES
-                  <ArrowRight aria-hidden="true" className="ml-1.5 size-4" />
-                </Link>
+              <Button
+                className="cursor-pointer"
+                render={<Link href="/docs/quickstart/email" />}
+              >
+                Stand up SES
+                <ArrowRight aria-hidden="true" className="ml-1.5 size-4" />
               </Button>
-              <Button asChild className="cursor-pointer" variant="outline">
-                <Link href="/compare/sendgrid-vs-wraps">
-                  SendGrid vs Wraps, side by side
-                </Link>
+              <Button
+                className="cursor-pointer"
+                render={<Link href="/compare/sendgrid-vs-wraps" />}
+                variant="outline"
+              >
+                SendGrid vs Wraps, side by side
               </Button>
             </div>
           </section>
@@ -562,16 +565,20 @@ export default function MigrateFromSendGridPage() {
         <ClosingPanel
           actions={
             <div className="flex flex-wrap gap-3">
-              <Button asChild size="lg" variant="brand">
-                <Link href="/docs/quickstart/email">
-                  Deploy SES with one command
-                  <ArrowRight aria-hidden="true" className="ml-1.5 size-4" />
-                </Link>
+              <Button
+                render={<Link href="/docs/quickstart/email" />}
+                size="lg"
+                variant="brand"
+              >
+                Deploy SES with one command
+                <ArrowRight aria-hidden="true" className="ml-1.5 size-4" />
               </Button>
-              <Button asChild size="lg" variant="outline">
-                <Link href="/alternatives/sendgrid">
-                  Other SendGrid alternatives
-                </Link>
+              <Button
+                render={<Link href="/alternatives/sendgrid" />}
+                size="lg"
+                variant="outline"
+              >
+                Other SendGrid alternatives
               </Button>
             </div>
           }

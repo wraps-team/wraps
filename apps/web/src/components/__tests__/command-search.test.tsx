@@ -117,6 +117,34 @@ describe("CommandSearch ask mode", () => {
     ).not.toBeInTheDocument();
   });
 
+  it("Escape in the Ask panel leaves the panel and keeps the dialog open", async () => {
+    const user = userEvent.setup();
+    const onOpenChange = vi.fn();
+    render(<CommandSearch onOpenChange={onOpenChange} open />);
+    await user.type(
+      screen.getByPlaceholderText("Search everything..."),
+      "why did sends drop"
+    );
+    await user.click(screen.getByText('Ask Wraps: "why did sends drop"'));
+    expect(screen.getByTestId("ask-panel")).toBeInTheDocument();
+
+    await user.keyboard("{Escape}");
+
+    expect(screen.queryByTestId("ask-panel")).not.toBeInTheDocument();
+    expect(
+      screen.getByPlaceholderText("Search everything...")
+    ).toBeInTheDocument();
+    expect(onOpenChange).not.toHaveBeenCalledWith(false);
+  });
+
+  it("Escape on the search list closes the dialog", async () => {
+    const user = userEvent.setup();
+    const onOpenChange = vi.fn();
+    render(<CommandSearch onOpenChange={onOpenChange} open />);
+    await user.keyboard("{Escape}");
+    expect(onOpenChange).toHaveBeenCalledWith(false);
+  });
+
   it("tracks cmd_k_asked when the Ask item is selected", async () => {
     const user = userEvent.setup();
     render(<CommandSearch onOpenChange={vi.fn()} open />);

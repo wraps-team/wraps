@@ -956,14 +956,19 @@ export function CliDeployConnectStep({
                 Free 15-minute walkthrough — we&apos;ll help you deploy and
                 connect.
               </p>
-              <Button asChild className="mt-2" size="sm" variant="outline">
-                <a
-                  href={CAL_BOOKING_URL}
-                  rel="noopener noreferrer"
-                  target="_blank"
-                >
-                  Book a Setup Call
-                </a>
+              <Button
+                className="mt-2"
+                render={
+                  <a
+                    href={CAL_BOOKING_URL}
+                    rel="noopener noreferrer"
+                    target="_blank"
+                  />
+                }
+                size="sm"
+                variant="outline"
+              >
+                Book a Setup Call
               </Button>
             </div>
           </div>

@@ -358,20 +358,21 @@ export function WorkflowsTable({
 
           return (
             <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button
-                  onClick={(e) => e.stopPropagation()}
-                  size="icon-sm"
-                  variant="ghost"
-                >
-                  <span className="sr-only">Open menu</span>
-                  <MoreHorizontal className="h-4 w-4" />
-                </Button>
+              <DropdownMenuTrigger
+                render={
+                  <Button
+                    onClick={(e) => e.stopPropagation()}
+                    size="icon-sm"
+                    variant="ghost"
+                  />
+                }
+              >
+                <span className="sr-only">Open menu</span>
+                <MoreHorizontal className="h-4 w-4" />
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end">
                 <DropdownMenuItem
-                  onClick={(e) => {
-                    e.stopPropagation();
+                  onSelect={() => {
                     router.push(`/${orgSlug}/automations/${wf.id}`);
                   }}
                 >
@@ -379,8 +380,7 @@ export function WorkflowsTable({
                   Edit workflow
                 </DropdownMenuItem>
                 <DropdownMenuItem
-                  onClick={(e) => {
-                    e.stopPropagation();
+                  onSelect={() => {
                     router.push(`/${orgSlug}/automations/${wf.id}/executions`);
                   }}
                 >
@@ -389,8 +389,7 @@ export function WorkflowsTable({
                 </DropdownMenuItem>
                 <DropdownMenuItem
                   disabled={isPending}
-                  onClick={(e) => {
-                    e.stopPropagation();
+                  onSelect={() => {
                     handleDuplicate(wf.id);
                   }}
                 >
@@ -400,8 +399,7 @@ export function WorkflowsTable({
                 {canManage && canEnable && (
                   <DropdownMenuItem
                     disabled={isPending}
-                    onClick={(e) => {
-                      e.stopPropagation();
+                    onSelect={() => {
                       handleEnable(wf.id);
                     }}
                   >
@@ -412,8 +410,7 @@ export function WorkflowsTable({
                 {canManage && canDisable && (
                   <DropdownMenuItem
                     disabled={isPending}
-                    onClick={(e) => {
-                      e.stopPropagation();
+                    onSelect={() => {
                       handleDisable(wf.id);
                     }}
                   >
@@ -426,8 +423,7 @@ export function WorkflowsTable({
                     <DropdownMenuSeparator />
                     <DropdownMenuItem
                       disabled={isPending}
-                      onClick={(e) => {
-                        e.stopPropagation();
+                      onSelect={() => {
                         setWorkflowToDelete(wf);
                         setDeleteDialogOpen(true);
                       }}

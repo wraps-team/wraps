@@ -1188,11 +1188,12 @@ export CLOUDFLARE_ZONE_ID=your_zone_id`,
                 Now that your domain is verified, request production access for
                 faster approval.
               </p>
-              <Button asChild variant="outline">
-                <Link href="/docs/guides/production-access">
-                  Production Access
-                  <ArrowRight className="ml-2 h-4 w-4" />
-                </Link>
+              <Button
+                render={<Link href="/docs/guides/production-access" />}
+                variant="outline"
+              >
+                Production Access
+                <ArrowRight className="ml-2 h-4 w-4" />
               </Button>
             </CardContent>
           </Card>
@@ -1205,11 +1206,12 @@ export CLOUDFLARE_ZONE_ID=your_zone_id`,
               <p className="mb-4 text-muted-foreground text-sm">
                 Start sending authenticated emails with the Wraps SDK.
               </p>
-              <Button asChild variant="outline">
-                <Link href="/docs/quickstart/email">
-                  Email Quickstart
-                  <ArrowRight className="ml-2 h-4 w-4" />
-                </Link>
+              <Button
+                render={<Link href="/docs/quickstart/email" />}
+                variant="outline"
+              >
+                Email Quickstart
+                <ArrowRight className="ml-2 h-4 w-4" />
               </Button>
             </CardContent>
           </Card>

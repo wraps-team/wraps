@@ -447,7 +447,7 @@ export function OrganizationSettingsMembers({
                       <Avatar className="h-10 w-10">
                         <AvatarImage
                           alt={member.user.name}
-                          src={member.user.image || ""}
+                          src={member.user.image || undefined}
                         />
                         <AvatarFallback>
                           {getInitials(member.user.name)}
@@ -479,25 +479,31 @@ export function OrganizationSettingsMembers({
                     </div>
                     {canEdit && member.role !== "owner" && (
                       <DropdownMenu>
-                        <DropdownMenuTrigger asChild>
-                          <Button
-                            aria-label="More actions"
-                            disabled={isPending}
-                            size="icon"
-                            variant="ghost"
-                          >
-                            <MoreVertical className="h-4 w-4" />
-                          </Button>
+                        <DropdownMenuTrigger
+                          render={
+                            <Button
+                              aria-label="More actions"
+                              disabled={isPending}
+                              size="icon"
+                              variant="ghost"
+                            />
+                          }
+                        >
+                          <MoreVertical className="h-4 w-4" />
                         </DropdownMenuTrigger>
                         <DropdownMenuContent align="end">
                           <DropdownMenuItem
-                            onClick={() => handleOpenChangeRole(member)}
+                            onSelect={() => {
+                              handleOpenChangeRole(member);
+                            }}
                           >
                             Change Role
                           </DropdownMenuItem>
                           <DropdownMenuSeparator />
                           <DropdownMenuItem
-                            onClick={() => handleRemoveMember(member.id)}
+                            onSelect={() => {
+                              handleRemoveMember(member.id);
+                            }}
                             variant="destructive"
                           >
                             Remove Member
