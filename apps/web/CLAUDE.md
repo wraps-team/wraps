@@ -161,6 +161,10 @@ opaque connection/query errors, not a helpful message.
   worktree silently sharing the parent database is a real possibility.
 - A `wt-*` branch expires 24h after its last test run, so reclaiming it after
   deleting a worktree is optional: `node scripts/test-db/reap-branches.mjs`.
+- `island-engine.test.ts` walks every edit kind on the whole template corpus
+  (about 72 s of CPU). A local run walks every 4th template; CI sets
+  `CORPUS_FULL=1` (`.github/workflows/test.yml`) and `pnpm test:corpus-full` does the
+  same locally. Run that one when you change the island or the corpus.
 - Default test environment is `node`; `src/components/**/*.test.{ts,tsx}` run in
   jsdom via `environmentMatchGlobs`.
 

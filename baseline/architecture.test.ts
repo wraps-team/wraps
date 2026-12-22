@@ -9,6 +9,14 @@ function readFile(path: string): string {
   return readFileSync(resolve(ROOT, path), "utf-8");
 }
 
+function countBackticks(line: string): number {
+  let count = 0;
+  for (let at = line.indexOf("`"); at !== -1; at = line.indexOf("`", at + 1)) {
+    count++;
+  }
+  return count;
+}
+
 function findFiles(pattern: string): string[] {
   return globSync(pattern, { cwd: ROOT }).map((f) => f.toString());
 }
@@ -184,9 +192,15 @@ describe("client components do not access private env vars", () => {
 
       const lines = content.split("\n");
       const envRegex = /process\.env\.([A-Z_]+)/g;
+      let backticksSoFar = 0;
 
       for (let i = 0; i < lines.length; i++) {
         const line = lines[i];
+        // The backticks on the lines before this one (comment lines too), counted
+        // as we go: re-joining and re-scanning lines 0..i for every line took
+        // 12-23 s on the web app's files, quadratic in each file's length.
+        const backticksBefore = backticksSoFar;
+        backticksSoFar += countBackticks(line);
 
         // Skip comments
         const trimmed = line.trim();
@@ -195,8 +209,6 @@ describe("client components do not access private env vars", () => {
         }
 
         // Skip lines inside template literals (code examples in UI)
-        const beforeLine = lines.slice(0, i).join("\n");
-        const backticksBefore = (beforeLine.match(/`/g) || []).length;
         if (backticksBefore % 2 === 1) {
           continue;
         }
@@ -367,9 +379,15 @@ describe("no console.log in web app", () => {
     for (const file of files) {
       const content = readFile(file);
       const lines = content.split("\n");
+      let backticksSoFar = 0;
 
       for (let i = 0; i < lines.length; i++) {
         const line = lines[i];
+        // The backticks on the lines before this one (comment lines too), counted
+        // as we go: re-joining and re-scanning lines 0..i for every line took
+        // 12-23 s on the web app's files, quadratic in each file's length.
+        const backticksBefore = backticksSoFar;
+        backticksSoFar += countBackticks(line);
         const trimmed = line.trim();
 
         // Skip comments
@@ -378,8 +396,6 @@ describe("no console.log in web app", () => {
         }
 
         // Skip lines inside template literals (code examples in UI)
-        const beforeLine = lines.slice(0, i).join("\n");
-        const backticksBefore = (beforeLine.match(/`/g) || []).length;
         if (backticksBefore % 2 === 1) {
           continue;
         }

@@ -14,7 +14,13 @@
 
 import "@testing-library/jest-dom/vitest";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -133,52 +139,106 @@ beforeEach(() => {
 
 afterEach(cleanup);
 
+// The debounce is 400 ms of the component's own clock. These tests drive that
+// clock by hand instead of waiting for it: with real timers, typing three
+// characters took 3.8 s on a loaded machine, the 400 ms timer fired in the
+// middle of it, and "does not push or replace on every keystroke" saw a
+// commit it had no way to tell from a per-keystroke one. A fake clock moves
+// only when the test moves it, so each case states the exact moment it checks.
+const SEARCH_DEBOUNCE_MS = 400;
+
 describe("search is debounced and minimum-length gated (F8)", () => {
-  it("does not push or replace on every keystroke", async () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  // One change event per character, as typing produces. userEvent is not used
+  // here: Testing Library's async wrapper waits on a real `setTimeout(0)` that
+  // a fake clock never delivers, so `userEvent.type` hangs under fake timers.
+  function type(box: HTMLElement, text: string) {
+    for (let n = 1; n <= text.length; n++) {
+      fireEvent.change(box, { target: { value: text.slice(0, n) } });
+    }
+  }
+
+  function advance(ms: number) {
+    act(() => {
+      vi.advanceTimersByTime(ms);
+    });
+  }
+
+  it("does not push or replace on every keystroke", () => {
     renderTable(
       <ContactsTable {...baseProps} contacts={[makeContact()]} total={1} />
     );
 
-    await userEvent.type(
-      screen.getByPlaceholderText(/search by email/i),
-      "ada"
-    );
+    type(screen.getByPlaceholderText(/search by email/i), "ada");
 
     expect(push).not.toHaveBeenCalled();
     expect(replace).not.toHaveBeenCalled();
-  });
 
-  it("commits the settled term to the URL via replace, not push", async () => {
-    renderTable(
-      <ContactsTable {...baseProps} contacts={[makeContact()]} total={1} />
-    );
-
-    await userEvent.type(
-      screen.getByPlaceholderText(/search by email/i),
-      "ada"
-    );
-
-    await waitFor(
-      () => {
-        expect(replace).toHaveBeenCalledWith(
-          "/acme/contacts?search=ada&page=1",
-          { scroll: false }
-        );
-      },
-      { timeout: 2000 }
-    );
+    // Still quiet one tick before the delay, and exactly one commit after it.
+    advance(SEARCH_DEBOUNCE_MS - 1);
+    expect(replace).not.toHaveBeenCalled();
+    advance(1);
+    expect(replace).toHaveBeenCalledTimes(1);
     expect(push).not.toHaveBeenCalled();
   });
 
-  it("never commits a term under the minimum length", async () => {
+  // Typed the way a person types: a pause between keys that is shorter than the
+  // debounce. The delay counts from the LAST keystroke, so the commit lands at
+  // 400 ms after it, not 400 ms after the first (that would be 100 ms earlier
+  // here), and the three keys make one request, not three.
+  it("waits the full delay after the last keystroke, not the first", () => {
+    renderTable(
+      <ContactsTable {...baseProps} contacts={[makeContact()]} total={1} />
+    );
+    const box = screen.getByPlaceholderText(/search by email/i);
+
+    fireEvent.change(box, { target: { value: "a" } });
+    advance(300);
+    fireEvent.change(box, { target: { value: "ad" } });
+    advance(300);
+    fireEvent.change(box, { target: { value: "ada" } });
+
+    // 600 ms after the first keystroke, 0 after the last.
+    expect(replace).not.toHaveBeenCalled();
+    advance(SEARCH_DEBOUNCE_MS - 1);
+    expect(replace).not.toHaveBeenCalled();
+    advance(1);
+    expect(replace).toHaveBeenCalledTimes(1);
+    expect(replace).toHaveBeenCalledWith("/acme/contacts?search=ada&page=1", {
+      scroll: false,
+    });
+  });
+
+  it("commits the settled term to the URL via replace, not push", () => {
     renderTable(
       <ContactsTable {...baseProps} contacts={[makeContact()]} total={1} />
     );
 
-    await userEvent.type(screen.getByPlaceholderText(/search by email/i), "a");
+    type(screen.getByPlaceholderText(/search by email/i), "ada");
+    advance(SEARCH_DEBOUNCE_MS);
 
-    // Give the debounce timer a chance to fire.
-    await new Promise((resolve) => setTimeout(resolve, 500));
+    expect(replace).toHaveBeenCalledWith("/acme/contacts?search=ada&page=1", {
+      scroll: false,
+    });
+    expect(push).not.toHaveBeenCalled();
+  });
+
+  it("never commits a term under the minimum length", () => {
+    renderTable(
+      <ContactsTable {...baseProps} contacts={[makeContact()]} total={1} />
+    );
+
+    type(screen.getByPlaceholderText(/search by email/i), "a");
+
+    // Well past the debounce: the timer has fired and found nothing to commit.
+    advance(SEARCH_DEBOUNCE_MS * 5);
 
     expect(replace).not.toHaveBeenCalled();
     expect(push).not.toHaveBeenCalled();
@@ -191,33 +251,29 @@ describe("search is debounced and minimum-length gated (F8)", () => {
   // left the previous term applied: the input read "j", the hint asked for more
   // characters, and the rows were still filtered by "john". Three parts of the
   // page disagreeing, and an operator acting on a list they think they cleared.
-  it("clears an already-committed term when deleted back under the minimum", async () => {
+  it("clears an already-committed term when deleted back under the minimum", () => {
     currentSearchParams = new URLSearchParams({ search: "john", page: "3" });
     renderTable(
       <ContactsTable {...baseProps} contacts={[makeContact()]} total={1} />
     );
 
     const box = screen.getByPlaceholderText(/search by email/i);
-    await userEvent.clear(box);
-    await userEvent.type(box, "j");
+    fireEvent.change(box, { target: { value: "" } });
+    type(box, "j");
+    advance(SEARCH_DEBOUNCE_MS);
 
-    await waitFor(
-      () => {
-        expect(replace).toHaveBeenCalledWith("/acme/contacts?page=1", {
-          scroll: false,
-        });
-      },
-      { timeout: 2000 }
-    );
+    expect(replace).toHaveBeenCalledWith("/acme/contacts?page=1", {
+      scroll: false,
+    });
   });
 
-  it("does not thrash the URL when a short term was never committed", async () => {
+  it("does not thrash the URL when a short term was never committed", () => {
     renderTable(
       <ContactsTable {...baseProps} contacts={[makeContact()]} total={1} />
     );
 
-    await userEvent.type(screen.getByPlaceholderText(/search by email/i), "j");
-    await new Promise((resolve) => setTimeout(resolve, 500));
+    type(screen.getByPlaceholderText(/search by email/i), "j");
+    advance(SEARCH_DEBOUNCE_MS * 5);
 
     expect(replace).not.toHaveBeenCalled();
   });

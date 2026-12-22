@@ -11,6 +11,14 @@ import { CASES as R5 } from "./review5-cases";
 
 guardIntrinsics();
 
+// Each case's bound is CPU time, checked inside the case (see review3-cases.ts),
+// so it holds at any load. This timeout is not a bound on anything: most cases
+// are synchronous, which Vitest cannot interrupt, so it only reports after the
+// call returns. It has to outlast the wall time a loaded machine needs for the
+// CPU a case costs (a 15 MB verifyHtml: ~5 s of CPU, 30-60 s of wall at load
+// 60-100), and still end a case that awaits something that never settles.
+const CASE_WALL_ALLOWANCE_MS = 300_000;
+
 describe.each([
   ["review 2", R2],
   ["review 3", R3],
@@ -23,6 +31,6 @@ describe.each([
       const r = await c.run();
       expect(r, r.detail).toMatchObject({ ok: true });
     },
-    60_000
+    CASE_WALL_ALLOWANCE_MS
   );
 });

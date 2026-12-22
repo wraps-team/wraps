@@ -264,11 +264,19 @@ beforeAll(async () => {
       totalRecipients: 0,
     } as typeof batchSend.$inferInsert)
     .onConflictDoNothing();
+});
 
+// The worker's first import builds its whole module graph: a cold transform
+// that is CPU work, a few seconds alone and tens of seconds on a machine
+// running other suites at a load of 50+. Beside the seeding above it used up
+// that hook's 30 s; it gets its own hook, and its own allowance. The env vars
+// it reads are set by the hook above, which runs first.
+const COLD_IMPORT_ALLOWANCE_MS = 300_000;
+beforeAll(async () => {
   const mod = await import("../workers/batch-sender");
   handler = mod.handler;
   getContactsChunk = mod.getContactsChunk;
-});
+}, COLD_IMPORT_ALLOWANCE_MS);
 
 beforeEach(async () => {
   await clearWorkflowState(fixture.ids.org);
