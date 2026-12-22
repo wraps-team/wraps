@@ -95,61 +95,63 @@ export function StyleGroups({
   );
 
   return (
-    // Not keyed by path: the open groups stay open across selections.
-    <Accordion className="border-t" defaultValue={OPEN} multiple>
-      <Group title="Typography">
-        <div className="grid grid-cols-2 items-start gap-3">
-          {length("Font size", "fontSize")}
-          <WeightSelect
-            key={`${path}:fontWeight`}
-            onCommit={write("fontWeight")}
-            read={read("fontWeight")}
-          />
-          {length("Line height", "lineHeight", true)}
-          {color("Text colour", "color")}
-        </div>
-        {/* The root block has nothing to be aligned in. */}
-        {placementOf(tree, node.id) ? (
-          <Alignment
-            node={node}
-            onAlign={(value) => onSelected(alignEdit(value))}
-            tree={tree}
-          />
-        ) : null}
-      </Group>
-      <Group title="Spacing">
-        {(["padding", "margin"] as const).map((box) => (
-          <SpacingFields
-            box={box}
-            key={`${path}:${box}`}
-            node={node}
-            write={write}
-          />
-        ))}
-      </Group>
-      <Group title="Background">
-        {color("Background colour", "backgroundColor")}
-      </Group>
-      <Group title="Border">
-        <div className="grid grid-cols-2 items-start gap-3">
-          <LengthField
-            key={`${path}:borderWidth`}
-            label="Border width"
-            onCommit={(width) => onSelected((n) => borderWidthEdit(n, width))}
-            read={read("borderWidth")}
-          />
-          {length("Radius", "borderRadius")}
-          {color("Border colour", "borderColor")}
-        </div>
-      </Group>
-      <Group title="Size">
-        <div className="grid grid-cols-2 items-start gap-3">
-          {/* An image's width is its `width` prop, in the Image section. */}
-          {node.tag === "Img" ? null : length("Width", "width")}
-          {length("Max width", "maxWidth")}
-        </div>
-      </Group>
-    </Accordion>
+    <div className="border-t">
+      {/* Not keyed by path: the open groups stay open across selections. */}
+      <Accordion defaultValue={OPEN} multiple>
+        <Group title="Typography">
+          <div className="grid grid-cols-2 items-start gap-3">
+            {length("Font size", "fontSize")}
+            <WeightSelect
+              key={`${path}:fontWeight`}
+              onCommit={write("fontWeight")}
+              read={read("fontWeight")}
+            />
+            {length("Line height", "lineHeight", true)}
+            {color("Text colour", "color")}
+          </div>
+          {/* The root block has nothing to be aligned in. */}
+          {placementOf(tree, node.id) ? (
+            <Alignment
+              node={node}
+              onAlign={(value) => onSelected(alignEdit(value))}
+              tree={tree}
+            />
+          ) : null}
+        </Group>
+        <Group title="Spacing">
+          {(["padding", "margin"] as const).map((box) => (
+            <SpacingFields
+              box={box}
+              key={`${path}:${box}`}
+              node={node}
+              write={write}
+            />
+          ))}
+        </Group>
+        <Group title="Background">
+          {color("Background colour", "backgroundColor")}
+        </Group>
+        <Group title="Border">
+          <div className="grid grid-cols-2 items-start gap-3">
+            <LengthField
+              key={`${path}:borderWidth`}
+              label="Border width"
+              onCommit={(width) => onSelected((n) => borderWidthEdit(n, width))}
+              read={read("borderWidth")}
+            />
+            {length("Radius", "borderRadius")}
+            {color("Border colour", "borderColor")}
+          </div>
+        </Group>
+        <Group title="Size">
+          <div className="grid grid-cols-2 items-start gap-3">
+            {/* An image's width is its `width` prop, in the Image section. */}
+            {node.tag === "Img" ? null : length("Width", "width")}
+            {length("Max width", "maxWidth")}
+          </div>
+        </Group>
+      </Accordion>
+    </div>
   );
 }
 
@@ -216,7 +218,7 @@ function Alignment({
 function Group({ title, children }: { title: string; children: ReactNode }) {
   return (
     <AccordionItem value={title.toLowerCase()}>
-      <AccordionTrigger className="py-3">{title}</AccordionTrigger>
+      <AccordionTrigger>{title}</AccordionTrigger>
       {/* The padding keeps a field's focus ring inside the panel's clip. */}
       <AccordionContent className="space-y-3 px-1 pt-1">
         {children}

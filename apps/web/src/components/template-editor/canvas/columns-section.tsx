@@ -93,7 +93,7 @@ export function ColumnsSection({
   const rowPath = pathOf(row.id);
 
   /** Queue `setColumns` with the widths `make` gives the Row's columns then. */
-  const write = (make: (columns: CanvasNode[]) => number[] | null) =>
+  const write = (make: (then: CanvasNode[]) => number[] | null) =>
     onSelected(
       (n, t) => {
         const target = columnsRow(t, n);
