@@ -1,6 +1,7 @@
 // Corpus gate (plan 087 step 8): every repo template renders byte-identical
 // to the CLI's esbuild + @react-email/render path (the no-op apply and the
 // op round-trips are in corpus-ops.test.ts). Port of the spike's run.mjs.
+import { readFileSync } from "node:fs";
 import {
   extractCanonicalVars,
   normalizePlainTextMustaches,
@@ -8,6 +9,11 @@ import {
 } from "@wraps/template-render";
 import { describe, expect, it } from "vitest";
 import { compile, parse, render, verifyHtml } from "../src/index";
+import {
+  type CorpusGolden,
+  corpusGoldenEntry,
+  GOLDEN_PATH,
+} from "./corpus-golden";
 import {
   frozenExtractCanonicalVars,
   frozenTransformVariablesForSes,
@@ -111,5 +117,21 @@ describe("corpus", () => {
   it("matched every template (CORPUS_TABLE=1 writes the table)", () => {
     expect(table).toHaveLength(templates.length);
     writeReport("corpus", table);
+  });
+});
+
+// Plan 099c1: today's compile and render output, frozen. The golden is read
+// from disk and compared with toEqual, never toMatchFileSnapshot, so
+// `vitest -u` cannot rewrite it; only test/scripts/freeze-corpus-goldens.ts
+// writes it, and only from unmigrated fixtures.
+describe("corpus golden", () => {
+  const golden = JSON.parse(readFileSync(GOLDEN_PATH, "utf8")) as CorpusGolden;
+
+  it("has exactly the corpus templates", () => {
+    expect(Object.keys(golden).sort()).toEqual(templates);
+  });
+
+  it.each(templates)("%s compiles and renders as the golden", async (entry) => {
+    expect(await corpusGoldenEntry(entry, files)).toEqual(golden[entry]);
   });
 });
