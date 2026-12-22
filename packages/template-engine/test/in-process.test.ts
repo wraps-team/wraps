@@ -2,6 +2,7 @@
 // writes, 097's adapter) is bounded on its own. A closure at the size caps,
 // built from the worst-case content the reviews found, must finish or fail
 // fast in parse, bundleHash, sourceHash and verifyHtml.
+import { parse as parseBabel } from "@babel/parser";
 import { describe, expect, it } from "vitest";
 import { bareUnguardedNames } from "../src/handlebars-rule";
 import {
@@ -1088,7 +1089,7 @@ describe("migrateVariables is linear (guarantee (c))", () => {
   };
   const renamed = (scale: number) =>
     shell(
-      `{ ${many(Math.round(32_000 * scale), (i) => `k${i}: v${i},`)} }`,
+      `{ ${many(Math.round(60_000 * scale), (i) => `_:v_${i.toString(36)},`)} }`,
       `f("{{x}}");`
     );
   const parameters = (scale: number) =>
@@ -1097,23 +1098,50 @@ describe("migrateVariables is linear (guarantee (c))", () => {
       `f("{{x}}");`
     );
 
-  // The last two do little work per prop, so their bound is the check: a
-  // copy or a search per prop cost 3 s and 13 s here, and now costs under 1 s.
+  const migrate = (s: string) =>
+    migrateVariables(s, { path: "templates/t.tsx" });
+
+  /** The least CPU time of a few runs of `run`, in ms. */
+  const least = (run: () => unknown): number => {
+    let ms = Number.POSITIVE_INFINITY;
+    for (let k = 0; k < 5; k++) {
+      globalThis.gc?.();
+      const cpu = process.cpuUsage();
+      run();
+      const used = process.cpuUsage(cpu);
+      ms = Math.min(ms, (used.user + used.system) / 1000);
+    }
+    return ms;
+  };
+
+  it(
+    "many sites in nested callbacks",
+    () => {
+      expect(sites(1).length).toBeLessThanOrEqual(LIMITS.sourceBytes);
+      expect(scales(sites, migrate).migrated.length).toBeGreaterThan(0);
+    },
+    WALL_ALLOWANCE_MS
+  );
+
+  // These two do little work per prop, so a copy or a search per prop hides
+  // inside `scales`. Against a parse of the same source, on the same machine,
+  // that cost about 50 and 64 parses; the walk costs under 7.
   it.each([
-    ["many sites in nested callbacks", sites, BOUND_MS],
-    ["a destructure that renames every prop", renamed, 2000],
-    ["many parameters", parameters, 2000],
+    ["a destructure that renames every prop", renamed],
+    ["many parameters", parameters],
   ])(
-    "%s",
-    (_name, source, bound) => {
-      expect(source(1).length).toBeLessThanOrEqual(LIMITS.sourceBytes);
-      const out = scales(
-        source,
-        (s) => migrateVariables(s, { path: "templates/t.tsx" }),
-        24,
-        bound
+    "%s costs a few parses of it",
+    (_name, shape) => {
+      const source = shape(1);
+      expect(source.length).toBeLessThanOrEqual(LIMITS.sourceBytes);
+      expect(migrate(source).migrated.length).toBeGreaterThan(0);
+      const parsing = least(() =>
+        parseBabel(source, {
+          sourceType: "module",
+          plugins: ["typescript", "jsx"],
+        })
       );
-      expect(out.migrated.length).toBeGreaterThan(0);
+      expect(least(() => migrate(source))).toBeLessThan(15 * parsing + 100);
     },
     WALL_ALLOWANCE_MS
   );

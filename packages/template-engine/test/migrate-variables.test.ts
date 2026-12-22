@@ -648,6 +648,8 @@ describe("a name the component assigns", () => {
     'for (title of ["a"]) {}',
     "for (title in { a: 1 }) {}",
     'if (keep) { title = "a"; }',
+    "suffix: { title = `${title} | Acme`; }",
+    'outer: for (title of ["a"]) {}',
   ])("%s", (preamble) => {
     skips(
       template(site, { params: "{ keep, title }: Props", preamble }),
@@ -669,6 +671,14 @@ describe("a name the component assigns", () => {
     expect(out.migrated).toEqual([]);
     expect(reasons(out)).toEqual([assigned]);
   });
+});
+
+it("reads a site inside a labeled block", () => {
+  const out = migrate(
+    template("<Text>t</Text>", { preamble: `done: { f("{{x}}"); }` })
+  );
+  expect(out.source).toContain("done: { f(x); }");
+  expect(out.skipped).toEqual([]);
 });
 
 describe("a fallback on a prop that isn't optional", () => {
@@ -702,10 +712,10 @@ describe("bare only where the value goes straight into the markup", () => {
     ["a braced attribute", `<Text title={"{{x}}"}>t</Text>`],
     ["a style value", `<Text style={{ width: "{{x}}" }}>t</Text>`],
     ["an HTML tag", `<div title="{{x}}">{"{{x}}"}</div>`],
-  ])("bare: %s", async (_what, body) => {
-    for (const kind of await kindsOf(template(body))) {
-      expect(kind).toBe("bare");
-    }
+  ])("bare: %s", async (what, body) => {
+    expect(await kindsOf(template(body))).toEqual(
+      what === "an HTML tag" ? ["bare", "bare"] : ["bare"]
+    );
   });
 
   it.each([

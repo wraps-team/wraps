@@ -19,8 +19,9 @@ export type MigrationSite = { line: number; column: number };
 export type MigrationResult = {
   source: string;
   /**
-   * The sites rewritten. `engine-only` marks one that compiles the same only
-   * in the engine's opt-in mode; elsewhere it would keep one branch.
+   * The sites rewritten. `engine-only` marks one that either compiles the same
+   * only in the engine's opt-in mode (elsewhere it would keep one branch), or
+   * is computed by the template's own code and may differ there too.
    */
   migrated: Array<{ site: MigrationSite; kind: "bare" | "engine-only" }>;
   /** The sites left as they were; `engine-only` as a reason means asked for. */
@@ -34,7 +35,11 @@ export type MigrateOptions = {
    * props a rewrite adds to it.
    */
   path: string;
-  /** `false` leaves every `engine-only` site unrewritten. */
+  /**
+   * `false` leaves every `engine-only` site unrewritten: those that compile the
+   * same only in the engine's opt-in mode, and those the template's own code
+   * computes with, which may differ there too.
+   */
   engineOnly?: boolean;
 };
 
@@ -764,10 +769,12 @@ function isKey(node: t.Node, parent: t.Node | null): boolean {
       return "source" in parent && parent.source === node;
     case "ImportSpecifier":
     case "ExportSpecifier":
-    case "LabeledStatement":
     case "BreakStatement":
     case "ContinueStatement":
       return true;
+    case "LabeledStatement":
+      // Its body is code like any other.
+      return node === parent.label;
     default:
       return false;
   }
