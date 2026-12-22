@@ -16,11 +16,18 @@ fi
 #   branch: branch name to checkout (created if doesn't exist)
 #   path:   worktree directory (default: ../wraps.<branch>)
 #
+# A branch that does not exist yet starts from origin/main, fetched first: the
+# main tree's local main is often stale. It gets no upstream. An existing branch
+# or worktree is used as it is, with no fetch.
+#
 # Idempotent, and safe to point at a directory that is ALREADY a worktree —
 # agent skills (loom, sdlc, improve) create the worktree themselves and then
 # call this to provision it. Nothing here deletes anything it did not create.
 #
 # Env:
+#   WORKTREE_BASE=<ref>     start point for a new branch (default: origin/main),
+#                           e.g. the parent branch of stacked work. If the fetch
+#                           fails, only a local branch or tag is accepted.
 #   WORKTREE_KEEP_CLAUDE=1  do not symlink .claude into the main tree. Agent
 #                           skills set this because they own .claude/<ns>/<feature>
 #                           inside the worktree; replacing .claude with a symlink
@@ -40,7 +47,27 @@ else
   if git show-ref --verify --quiet "refs/heads/$BRANCH" 2>/dev/null; then
     git worktree add "$WORKTREE" "$BRANCH"
   else
-    git worktree add -b "$BRANCH" "$WORKTREE"
+    BASE="${WORKTREE_BASE:-origin/main}"
+    if ! git fetch --quiet origin; then
+      full="$(git rev-parse --symbolic-full-name "$BASE" 2>/dev/null || true)"
+      case "$full" in
+        refs/heads/* | refs/tags/*)
+          echo "WARNING: git fetch origin failed; using local $BASE" >&2
+          ;;
+        *)
+          echo "ERROR: git fetch origin failed, so $BASE may be stale. Nothing was created." >&2
+          echo "  Fix the fetch, or set WORKTREE_BASE to a local branch or tag." >&2
+          exit 1
+          ;;
+      esac
+    fi
+    if ! base_sha="$(git rev-parse --verify --quiet "${BASE}^{commit}")"; then
+      echo "ERROR: start point $BASE is not a commit. Nothing was created." >&2
+      exit 1
+    fi
+    echo "Starting $BRANCH from $BASE ($(git rev-parse --short "$base_sha"))"
+    # A SHA, not the ref name: the new branch must not track origin/main.
+    git worktree add --no-track -b "$BRANCH" "$WORKTREE" "$base_sha"
   fi
   echo "Created worktree at $WORKTREE"
 fi
