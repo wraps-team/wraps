@@ -34,7 +34,6 @@ import {
 import { trackCommand, trackError } from "../../telemetry/events.js";
 import {
   type ApiTarget,
-  checkApiTarget,
   resolveApiTarget,
 } from "../../utils/shared/api-target.js";
 import { setJsonMode } from "../../utils/shared/json-output.js";
