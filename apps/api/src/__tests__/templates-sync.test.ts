@@ -228,9 +228,7 @@ describe("POST /v1/templates/push/batch", () => {
           updatedAt: "u",
         },
       ],
-      results: [
-        { slug: "b", id: "id-b", status: "PUBLISHED", updatedAt: "u" },
-      ],
+      results: [{ slug: "b", id: "id-b", status: "PUBLISHED", updatedAt: "u" }],
     });
   });
 });
