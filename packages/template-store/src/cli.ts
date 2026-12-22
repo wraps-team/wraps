@@ -251,7 +251,8 @@ async function pushConflict(
  * stored source moved. Both live in the UPDATE's WHERE, so two concurrent
  * pushes with one `ifMatch` can't both win. A missing row is created
  * (`ON CONFLICT DO NOTHING`), whatever `ifMatch` says; losing a concurrent
- * create is a conflict when `ifMatch` was sent, else the update runs once.
+ * create is a conflict when `ifMatch` was sent without `force`, else the
+ * update runs once.
  */
 export async function upsertTemplateFromCli(
   ctx: StoreContext,
@@ -366,8 +367,9 @@ export async function upsertTemplateFromCli(
       };
     }
     // The row exists: refused by the WHERE, or a concurrent push created it
-    // after our UPDATE. Without ifMatch the update path runs once more.
-    if (input.ifMatch === undefined) {
+    // after our UPDATE. Without ifMatch, or with force, the update path runs
+    // once more.
+    if (input.ifMatch === undefined || body.force) {
       const retried = await update();
       if (retried) {
         return retried;

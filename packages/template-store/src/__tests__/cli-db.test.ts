@@ -379,4 +379,20 @@ describe("upsertTemplateFromCli: ifMatch in the UPDATE's WHERE", () => {
     ]);
     expect(results.find((r) => !r.conflict)?.created).toBe(true);
   });
+
+  it("two concurrent forced first pushes with an ifMatch: neither conflicts", async () => {
+    const results = await Promise.all([
+      upsertTemplateFromCli(cli(), {
+        body: body({ force: true }),
+        ifMatch: IF_MATCH_EMPTY,
+      }),
+      upsertTemplateFromCli(cli(), {
+        body: body({ source: SIMPLE_V2, force: true }),
+        ifMatch: IF_MATCH_EMPTY,
+      }),
+    ]);
+    expect(results.map((r) => r.conflict ?? false)).toEqual([false, false]);
+    expect(results.map((r) => r.created).sort()).toEqual([false, true]);
+    expect(new Set(results.map((r) => r.id)).size).toBe(1);
+  });
 });
