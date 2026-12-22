@@ -75,9 +75,9 @@ export type CompiledTemplate = {
   variables: Array<{ name: string; fallback?: string }>;
   sesTemplateName: string;
   cliProjectPath: string;
-  /** The source hash the dashboard held at the last push or pull. */
+  /** The source hash the dashboard held at the last push or pull, or `"empty"`. */
   ifMatch?: string;
-  /** The dashboard's `updatedAt` then. Set with `ifMatch`, never alone. */
+  /** The dashboard's `updatedAt` then. Set with a hash, never alone. */
   ifUpdatedAt?: string;
 };
 
@@ -486,7 +486,12 @@ export async function templatesPush(options: TemplatesPushOptions) {
       );
     }
     if (unchanged.length > 0) {
-      clack.log.info(`${unchanged.length} unchanged (use --force to re-push)`);
+      // A bare --force would overwrite what this run was just refused.
+      const hint =
+        summary.conflicts.length + changedFiles.length > 0
+          ? ""
+          : " (use --force to re-push)";
+      clack.log.info(`${unchanged.length} unchanged${hint}`);
     }
     if (templateConflicts.length > 0) {
       clack.log.error(
@@ -901,22 +906,24 @@ type RemoteTemplate = {
  * covers the source only, so it goes with the write time or not at all:
  * alone it would let a push replace a subject edited on the dashboard.
  *
- * Neither is sent over a dashboard or API write the lockfile hasn't seen: an
- * API without `ifUpdatedAt` would drop it and take the push, while with
- * neither it refuses. A row without `updatedAt` counts as unseen.
+ * Over a dashboard or API write the lockfile hasn't seen, `ifMatch: "empty"`
+ * goes instead. It matches no stored source, so the push is refused even by an
+ * API without `ifUpdatedAt`, and even if another push lands after the read.
+ * A row without `updatedAt` counts as unseen.
  */
 function lastSeen(
   entry: LockfileTemplateEntry | undefined,
   row: RemoteTemplate | undefined
 ): Pick<CompiledTemplate, "ifMatch" | "ifUpdatedAt"> {
   const { remoteHash, updatedAt } = entry ?? {};
+  if (!(isSourceHash(remoteHash) && isServerTime(updatedAt))) {
+    return {};
+  }
   // Such an API still takes an edit made after that read, or if the read failed.
-  const unseen =
-    writtenElsewhere(row?.lastEditedFrom) &&
-    (row?.updatedAt === undefined || row.updatedAt !== updatedAt);
-  return !unseen && isSourceHash(remoteHash) && isServerTime(updatedAt)
-    ? { ifMatch: remoteHash, ifUpdatedAt: updatedAt }
-    : {};
+  if (writtenElsewhere(row?.lastEditedFrom) && row?.updatedAt !== updatedAt) {
+    return { ifMatch: "empty" };
+  }
+  return { ifMatch: remoteHash, ifUpdatedAt: updatedAt };
 }
 
 /** A time as the API writes it. It rejects anything else in `ifUpdatedAt`. */

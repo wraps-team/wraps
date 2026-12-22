@@ -956,6 +956,9 @@ describe("templatesPush with shared library files", () => {
     await templatesPush({});
 
     expect(printed()).toContain("wraps email templates push <slug> --force");
+    expect(printed()).toContain(
+      "also overwrites that template and the other files it imports"
+    );
   });
 
   it("treats no answer to an upload as failed and records nothing", async () => {
@@ -1501,6 +1504,66 @@ describe("templatesPush with shared library files", () => {
         ]);
         expect(api.templates.get("welcome")?.subject).toBe("Retitled");
       });
+    });
+
+    for (const noIfUpdatedAt of [false, true]) {
+      for (const count of [1, 2]) {
+        it(`is refused when another machine force-pushes between the read and the write of an unseen dashboard edit (${count === 1 ? "one" : "batch"}${noIfUpdatedAt ? ", no ifUpdatedAt" : ""})`, async () => {
+          api.state.noIfUpdatedAt = noIfUpdatedAt;
+          await pushed();
+          await project.write("templates/welcome.tsx", importer("v2"));
+          await templatesPush({});
+          api.retitle("welcome", "Retitled");
+          await project.write("templates/welcome.tsx", importer("mine"));
+          if (count === 2) {
+            await project.write("templates/receipt.tsx", importer("r2"));
+          }
+          api.on("POST", /templates\/push/, () => {
+            api.templates.set("welcome", {
+              id: "tpl-welcome",
+              source: standalone("theirs"),
+              lastEditedFrom: "cli",
+            });
+            return null;
+          });
+          vi.clearAllMocks();
+          sesSend.mockClear();
+          process.exitCode = undefined;
+
+          await templatesPush({});
+
+          expect(api.templates.get("welcome")?.source).toBe(
+            standalone("theirs")
+          );
+          expect(sentToSes()).not.toContain("welcome");
+          expect(printed()).toContain(
+            "was changed since your last push or pull"
+          );
+          expect(printed()).toContain(
+            "wraps email templates pull --out-dir <dir>"
+          );
+          expect(process.exitCode).toBe(1);
+        });
+      }
+    }
+
+    it("doesn't suggest a bare --force in a run that has a conflict", async () => {
+      await pushed();
+      await project.write("templates/welcome.tsx", importer("v2"));
+      await templatesPush({});
+      expect(printed()).toContain("unchanged (use --force to re-push)");
+      api.retitle("receipt", "Retitled");
+      api.retitle("welcome", "Retitled");
+      await project.write("templates/welcome.tsx", importer("mine"));
+      await project.write("templates/plain.tsx", standalone("Plain"));
+      vi.clearAllMocks();
+      stdout.length = 0;
+
+      await templatesPush({});
+
+      expect(printed()).toContain("wraps email templates push welcome --force");
+      expect(printed()).toContain("unchanged");
+      expect(printed()).not.toContain("use --force to re-push");
     });
 
     it("keeps today's wording against an API that doesn't compare hashes", async () => {

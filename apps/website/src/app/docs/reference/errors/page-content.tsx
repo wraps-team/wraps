@@ -774,7 +774,7 @@ const CLI_ERROR_SECTIONS: ErrorSection[] = [
         code: "LIBRARY_CONFLICT",
         message: "<path> was changed since your last push or pull",
         solution:
-          "Run wraps email templates pull to see which local files differ, or replace the server's copy with wraps email templates push <slug> --force on one template that imports it",
+          "Run wraps email templates pull to see which local files differ, or replace the server's copy with wraps email templates push <slug> --force on one template that imports it, which also overwrites that template and the other files it imports",
       },
       {
         code: "LIBRARY_NOT_AUTHENTICATED",

@@ -125,7 +125,7 @@ export const PAGE_DATES: Record<string, string> = {
   "/docs/reference": "2026-12-16T08:41:43-07:00",
   "/docs/reference/api": "2026-12-16T08:41:43-07:00",
   "/docs/reference/environment-variables": "2026-12-16T08:41:43-07:00",
-  "/docs/reference/errors": "2026-12-22T08:42:28-07:00",
+  "/docs/reference/errors": "2026-12-22T09:08:24-07:00",
   "/docs/reference/json-output": "2026-12-16T08:41:43-07:00",
   "/docs/reference/rate-limits": "2026-12-16T08:41:43-07:00",
   "/docs/reference/versioning": "2026-12-16T08:41:43-07:00",
