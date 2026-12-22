@@ -598,6 +598,31 @@ describe("useCanvasEditor", () => {
     expect(second).not.toBe(first);
   });
 
+  it("a keep 422 invalid_op (a library file the draft can't parse against) sends no DELETE, keeps the turnId and shows the message", async () => {
+    const h = await mount();
+    await selectHeading(h);
+    await styleSelected(h, "textAlign", "center");
+    await tick();
+    const message = "templates/_components/footer.tsx: Unexpected token (1:24)";
+    api.s.override = (c) =>
+      c.path.endsWith("/keep")
+        ? { status: 422, body: { error: "invalid_op", message, opIndex: null } }
+        : undefined;
+    await tick(IDLE_KEEP_MS);
+    await tick();
+    expect(api.keeps()).toHaveLength(1);
+    expect(api.discards()).toEqual([]);
+    expect(h.result.current.notice?.message).toBe(message);
+    api.s.override = undefined;
+    await selectHeading(h);
+    await styleSelected(h, "textAlign", "left");
+    await tick();
+    const first = (api.ops()[0]?.body as { turnId: string }).turnId;
+    const second = (api.ops()[1]?.body as { turnId: string }).turnId;
+    // The draft is still open: the next edit stages into it.
+    expect(second).toBe(first);
+  });
+
   it("an op queued behind a keep uses the new turnId", async () => {
     const h = await mount();
     await selectHeading(h);

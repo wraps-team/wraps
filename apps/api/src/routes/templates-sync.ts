@@ -115,11 +115,29 @@ const pullResponse = t.Object(
   { description: "Code-pushed templates" }
 );
 
+/**
+ * `ifMatch` on a push: the source hash the CLI last pushed or pulled, or
+ * `"empty"` for a template it has never seen with source. Optional: without
+ * it, a push conflicts only with a dashboard or API edit.
+ */
+const ifMatchField = t.Optional(
+  t.String({
+    pattern: "^([0-9a-f]{64}|empty)$",
+    description:
+      'SHA-256 of the source this push replaces, or "empty". On a mismatch the push is refused with 409.',
+  })
+);
+
 /** The 409 message names where the template was really edited. */
 export function pushConflictMessage(lastEditedFrom: string | null | undefined) {
-  return lastEditedFrom === "api"
-    ? "Template was edited through the API since last push"
-    : "Template was edited on the dashboard since last push";
+  if (lastEditedFrom === "api") {
+    return "Template was edited through the API since last push";
+  }
+  // Only an ifMatch push conflicts with a row a push wrote last.
+  if (lastEditedFrom === "cli") {
+    return "Template was pushed from another machine since your last push or pull";
+  }
+  return "Template was edited on the dashboard since last push";
 }
 
 export const templatesSyncRoutes = createAuthenticatedRoutes("/v1/templates")
@@ -136,7 +154,7 @@ export const templatesSyncRoutes = createAuthenticatedRoutes("/v1/templates")
 
       const result = await upsertTemplateFromCli(
         templateStoreContext(authContext, "cli"),
-        { body }
+        { body, ifMatch: body.ifMatch }
       );
 
       if (result.conflict) {
@@ -146,6 +164,7 @@ export const templatesSyncRoutes = createAuthenticatedRoutes("/v1/templates")
           message: pushConflictMessage(result.lastEditedFrom),
           lastEditedFrom: result.lastEditedFrom ?? "dashboard",
           updatedAt: result.updatedAt,
+          currentSourceHash: result.currentSourceHash,
         };
       }
 
@@ -210,6 +229,7 @@ export const templatesSyncRoutes = createAuthenticatedRoutes("/v1/templates")
             description: "Force overwrite even if edited on dashboard",
           })
         ),
+        ifMatch: ifMatchField,
       }),
       detail: {
         tags: ["templates"],
@@ -241,11 +261,16 @@ export const templatesSyncRoutes = createAuthenticatedRoutes("/v1/templates")
       );
       const results = await db.transaction(async (tx) => {
         const written: CliUpsertResult[] = [];
-        for (const push of prepared) {
+        // `prepared` keeps the batch's order.
+        for (const [i, push] of prepared.entries()) {
           written.push(
             await upsertTemplateFromCli(
               templateStoreContext(authContext, "cli", tx),
-              { body: push.body, prepared: push }
+              {
+                body: push.body,
+                prepared: push,
+                ifMatch: body.templates[i]?.ifMatch,
+              }
             )
           );
         }
@@ -262,6 +287,7 @@ export const templatesSyncRoutes = createAuthenticatedRoutes("/v1/templates")
             slug: c.slug,
             message: pushConflictMessage(c.lastEditedFrom),
             updatedAt: c.updatedAt,
+            currentSourceHash: c.currentSourceHash,
           })),
           results: results
             .filter((r) => !r.conflict)
@@ -319,6 +345,7 @@ export const templatesSyncRoutes = createAuthenticatedRoutes("/v1/templates")
             sesTemplateName: t.String(),
             cliProjectPath: t.Optional(t.String()),
             force: t.Optional(t.Boolean()),
+            ifMatch: ifMatchField,
           })
         ),
       }),

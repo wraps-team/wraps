@@ -209,6 +209,7 @@ const MODULES: Record<string, () => Promise<Record<string, unknown>>> = {
   "routes/segments.ts": () => import("../routes/segments"),
   "routes/suppressions.ts": () => import("../routes/suppressions"),
   "routes/templates-compile.ts": () => import("../routes/templates-compile"),
+  "routes/templates-library.ts": () => import("../routes/templates-library"),
   "routes/templates-ops.ts": () => import("../routes/templates-ops"),
   "routes/templates-sync.ts": () => import("../routes/templates-sync"),
   "routes/templates.ts": () => import("../routes/templates"),
@@ -339,6 +340,16 @@ const FIXTURES: Record<string, Fixture> = {
   "POST /v1/topics/": { body: { name: "Coverage topic" } },
   "PATCH /v1/topics/:id": { body: {} },
   "POST /v1/templates/:id/ops": { body: { ops: [] } },
+  "GET /v1/templates/library/file": {
+    query: { path: "templates/_components/coverage.tsx" },
+  },
+  "PUT /v1/templates/library/file": {
+    body: {
+      path: "templates/_components/coverage.tsx",
+      source: "export const coverage = 1;\n",
+      ifMatch: "empty",
+    },
+  },
   "POST /v1/templates/:id/drafts/:turnId/undo": { body: { seq: 1 } },
   "GET /v1/domains/:identity": { params: { identity: "example.com" } },
 };

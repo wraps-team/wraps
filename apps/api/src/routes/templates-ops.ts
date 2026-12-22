@@ -540,6 +540,10 @@ export const templatesOpsRoutes = createAuthenticatedRoutes("/v1/templates")
           return conflict(ctx, r);
         case "invalid":
           return invalid(ctx, r);
+        // A library file no longer lets the draft parse: the same 422 the
+        // canvas already shows without discarding. The draft stays open.
+        case "unparseable":
+          return invalid(ctx, { message: r.message, opIndex: null });
         case "not_idle":
           throw new Error("unreachable: the keep route passes no idleBefore");
         default:
