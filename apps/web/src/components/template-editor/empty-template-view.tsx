@@ -32,7 +32,12 @@ export function EmptyTemplateView({
           {starting ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
           Start with a blank email
         </Button>
-        <Button onClick={onOpenCode} size="sm" variant="outline">
+        <Button
+          disabled={starting}
+          onClick={onOpenCode}
+          size="sm"
+          variant="outline"
+        >
           <Code2 className="h-4 w-4" />
           Open in Code
         </Button>

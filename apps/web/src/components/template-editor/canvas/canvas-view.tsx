@@ -47,6 +47,13 @@ type CanvasViewProps = {
    */
   onRefusedTextEnded: (lost: boolean) => void;
   onOpenCode: () => void;
+  /**
+   * Set while the template holds neither source nor HTML: shown in place of
+   * the tree error, so this view's own read still decides what is there.
+   */
+  emptyState?: ReactNode;
+  /** The editor has a source now: a read that failed before is made again. */
+  hasSource?: boolean;
 };
 
 /**
@@ -61,6 +68,8 @@ export function CanvasView({
   flushRef,
   onRefusedTextEnded,
   onOpenCode,
+  emptyState,
+  hasSource = false,
 }: CanvasViewProps) {
   const canvas = useCanvasEditor({
     orgSlug,
@@ -70,7 +79,13 @@ export function CanvasView({
   });
   const [device, setDevice] = useState<Device>("desktop");
   const slash = useSlashMenu(canvas);
-  const { flush } = canvas;
+  const { flush, rereadFailedTree } = canvas;
+
+  useEffect(() => {
+    if (hasSource) {
+      rereadFailedTree();
+    }
+  }, [hasSource, rereadFailedTree]);
 
   useEffect(() => {
     flushRef.current = flush;
@@ -95,17 +110,22 @@ export function CanvasView({
   }, [requestEdit, selectedId]);
 
   if (!canvas.tree) {
-    return canvas.treeError ? (
-      <Unavailable
-        notice={canvas.notice}
-        onOpenCode={onOpenCode}
-        reasons={[canvas.treeError]}
-        title="This template can't be loaded in the visual editor"
-      />
-    ) : (
-      <Centered>
-        <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
-      </Centered>
+    if (!canvas.treeError) {
+      return (
+        <Centered>
+          <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
+        </Centered>
+      );
+    }
+    return (
+      emptyState ?? (
+        <Unavailable
+          notice={canvas.notice}
+          onOpenCode={onOpenCode}
+          reasons={[canvas.treeError]}
+          title="This template can't be loaded in the visual editor"
+        />
+      )
     );
   }
 

@@ -6,7 +6,11 @@
  * inspector and code view; the API is a fake behind `fetch`.
  */
 
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+  QueryClient,
+  QueryClientProvider,
+  useQuery,
+} from "@tanstack/react-query";
 import {
   act,
   cleanup,
@@ -281,7 +285,8 @@ function stubApi(
     json(200, { turnId: "t", bundleHash: "bh-kept" }),
   ops?: () => Promise<Response>,
   save: () => Promise<Response> = async () =>
-    json(200, { success: true, template: { sourceHash: "hash-3" } })
+    json(200, { success: true, template: { sourceHash: "hash-3" } }),
+  row: () => unknown = () => keptTemplate
 ) {
   const calls: Route[] = [];
   let renders = 0;
@@ -332,7 +337,7 @@ function stubApi(
     if (url.endsWith("/save-source")) {
       return save();
     }
-    return json(200, keptTemplate);
+    return json(200, row());
   });
   vi.stubGlobal("fetch", fetchMock);
   return {
@@ -1363,11 +1368,13 @@ const emptyTemplate = {
 
 /**
  * The API for a source-less template: the tree is refused as the real route
- * refuses it until a save lands (or `write` says a source exists now).
+ * refuses it, and the row is the empty one, until a save lands or `write()`
+ * says a source was written elsewhere.
  */
 function stubEmptyApi(
   save: () => Promise<Response> = async () =>
-    json(200, { success: true, template: { sourceHash: "hash-3" } })
+    json(200, { success: true, template: { sourceHash: "hash-3" } }),
+  row: () => unknown = () => emptyTemplate
 ) {
   let written = false;
   const api = stubApi(
@@ -1384,9 +1391,15 @@ function stubEmptyApi(
       const response = await save();
       written = response.ok || response.status === 409;
       return response;
-    }
+    },
+    () => (written ? keptTemplate : row())
   );
-  return api;
+  return {
+    ...api,
+    write: () => {
+      written = true;
+    },
+  };
 }
 
 const emptyTitle = () => screen.queryByText("This template is empty");
@@ -1554,6 +1567,13 @@ describe("CodeTemplateEditor: a template with no source", () => {
       loaded: template,
     },
     {
+      name: "an HTML-only template, whose HTML a blank email would replace",
+      loaded: {
+        ...emptyTemplate,
+        compiledHtml: "<p>from the API</p>",
+      } as unknown as Template,
+    },
+    {
       name: "a tiptap template, which save-source refuses",
       loaded: {
         ...emptyTemplate,
@@ -1573,5 +1593,133 @@ describe("CodeTemplateEditor: a template with no source", () => {
     ).toBeTruthy();
     expect(screen.getByText("The renderer is down")).toBeTruthy();
     expect(emptyTitle()).toBeNull();
+  });
+
+  /** The editor over the cached detail row, as the page mounts it. */
+  function renderLiveEditor(loaded: Template) {
+    const queryClient = new QueryClient();
+    const queryKey = ["templates", "detail", "acme", "t1"];
+    queryClient.setQueryData(queryKey, loaded);
+    function Page() {
+      const { data } = useQuery({
+        queryKey,
+        queryFn: () => Promise.resolve(loaded),
+        staleTime: Number.POSITIVE_INFINITY,
+      });
+      return data ? (
+        <CodeTemplateEditor orgSlug="acme" template={data} templateId="t1" />
+      ) : null;
+    }
+    return render(
+      <QueryClientProvider client={queryClient}>
+        <Page />
+      </QueryClientProvider>
+    );
+  }
+
+  it("HTML written since the editor opened is not replaced by the blank email", async () => {
+    const api = stubEmptyApi(undefined, () => ({
+      ...emptyTemplate,
+      compiledHtml: "<p>written by an agent</p>",
+    }));
+    renderLiveEditor(emptyTemplate);
+    await screen.findByText("AI panel");
+    fireEvent.click(screen.getByText("tab visual"));
+    await screen.findByText("This template is empty");
+
+    fireEvent.click(startButton());
+
+    expect(
+      await screen.findByText(
+        "This template can't be loaded in the visual editor"
+      )
+    ).toBeTruthy();
+    expect(emptyTitle()).toBeNull();
+    expect(savesOf(api)).toHaveLength(0);
+  });
+
+  it("opens the canvas when the loaded row has no source but the tree is readable", async () => {
+    stubApi(editableTree);
+    renderEditor(emptyTemplate);
+
+    expect(await screen.findByTitle("Template canvas")).toBeTruthy();
+    expect(currentView()).toBe("visual");
+    expect(emptyTitle()).toBeNull();
+  });
+
+  it("shows the canvas for a source written elsewhere after the editor opened", async () => {
+    const api = stubEmptyApi();
+    renderEditor(emptyTemplate);
+    await screen.findByText("AI panel");
+
+    api.write();
+    fireEvent.click(screen.getByText("tab visual"));
+
+    expect(await screen.findByTitle("Template canvas")).toBeTruthy();
+    expect(emptyTitle()).toBeNull();
+  });
+
+  it("shows a source written elsewhere while the empty state is up, on tab return", async () => {
+    const api = stubEmptyApi();
+    await openEmptyVisual();
+    await screen.findByText("This template is empty");
+
+    api.write();
+    act(() => {
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+
+    expect(await screen.findByTitle("Template canvas")).toBeTruthy();
+    expect(emptyTitle()).toBeNull();
+  });
+
+  it("a keep that gives a source-less row its source doesn't remount the canvas", async () => {
+    const api = stubApi(editableTree);
+    renderEditor(emptyTemplate);
+    await centreHeading(api);
+    const frame = screen.getByTitle("Template canvas");
+
+    fireEvent.click(screen.getByText("publish"));
+    await waitFor(() => expect(keepsOf(api)).toHaveLength(1));
+    await waitFor(() => expect(saveStatus()).toBe("saved"));
+
+    expect(screen.getByTitle("Template canvas")).toBe(frame);
+  });
+
+  it("stays on Visual while the blank save is in flight, so Code can't mount on the empty text", async () => {
+    let answer: (r: Response) => void = () => undefined;
+    stubEmptyApi(
+      () =>
+        new Promise<Response>((resolve) => {
+          answer = resolve;
+        })
+    );
+    await openEmptyVisual();
+    await screen.findByText("This template is empty");
+    fireEvent.click(startButton());
+
+    const openInCode = screen.getByRole("button", {
+      name: "Open in Code",
+    }) as HTMLButtonElement;
+    expect(openInCode.disabled).toBe(true);
+    await act(async () => {
+      fireEvent.click(screen.getByText("tab code"));
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByText("tab design"));
+    });
+    expect(currentView()).toBe("visual");
+    expect(screen.queryByLabelText("source")).toBeNull();
+
+    await act(async () =>
+      answer(json(200, { success: true, template: { sourceHash: "h" } }))
+    );
+    await screen.findByTitle("Template canvas");
+    // Once it has landed the tabs work again, from the saved text.
+    fireEvent.click(screen.getByText("tab code"));
+    const source = (await screen.findByLabelText(
+      "source"
+    )) as HTMLTextAreaElement;
+    expect(source.value).toBe(BLANK_EMAIL_SOURCE);
   });
 });
