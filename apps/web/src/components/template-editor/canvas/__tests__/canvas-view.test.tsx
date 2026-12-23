@@ -16,6 +16,7 @@ import { type CanvasNotice, NOTICES } from "../use-canvas-editor";
 
 const select = vi.fn();
 const edit = vi.fn(async () => true);
+const requestSlash = vi.fn(() => true);
 let hookState: { shifted: boolean; stale: boolean };
 let codeOnly = false;
 let notice: CanvasNotice | null = null;
@@ -71,6 +72,7 @@ vi.mock("../use-canvas-editor", async (importOriginal) => ({
     treeStale: false,
     select,
     edit,
+    requestSlash,
     undo: vi.fn(),
     flush: async () => "saved" as const,
     retryRender: vi.fn(),
@@ -81,6 +83,7 @@ afterEach(() => {
   cleanup();
   select.mockClear();
   edit.mockClear();
+  requestSlash.mockClear();
   nodes = tree.nodes;
   codeOnly = false;
   notice = null;
@@ -89,7 +92,11 @@ afterEach(() => {
   textEdit = null;
 });
 
-async function clickFrame(id: string) {
+const clickFrame = (id: string) =>
+  fromFrame({ type: "wraps-canvas:select", id });
+
+/** A message from the frame's current document. */
+async function fromFrame(data: Record<string, unknown>) {
   const frame = (await screen.findByTitle(
     "Template canvas"
   )) as HTMLIFrameElement;
@@ -99,7 +106,7 @@ async function clickFrame(id: string) {
   act(() => {
     window.dispatchEvent(
       new MessageEvent("message", {
-        data: { type: "wraps-canvas:select", id, nonce },
+        data: { ...data, nonce },
         source: frame.contentWindow,
       })
     );
@@ -179,6 +186,67 @@ describe("CanvasView", () => {
       }
     }
   );
+
+  it.each([
+    ["nothing in the way", {}, true],
+    ["a pending text edit", { phase: "pending" }, false],
+    ["an open text edit", { phase: "open" }, false],
+    ["a saving text edit", { phase: "saving" }, false],
+    ["a refused text edit", { phase: "refused" }, false],
+    ["a structural edit", { pending: true }, false],
+    ["a preview behind the template", { stale: true }, false],
+    ["blocks moved since the preview", { shifted: true }, false],
+    ["the root selected", { selected: "0#r" }, false],
+    ["another block selected", { selected: null }, false],
+  ] as const)(
+    "a slash from the focused frame, with %s: a menu opens is %s",
+    async (_, state, opens) => {
+      const {
+        phase = null,
+        pending = false,
+        stale = false,
+        shifted = false,
+        selected = "0.0#h",
+      } = state as {
+        phase?: string;
+        pending?: boolean;
+        stale?: boolean;
+        shifted?: boolean;
+        selected?: string | null;
+      };
+      hookState = { shifted, stale };
+      selectedId = selected;
+      structuralPending = pending;
+      textEdit = phase === null ? null : { phase, id: "0.0#h" };
+      view();
+      const frame = await screen.findByTitle("Template canvas");
+      act(() => frame.focus());
+      expect(document.activeElement).toBe(frame);
+      await fromFrame({
+        type: "wraps-canvas:slash",
+        id: "0.0#h",
+        rect: { x: 0, y: 0, width: 10, height: 10 },
+      });
+      expect(
+        screen.queryByRole("dialog", { name: "Insert block" }) !== null
+      ).toBe(opens);
+    }
+  );
+
+  it("a slash in the view asks the frame, but not one typed inside a dialog", () => {
+    hookState = { shifted: false, stale: false };
+    selectedId = "0.0#h";
+    view();
+    const button = screen.getByRole("button", { name: "Desktop" });
+    // A dialog the view renders, or one portaled out of it.
+    button.parentElement?.setAttribute("role", "dialog");
+    button.focus();
+    fireEvent.keyDown(button, { key: "/" });
+    expect(requestSlash).not.toHaveBeenCalled();
+    button.parentElement?.removeAttribute("role");
+    fireEvent.keyDown(button, { key: "/" });
+    expect(requestSlash).toHaveBeenCalledTimes(1);
+  });
 
   it("a frame click on an id the tree has selects it, unless the frame is shifted", async () => {
     hookState = { shifted: false, stale: false };

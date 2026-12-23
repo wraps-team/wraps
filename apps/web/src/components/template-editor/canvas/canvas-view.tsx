@@ -24,6 +24,7 @@ import {
 import { CanvasFrame } from "./canvas-frame";
 import { CanvasInspector, type InspectorLock } from "./canvas-inspector";
 import { CanvasOutline } from "./canvas-outline";
+import { SlashMenu, useSlashMenu } from "./slash-menu";
 import {
   type CanvasNotice,
   type FlushResult,
@@ -68,6 +69,7 @@ export function CanvasView({
     onRefusedTextEnded,
   });
   const [device, setDevice] = useState<Device>("desktop");
+  const slash = useSlashMenu(canvas);
   const { flush } = canvas;
 
   useEffect(() => {
@@ -121,7 +123,11 @@ export function CanvasView({
   const lock = lockOf(canvas.textEdit?.phase, canvas.structuralPending);
 
   return (
-    <ResizablePanelGroup className="flex-1" direction="horizontal">
+    <ResizablePanelGroup
+      className="flex-1"
+      direction="horizontal"
+      onKeyDown={slash.onKeyDown}
+    >
       <ResizablePanel defaultSize={32} minSize={22}>
         <ResizablePanelGroup direction="vertical">
           <ResizablePanel defaultSize={40} minSize={15}>
@@ -229,7 +235,8 @@ export function CanvasView({
               <CanvasFrame
                 edits={canvas.frameEdits}
                 html={canvas.frame.html}
-                onSelect={canvas.select}
+                onSelect={slash.onSelect}
+                onSlash={slash.onSlash}
                 onUndo={canvas.undo}
                 resolveId={resolveId}
                 selectedId={canvas.selectedId}
@@ -239,6 +246,12 @@ export function CanvasView({
           </div>
         </div>
       </ResizablePanel>
+      <SlashMenu
+        edit={canvas.edit}
+        menu={slash.menu}
+        onClose={slash.close}
+        onPick={slash.pick}
+      />
     </ResizablePanelGroup>
   );
 }

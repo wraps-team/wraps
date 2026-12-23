@@ -427,6 +427,22 @@ describe("useCanvasEditor", () => {
     );
   });
 
+  it("asks for the selected block's place only from a bound frame whose document has loaded", async () => {
+    const h = await mount();
+    expect(h.result.current.requestSlash()).toBe(false);
+    let loaded = false;
+    const channel = { post: vi.fn(), focus: vi.fn(), ready: () => loaded };
+    act(() => h.result.current.frameEdits.bindChannel(channel));
+    expect(h.result.current.requestSlash()).toBe(false);
+    loaded = true;
+    expect(h.result.current.requestSlash()).toBe(true);
+    expect(channel.post.mock.calls).toEqual([
+      [{ type: "wraps-canvas:slash-request" }],
+    ]);
+    act(() => h.result.current.frameEdits.bindChannel(null));
+    expect(h.result.current.requestSlash()).toBe(false);
+  });
+
   it("an idle keep with no open draft makes no request", async () => {
     await mount();
     await tick(IDLE_KEEP_MS * 2);

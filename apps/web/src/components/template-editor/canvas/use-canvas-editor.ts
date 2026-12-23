@@ -370,7 +370,7 @@ type TextSession = {
   refused?: { reason: string; retry: boolean };
 };
 
-function isTextField(target: EventTarget | null): boolean {
+export function isTextField(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) {
     return false;
   }
@@ -1544,6 +1544,17 @@ function createSession(queryClient: QueryClient, initial: Options) {
       }
     },
     /**
+     * Asks the frame where the selected block is (it answers with `slash`).
+     * False when there is no loaded frame to ask.
+     */
+    requestSlash(): boolean {
+      if (!channel?.ready()) {
+        return false;
+      }
+      channel.post({ type: "wraps-canvas:slash-request" });
+      return true;
+    },
+    /**
      * Opens a text edit on the block around `id` (a double-click or Enter in
      * the frame, or the inspector's "Edit text"). Ignored while a session is
      * pending, open, saving or refused; refused while the frame is behind
@@ -1750,6 +1761,7 @@ export function useCanvasEditor(options: Options) {
     edit: session.edit,
     undo: session.undo,
     requestEdit: session.requestEdit,
+    requestSlash: session.requestSlash,
     /** The frame's text-edit messages and its handle (`CanvasFrame`'s `edits`). */
     frameEdits,
     /** Keep the open draft now (a view switch); resolves false when it is still open. */
