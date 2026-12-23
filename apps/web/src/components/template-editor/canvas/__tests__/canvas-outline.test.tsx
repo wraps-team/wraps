@@ -20,6 +20,7 @@ import {
   type ModuleSet,
   OpError,
 } from "@wraps/template-engine";
+import type { ComponentProps } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { pathOf } from "../canvas-api";
 import { CanvasView } from "../canvas-view";
@@ -31,8 +32,9 @@ type Reply = { status: number; body: unknown };
 type Call = { path: string; body: Record<string, unknown> | undefined };
 
 /** The API over the real engine. `hold()` keeps the next op until it is released. */
-function engineApi(start: ModuleSet) {
-  let ms = start;
+function engineApi(first: ModuleSet) {
+  let start = first;
+  let ms = first;
   /** What the template was before each staged seq. */
   const staged: { seq: number; before: ModuleSet }[] = [];
   let seq = 0;
@@ -42,6 +44,9 @@ function engineApi(start: ModuleSet) {
   let opsSeen = 0;
   /** The next call of this kind finds the draft gone, and the template as it was. */
   let gone: "read" | "undo" | null = null;
+  /** The next keep answers this instead, and the template is `now`. */
+  let keepReply: { status: 404 | 409; now: ModuleSet } | null = null;
+  let unreadable = false;
   const discard = (): Reply => {
     gone = null;
     ms = start;
@@ -87,7 +92,12 @@ function engineApi(start: ModuleSet) {
       held = null;
       opsSeen += 1;
       // A held op either goes through or gets the reply the test gave.
-      return (await wait) ?? ops(body as Record<string, unknown>);
+      const reply = (await wait) ?? ops(body as Record<string, unknown>);
+      if (unreadable) {
+        unreadable = false;
+        return ok({});
+      }
+      return reply;
     }
     if (path.endsWith("/undo")) {
       if (gone === "undo") {
@@ -99,6 +109,13 @@ function engineApi(start: ModuleSet) {
         bundleHash: bundleHash(ms),
         lastSeq: staged.at(-1)?.seq ?? null,
       });
+    }
+    if (path.endsWith("/keep") && keepReply) {
+      const { status, now } = keepReply;
+      keepReply = null;
+      ms = now;
+      staged.length = 0;
+      return { status, body: {} };
     }
     if (path.endsWith("/keep")) {
       return ok({ turnId: "t", bundleHash: bundleHash(ms) });
@@ -132,9 +149,22 @@ function engineApi(start: ModuleSet) {
         .filter((c) => c.path === "/ops")
         .flatMap((c) => c.body?.ops as Record<string, unknown>[]),
     undos: () => calls.filter((c) => c.path.endsWith("/undo")).length,
+    renders: () => calls.filter((c) => c.path === "/render").length,
     /** Fails every read of the tree until the `n`th op arrives. */
     failTreeUntilOp(n: number) {
       treeDownUntil = n;
+    },
+    /** Fails the keep with `status`; the template is `now` from then on. */
+    failKeep(status: 404 | 409, now: ModuleSet = start) {
+      keepReply = { status, now };
+    },
+    /** The next op lands, but its reply can't be read. */
+    garbleNextOp() {
+      unreadable = true;
+    },
+    /** The template is `now`, changed by someone else. */
+    commitElsewhere(now: ModuleSet) {
+      start = now;
     },
     dropDraftOn(call: "read" | "undo") {
       gone = call;
@@ -168,13 +198,16 @@ const ONE_DOWN = ["Text two", "Text one", "Button go"];
 
 async function mount(ms: ModuleSet = template(BLOCKS)) {
   const api = engineApi(ms);
+  const flushRef: ComponentProps<typeof CanvasView>["flushRef"] = {
+    current: null,
+  };
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
   render(
     <QueryClientProvider client={client}>
       <CanvasView
-        flushRef={{ current: null }}
+        flushRef={flushRef}
         onKept={() => true}
         onOpenCode={() => undefined}
         onRefusedTextEnded={() => undefined}
@@ -185,7 +218,12 @@ async function mount(ms: ModuleSet = template(BLOCKS)) {
   );
   await screen.findByRole("tree", { name: "Outline" });
   await screen.findByTitle("Template canvas");
-  return api;
+  /** Keeps the draft, as the idle timer does. */
+  const keep = () =>
+    act(async () => {
+      await flushRef.current?.();
+    });
+  return { ...api, keep };
 }
 
 const tree = () => screen.getByRole("tree", { name: "Outline" });
@@ -219,7 +257,7 @@ const LOOKALIKES = `<Img src={x} />
 const xBeforeS = (source: string) =>
   source.indexOf("src={x}") < source.indexOf("src={s}");
 /** Swaps the look-alikes, then picks the first one up. */
-async function swapThenPickUp(api: ReturnType<typeof engineApi>) {
+async function swapThenPickUp(api: Awaited<ReturnType<typeof mount>>) {
   block(0).focus();
   key(" ");
   key("ArrowDown");
@@ -500,6 +538,117 @@ describe("the outline panel", () => {
     key(" ");
     await flush();
     expect(api.sent()).toHaveLength(1);
+  });
+
+  const lookalikesElsewhere = () =>
+    template(LOOKALIKES, true, "const other = 1;\n");
+
+  it.each([
+    ["was refused (409) after a change elsewhere", 409],
+    ["found the draft gone (404)", 404],
+  ] as const)("ends a pick-up when keeping the draft %s", async (_, status) => {
+    const api = await mount(template(LOOKALIKES));
+    await swapThenPickUp(api);
+    api.failKeep(status, lookalikesElsewhere());
+    await api.keep();
+    await waitFor(() => expect(grabbed()).toBe(false));
+    key("ArrowDown");
+    key(" ");
+    await flush();
+    expect(api.sent()).toHaveLength(1);
+  });
+
+  it("ends a pick-up when an all-undone draft is dropped over a swap made elsewhere", async () => {
+    const api = await mount(template(LOOKALIKES));
+    await swapThenPickUp(api);
+    key("Escape");
+    cmdZ();
+    await waitFor(() => expect(xBeforeS(api.source())).toBe(true));
+    await flush();
+    block(0).focus();
+    key(" ");
+    expect(grabbed()).toBe(true);
+    api.commitElsewhere(template(`<Img src={s} />\n<Img src={x} />`));
+    await api.keep();
+    await waitFor(() => expect(grabbed()).toBe(false));
+  });
+
+  it("ends a pick-up made while a move was out, when its reply can't be read", async () => {
+    const api = await mount(template(LOOKALIKES));
+    const release = api.hold();
+    block(0).focus();
+    key(" ");
+    key("ArrowDown");
+    key(" ");
+    await flush();
+    block(0).focus();
+    key(" ");
+    expect(grabbed()).toBe(true);
+    api.garbleNextOp();
+    await release();
+    await waitFor(() => expect(grabbed()).toBe(false));
+    key("ArrowDown");
+    key(" ");
+    await flush();
+    expect(api.sent()).toHaveLength(1);
+  });
+
+  /** Moves "one" down, so that a draft is open. */
+  async function openDraft() {
+    const api = await mount();
+    await keyMove("Text one");
+    await landed();
+    await waitFor(() => expect(shown()).toEqual(ONE_DOWN));
+    // The move's own render is done, so a later one is the failed read's.
+    await waitFor(() => expect(api.renders()).toBe(2));
+    await flush();
+    return api;
+  }
+  /** The canvas selects again once a render lands, even off the old tree. */
+  async function canvasTakesClicks(api: Awaited<ReturnType<typeof mount>>) {
+    const button = byTag(canvasTree(api.ms()), "Button").id;
+    await waitFor(
+      () => {
+        clickCanvas(button);
+        expect(screen.getByLabelText("Link")).toBeTruthy();
+      },
+      { timeout: 3000 }
+    );
+  }
+
+  it.each([
+    [409, /your last unsaved edits were dropped/],
+    [404, /Couldn't reload the template/],
+  ] as const)(
+    "marks the outline and renders again when the template can't be read after a keep answers %d",
+    async (status, notice) => {
+      const api = await openDraft();
+      api.failKeep(status);
+      api.failTree(99);
+      await api.keep();
+      expect(screen.getByText(notice)).toBeTruthy();
+      expect(tree().getAttribute("aria-disabled")).toBe("true");
+      await canvasTakesClicks(api);
+    }
+  );
+
+  it("renders again when the template can't be read after an undo finds the draft gone", async () => {
+    const api = await openDraft();
+    api.dropDraftOn("undo");
+    api.failTree(99);
+    cmdZ();
+    await screen.findByText(/Couldn't reload the template/);
+    await canvasTakesClicks(api);
+  });
+
+  it("renders again when the template can't be read after a reply that can't be read", async () => {
+    const api = await openDraft();
+    api.garbleNextOp();
+    api.failTree(99);
+    // Down, so the Button keeps the path the old tree names it by.
+    await keyMove("Text two");
+    await screen.findByText(/Couldn't reload the template/);
+    await canvasTakesClicks(api);
   });
 
   it("says how to move a block with the keyboard", async () => {

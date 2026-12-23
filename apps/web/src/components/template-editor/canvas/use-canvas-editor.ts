@@ -509,8 +509,8 @@ function createSession(queryClient: QueryClient, initial: Options) {
     keepPaths?: boolean;
     after?: SelectAfter;
     /**
-     * Read after this session's own op or undo, once it landed or found its
-     * draft gone: ids held before it may name other blocks now.
+     * Read after this session's own op or undo landed, or after its draft was
+     * dropped: ids held before it may name other blocks now.
      */
     afterOp?: boolean;
   }): Promise<CanvasTree | null> {
@@ -784,6 +784,16 @@ function createSession(queryClient: QueryClient, initial: Options) {
     });
   }
 
+  /**
+   * Reads the template once the draft is dropped or found gone, and renders:
+   * the frame showed the draft, and after a failed read it takes no click
+   * until a render lands.
+   */
+  async function readAfterDraft() {
+    await refreshTree({ adoptHash: true, afterOp: true });
+    scheduleRender(0);
+  }
+
   async function discardTask(keepalive: boolean) {
     const r = await callEditor(url(`/drafts/${encodeURIComponent(turnId)}`), {
       method: "DELETE",
@@ -809,7 +819,7 @@ function createSession(queryClient: QueryClient, initial: Options) {
       // Every change was undone: there is nothing to keep.
       await discardTask(keepalive);
       if (!(keepalive || disposed)) {
-        await refreshTree({ adoptHash: true });
+        await readAfterDraft();
       }
       return true;
     }
@@ -850,8 +860,7 @@ function createSession(queryClient: QueryClient, initial: Options) {
       // kept. Drop it and carry on from the template as it is now.
       await discardTask(keepalive);
       if (!(keepalive || disposed)) {
-        await refreshTree({ adoptHash: true });
-        scheduleRender(0);
+        await readAfterDraft();
       }
       set({ notice: { tone: "error", message: NOTICES.droppedElsewhere } });
       return false;
@@ -880,7 +889,7 @@ function createSession(queryClient: QueryClient, initial: Options) {
     if (r.status === 404) {
       endTurn();
       if (!(keepalive || disposed)) {
-        await refreshTree({ adoptHash: true });
+        await readAfterDraft();
       }
       return true;
     }
@@ -936,7 +945,8 @@ function createSession(queryClient: QueryClient, initial: Options) {
           });
         }
         const held = bundleHash;
-        const tree = await refreshTree({ adoptHash: true });
+        const tree = await refreshTree({ adoptHash: true, afterOp: true });
+        scheduleRender();
         // Still a refusal: `open` and `seqs` don't move on a reply not understood.
         // A moved tree may hold the op (or other text): retry only over unchanged text.
         return failed(
@@ -1049,7 +1059,7 @@ function createSession(queryClient: QueryClient, initial: Options) {
     }
     if (r.status === 404) {
       endTurn();
-      await refreshTree({ adoptHash: true, afterOp: true });
+      await readAfterDraft();
       return;
     }
     set({ opError: messageOf(r.body) ?? "Couldn't undo" });

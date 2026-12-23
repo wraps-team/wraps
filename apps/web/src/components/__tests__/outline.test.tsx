@@ -366,13 +366,15 @@ describe("Outline", () => {
     expect(grabbed()).toEqual([item("Cherry")]);
   });
 
-  it("goes quietly when it leaves the page with a row picked up", async () => {
-    const onMove = vi.fn(() => true);
-    const view = render(ui({ onMove }));
+  it("says nothing about a pick-up after it has left the page", async () => {
+    const view = render(ui({}));
     await lift("Apple");
+    // Focus leaves and the tree goes before the put-back looks.
+    act(() => item("Apple").blur());
     view.unmount();
     await flush();
-    expect(onMove).not.toHaveBeenCalled();
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(document.body.textContent).not.toContain("back to");
   });
 
   it("lets a typed name hold a space, picking nothing up", async () => {
