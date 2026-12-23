@@ -1,7 +1,13 @@
 // Reads of the canvas frame that notice a lost one, and a hold on the ops route.
+import { bounded } from "./stall.mjs";
+
 export class FrameLost extends Error {}
 
 export const canvasFrame = (page) => page.frameLocator('iframe[title="Template canvas"]');
+
+/** The lost-frame probe: a frame locator call answers within 5 s. */
+export const frameAnswers = async (page) =>
+  (await bounded(canvasFrame(page).locator("body").count(), 5000)) !== undefined;
 
 /** A canvas read; Playwright's Firefox can lose a live srcdoc frame, and then every frame call hangs. */
 export async function inCanvas(read) {

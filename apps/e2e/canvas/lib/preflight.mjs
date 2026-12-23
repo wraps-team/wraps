@@ -3,6 +3,7 @@
 // editor's routes are compiled (see warmup.mjs).
 import { launch } from "./engines.mjs";
 import { outlineTree } from "./outline-tree.mjs";
+import { bounded } from "./stall.mjs";
 import { createTemplate } from "./templates.mjs";
 import { warmEditorRoutes } from "./warmup.mjs";
 
@@ -48,6 +49,6 @@ export async function probeEditor({ base, slug, state, engine, ws }) {
     }
     return answer("no outline");
   } finally {
-    await browser.close();
+    await bounded(browser.close());
   }
 }

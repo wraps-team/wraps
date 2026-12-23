@@ -1,8 +1,9 @@
 // What every scenario starts and ends with. run.mjs passes the run in CANVAS_RUN and reads the result file back.
 import { writeFileSync } from "node:fs";
-import { results } from "./checks.mjs";
+import { check, results } from "./checks.mjs";
 import { launch } from "./engines.mjs";
 import { outFile } from "./paths.mjs";
+import { bounded, STALL_MS, STALLED, watchProgress } from "./stall.mjs";
 
 export async function openScenario(name, { viewport }) {
   if (!process.env.CANVAS_RUN) {
@@ -29,6 +30,8 @@ export async function openScenario(name, { viewport }) {
     /** The case running now, for log lines. */
     section: "setup",
     casesRun: 0,
+    /** Set while runCases has a case going: it applies the no-progress limit itself. */
+    inCase: false,
     restarts: {},
     /** Failed checks a restart threw away. */
     discarded: [],
@@ -37,23 +40,38 @@ export async function openScenario(name, { viewport }) {
     file: (suffix) => outFile(`${run.engine}-${name}-${suffix}`),
     shot: (suffix) => page.screenshot({ path: scenario.file(`${suffix}.png`) }),
     async finish({ failures = [] } = {}) {
-      writeFileSync(
-        run.results,
-        JSON.stringify(
-          {
-            version: browser.version(),
-            results,
-            failures,
-            casesRun: scenario.casesRun,
-            restarts: scenario.restarts,
-            discarded: scenario.discarded,
-          },
-          null,
-          2
-        )
-      );
-      await browser.close();
+      stopWatching();
+      save(failures);
+      await bounded(browser.close());
     },
   };
+
+  const save = (failures) =>
+    writeFileSync(
+      run.results,
+      JSON.stringify(
+        {
+          version: browser.version(),
+          results,
+          failures,
+          casesRun: scenario.casesRun,
+          restarts: scenario.restarts,
+          discarded: scenario.discarded,
+        },
+        null,
+        2
+      )
+    );
+
+  // The same limit for everything outside a case, which fails the scenario. Inside one it is only the backstop.
+  const stopWatching = watchProgress(
+    () => (scenario.inCase ? STALL_MS * 3 : STALL_MS),
+    async () => {
+      check("scenario stalled", false, STALLED);
+      await bounded(scenario.shot("stalled"));
+      save([]);
+      process.exit(0);
+    }
+  );
   return scenario;
 }

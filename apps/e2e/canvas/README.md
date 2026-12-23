@@ -26,6 +26,10 @@ and `--from <case name>` (rich-text is one flow and takes neither). `serve` pick
 names are in `scenarios/<name>.checks.json`, so a new check goes there too. A case whose canvas frame the driver lost is run
 again, up to three times; a failure a restart threw away is printed, and that run doesn't count as a full pass.
 
+`run` doesn't wait forever on a lost frame. A case that goes 5 minutes without a `PASS`, `FAIL` or `NOTE` line is stopped:
+if its canvas frame no longer answers it is run again like any lost frame, otherwise it fails. The same silence outside a
+case (all of `rich-text`, which has none) fails the scenario.
+
 ## Browsers
 
 ```bash
