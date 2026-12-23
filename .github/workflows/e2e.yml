@@ -33,7 +33,8 @@ concurrency:
 
 jobs:
   e2e:
-    # Forks get no secrets; the setup test needs the database and the model key.
+    # Forks get no secrets; the setup test needs the database, and an agent step
+    # whose recording is stale needs the model key.
     if: github.repository == 'wraps-team/wraps'
     runs-on: ubuntu-latest
     timeout-minutes: 30

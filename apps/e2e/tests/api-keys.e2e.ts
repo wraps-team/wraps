@@ -14,7 +14,20 @@ test(
         params: { name: "CI deploys", workspace: unique(workspace) },
       }
     );
-    await agent.assert("the new API key's secret value is shown once to copy");
+    const dialog = screen.getByRole("dialog", "API Key Created");
+    await expect(dialog).toBeVisible();
+    await expect(dialog.getByRole("button", "Copy to clipboard")).toBeVisible();
+    // The field stays masked and only true or false leaves the page: the report
+    // is a public artifact, and it records field values. 32 characters after the
+    // prefix is the whole secret, not the truncated one the key list shows.
+    await expect
+      .poll(() =>
+        browser.evaluate<boolean>(
+          `[...document.querySelectorAll('[role="dialog"] input[readonly]')]
+            .some((input) => /^wraps_live_[\\w-]{32}$/.test(input.value))`
+        )
+      )
+      .toBe(true);
     await expect(screen.getByText("CI deploys").first()).toBeVisible();
   }
 );
