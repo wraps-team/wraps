@@ -81,6 +81,11 @@
     "no console errors",
     "no failed editor requests"
   ],
-  "skip": {},
+  "skip": {
+    "firefox": {
+      "click into the canvas while picked up: the row goes back": "no blur reaches the page in Playwright's Firefox",
+      "click into the canvas while picked up: the outline takes no focus back": "no blur reaches the page in Playwright's Firefox"
+    }
+  },
   "known": {}
 }

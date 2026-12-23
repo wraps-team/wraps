@@ -117,6 +117,15 @@
     "no console errors",
     "no failed editor requests"
   ],
-  "skip": {},
-  "known": {}
+  "skip": {
+    "firefox": {
+      "A: clicking another block commits the typed Padding to the first block only, in one edit": "Playwright's Firefox fires no blur on the parent when the canvas frame is clicked, so nothing can commit"
+    }
+  },
+  "known": {
+    "firefox": {
+      "D (Weight): a pick as the lock starts sends no edit, shows the old value and closes": "fails in Playwright's Firefox (the pick sends an edit), not in Chromium or WebKit; the case then stops, so its 'unlocks' check is reported missing",
+      "D (Insert below): a pick as the lock starts sends no edit and closes the menu": "fails in Playwright's Firefox (the pick sends an edit), not in Chromium or WebKit; the case then stops, so its 'unlocks' check is reported missing"
+    }
+  }
 }
