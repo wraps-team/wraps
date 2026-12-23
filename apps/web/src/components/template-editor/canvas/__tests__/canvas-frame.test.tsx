@@ -40,6 +40,7 @@ function mount(selectedId: string | null = null) {
     onHover: vi.fn(),
     onUndo: vi.fn(),
     onSlash: vi.fn<(id: string, anchor: SlashAnchor) => void>(),
+    onSlashUnresolved: vi.fn<(anchor: SlashAnchor) => void>(),
     edits: editHandlers(),
   };
   const view = render(<CanvasFrame {...props} />);
@@ -299,6 +300,18 @@ describe("CanvasFrame", () => {
     expect(props.onSlash).not.toHaveBeenCalled();
     send(slash);
     expect(props.onSlash).toHaveBeenCalledTimes(1);
+  });
+
+  it("reports a slash from this render whose block it can't name, without an id", () => {
+    const { iframe, props, send } = mount();
+    const slash = { type: "wraps-canvas:slash", id: "9.9#zz", rect: RECT };
+    post({ ...slash, nonce: "guess" }, iframe.contentWindow);
+    send({ ...slash, extra: 1 });
+    expect(props.onSlashUnresolved).not.toHaveBeenCalled();
+    send(slash);
+    expect(props.onSlash).not.toHaveBeenCalled();
+    const [anchor] = props.onSlashUnresolved.mock.calls[0] ?? [];
+    expect(anchor?.frame()).toBe(iframe);
   });
 
   /** The anchor passed for a slash with `rect`, and the box of the frame it reads. */

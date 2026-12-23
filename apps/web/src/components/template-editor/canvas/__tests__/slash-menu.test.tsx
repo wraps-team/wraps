@@ -120,8 +120,8 @@ async function mount(ms = template(BLOCKS)) {
         ([m]) => (m as { type?: string }).type === "wraps-canvas:slash-request"
       ).length,
     /** The frame's `slash` for a block: its key press, or its answer. */
-    async slash(blockId: string) {
-      frameSays({ type: "wraps-canvas:slash", id: blockId, rect: RECT });
+    async slash(blockId: string, rect = RECT) {
+      frameSays({ type: "wraps-canvas:slash", id: blockId, rect });
       await flush();
     },
   };
@@ -224,6 +224,205 @@ describe("the insert menu", () => {
     ]);
     expect(focused()).toBe(frame());
     expect(view.asked()).toBe(0);
+  });
+
+  /**
+   * As seen in Firefox 162: focus() on a frame does nothing while the key that
+   * closed the menu is still being dispatched.
+   */
+  function refuseFocusDuringKeys() {
+    let dispatching = false;
+    const mark = () => {
+      dispatching = true;
+      setTimeout(() => {
+        dispatching = false;
+      });
+    };
+    window.addEventListener("keydown", mark, true);
+    const target = frame();
+    const focus = vi.fn(() => {
+      if (!dispatching) {
+        HTMLElement.prototype.focus.call(target);
+      }
+    });
+    target.focus = focus;
+    return {
+      focus,
+      off: () => window.removeEventListener("keydown", mark, true),
+    };
+  }
+
+  it.each([
+    ["on Escape", "Escape"],
+    ["after a pick", "Enter"],
+  ])(
+    "gets focus back to the frame %s, once the key has been handled",
+    async (_, key) => {
+      const view = await mount();
+      await slashFromFrame(view, view.id("Text"));
+      const firefox = refuseFocusDuringKeys();
+      press(key);
+      await flush();
+      await flush();
+      expect(menu()).toBeNull();
+      expect(focused()).toBe(frame());
+      firefox.off();
+    }
+  );
+
+  it("leaves focus where the person went in the meantime", async () => {
+    const view = await mount();
+    await slashFromFrame(view, view.id("Text"));
+    press("Escape");
+    const button = screen.getByRole("button", { name: "Mobile" });
+    act(() => button.focus());
+    await flush();
+    await flush();
+    expect(focused()).toBe(button);
+  });
+
+  it("leaves focus off the frame after a press elsewhere on the page", async () => {
+    const view = await mount();
+    await slashFromFrame(view, view.id("Text"));
+    fireEvent.pointerDown(document.body);
+    fireEvent.pointerUp(document.body);
+    fireEvent.click(document.body);
+    await flush();
+    await flush();
+    expect(menu()).toBeNull();
+    expect(focused()).not.toBe(frame());
+  });
+
+  it("asks nothing of the frame once the view is gone", async () => {
+    const view = await mount();
+    await slashFromFrame(view, view.id("Text"));
+    const firefox = refuseFocusDuringKeys();
+    press("Escape");
+    view.unmount();
+    await flush();
+    await flush();
+    expect(firefox.focus).not.toHaveBeenCalled();
+    firefox.off();
+  });
+
+  describe("scrolls the canvas to the block and its menu", () => {
+    /** The pane shows y 100 to 500; the frame's box starts at `frameTop`. */
+    async function openAt(frameTop: number, y: number, height: number) {
+      const view = await mount();
+      const pane = frame().closest('[data-slot="canvas-pane"]') as HTMLElement;
+      Object.defineProperty(pane, "scrollTop", { value: 0, writable: true });
+      pane.getBoundingClientRect = () => new DOMRect(0, 100, 600, 400);
+      frame().getBoundingClientRect = () => new DOMRect(0, frameTop, 600, 3000);
+      return {
+        view,
+        pane,
+        slash: () =>
+          view.slash(view.id("Text"), { x: 0, y, width: 200, height }),
+      };
+    }
+
+    // The menu needs 340px under the block, so the block's lower edge fits
+    // between y 108 and 160.
+    it.each([
+      ["below the fold", 100, 1000, 40, 980],
+      ["scrolled out above", -900, 100, 40, -868],
+      ["already in place", 100, 0, 40, 0],
+      ["taller than the pane", 100, 0, 1500, 1440],
+    ])("a block %s", async (_, frameTop, y, height, by) => {
+      const { pane, slash } = await openAt(frameTop, y, height);
+      fireEvent.click(item("Text one"));
+      await flush();
+      act(() => frame().focus());
+      await slash();
+      expect(menu()).not.toBeNull();
+      expect(pane.scrollTop).toBe(by);
+    });
+
+    it("but not for a slash it doesn't honour", async () => {
+      const { pane, slash } = await openAt(100, 1000, 40);
+      fireEvent.click(item("Text one"));
+      await flush();
+      screen.getByLabelText("Font size").focus();
+      await slash();
+      expect(menu()).toBeNull();
+      expect(pane.scrollTop).toBe(0);
+    });
+  });
+
+  describe("says to wait while the preview is catching up", () => {
+    const WAIT = "Wait for the preview to update";
+
+    it("for a slash in the dashboard, and clears once the edit lands", async () => {
+      const view = await mount();
+      fireEvent.click(item("Text one"));
+      await flush();
+      const release = view.hold();
+      fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+      await flush();
+      const toolbar = screen.getByRole("button", { name: "Desktop" });
+      act(() => toolbar.focus());
+      press("/");
+      expect(screen.getByText(WAIT)).toBeTruthy();
+      expect(view.asked()).toBe(0);
+      await release();
+      await rendered(view, 2);
+      expect(screen.queryByText(WAIT)).toBeNull();
+    });
+
+    it("for a slash in the frame while an edit is out", async () => {
+      const view = await mount();
+      fireEvent.click(item("Text one"));
+      await flush();
+      const release = view.hold();
+      fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+      await flush();
+      act(() => frame().focus());
+      await view.slash(view.id("Text"));
+      expect(screen.getByText(WAIT)).toBeTruthy();
+      expect(menu()).toBeNull();
+      await release();
+    });
+
+    it("for a slash in the frame before the render of a landed edit", async () => {
+      const view = await mount();
+      fireEvent.click(item("Text one"));
+      await flush();
+      const stale = view.id("Button");
+      view.stickRenders();
+      fireEvent.click(screen.getByRole("button", { name: "Move down" }));
+      await landed();
+      await flush();
+      act(() => frame().focus());
+      await view.slash(stale);
+      expect(screen.getByText(WAIT)).toBeTruthy();
+      expect(menu()).toBeNull();
+    });
+
+    it("but not for a slash nobody pressed", async () => {
+      const view = await mount();
+      fireEvent.click(item("Text one"));
+      await flush();
+      const release = view.hold();
+      fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+      await flush();
+      await view.slash(view.id("Text"));
+      expect(screen.queryByText(WAIT)).toBeNull();
+      await release();
+    });
+
+    it("but never over why the template couldn't be read", async () => {
+      const view = await mount();
+      fireEvent.click(item("Text one"));
+      await flush();
+      view.failTree(10);
+      fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+      const why = () => screen.queryByText(/Couldn't reload the template/);
+      await waitFor(() => expect(why()).not.toBeNull());
+      act(() => frame().focus());
+      await view.slash(view.id("Text"));
+      expect(why()).not.toBeNull();
+      expect(screen.queryByText(WAIT)).toBeNull();
+    });
   });
 
   it("closes on Escape with no edit, gives focus back, and opens again", async () => {

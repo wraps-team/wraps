@@ -196,6 +196,8 @@ type CanvasFrameProps = {
   onUndo: () => void;
   /** The frame's `/` on a block, or its answer to `slash-request`. */
   onSlash?: (id: string, anchor: SlashAnchor) => void;
+  /** A `slash` for a block `resolveId` can't name: the frame is behind. */
+  onSlashUnresolved?: (anchor: SlashAnchor) => void;
   edits?: FrameEditHandlers;
 };
 
@@ -216,6 +218,7 @@ export function CanvasFrame({
   onHover,
   onUndo,
   onSlash,
+  onSlashUnresolved,
   edits,
 }: CanvasFrameProps) {
   const frameRef = useRef<HTMLIFrameElement>(null);
@@ -236,6 +239,7 @@ export function CanvasFrame({
     onHover,
     onUndo,
     onSlash,
+    onSlashUnresolved,
     edits,
     frame,
   };
@@ -280,16 +284,19 @@ export function CanvasFrame({
           return;
         case "wraps-canvas:slash": {
           const id = cb.resolveId(m.id);
-          if (id !== null) {
-            cb.onSlash?.(id, {
-              getBoundingClientRect: () => {
-                const now = frameRef.current;
-                return now
-                  ? placeInFrame(now.getBoundingClientRect(), m.rect)
-                  : new DOMRect();
-              },
-              frame: () => frameRef.current,
-            });
+          const anchor: SlashAnchor = {
+            getBoundingClientRect: () => {
+              const now = frameRef.current;
+              return now
+                ? placeInFrame(now.getBoundingClientRect(), m.rect)
+                : new DOMRect();
+            },
+            frame: () => frameRef.current,
+          };
+          if (id === null) {
+            cb.onSlashUnresolved?.(anchor);
+          } else {
+            cb.onSlash?.(id, anchor);
           }
           return;
         }

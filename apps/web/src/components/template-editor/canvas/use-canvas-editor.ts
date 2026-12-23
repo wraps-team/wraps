@@ -1552,6 +1552,13 @@ function createSession(queryClient: QueryClient, initial: Options) {
         loseText();
       }
     },
+    /** A `/` came while the preview was behind the template. */
+    waitForPreview() {
+      // An unread tree already says why the preview is behind.
+      if (!state.treeStale) {
+        set({ notice: { tone: "info", message: NOTICES.waitForPreview } });
+      }
+    },
     /**
      * Asks the frame where the selected block is (it answers with `slash`).
      * False when there is no loaded frame to ask.
@@ -1771,6 +1778,7 @@ export function useCanvasEditor(options: Options) {
     undo: session.undo,
     requestEdit: session.requestEdit,
     requestSlash: session.requestSlash,
+    waitForPreview: session.waitForPreview,
     /** The frame's text-edit messages and its handle (`CanvasFrame`'s `edits`). */
     frameEdits,
     /** Keep the open draft now (a view switch); resolves false when it is still open. */

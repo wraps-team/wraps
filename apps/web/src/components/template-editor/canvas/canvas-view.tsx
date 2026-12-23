@@ -226,7 +226,10 @@ export function CanvasView({
               ) : null}
             </div>
           ) : null}
-          <div className="min-h-0 flex-1 overflow-auto p-6">
+          <div
+            className="min-h-0 flex-1 overflow-auto p-6"
+            data-slot="canvas-pane"
+          >
             {canvas.frame.html === null ? (
               <Centered>
                 <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
@@ -237,6 +240,7 @@ export function CanvasView({
                 html={canvas.frame.html}
                 onSelect={slash.onSelect}
                 onSlash={slash.onSlash}
+                onSlashUnresolved={slash.onSlashUnresolved}
                 onUndo={canvas.undo}
                 resolveId={resolveId}
                 selectedId={canvas.selectedId}

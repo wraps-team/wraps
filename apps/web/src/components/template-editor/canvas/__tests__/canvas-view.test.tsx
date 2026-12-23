@@ -233,20 +233,23 @@ describe("CanvasView", () => {
     }
   );
 
-  it("a slash in the view asks the frame, but not one typed inside a dialog", () => {
-    hookState = { shifted: false, stale: false };
-    selectedId = "0.0#h";
-    view();
-    const button = screen.getByRole("button", { name: "Desktop" });
-    // A dialog the view renders, or one portaled out of it.
-    button.parentElement?.setAttribute("role", "dialog");
-    button.focus();
-    fireEvent.keyDown(button, { key: "/" });
-    expect(requestSlash).not.toHaveBeenCalled();
-    button.parentElement?.removeAttribute("role");
-    fireEvent.keyDown(button, { key: "/" });
-    expect(requestSlash).toHaveBeenCalledTimes(1);
-  });
+  it.each(["dialog", "listbox", "menu", "combobox"])(
+    "a slash in the view asks the frame, but not one typed inside a %s",
+    (role) => {
+      hookState = { shifted: false, stale: false };
+      selectedId = "0.0#h";
+      view();
+      const button = screen.getByRole("button", { name: "Desktop" });
+      // One the view renders, or one portaled out of it.
+      button.parentElement?.setAttribute("role", role);
+      button.focus();
+      fireEvent.keyDown(button, { key: "/" });
+      expect(requestSlash).not.toHaveBeenCalled();
+      button.parentElement?.removeAttribute("role");
+      fireEvent.keyDown(button, { key: "/" });
+      expect(requestSlash).toHaveBeenCalledTimes(1);
+    }
+  );
 
   it("a frame click on an id the tree has selects it, unless the frame is shifted", async () => {
     hookState = { shifted: false, stale: false };
