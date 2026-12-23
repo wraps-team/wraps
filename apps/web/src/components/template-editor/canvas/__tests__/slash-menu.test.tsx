@@ -15,7 +15,7 @@ import {
   within,
 } from "@testing-library/react";
 import type { ComponentProps } from "react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { CanvasView } from "../canvas-view";
 import { engineApi } from "./engine-api";
 import { byTag, canvasTree, template } from "./engine-tree";
@@ -76,8 +76,22 @@ function frameSays(data: Record<string, unknown>) {
   });
 }
 
-async function mount(ms = template(BLOCKS)) {
+/**
+ * `holdRender` mounts with the first render still out, so there is no frame
+ * yet; `load: false` leaves the frame's document unloaded.
+ */
+async function mount(
+  ms = template(BLOCKS),
+  { holdRender = false, load = true } = {}
+) {
   const api = engineApi(ms);
+  const releaseRender = holdRender ? api.holdRenders() : () => undefined;
+  // jsdom loads an iframe by itself; swallow that to keep the frame unloaded.
+  const swallow = (e: Event) => e.stopPropagation();
+  if (!load) {
+    document.addEventListener("load", swallow, true);
+    onTestFinished(() => document.removeEventListener("load", swallow, true));
+  }
   const flushRef: ComponentProps<typeof CanvasView>["flushRef"] = {
     current: null,
   };
@@ -98,11 +112,21 @@ async function mount(ms = template(BLOCKS)) {
     </QueryClientProvider>
   );
   await screen.findByRole("tree", { name: "Outline" });
-  await screen.findByTitle("Template canvas");
-  const posted = vi.spyOn(frame().contentWindow as Window, "postMessage");
-  act(() => {
-    frame().dispatchEvent(new Event("load"));
-  });
+  if (!holdRender) {
+    await screen.findByTitle("Template canvas");
+  }
+  const posted = holdRender
+    ? undefined
+    : vi.spyOn(frame().contentWindow as Window, "postMessage");
+  const loadFrame = () => {
+    document.removeEventListener("load", swallow, true);
+    act(() => {
+      frame().dispatchEvent(new Event("load"));
+    });
+  };
+  if (load && !holdRender) {
+    loadFrame();
+  }
   /** The id of the `nth` block with this tag, as the template is now. */
   const id = (tag: string, nth = 0) => byTag(canvasTree(api.ms()), tag, nth).id;
   return {
@@ -110,15 +134,17 @@ async function mount(ms = template(BLOCKS)) {
     ...view,
     id,
     posted,
+    loadFrame,
+    releaseRender,
     keep: () =>
       act(async () => {
         await flushRef.current?.();
       }),
     /** How often the frame was asked where its selected block is. */
     asked: () =>
-      posted.mock.calls.filter(
+      posted?.mock.calls.filter(
         ([m]) => (m as { type?: string }).type === "wraps-canvas:slash-request"
-      ).length,
+      ).length ?? 0,
     /** The frame's `slash` for a block: its key press, or its answer. */
     async slash(blockId: string, rect = RECT) {
       frameSays({ type: "wraps-canvas:slash", id: blockId, rect });
@@ -299,7 +325,7 @@ describe("the insert menu", () => {
     expect(focused()).not.toBe(frame());
   });
 
-  it("asks nothing of the frame once the view is gone", async () => {
+  it("focuses nothing when the view unmounts just after an Escape", async () => {
     const view = await mount();
     await slashFromFrame(view, view.id("Text"));
     const firefox = refuseFocusDuringKeys();
@@ -389,12 +415,100 @@ describe("the insert menu", () => {
       await release();
     });
 
+    it("until the first render lands", async () => {
+      const view = await mount(template(BLOCKS), { holdRender: true });
+      fireEvent.click(item("Text one"));
+      await flush();
+      act(() => screen.getByRole("button", { name: "Desktop" }).focus());
+      press("/");
+      expect(screen.getByText(WAIT)).toBeTruthy();
+      view.releaseRender();
+      await screen.findByTitle("Template canvas");
+      expect(screen.queryByText(WAIT)).toBeNull();
+    });
+
+    it("until a frame that hadn't loaded loads", async () => {
+      const view = await mount(template(BLOCKS), { load: false });
+      fireEvent.click(item("Text one"));
+      await flush();
+      act(() => screen.getByRole("button", { name: "Desktop" }).focus());
+      press("/");
+      expect(screen.getByText(WAIT)).toBeTruthy();
+      view.loadFrame();
+      expect(screen.queryByText(WAIT)).toBeNull();
+    });
+
+    it("still, when a frame loads while an edit is out", async () => {
+      const view = await mount(template(BLOCKS), { load: false });
+      fireEvent.click(item("Text one"));
+      await flush();
+      const release = view.hold();
+      fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+      await flush();
+      act(() => screen.getByRole("button", { name: "Desktop" }).focus());
+      press("/");
+      view.loadFrame();
+      expect(screen.getByText(WAIT)).toBeTruthy();
+      await release();
+    });
+
+    it("still, when a render lands while an edit is out", async () => {
+      const view = await mount(template(BLOCKS), { holdRender: true });
+      fireEvent.click(item("Text one"));
+      await flush();
+      const release = view.hold();
+      fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+      await flush();
+      act(() => screen.getByRole("button", { name: "Desktop" }).focus());
+      press("/");
+      view.releaseRender();
+      await screen.findByTitle("Template canvas");
+      expect(screen.getByText(WAIT)).toBeTruthy();
+      await release();
+    });
+
+    it("still, when a frame loads that is behind the template", async () => {
+      const view = await mount(template(BLOCKS), { load: false });
+      fireEvent.click(item("Text one"));
+      await flush();
+      view.holdRenders();
+      fireEvent.click(screen.getByRole("button", { name: "Move down" }));
+      await landed();
+      await flush();
+      act(() => screen.getByRole("button", { name: "Desktop" }).focus());
+      press("/");
+      view.loadFrame();
+      expect(screen.getByText(WAIT)).toBeTruthy();
+    });
+
+    it("but never over a save that failed", async () => {
+      const view = await mount();
+      fireEvent.click(item("Text one"));
+      await flush();
+      view.holdRenders();
+      fireEvent.click(screen.getByRole("button", { name: "Move down" }));
+      await landed();
+      await flush();
+      view.failKeep(409);
+      await view.keep();
+      await flush();
+      // Dropping the draft cleared the selection.
+      fireEvent.click(item("Text one"));
+      await flush();
+      const failed = /last unsaved edits were dropped/;
+      expect(screen.getByText(failed)).toBeTruthy();
+      act(() => screen.getByRole("button", { name: "Desktop" }).focus());
+      press("/");
+      expect(screen.getByText(failed)).toBeTruthy();
+      expect(screen.queryByText(WAIT)).toBeNull();
+    });
+
     it("for a slash in the frame before the render of a landed edit", async () => {
       const view = await mount();
       fireEvent.click(item("Text one"));
       await flush();
       const stale = view.id("Button");
-      view.stickRenders();
+      const releaseRender = view.holdRenders();
       fireEvent.click(screen.getByRole("button", { name: "Move down" }));
       await landed();
       await flush();
@@ -402,6 +516,10 @@ describe("the insert menu", () => {
       await view.slash(stale);
       expect(screen.getByText(WAIT)).toBeTruthy();
       expect(menu()).toBeNull();
+      releaseRender();
+      // Not `waitFor`: the idle keep would clear the notice too, seconds later.
+      await rendered(view, 2);
+      expect(screen.queryByText(WAIT)).toBeNull();
     });
 
     it("but not for a slash nobody pressed", async () => {

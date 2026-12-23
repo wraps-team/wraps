@@ -446,6 +446,17 @@ function createSession(queryClient: QueryClient, initial: Options) {
   let visibleDue = false;
   let channel: FrameChannel | null = null;
 
+  /** Takes back "wait for the preview" once nothing is left to wait for. */
+  function previewCaughtUp() {
+    const { frame, notice, structuralPending } = state;
+    if (
+      notice?.message === NOTICES.waitForPreview &&
+      !(frame.stale || frame.shifted || structuralPending)
+    ) {
+      set({ notice: null });
+    }
+  }
+
   /** Queues a task that may shift paths; edits are refused until it settles. */
   function enqueueStructural(task: () => Promise<void>): Promise<void> {
     structural += 1;
@@ -730,6 +741,9 @@ function createSession(queryClient: QueryClient, initial: Options) {
             retryable: false,
           },
         });
+        if (current) {
+          previewCaughtUp();
+        }
         return;
       }
       renderFailed(
@@ -1554,8 +1568,9 @@ function createSession(queryClient: QueryClient, initial: Options) {
     },
     /** A `/` came while the preview was behind the template. */
     waitForPreview() {
-      // An unread tree already says why the preview is behind.
-      if (!state.treeStale) {
+      // An unread tree already says why the preview is behind, and an error
+      // matters more.
+      if (!state.treeStale && state.notice?.tone !== "error") {
         set({ notice: { tone: "info", message: NOTICES.waitForPreview } });
       }
     },
@@ -1648,6 +1663,7 @@ function createSession(queryClient: QueryClient, initial: Options) {
      */
     frameLoaded() {
       loseText();
+      previewCaughtUp();
     },
     islandError(message: string) {
       if (text) {

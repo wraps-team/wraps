@@ -31,7 +31,7 @@ export function engineApi(first: ModuleSet) {
   /** The next keep answers this instead, and the template is `now`. */
   let keepReply: { status: 404 | 409; now: ModuleSet } | null = null;
   let unreadable = false;
-  let renderStuck = false;
+  let rendersHeld: Promise<void> | null = null;
   const discard = (): Reply => {
     gone = null;
     ms = start;
@@ -106,9 +106,7 @@ export function engineApi(first: ModuleSet) {
       return ok({ turnId: "t", bundleHash: bundleHash(ms) });
     }
     if (path === "/render") {
-      if (renderStuck) {
-        return new Promise<Reply>(() => {});
-      }
+      await rendersHeld;
       return ok({ html: "<p>rendered</p>", issues: [] });
     }
     return ok({});
@@ -146,9 +144,16 @@ export function engineApi(first: ModuleSet) {
     failKeep(status: 404 | 409, now: ModuleSet = start) {
       keepReply = { status, now };
     },
-    /** No render answers from now on: the preview stays behind the template. */
-    stickRenders() {
-      renderStuck = true;
+    /**
+     * No render answers until the result is called: the preview stays behind
+     * the template.
+     */
+    holdRenders() {
+      let release!: () => void;
+      rendersHeld = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      return release;
     },
     /** The next op lands, but its reply can't be read. */
     garbleNextOp() {
