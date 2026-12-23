@@ -771,6 +771,32 @@ const CLI_ERROR_SECTIONS: ErrorSection[] = [
           "Use --force to overwrite: wraps email templates init --force",
       },
       {
+        code: "NOT_AVAILABLE",
+        message:
+          "Migrating template variables is not available for this account",
+        solution:
+          "Raised by wraps email templates migrate-variables. If you belong to several organizations, check org in wraps/wraps.config.ts; an API key uses its own organization. If you set WRAPS_API_URL or run your own API, check the address and that its version has this command",
+      },
+      {
+        code: "MIGRATION_INCOMPLETE",
+        message: "<n> file(s) could not be migrated",
+        solution:
+          "Read each file's reason in the output (error in data.files with --json)",
+      },
+      {
+        code: "UNSUPPORTED_TEMPLATES_DIR",
+        message: 'A templatesDir other than "./templates" isn\'t supported',
+        solution:
+          'wraps email templates migrate-variables needs templatesDir to be "./templates" in wraps/wraps.config.ts',
+      },
+      {
+        code: "IMPORTS_UNREADABLE",
+        message:
+          "The imports can't be relied on: a file won't bundle, imports by the project's own package name or by a path built from a variable, two names differ only in case, or package.json can't be read",
+        solution:
+          "Fix what the message names: the imports or syntax errors, a literal relative path for each import, rename one of the two, or fix package.json. Then run wraps email templates migrate-variables again",
+      },
+      {
         code: "LIBRARY_CONFLICT",
         message: "<path> was changed since your last push or pull",
         solution:
@@ -820,6 +846,35 @@ const CLI_ERROR_SECTIONS: ErrorSection[] = [
     id: "cli-usage-automation",
     title: "CLI Usage & Automation",
     rows: [
+      {
+        code: "FORBIDDEN",
+        message: "The API refused the request as not permitted (403)",
+        solution:
+          "Check that your role or API key scopes include the permission the command needs. Reading templates needs the API key scope campaigns:read",
+      },
+      {
+        code: "RATE_LIMITED",
+        message: "Too many requests (429)",
+        solution: "Wait a minute, then run the command again",
+      },
+      {
+        code: "NETWORK_ERROR",
+        message: "Could not reach the Wraps API",
+        solution:
+          "Check your network connection and WRAPS_API_URL, then run the command again",
+      },
+      {
+        code: "SERVER_ERROR",
+        message: "The Wraps API failed with a server error",
+        solution: "Run the command again. If it keeps failing, contact support",
+      },
+      {
+        code: "API_ERROR",
+        message:
+          "The Wraps API refused the request, or sent a response the CLI could not read",
+        solution:
+          "Update the CLI and run the command again. If it keeps failing, contact support",
+      },
       {
         code: "NON_INTERACTIVE_INPUT",
         message: "<what> is required in non-interactive mode",

@@ -122,6 +122,7 @@ import {
 } from "./commands/email/suppressions.js";
 // Email commands
 import { templatesInit } from "./commands/email/templates/init.js";
+import { templatesMigrateVariables } from "./commands/email/templates/migrate-variables.js";
 import { templatesPreview } from "./commands/email/templates/preview.js";
 import { templatesPush } from "./commands/email/templates/push.js";
 import {
@@ -443,6 +444,9 @@ function showHelp() {
   );
   console.log(
     `  ${pc.cyan("email templates preview")} Preview templates in browser`
+  );
+  console.log(
+    `  ${pc.cyan("email templates migrate-variables")} [files...]  Preview {{name}} strings as React props (changes no template or library file)`
   );
   console.log(
     `  ${pc.cyan("push")}                  ${pc.dim("(alias for email templates push)")}\n`
@@ -811,6 +815,7 @@ const [primaryCommand, subCommand] = sub;
 /** Commands whose trailing positionals are a list (`<id...>`, `<email...>`). */
 const VARIADIC_COMMANDS = new Set([
   "email templates delete",
+  "email templates migrate-variables",
   "email suppressions add",
 ]);
 
@@ -1643,6 +1648,14 @@ async function run() {
               });
               break;
 
+            case "migrate-variables":
+              await templatesMigrateVariables({
+                files: sub.slice(3),
+                token: flags.token,
+                argv: process.argv.slice(2),
+              });
+              break;
+
             case "preview":
               await templatesPreview({
                 port: flags.port,
@@ -1655,7 +1668,7 @@ async function run() {
               throw errors.unknownCommand(
                 "templates command",
                 templatesSubCommand,
-                "Available commands: init, push, preview, list, get, pull, publish, duplicate, delete"
+                "Available commands: init, push, preview, list, get, pull, publish, duplicate, delete, migrate-variables"
               );
           }
           break;

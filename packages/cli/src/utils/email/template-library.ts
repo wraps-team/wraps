@@ -8,8 +8,8 @@
  * contents in a message: paths only.
  */
 import { createHash } from "node:crypto";
-import { readFile, realpath } from "node:fs/promises";
-import { join, relative, sep } from "node:path";
+import { lstat, readdir, readFile, realpath } from "node:fs/promises";
+import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
 import type { UsableApiTarget } from "../shared/api-target.js";
 import { WrapsError } from "../shared/errors.js";
 import type { LockfileLibraryEntry } from "../shared/lockfile.js";
@@ -40,14 +40,29 @@ export type LibraryDiscovery = {
   ignored: Array<{ path: string; reason: string }>;
 };
 
-type ImportGraph = Record<string, { imports: Array<{ path: string }> }>;
+type ImportGraph = Record<
+  string,
+  { imports: Array<{ path: string; external?: boolean }> }
+>;
 
 const slugOf = (file: string) => file.replace(/\.tsx?$/, "");
+
+type BuildOptions = import("esbuild").BuildOptions;
+
+/**
+ * Keep every import the server's parser counts: all but `import type`. Without
+ * this, esbuild drops the ones whose names are only used as types. It replaces
+ * the project's tsconfig, path aliases included.
+ */
+const EVERY_IMPORT: BuildOptions["tsconfigRaw"] = {
+  compilerOptions: { verbatimModuleSyntax: true },
+};
 
 /** The import graph of these entries, keyed by path relative to `root`. */
 async function bundleGraph(
   root: string,
-  entries: string[]
+  entries: string[],
+  tsconfigRaw: BuildOptions["tsconfigRaw"]
 ): Promise<ImportGraph> {
   const { build } = await import("esbuild");
   const result = await build({
@@ -62,9 +77,7 @@ async function bundleGraph(
     jsx: "automatic",
     // Only relative files can be library files.
     packages: "external",
-    // Keep every import the server's parser counts: all but `import type`.
-    // Without this, esbuild drops the ones whose names are only used as types.
-    tsconfigRaw: { compilerOptions: { verbatimModuleSyntax: true } },
+    tsconfigRaw,
     logLevel: "silent",
   });
   return result.metafile.inputs;
@@ -72,26 +85,201 @@ async function bundleGraph(
 
 /**
  * One esbuild pass over every template. A template that doesn't bundle fails
- * the whole pass, so then each is bundled alone and the broken one is left out
- * (compiling it reports the error).
+ * the whole pass, so then each is bundled alone, and the broken one is left out
+ * of `graph` and named in `failed` (push's compile step reports the error).
  */
 async function importGraph(
   root: string,
-  entries: string[]
-): Promise<ImportGraph> {
+  entries: string[],
+  tsconfigRaw: BuildOptions["tsconfigRaw"]
+): Promise<{ graph: ImportGraph; failed: string[] }> {
   try {
-    return await bundleGraph(root, entries);
+    return {
+      graph: await bundleGraph(root, entries, tsconfigRaw),
+      failed: [],
+    };
     // baseline:allow-next-line no-swallowed-errors — retried entry by entry below
   } catch {
     const graph: ImportGraph = {};
+    const failed: string[] = [];
     for (const entry of entries) {
       try {
-        Object.assign(graph, await bundleGraph(root, [entry]));
-        // baseline:allow-next-line no-swallowed-errors — the compile step reports this template
-      } catch {}
+        Object.assign(graph, await bundleGraph(root, [entry], tsconfigRaw));
+        // baseline:allow-next-line no-swallowed-errors — named in `failed`
+      } catch {
+        failed.push(entry);
+      }
     }
-    return graph;
+    return { graph, failed };
   }
+}
+
+type TemplateImporters = {
+  /** Template file name → the files that import it, relative to `wraps/`. */
+  importers: Map<string, string[]>;
+  /** Templates, relative to `wraps/`, whose imports couldn't be read. */
+  unreadable: string[];
+  /**
+   * Imports the graph can't follow: the project's own package name, and a path
+   * built from a variable (esbuild's pattern for it, such as `./**\/*.tsx`).
+   */
+  unfollowed: Array<{ importer: string; specifier: string }>;
+  /** Names that differ only in case, relative to `wraps/`. */
+  twins: string[][];
+};
+
+/**
+ * The nearest package.json at or above `dir`: its `name`, if it has one, or
+ * why it can't be read. Without it an import by that name would go unnoticed.
+ */
+export async function ownPackage(
+  dir: string
+): Promise<{ name?: string; broken?: { file: string; reason: string } }> {
+  for (let at = await realpath(dir); ; at = dirname(at)) {
+    const file = join(at, "package.json");
+    try {
+      const text = await readFile(file, "utf-8");
+      // npm accepts a byte order mark; JSON.parse doesn't.
+      const name = JSON.parse(text.replace(/^\uFEFF/, ""))?.name;
+      return typeof name === "string" && name ? { name } : {};
+    } catch (err) {
+      const { code, message } = err as NodeJS.ErrnoException;
+      if (code !== "ENOENT") {
+        return { broken: { file, reason: code ?? message } };
+      }
+      if (at === dirname(at)) {
+        return {};
+      }
+    }
+  }
+}
+
+/** A folder's entries. Something in the graph that isn't a file has none. */
+async function entriesOf(dir: string): Promise<string[]> {
+  try {
+    return await readdir(dir);
+  } catch (err) {
+    const { code = "" } = err as NodeJS.ErrnoException;
+    if (["ENOENT", "ENOTDIR", "ENAMETOOLONG"].includes(code)) {
+      return [];
+    }
+    throw err;
+  }
+}
+
+/**
+ * Names that differ only in case, for each file and, inside `top`, each folder
+ * above it. esbuild reads one of such a pair, so what it says a file imports
+ * can't be trusted.
+ */
+async function caseTwins(files: string[], top: string): Promise<string[][]> {
+  const listings = new Map<string, string[]>();
+  const twins = new Map<string, string[]>();
+  for (const file of files) {
+    const fromTop = relative(top, file);
+    const inside = !(fromTop.startsWith("..") || isAbsolute(fromTop));
+    let at = file;
+    do {
+      const dir = dirname(at);
+      const names = listings.get(dir) ?? (await entriesOf(dir));
+      listings.set(dir, names);
+      const lower = basename(at).toLowerCase();
+      const same = names.filter((n) => n.toLowerCase() === lower).sort();
+      if (same.length > 1) {
+        twins.set(
+          join(dir, lower),
+          same.map((n) => join(dir, n))
+        );
+      }
+      at = dir;
+    } while (inside && at !== top);
+  }
+  return [...twins.values()];
+}
+
+/**
+ * Who imports each template: other templates, and the files templates import.
+ *
+ * Two passes, because neither sees everything. The first keeps imports that are
+ * never used but ignores path aliases; the second reads the project's tsconfig,
+ * as push's compile does, and resolves them.
+ */
+export async function templateImporters(input: {
+  wrapsDir: string;
+  templatesDir: string;
+  /** Every template file name in `templatesDir`. */
+  templates: string[];
+  /** The project's own package name, from `ownPackage`. */
+  own?: string;
+}): Promise<TemplateImporters> {
+  const root = await realpath(input.wrapsDir);
+  // The graph names files by their real path. Lower case, so an import that
+  // differs only in case (one file on macOS) still counts.
+  const keyOf = async (file: string) =>
+    relative(root, await realpath(join(input.templatesDir, file)))
+      .split(sep)
+      .join("/")
+      .toLowerCase();
+  const dir = relative(input.wrapsDir, input.templatesDir).split(sep).join("/");
+  const entries = input.templates.map((file) => `${dir}/${file}`);
+
+  const found = new Map<string, Set<string>>();
+  const unreadable = new Set<string>();
+  const byKey = new Map<string, string>();
+  for (const file of input.templates) {
+    try {
+      const key = await keyOf(file);
+      // A link has its target's key, and is refused on its own account.
+      const entry = await lstat(join(input.templatesDir, file));
+      if (!entry.isSymbolicLink()) {
+        byKey.set(key, file);
+      }
+      // baseline:allow-next-line no-swallowed-errors — a broken link, reported as unreadable
+    } catch {
+      unreadable.add(`${dir}/${file}`);
+    }
+  }
+  const { own } = input;
+  const unfollowed = new Map<string, { importer: string; specifier: string }>();
+  const seen = new Set(entries);
+  for (const tsconfigRaw of [EVERY_IMPORT, undefined]) {
+    const { graph, failed } = await importGraph(root, entries, tsconfigRaw);
+    for (const entry of failed) {
+      unreadable.add(entry);
+    }
+    for (const [importer, { imports }] of Object.entries(graph)) {
+      seen.add(importer);
+      for (const { path, external } of imports) {
+        // A relative `*` pattern is what esbuild makes of a computed `import()`
+        // or `require()`. A literal relative import can be external too (one
+        // that is only a type), so the `*` is what tells them apart.
+        const byName = own && (path === own || path.startsWith(`${own}/`));
+        const byPattern = path.startsWith(".") && path.includes("*");
+        if (external && (byName || byPattern)) {
+          unfollowed.set(`${importer} ${path}`, { importer, specifier: path });
+        }
+        const file = byKey.get(path.toLowerCase());
+        if (file && importer.toLowerCase() !== path.toLowerCase()) {
+          const who = found.get(file) ?? new Set<string>();
+          found.set(file, who.add(importer));
+        }
+      }
+    }
+  }
+  const twins = await caseTwins(
+    [...seen].map((file) => join(root, file)),
+    dirname(root)
+  );
+  return {
+    importers: new Map(
+      [...found].map(([file, who]) => [file, [...who].sort()])
+    ),
+    unreadable: [...unreadable].sort(),
+    unfollowed: [...unfollowed.values()],
+    twins: twins.map((group) =>
+      group.map((file) => relative(root, file).split(sep).join("/"))
+    ),
+  };
 }
 
 /** Every file `entry` imports, itself excluded. */
@@ -121,7 +309,7 @@ export async function discoverLibrary(input: {
   const dir = relative(input.wrapsDir, input.templatesDir).split(sep).join("/");
   const entryOf = (file: string) => (dir ? `${dir}/${file}` : file);
   const entries = new Set(input.templates.map(entryOf));
-  const graph = await importGraph(root, [...entries]);
+  const { graph } = await importGraph(root, [...entries], EVERY_IMPORT);
 
   const imports = new Map<string, Set<string>>();
   const selected = new Set<string>();
@@ -176,11 +364,11 @@ const MAX_RETRY_AFTER_SECONDS = 60;
 const wait = (ms: number) =>
   new Promise<void>((resolve) => setTimeout(resolve, ms));
 
-/** One library request. A 429 is retried after `Retry-After`; anything else is returned. */
-async function libraryFetch(
+/** One templates request. A 429 is retried after `Retry-After`; anything else is returned. */
+export async function templatesFetch(
   { target, orgId, sleep = wait }: LibraryTarget,
   path: string,
-  init: { method?: "GET" | "PUT"; body?: unknown } = {}
+  init: { method?: "GET" | "POST" | "PUT"; body?: unknown } = {}
 ): Promise<Response> {
   for (let attempt = 1; ; attempt++) {
     const response = await fetch(`${target.apiBase}${path}`, {
@@ -294,7 +482,7 @@ export async function listServerLibrary(
 ): Promise<ServerLibrary> {
   const what = "Could not read the server's template library";
   try {
-    const response = await libraryFetch(to, "/v1/templates/library");
+    const response = await templatesFetch(to, "/v1/templates/library");
     if (response.status === 404) {
       return { kind: "absent" };
     }
@@ -323,7 +511,7 @@ export async function getServerLibraryFile(
   let response: Response;
   let body: { source?: unknown } | null = null;
   try {
-    response = await libraryFetch(
+    response = await templatesFetch(
       to,
       `/v1/templates/library/file?${new URLSearchParams({ path })}`
     );
@@ -412,7 +600,7 @@ export async function uploadLibraryFile(
 ): Promise<UploadResult> {
   const what = `Could not upload ${file.path}`;
   try {
-    const response = await libraryFetch(to, "/v1/templates/library/file", {
+    const response = await templatesFetch(to, "/v1/templates/library/file", {
       method: "PUT",
       body: {
         path: file.path,

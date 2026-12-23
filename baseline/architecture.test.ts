@@ -1278,6 +1278,7 @@ describe("cli router forwards region to all AWS commands", () => {
       "templatesInit",
       "templatesPush",
       "templatesPreview",
+      "templatesMigrateVariables",
       "workflowsInit",
       "workflowsValidate",
       "workflowsPush",

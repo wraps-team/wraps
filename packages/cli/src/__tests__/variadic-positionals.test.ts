@@ -76,6 +76,43 @@ describe("variadic positionals reach the handler", () => {
     }
   }, 60_000);
 
+  it("email templates migrate-variables takes every file", () => {
+    // No project here, so it stops at the config: past the positional guard.
+    const { status, json } = runCli([
+      "email",
+      "templates",
+      "migrate-variables",
+      "a.tsx",
+      "b.tsx",
+      "c.tsx",
+      "--json",
+    ]);
+    expect(status).toBe(1);
+    expect(json).toMatchObject({
+      command: "email.templates.migrate-variables",
+      error: { code: "WRAPS_CONFIG_NOT_FOUND" },
+    });
+  }, 60_000);
+
+  it.each([
+    ["--write", "a.tsx", "b.tsx"],
+    ["--wirte", "a.tsx"],
+  ])(
+    "email templates migrate-variables refuses %s",
+    (...args) => {
+      const { status, json } = runCli([
+        "email",
+        "templates",
+        "migrate-variables",
+        ...args,
+        "--json",
+      ]);
+      expect(status).toBe(1);
+      expect(json).toMatchObject({ error: { code: "INVALID_FLAG_USAGE" } });
+    },
+    60_000
+  );
+
   it("email suppressions add takes every address", () => {
     const { status, json } = runCli([
       "email",
