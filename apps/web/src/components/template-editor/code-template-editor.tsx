@@ -22,13 +22,15 @@ import {
   useUnpublishTemplate,
   useUpdateTemplate,
 } from "@/hooks/use-template-queries";
-import type { CompileResult } from "@/lib/compile-template";
+import { type CompileResult, compileTemplate } from "@/lib/compile-template";
 import { renderForPreview } from "@/lib/handlebars";
 import {
   buildSaveSourcePayload,
+  type CompiledTemplateForSave,
   ifMatchFor,
   postSaveSource,
 } from "@/lib/save-source-payload";
+import { BLANK_EMAIL_SOURCE } from "@/lib/starter-templates";
 import { cn } from "@/lib/utils";
 import { useTemplateStore } from "@/stores/template-store";
 import {
@@ -49,7 +51,11 @@ import {
   type CodeTemplateView,
 } from "./code-template-toolbar";
 import { EditorErrorBoundary } from "./editor-error-boundary";
-import { dismissSaveConflictToast } from "./save-conflict-toast";
+import { EmptyTemplateView } from "./empty-template-view";
+import {
+  dismissSaveConflictToast,
+  showSaveConflictToast,
+} from "./save-conflict-toast";
 import type { SaveStatus } from "./save-status-indicator";
 import { VersionHistoryPanel } from "./version-history-panel";
 
@@ -517,15 +523,15 @@ export function CodeTemplateEditor({
     [adoptBase]
   );
 
-  // Handle AI "Apply": save source and update preview. `ifMatch` is the hash
-  // the proposal was generated against (or a 409's, for Overwrite). A conflict
-  // is handed back to the panel, which owns the proposal and its toast.
-  const handleAIApply = useCallback(
+  // Save a whole source compiled here (an AI apply, the blank start): the base
+  // and the cached template follow the saved row. A conflict is handed back;
+  // any other failure throws.
+  const saveCompiledSource = useCallback(
     async (
       source: string,
-      compiled: CompileResult,
+      compiled: CompiledTemplateForSave,
       ifMatch: string | null
-    ): Promise<AIApplyOutcome> => {
+    ) => {
       setSaveStatus("saving");
       try {
         const result = await postSaveSource<Template>(
@@ -561,18 +567,70 @@ export function CodeTemplateEditor({
 
         setSaveStatus("saved");
         setLastSavedAt(new Date());
-        toast.success("Template applied");
-        return { kind: "ok" };
+        return { kind: "ok" as const };
       } catch (error) {
         setSaveStatus("error");
+        throw error;
+      }
+    },
+    [orgSlug, templateId, queryClient, adoptBase]
+  );
+
+  // Handle AI "Apply": save source and update preview. `ifMatch` is the hash
+  // the proposal was generated against (or a 409's, for Overwrite). A conflict
+  // is handed back to the panel, which owns the proposal and its toast.
+  const handleAIApply = useCallback(
+    async (
+      source: string,
+      compiled: CompileResult,
+      ifMatch: string | null
+    ): Promise<AIApplyOutcome> => {
+      try {
+        const result = await saveCompiledSource(source, compiled, ifMatch);
+        if (result.kind === "ok") {
+          toast.success("Template applied");
+        }
+        return result;
+      } catch (error) {
         toast.error("Failed to apply template", {
           description: error instanceof Error ? error.message : "Unknown error",
         });
         return { kind: "error" };
       }
     },
-    [orgSlug, templateId, queryClient, adoptBase]
+    [saveCompiledSource]
   );
+
+  // A template created without a source (Design with AI, the API, MCP) has no
+  // tree for Visual to show. The empty state's button writes the first one.
+  // save-source refuses tiptap templates, so they keep the tree error screen.
+  const isEmpty = base.source === null && template.sourceFormat !== "tiptap";
+  const [startingBlank, setStartingBlank] = useState(false);
+  const handleStartBlank = useCallback(async () => {
+    setStartingBlank(true);
+    try {
+      const compiled = await compileTemplate(BLANK_EMAIL_SOURCE);
+      const result = await saveCompiledSource(
+        BLANK_EMAIL_SOURCE,
+        compiled,
+        ifMatchFor(base)
+      );
+      if (result.kind === "conflict") {
+        // A source was written elsewhere since this one loaded empty.
+        showSaveConflictToast(result, {
+          templateId,
+          subject: "blank",
+          onLoadLatest: handleLoadLatest,
+        });
+      }
+    } catch (error) {
+      toast.error("Failed to save", {
+        description: error instanceof Error ? error.message : "Unknown error",
+      });
+    } finally {
+      setStartingBlank(false);
+    }
+  }, [base, saveCompiledSource, templateId, handleLoadLatest]);
 
   return (
     <>
@@ -616,7 +674,13 @@ export function CodeTemplateEditor({
           {/* Content Area: Visual replaces both panels (inspector + canvas);
               otherwise the left panel swaps and the preview stays mounted */}
           <div className="flex min-h-0 flex-1 overflow-hidden">
-            {view === "visual" ? (
+            {view === "visual" && isEmpty ? (
+              <EmptyTemplateView
+                onOpenCode={() => handleViewChange("code")}
+                onStart={handleStartBlank}
+                starting={startingBlank}
+              />
+            ) : view === "visual" ? (
               <CanvasView
                 flushRef={canvasFlushRef}
                 onKept={handleCanvasKept}

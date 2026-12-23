@@ -115,7 +115,34 @@ vi.mock("@/lib/compile-template", () => ({
   }),
 }));
 vi.mock("../code-template-ai-panel", () => ({
-  CodeTemplateAIPanel: () => <div>AI panel</div>,
+  CodeTemplateAIPanel: ({
+    currentHash,
+    onApply,
+  }: {
+    currentHash: string | null;
+    onApply: (s: string, c: unknown, ifMatch: string | null) => unknown;
+  }) => (
+    <div>
+      AI panel
+      <button
+        onClick={() =>
+          onApply(
+            "ai source",
+            {
+              compiledHtml: "<p>ai</p>",
+              compiledText: "ai",
+              variables: [],
+              testData: {},
+            },
+            currentHash
+          )
+        }
+        type="button"
+      >
+        apply proposal
+      </button>
+    </div>
+  ),
 }));
 vi.mock("../send-test-modal", () => ({
   SendTestModal: ({ isOpen }: { isOpen: boolean }) =>
@@ -195,6 +222,7 @@ import {
   useDuplicateTemplate,
   usePublishTemplate,
 } from "@/hooks/use-template-queries";
+import { BLANK_EMAIL_SOURCE } from "@/lib/starter-templates";
 import { EDITOR_TIMEOUT_MS } from "../canvas/canvas-api";
 import {
   COULDNT_SAVE,
@@ -251,7 +279,9 @@ function stubApi(
   tree: unknown | (() => Promise<Response>),
   keep: () => Promise<Response> = async () =>
     json(200, { turnId: "t", bundleHash: "bh-kept" }),
-  ops?: () => Promise<Response>
+  ops?: () => Promise<Response>,
+  save: () => Promise<Response> = async () =>
+    json(200, { success: true, template: { sourceHash: "hash-3" } })
 ) {
   const calls: Route[] = [];
   let renders = 0;
@@ -300,7 +330,7 @@ function stubApi(
       return keep();
     }
     if (url.endsWith("/save-source")) {
-      return json(200, { success: true, template: { sourceHash: "hash-3" } });
+      return save();
     }
     return json(200, keptTemplate);
   });
@@ -311,12 +341,12 @@ function stubApi(
   };
 }
 
-function renderEditor() {
+function renderEditor(loaded: Template = template) {
   const queryClient = new QueryClient();
-  queryClient.setQueryData(["templates", "detail", "acme", "t1"], template);
+  queryClient.setQueryData(["templates", "detail", "acme", "t1"], loaded);
   return render(
     <QueryClientProvider client={queryClient}>
-      <CodeTemplateEditor orgSlug="acme" template={template} templateId="t1" />
+      <CodeTemplateEditor orgSlug="acme" template={loaded} templateId="t1" />
     </QueryClientProvider>
   );
 }
@@ -1320,5 +1350,228 @@ describe("CodeTemplateEditor: the Visual view", () => {
     expect(
       ((await screen.findByLabelText("Text")) as HTMLTextAreaElement).value
     ).toBe("Welcome");
+  });
+});
+
+/** A template created with only a name: no source, so no tree. */
+const emptyTemplate = {
+  ...template,
+  source: null,
+  sourceHash: null,
+  compiledHtml: null,
+} as unknown as Template;
+
+/**
+ * The API for a source-less template: the tree is refused as the real route
+ * refuses it until a save lands (or `write` says a source exists now).
+ */
+function stubEmptyApi(
+  save: () => Promise<Response> = async () =>
+    json(200, { success: true, template: { sourceHash: "hash-3" } })
+) {
+  let written = false;
+  const api = stubApi(
+    async () =>
+      written
+        ? json(200, editableTree)
+        : json(422, {
+            error: "unsupported_template",
+            message: "This template has no source",
+          }),
+    undefined,
+    undefined,
+    async () => {
+      const response = await save();
+      written = response.ok || response.status === 409;
+      return response;
+    }
+  );
+  return api;
+}
+
+const emptyTitle = () => screen.queryByText("This template is empty");
+const startButton = () =>
+  screen.getByRole("button", { name: "Start with a blank email" });
+const savesOf = (api: ReturnType<typeof stubApi>) =>
+  api.of((c) => c.url.endsWith("/save-source"));
+
+async function openEmptyVisual(loaded: Template = emptyTemplate) {
+  renderEditor(loaded);
+  await screen.findByText("AI panel");
+  fireEvent.click(screen.getByText("tab visual"));
+}
+
+describe("CodeTemplateEditor: a template with no source", () => {
+  it("shows an empty state in Visual in place of the tree error, and offers Code", async () => {
+    stubEmptyApi();
+    await openEmptyVisual();
+
+    expect(await screen.findByText("This template is empty")).toBeTruthy();
+    expect(startButton()).toBeTruthy();
+    expect(
+      screen.queryByText("This template can't be loaded in the visual editor")
+    ).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Open in Code" }));
+    expect(await screen.findByLabelText("source")).toBeTruthy();
+    expect(currentView()).toBe("code");
+  });
+
+  it("Start with a blank email saves it as the first source, and the canvas loads", async () => {
+    const api = stubEmptyApi();
+    await openEmptyVisual();
+    await screen.findByText("This template is empty");
+
+    fireEvent.click(startButton());
+
+    expect(await screen.findByTitle("Template canvas")).toBeTruthy();
+    expect(emptyTitle()).toBeNull();
+    expect(savesOf(api)).toHaveLength(1);
+    expect(savesOf(api)[0]?.body).toMatchObject({
+      source: BLANK_EMAIL_SOURCE,
+      compiledHtml: "<p>compiled</p>",
+      ifMatch: "empty",
+    });
+    expect(saveStatus()).toBe("saved");
+
+    // The base moved with the save: Code starts from the blank source.
+    fireEvent.click(screen.getByText("tab code"));
+    const source = (await screen.findByLabelText(
+      "source"
+    )) as HTMLTextAreaElement;
+    expect(source.value).toBe(BLANK_EMAIL_SOURCE);
+  });
+
+  it("sends one save for a double click", async () => {
+    let answer: (r: Response) => void = () => undefined;
+    const api = stubEmptyApi(
+      () =>
+        new Promise<Response>((resolve) => {
+          answer = resolve;
+        })
+    );
+    await openEmptyVisual();
+    await screen.findByText("This template is empty");
+
+    fireEvent.click(startButton());
+    fireEvent.click(startButton());
+    await waitFor(() => expect(savesOf(api)).toHaveLength(1));
+    await act(async () =>
+      answer(json(200, { success: true, template: { sourceHash: "h" } }))
+    );
+    await screen.findByTitle("Template canvas");
+    expect(savesOf(api)).toHaveLength(1);
+  });
+
+  it("a failed save shows the error and leaves the template empty", async () => {
+    stubEmptyApi(async () => json(500, { error: "Failed to save" }));
+    await openEmptyVisual();
+    await screen.findByText("This template is empty");
+
+    fireEvent.click(startButton());
+
+    await waitFor(() => expect(toast.error).toHaveBeenCalled());
+    expect(saveStatus()).toBe("error");
+    expect(emptyTitle()).toBeTruthy();
+    expect((startButton() as HTMLButtonElement).disabled).toBe(false);
+    expect(screen.queryByTitle("Template canvas")).toBeNull();
+  });
+
+  it("a 409 warns without offering Overwrite, and Load latest shows the newer template", async () => {
+    stubEmptyApi(async () =>
+      json(409, {
+        error: "conflict",
+        sourceHash: "hash-elsewhere",
+        updatedAt: "2026-12-01T00:00:00.000Z",
+        lastEditedFrom: "api",
+      })
+    );
+    await openEmptyVisual();
+    await screen.findByText("This template is empty");
+
+    fireEvent.click(startButton());
+
+    await waitFor(() => expect(toast.warning).toHaveBeenCalled());
+    expect(emptyTitle()).toBeTruthy();
+    const [title, options] = vi.mocked(toast.warning).mock.calls[0] as [
+      string,
+      {
+        description: string;
+        action?: unknown;
+        cancel: { label: string; onClick: () => void };
+      },
+    ];
+    expect(title).toBe("This template changed elsewhere");
+    expect(options.description).toContain("the API or an agent");
+    expect(options.description).not.toContain("Overwrite");
+    // A blank email must not be one click from replacing what was written.
+    expect(options.action).toBeUndefined();
+
+    expect(options.cancel.label).toBe("Load latest");
+    await act(async () => options.cancel.onClick());
+    expect(await screen.findByTitle("Template canvas")).toBeTruthy();
+    expect(emptyTitle()).toBeNull();
+  });
+
+  it("after an AI apply, Visual shows the canvas, not the empty state", async () => {
+    stubEmptyApi();
+    await openEmptyVisual();
+    await screen.findByText("This template is empty");
+
+    fireEvent.click(screen.getByText("tab design"));
+    const apply = await screen.findByText("apply proposal");
+    await act(async () => {
+      fireEvent.click(apply);
+    });
+    fireEvent.click(screen.getByText("tab visual"));
+
+    expect(await screen.findByTitle("Template canvas")).toBeTruthy();
+    expect(emptyTitle()).toBeNull();
+  });
+
+  it("after a first Code save, Visual shows the canvas", async () => {
+    const api = stubEmptyApi();
+    await openEmptyVisual();
+    await screen.findByText("This template is empty");
+
+    fireEvent.click(screen.getByRole("button", { name: "Open in Code" }));
+    fireEvent.change(await screen.findByLabelText("source"), {
+      target: { value: "typed source" },
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /^save$/i }));
+    });
+    await waitFor(() => expect(savesOf(api)).toHaveLength(1));
+    fireEvent.click(screen.getByText("tab visual"));
+
+    expect(await screen.findByTitle("Template canvas")).toBeTruthy();
+    expect(emptyTitle()).toBeNull();
+  });
+
+  it.each([
+    {
+      name: "a template with a source whose tree fails",
+      loaded: template,
+    },
+    {
+      name: "a tiptap template, which save-source refuses",
+      loaded: {
+        ...emptyTemplate,
+        sourceFormat: "tiptap",
+      } as unknown as Template,
+    },
+  ])("keeps the tree error screen for $name", async ({ loaded }) => {
+    stubApi(() =>
+      Promise.resolve(json(500, { message: "The renderer is down" }))
+    );
+    await openEmptyVisual(loaded);
+
+    expect(
+      await screen.findByText(
+        "This template can't be loaded in the visual editor"
+      )
+    ).toBeTruthy();
+    expect(screen.getByText("The renderer is down")).toBeTruthy();
+    expect(emptyTitle()).toBeNull();
   });
 });

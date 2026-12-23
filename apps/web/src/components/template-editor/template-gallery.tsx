@@ -20,10 +20,12 @@ import { Input } from "@/components/ui/input";
 import { useCreateTemplate } from "@/hooks/use-template-queries";
 import { compileTemplate } from "@/lib/compile-template";
 import {
+  BLANK_EMAIL_SOURCE,
   STARTER_TEMPLATES,
   type StarterTemplate,
 } from "@/lib/starter-templates";
 import { cn } from "@/lib/utils";
+import { useProductsStore } from "@/stores/products-store";
 
 const ICON_MAP: Record<string, React.ReactNode> = {
   Mail: <Mail className="h-5 w-5" />,
@@ -38,9 +40,28 @@ type TemplateGalleryProps = {
   orgSlug: string;
 };
 
+/** What a create sends for a template that starts from a source. */
+async function sourceFields(source: string) {
+  const compiled = await compileTemplate(source);
+  return {
+    source,
+    compiledHtml: compiled.compiledHtml,
+    subject: compiled.subject,
+    previewText: compiled.previewText,
+    emailType:
+      compiled.emailType === "transactional"
+        ? ("transactional" as const)
+        : ("marketing" as const),
+  };
+}
+
 export function TemplateGallery({ orgSlug }: TemplateGalleryProps) {
   const router = useRouter();
   const createTemplate = useCreateTemplate(orgSlug);
+  // Set by this org's layout before anyone can click; false until then.
+  const hasTemplateEditor = useProductsStore(
+    (s) => s.status?.hasTemplateEditor === true
+  );
   const [selectedChannel, setSelectedChannel] = useState<"email" | "sms">(
     "email"
   );
@@ -62,18 +83,9 @@ export function TemplateGallery({ orgSlug }: TemplateGalleryProps) {
   const handleStarterClick = async (starter: StarterTemplate) => {
     setLoadingTemplateId(starter.id);
     try {
-      const compiled = await compileTemplate(starter.source);
-
       const template = await createTemplate.mutateAsync({
         name: starter.name,
-        source: starter.source,
-        compiledHtml: compiled.compiledHtml,
-        subject: compiled.subject,
-        previewText: compiled.previewText,
-        emailType:
-          compiled.emailType === "transactional"
-            ? "transactional"
-            : "marketing",
+        ...(await sourceFields(starter.source)),
       });
 
       posthog.capture("template_created", {
@@ -96,11 +108,17 @@ export function TemplateGallery({ orgSlug }: TemplateGalleryProps) {
     }
   };
 
-  const handleQuickCreate = async (loadingId: string, creationPath: string) => {
+  // Without a `source` the template starts empty, as the AI flow expects.
+  const handleQuickCreate = async (
+    loadingId: string,
+    creationPath: string,
+    source?: string
+  ) => {
     setLoadingTemplateId(loadingId);
     try {
       const template = await createTemplate.mutateAsync({
         name: "Untitled Email",
+        ...(source ? await sourceFields(source) : {}),
       });
 
       posthog.capture("template_created", {
@@ -266,7 +284,14 @@ export function TemplateGallery({ orgSlug }: TemplateGalleryProps) {
             </Button>
             <Button
               disabled={loadingTemplateId !== null}
-              onClick={() => handleQuickCreate("blank", "gallery_blank")}
+              onClick={() =>
+                handleQuickCreate(
+                  "blank",
+                  "gallery_blank",
+                  // The legacy editor keeps its empty start.
+                  hasTemplateEditor ? BLANK_EMAIL_SOURCE : undefined
+                )
+              }
               size="lg"
               variant="ghost"
             >
