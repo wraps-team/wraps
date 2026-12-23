@@ -17,6 +17,7 @@ import { type CanvasNotice, NOTICES } from "../use-canvas-editor";
 const select = vi.fn();
 const edit = vi.fn(async () => true);
 const requestSlash = vi.fn(() => true);
+const waitForPreview = vi.fn();
 let hookState: { shifted: boolean; stale: boolean };
 let codeOnly = false;
 let notice: CanvasNotice | null = null;
@@ -73,6 +74,7 @@ vi.mock("../use-canvas-editor", async (importOriginal) => ({
     select,
     edit,
     requestSlash,
+    waitForPreview,
     undo: vi.fn(),
     flush: async () => "saved" as const,
     retryRender: vi.fn(),
@@ -84,6 +86,7 @@ afterEach(() => {
   select.mockClear();
   edit.mockClear();
   requestSlash.mockClear();
+  waitForPreview.mockClear();
   nodes = tree.nodes;
   codeOnly = false;
   notice = null;
@@ -231,6 +234,10 @@ describe("CanvasView", () => {
       expect(
         screen.queryByRole("dialog", { name: "Insert block" }) !== null
       ).toBe(opens);
+      // Only a preview that is catching up is worth saying so.
+      expect(waitForPreview).toHaveBeenCalledTimes(
+        pending || stale || shifted ? 1 : 0
+      );
     }
   );
 
