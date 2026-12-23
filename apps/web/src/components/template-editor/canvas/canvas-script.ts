@@ -18,6 +18,9 @@ import { ISLAND_GLOBAL } from "./island/global";
  *   `commit`, `cancelled` and `held` go back to the parent; the parent's
  *   answer to a commit (`wraps-canvas:saved` / `wraps-canvas:refused`) goes
  *   to the island only when it carries this document's nonce;
+ * - posts `wraps-canvas:slash` with the selected block's place on `/`, or
+ *   when the parent sends `wraps-canvas:slash-request` with this document's
+ *   nonce (neither while a block is being edited);
  * - accepts `wraps-canvas:highlight` from the parent;
  * - stops link navigation and form submission inside the frame, also while
  *   a block is being edited: every click's default is prevented (the caret
@@ -45,6 +48,7 @@ const script = (parentOrigin: string, nonce: string) => `(function () {
   var setAttr = Element.prototype.setAttribute;
   var removeAttr = Element.prototype.removeAttribute;
   var closest = Element.prototype.closest;
+  var rectOf = Element.prototype.getBoundingClientRect;
   var ownProperty = Object.getOwnPropertyDescriptor;
   var NODE = "data-node-id";
   var HOVER = "data-wraps-canvas-hover";
@@ -95,6 +99,14 @@ const script = (parentOrigin: string, nonce: string) => `(function () {
     post({ type: "wraps-canvas:hover", id: id });
   }
   function stop(e) { e.preventDefault(); }
+  // Where the selected block is, for the insert menu the parent opens under it.
+  function slash() {
+    if (editing() || selected === null) return;
+    var el = byId(selected);
+    if (!el) return;
+    var r = rectOf.call(el);
+    post({ type: "wraps-canvas:slash", id: selected, rect: { x: r.x, y: r.y, width: r.width, height: r.height } });
+  }
   function islandError(message) {
     post({ type: "wraps-canvas:island-error", message: String(message).slice(0, 200) });
   }
@@ -199,6 +211,11 @@ const script = (parentOrigin: string, nonce: string) => `(function () {
       post({ type: "wraps-canvas:undo" });
       return;
     }
+    if (e.key === "/" && !e.metaKey && !e.ctrlKey && !e.altKey && selected !== null) {
+      e.preventDefault();
+      slash();
+      return;
+    }
     if (e.key === "Enter" && !e.shiftKey && !e.metaKey && !e.ctrlKey && !e.altKey && selected !== null) {
       e.preventDefault();
       at = null;
@@ -222,6 +239,8 @@ const script = (parentOrigin: string, nonce: string) => `(function () {
       finish(false);
     } else if (m.type === "wraps-canvas:cancel") {
       finish(true);
+    } else if (m.type === "wraps-canvas:slash-request") {
+      if (m.nonce === NONCE) slash();
     } else if (m.type === "wraps-canvas:saved" || m.type === "wraps-canvas:refused") {
       if (m.nonce === NONCE && editing()) island.answer(m);
     }
