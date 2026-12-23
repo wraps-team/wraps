@@ -5,8 +5,10 @@ import { join } from "node:path";
 import { CLI } from "./args.mjs";
 import { loadLogin } from "./login.mjs";
 import { ensureOut, outFile, readJson, ROOT, SCENARIO_DIR } from "./paths.mjs";
+import { probeEditor } from "./preflight.mjs";
 import { describe, judge } from "./report.mjs";
 import { serving } from "./servers.mjs";
+import { ensureWebkit } from "./webkit.mjs";
 
 const scenarioProcess = (scenario, run) =>
   new Promise((resolve) => {
@@ -25,6 +27,17 @@ export async function runScenarios({ engines, scenarios, only, from }) {
   const head = execFileSync("git", ["rev-parse", "--short=9", "HEAD"], { cwd: ROOT, encoding: "utf8" }).trim();
   const partial = only !== undefined || from !== undefined;
   const summary = [];
+  const wsFor = async (engine) => (engine === "webkit" ? await ensureWebkit() : undefined);
+
+  const editor = await probeEditor({ base, slug: login.slug, state: login.state, engine: engines[0], ws: await wsFor(engines[0]) });
+  if (editor.state === "reloading") {
+    console.log(`the dev server is in a reload loop: run \`${CLI} stop\`, then \`${CLI} serve\``);
+    return 1;
+  }
+  if (editor.state === "no outline") {
+    console.log(`the editor never showed its outline (the page is at ${editor.path}), so no case was run. See ${outFile("web.log")}; a lost login needs \`${CLI} setup\``);
+    return 1;
+  }
 
   for (const engine of engines) {
     for (const scenario of scenarios) {
@@ -32,8 +45,10 @@ export async function runScenarios({ engines, scenarios, only, from }) {
       rmSync(outFile(file), { force: true });
       console.log(`\n#### ${scenario} in ${engine}`);
       const t0 = Date.now();
+      const ws = await wsFor(engine);
       const code = await scenarioProcess(scenario, {
         engine,
+        ws,
         base,
         slug: login.slug,
         state: login.state,

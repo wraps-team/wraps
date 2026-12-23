@@ -6,6 +6,7 @@ import { pathToFileURL } from "node:url";
 import { CLI } from "./args.mjs";
 import { API, ensureOut, outFile, readJson, ROOT, WEB, writeJson } from "./paths.mjs";
 import { freePort, HOST, listening } from "./ports.mjs";
+import { stopWebkit } from "./webkit.mjs";
 
 const SERVERS = "servers.json";
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -114,7 +115,7 @@ export async function serve({ webPort, apiPort }) {
   ensureOut();
   const exited = [];
   const start = (name, cwd, command, args, extra = {}) => {
-    const log = openSync(outFile(`${name}.log`), "w");
+    const log = openSync(outFile(`${name}.log`), "a");
     const child = spawn(command, args, { cwd, env: { ...env, ...extra }, detached: true, stdio: ["ignore", log, log] });
     closeSync(log);
     child.on("error", () => exited.push(name));
@@ -144,6 +145,7 @@ export async function serve({ webPort, apiPort }) {
 }
 
 export async function stop() {
+  stopWebkit();
   const state = readJson(SERVERS);
   if (!state) {
     console.log("no servers to stop");
