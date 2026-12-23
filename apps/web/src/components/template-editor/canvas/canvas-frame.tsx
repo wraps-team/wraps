@@ -17,6 +17,12 @@ import { newFrameNonce, withCanvasScript } from "./canvas-script";
 
 const nodeId = z.string().max(256);
 const nonce = z.string().max(64);
+const coord = z.number().finite().min(-100_000).max(100_000);
+const size = z.number().finite().min(0).max(100_000);
+/** A block's `getBoundingClientRect()` in the frame, which never scrolls. */
+const frameRect = z
+  .object({ x: coord, y: coord, width: size, height: size })
+  .strict();
 
 /** Every message the canvas script may send; anything else is dropped. */
 const frameMessageSchema = z.discriminatedUnion("type", [
@@ -38,6 +44,14 @@ const frameMessageSchema = z.discriminatedUnion("type", [
     })
     .strict(),
   z.object({ type: z.literal("wraps-canvas:undo"), nonce }).strict(),
+  z
+    .object({
+      type: z.literal("wraps-canvas:slash"),
+      id: nodeId,
+      rect: frameRect,
+      nonce,
+    })
+    .strict(),
   z
     .object({ type: z.literal("wraps-canvas:edit-request"), id: nodeId, nonce })
     .strict(),
@@ -89,6 +103,8 @@ export type FrameCommand =
     }
   | { type: "wraps-canvas:finish" }
   | { type: "wraps-canvas:cancel" }
+  /** Answered with `slash` for the selected block, if the frame holds one. */
+  | { type: "wraps-canvas:slash-request" }
   | { type: "wraps-canvas:saved"; id: string; seq: number }
   | {
       type: "wraps-canvas:refused";
@@ -126,6 +142,26 @@ export type FrameEditHandlers = {
   bindChannel: (channel: FrameChannel | null) => void;
 };
 
+/** Where a block's insert menu goes. */
+export type SlashAnchor = {
+  /** The block's place in the page now, kept inside the frame's box. */
+  getBoundingClientRect: () => DOMRect;
+  /** The frame the block is in. */
+  frame: () => HTMLIFrameElement | null;
+};
+
+const clamp = (value: number, min: number, max: number) =>
+  Math.min(Math.max(value, min), max);
+
+/** `rect`, which the frame reports, as a place in the page: never outside `box`. */
+function placeInFrame(box: DOMRect, rect: z.infer<typeof frameRect>): DOMRect {
+  const left = clamp(rect.x, 0, box.width);
+  const top = clamp(rect.y, 0, box.height);
+  const right = clamp(rect.x + rect.width, left, box.width);
+  const bottom = clamp(rect.y + rect.height, top, box.height);
+  return new DOMRect(box.x + left, box.y + top, right - left, bottom - top);
+}
+
 export const FRAME_SANDBOX = "allow-scripts";
 
 /**
@@ -158,6 +194,10 @@ type CanvasFrameProps = {
   onSelect: (id: string) => void;
   onHover?: (id: string | null) => void;
   onUndo: () => void;
+  /** The frame's `/` on a block, or its answer to `slash-request`. */
+  onSlash?: (id: string, anchor: SlashAnchor) => void;
+  /** A `slash` for a block `resolveId` can't name: the frame is behind. */
+  onSlashUnresolved?: (anchor: SlashAnchor) => void;
   edits?: FrameEditHandlers;
 };
 
@@ -177,6 +217,8 @@ export function CanvasFrame({
   onSelect,
   onHover,
   onUndo,
+  onSlash,
+  onSlashUnresolved,
   edits,
 }: CanvasFrameProps) {
   const frameRef = useRef<HTMLIFrameElement>(null);
@@ -191,8 +233,18 @@ export function CanvasFrame({
 
   // The nonce of the srcDoc whose document has fired `load`.
   const loadedNonce = useRef<string | null>(null);
-  const latest = useRef({ resolveId, onSelect, onHover, onUndo, edits, frame });
-  latest.current = { resolveId, onSelect, onHover, onUndo, edits, frame };
+  const handlers = {
+    resolveId,
+    onSelect,
+    onHover,
+    onUndo,
+    onSlash,
+    onSlashUnresolved,
+    edits,
+    frame,
+  };
+  const latest = useRef(handlers);
+  latest.current = handlers;
 
   useEffect(() => {
     const onMessage = (event: MessageEvent) => {
@@ -230,6 +282,24 @@ export function CanvasFrame({
         case "wraps-canvas:undo":
           cb.onUndo();
           return;
+        case "wraps-canvas:slash": {
+          const id = cb.resolveId(m.id);
+          const anchor: SlashAnchor = {
+            getBoundingClientRect: () => {
+              const now = frameRef.current;
+              return now
+                ? placeInFrame(now.getBoundingClientRect(), m.rect)
+                : new DOMRect();
+            },
+            frame: () => frameRef.current,
+          };
+          if (id === null) {
+            cb.onSlashUnresolved?.(anchor);
+          } else {
+            cb.onSlash?.(id, anchor);
+          }
+          return;
+        }
         case "wraps-canvas:island-error":
           cb.edits?.onIslandError(m.message);
           return;

@@ -8,6 +8,7 @@ import {
   CanvasFrame,
   type FrameChannel,
   type FrameEditHandlers,
+  type SlashAnchor,
 } from "../canvas-frame";
 import { canvasScriptSource, withCanvasScript } from "../canvas-script";
 
@@ -38,6 +39,8 @@ function mount(selectedId: string | null = null) {
     onSelect: vi.fn(),
     onHover: vi.fn(),
     onUndo: vi.fn(),
+    onSlash: vi.fn<(id: string, anchor: SlashAnchor) => void>(),
+    onSlashUnresolved: vi.fn<(anchor: SlashAnchor) => void>(),
     edits: editHandlers(),
   };
   const view = render(<CanvasFrame {...props} />);
@@ -265,6 +268,84 @@ describe("CanvasFrame", () => {
     expect(spy).toHaveBeenCalledWith(
       { type: "wraps-canvas:highlight", id: "0.1#t" },
       "*"
+    );
+  });
+
+  const RECT = { x: 10, y: 20, width: 300, height: 40 };
+
+  it("passes a slash on with the resolved id and an anchor on the frame", () => {
+    const { iframe, props, send } = mount();
+    send({ type: "wraps-canvas:slash", id: "0.0#old", rect: RECT });
+    expect(props.onSlash).toHaveBeenCalledTimes(1);
+    const [id, anchor] = props.onSlash.mock.calls[0] ?? [];
+    expect(id).toBe("0.0#h");
+    expect(anchor?.frame()).toBe(iframe);
+  });
+
+  it("drops a slash that doesn't parse, from another render, or for a block that isn't there", () => {
+    const { iframe, props, send } = mount();
+    const slash = { type: "wraps-canvas:slash", id: "0.0#h", rect: RECT };
+    send({ ...slash, extra: 1 });
+    send({ ...slash, rect: { ...RECT, extra: 1 } });
+    send({ ...slash, rect: { ...RECT, x: Number.NaN } });
+    send({ ...slash, rect: { ...RECT, y: Number.POSITIVE_INFINITY } });
+    send({ ...slash, rect: { ...RECT, x: -100_001 } });
+    send({ ...slash, rect: { ...RECT, y: 100_001 } });
+    send({ ...slash, rect: { ...RECT, width: -1 } });
+    send({ ...slash, rect: { ...RECT, height: 100_001 } });
+    send({ type: "wraps-canvas:slash", id: "0.0#h" });
+    send({ ...slash, id: "9.9#zz" });
+    post({ ...slash, nonce: "guess" }, iframe.contentWindow);
+    post({ ...slash, nonce: nonceOf(iframe) }, window);
+    expect(props.onSlash).not.toHaveBeenCalled();
+    send(slash);
+    expect(props.onSlash).toHaveBeenCalledTimes(1);
+  });
+
+  it("reports a slash from this render whose block it can't name, without an id", () => {
+    const { iframe, props, send } = mount();
+    const slash = { type: "wraps-canvas:slash", id: "9.9#zz", rect: RECT };
+    post({ ...slash, nonce: "guess" }, iframe.contentWindow);
+    send({ ...slash, extra: 1 });
+    expect(props.onSlashUnresolved).not.toHaveBeenCalled();
+    send(slash);
+    expect(props.onSlash).not.toHaveBeenCalled();
+    const [anchor] = props.onSlashUnresolved.mock.calls[0] ?? [];
+    expect(anchor?.frame()).toBe(iframe);
+  });
+
+  /** The anchor passed for a slash with `rect`, and the box of the frame it reads. */
+  function anchorFor(rect: typeof RECT) {
+    const view = mount();
+    const box = vi
+      .spyOn(view.iframe, "getBoundingClientRect")
+      .mockReturnValue(new DOMRect(100, 50, 600, 400));
+    view.send({ type: "wraps-canvas:slash", id: "0.0#h", rect });
+    const anchor = view.props.onSlash.mock.calls[0]?.[1] as SlashAnchor;
+    const read = () => {
+      const r = anchor.getBoundingClientRect();
+      return { x: r.x, y: r.y, width: r.width, height: r.height };
+    };
+    return { box, read };
+  }
+
+  it("places the anchor on the block, reading where the frame is each time", () => {
+    const { box, read } = anchorFor(RECT);
+    expect(read()).toEqual({ x: 110, y: 70, width: 300, height: 40 });
+    // The canvas pane scrolled.
+    box.mockReturnValue(new DOMRect(100, -30, 600, 400));
+    expect(read()).toEqual({ x: 110, y: -10, width: 300, height: 40 });
+  });
+
+  it("keeps the anchor inside the frame's box, whatever the frame reports", () => {
+    expect(
+      anchorFor({ x: -5000, y: -5000, width: 100_000, height: 100_000 }).read()
+    ).toEqual({ x: 100, y: 50, width: 600, height: 400 });
+    expect(
+      anchorFor({ x: 90_000, y: 90_000, width: 10, height: 10 }).read()
+    ).toEqual({ x: 700, y: 450, width: 0, height: 0 });
+    expect(anchorFor({ x: 590, y: 390, width: 50, height: 50 }).read()).toEqual(
+      { x: 690, y: 440, width: 10, height: 10 }
     );
   });
 });
@@ -580,6 +661,97 @@ describe("the canvas script", () => {
       [{ ...saved, nonce: NONCE }],
     ]);
     s.done();
+  });
+
+  /** Each element reports its own place, as if laid out. */
+  function placed() {
+    return vi
+      .spyOn(Element.prototype, "getBoundingClientRect")
+      .mockImplementation(function (this: Element) {
+        return this.getAttribute("data-node-id") === "0.2#u"
+          ? new DOMRect(8, 60, 200, 30)
+          : new DOMRect(1, 2, 3, 4);
+      });
+  }
+  const TWO = '<p data-node-id="0.1#t">a</p><p data-node-id="0.2#u">b</p>';
+  const highlight = (id: string | null) =>
+    fromParent({ type: "wraps-canvas:highlight", id });
+  const slashKey = (init: KeyboardEventInit = {}) => {
+    const e = new KeyboardEvent("keydown", {
+      key: "/",
+      bubbles: true,
+      cancelable: true,
+      ...init,
+    });
+    window.dispatchEvent(e);
+    return e;
+  };
+  const SLASH = {
+    type: "wraps-canvas:slash",
+    id: "0.2#u",
+    rect: { x: 8, y: 60, width: 200, height: 30 },
+  };
+
+  /** The slashes posted: this window also hears what `fromParent` sends. */
+  const slashes = (s: ReturnType<typeof runScript>) =>
+    s.posted().filter((m) => m.type === "wraps-canvas:slash");
+
+  it("posts a slash with the selected block's place, and takes the key", async () => {
+    const spy = placed();
+    const s = runScript(TWO);
+    highlight("0.2#u");
+    expect(slashKey().defaultPrevented).toBe(true);
+    // A layout where "/" needs Shift.
+    expect(slashKey({ shiftKey: true }).defaultPrevented).toBe(true);
+    await flush();
+    expect(slashes(s)).toEqual([SLASH, SLASH]);
+    expect(s.sent.at(-1)?.nonce).toBe(NONCE);
+    spy.mockRestore();
+  });
+
+  it("posts no slash with nothing selected, with a modifier, or while composing", async () => {
+    const s = runScript(TWO);
+    expect(slashKey().defaultPrevented).toBe(false);
+    highlight("0.2#u");
+    for (const init of [
+      { ctrlKey: true },
+      { metaKey: true },
+      { altKey: true },
+      { isComposing: true },
+    ]) {
+      expect(slashKey(init).defaultPrevented).toBe(false);
+    }
+    // A selection this document doesn't hold.
+    highlight("0.9#gone");
+    slashKey();
+    await flush();
+    expect(slashes(s)).toEqual([]);
+  });
+
+  it("leaves a slash to the text being edited", async () => {
+    const s = runScript(TWO);
+    highlight("0.2#u");
+    fromParent(editMessage("0.1#t"));
+    loadIsland(fakeIsland());
+    expect(slashKey().defaultPrevented).toBe(false);
+    fromParent({ type: "wraps-canvas:slash-request", nonce: NONCE });
+    await flush();
+    expect(slashes(s)).toEqual([]);
+  });
+
+  it("answers a slash request only with this document's nonce", async () => {
+    const spy = placed();
+    const s = runScript(TWO);
+    fromParent({ type: "wraps-canvas:slash-request", nonce: NONCE });
+    highlight("0.2#u");
+    fromParent({ type: "wraps-canvas:slash-request" });
+    fromParent({ type: "wraps-canvas:slash-request", nonce: "another" });
+    await flush();
+    expect(slashes(s)).toEqual([]);
+    fromParent({ type: "wraps-canvas:slash-request", nonce: NONCE });
+    await flush();
+    expect(slashes(s)).toEqual([SLASH]);
+    spy.mockRestore();
   });
 
   it("losing focus finishes the edit", () => {

@@ -99,6 +99,12 @@ export const NOTICES = {
   fixText: "Fix the text or press Esc, then try again.",
 } as const;
 
+/** Shown while the template changed and its tree couldn't be read. */
+const TREE_UNKNOWN: CanvasNotice = {
+  tone: "error",
+  message: NOTICES.treeUnknown,
+};
+
 /** Why a text edit wasn't saved, when nothing more specific is known (a timeout or a network error). */
 export const COULDNT_SAVE = "Couldn't save";
 /** A text edit's commit got a 409: the template changed under it. */
@@ -370,7 +376,7 @@ type TextSession = {
   refused?: { reason: string; retry: boolean };
 };
 
-function isTextField(target: EventTarget | null): boolean {
+export function isTextField(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) {
     return false;
   }
@@ -439,6 +445,17 @@ function createSession(queryClient: QueryClient, initial: Options) {
   let renderDue = false;
   let visibleDue = false;
   let channel: FrameChannel | null = null;
+
+  /** Takes back "wait for the preview" once nothing is left to wait for. */
+  function previewCaughtUp() {
+    const { frame, notice, structuralPending } = state;
+    if (
+      notice?.message === NOTICES.waitForPreview &&
+      !(frame.stale || frame.shifted || structuralPending)
+    ) {
+      set({ notice: null });
+    }
+  }
 
   /** Queues a task that may shift paths; edits are refused until it settles. */
   function enqueueStructural(task: () => Promise<void>): Promise<void> {
@@ -645,7 +662,7 @@ function createSession(queryClient: QueryClient, initial: Options) {
       selectedId: null,
       treeStale: true,
       frame: { ...state.frame, shifted: true },
-      notice: { tone: "error", message: NOTICES.treeUnknown },
+      notice: TREE_UNKNOWN,
     });
     treeRetries = 0;
     scheduleTreeRetry();
@@ -724,6 +741,9 @@ function createSession(queryClient: QueryClient, initial: Options) {
             retryable: false,
           },
         });
+        if (current) {
+          previewCaughtUp();
+        }
         return;
       }
       renderFailed(
@@ -849,8 +869,11 @@ function createSession(queryClient: QueryClient, initial: Options) {
             { ...state.tree, bundleHash: parsed.data.bundleHash }
           );
         }
-        // "Your last text edit wasn't saved" outlives the idle keep that follows it.
-        set(state.notice?.message === NOTICES.editLost ? {} : { notice: null });
+        // "Your last text edit wasn't saved" outlives the idle keep that follows
+        // it, and a tree still unread keeps saying why it is out of date.
+        if (state.notice?.message !== NOTICES.editLost) {
+          set({ notice: state.treeStale ? TREE_UNKNOWN : null });
+        }
         return (await opts.onKept?.(parsed.data)) !== false;
       }
       return true;
@@ -1543,6 +1566,25 @@ function createSession(queryClient: QueryClient, initial: Options) {
         loseText();
       }
     },
+    /** A `/` came while the preview was behind the template. */
+    waitForPreview() {
+      // An unread tree already says why the preview is behind, and an error
+      // matters more.
+      if (!state.treeStale && state.notice?.tone !== "error") {
+        set({ notice: { tone: "info", message: NOTICES.waitForPreview } });
+      }
+    },
+    /**
+     * Asks the frame where the selected block is (it answers with `slash`).
+     * False when there is no loaded frame to ask.
+     */
+    requestSlash(): boolean {
+      if (!channel?.ready()) {
+        return false;
+      }
+      channel.post({ type: "wraps-canvas:slash-request" });
+      return true;
+    },
     /**
      * Opens a text edit on the block around `id` (a double-click or Enter in
      * the frame, or the inspector's "Edit text"). Ignored while a session is
@@ -1621,6 +1663,7 @@ function createSession(queryClient: QueryClient, initial: Options) {
      */
     frameLoaded() {
       loseText();
+      previewCaughtUp();
     },
     islandError(message: string) {
       if (text) {
@@ -1750,6 +1793,8 @@ export function useCanvasEditor(options: Options) {
     edit: session.edit,
     undo: session.undo,
     requestEdit: session.requestEdit,
+    requestSlash: session.requestSlash,
+    waitForPreview: session.waitForPreview,
     /** The frame's text-edit messages and its handle (`CanvasFrame`'s `edits`). */
     frameEdits,
     /** Keep the open draft now (a view switch); resolves false when it is still open. */

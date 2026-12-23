@@ -427,6 +427,22 @@ describe("useCanvasEditor", () => {
     );
   });
 
+  it("asks for the selected block's place only from a bound frame whose document has loaded", async () => {
+    const h = await mount();
+    expect(h.result.current.requestSlash()).toBe(false);
+    let loaded = false;
+    const channel = { post: vi.fn(), focus: vi.fn(), ready: () => loaded };
+    act(() => h.result.current.frameEdits.bindChannel(channel));
+    expect(h.result.current.requestSlash()).toBe(false);
+    loaded = true;
+    expect(h.result.current.requestSlash()).toBe(true);
+    expect(channel.post.mock.calls).toEqual([
+      [{ type: "wraps-canvas:slash-request" }],
+    ]);
+    act(() => h.result.current.frameEdits.bindChannel(null));
+    expect(h.result.current.requestSlash()).toBe(false);
+  });
+
   it("an idle keep with no open draft makes no request", async () => {
     await mount();
     await tick(IDLE_KEEP_MS * 2);
@@ -1760,6 +1776,44 @@ describe("useCanvasEditor", () => {
         (api.ops().at(-1)?.body as { bundleHash: string }).bundleHash
       ).toBe("template-hash");
     });
+
+    it.each([
+      ["lands", [200]],
+      ["is told to wait, then lands", [429, 200]],
+    ])(
+      "keeps saying the tree couldn't be read when the idle keep %s, until a good read",
+      async (_, keeps) => {
+        const h = await mount();
+        await selectHeading(h);
+        let down = false;
+        let attempt = 0;
+        api.s.override = (c) => {
+          if (c.path.startsWith("/tree") && down) {
+            return { status: 500, body: { message: "tree down" } };
+          }
+          if (c.path.endsWith("/keep") && keeps[attempt++] === 429) {
+            return { status: 429, body: {} };
+          }
+          return undefined;
+        };
+        down = true;
+        await styleSelected(h, "textAlign", "center");
+        await tick();
+        expect(h.result.current.notice?.message).toBe(NOTICES.treeUnknown);
+        await tick(IDLE_KEEP_MS);
+        if (keeps.length > 1) {
+          await tick(KEEP_RETRY_MS);
+        }
+        expect(attempt).toBe(keeps.length);
+        expect(h.result.current.treeStale).toBe(true);
+        expect(h.result.current.notice?.message).toBe(NOTICES.treeUnknown);
+        down = false;
+        await act(async () => setVisibility("visible"));
+        await tick(RENDER_RETRY_MS[2]);
+        expect(h.result.current.treeStale).toBe(false);
+        expect(h.result.current.notice).toBeNull();
+      }
+    );
 
     describe("after treeUnknown the tree is read again", () => {
       /** An own Delete whose first tree read fails; `after` answers the later ones. */
