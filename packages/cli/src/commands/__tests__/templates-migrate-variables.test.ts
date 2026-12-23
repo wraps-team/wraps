@@ -289,6 +289,21 @@ describe("the preview", () => {
     expect(process.exitCode).toBeUndefined();
   });
 
+  it("lists a site the API skipped, with its reason", async () => {
+    const source = template(BARE);
+    await write({ "templates/welcome.tsx": source });
+    answer = () =>
+      json(200, {
+        source,
+        migrated: [],
+        skipped: [{ site: { line: 4, column: 11 }, reason: "module export" }],
+      });
+
+    await run();
+
+    expect(printed()).toContain("Skipped 4:11: module export");
+  });
+
   it("sends each path relative to wraps/", async () => {
     await write({
       "templates/welcome.tsx": template(BARE),
@@ -523,7 +538,7 @@ describe("which files are sent", () => {
     expect(printed()).toContain(
       "wraps/templates/big.tsx: it is over 512,000 characters"
     );
-    expect(printed()).toContain("Split it, or edit its variables by hand");
+    expect(printed()).toContain("Split it, then run the command again.");
   });
 });
 
@@ -890,7 +905,7 @@ describe("messages", () => {
     await project.write("../src/foo.tsx", "");
     setJsonMode(true);
 
-    await run({ files: [typed], json: true });
+    await run({ files: [typed] });
 
     const out = envelope();
     expect(out.data?.files.map((f) => f.path)).toEqual([typed]);
@@ -955,6 +970,8 @@ describe("kept as they are", () => {
     await expect(run()).rejects.toMatchObject({
       code: "MIGRATION_INCOMPLETE",
     });
+
+    expect(sentPaths()).toEqual(["templates/digest.tsx"]);
   });
 
   it.each([

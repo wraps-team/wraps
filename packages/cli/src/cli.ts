@@ -1651,7 +1651,6 @@ async function run() {
             case "migrate-variables":
               await templatesMigrateVariables({
                 files: sub.slice(3),
-                json: flags.json,
                 token: flags.token,
                 argv: process.argv.slice(2),
               });

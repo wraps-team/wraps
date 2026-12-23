@@ -47,7 +47,6 @@ import { resolvePushOrg } from "../../../utils/shared/push-org.js";
 
 type TemplatesMigrateVariablesOptions = {
   files?: string[];
-  json?: boolean;
   token?: string;
   /** The raw arguments, to refuse flags this command doesn't take. */
   argv?: string[];
@@ -103,8 +102,7 @@ const newJob = (path: string, file: string, name = label(path)): Job => ({
   file,
 });
 
-const list = (jobs: Job[]): string =>
-  jobs.map((j) => j.name).join(", ") || "none";
+const list = (jobs: Job[]): string => jobs.map((j) => j.name).join(", ");
 
 /**
  * An unknown flag takes the next argument as its value, so a misspelled one
@@ -190,11 +188,7 @@ async function readTemplate(
 ): Promise<void> {
   const path = join(templatesDir, job.file);
   if ((await lstat(path)).isSymbolicLink()) {
-    refuse(
-      job,
-      "SYMLINK",
-      "it is a symlink, so it was not sent. Edit the file it points to by hand."
-    );
+    refuse(job, "SYMLINK", "it is a symlink, so it was not sent.");
     return;
   }
   if (importers) {
@@ -225,7 +219,7 @@ async function readTemplate(
     refuse(
       job,
       "TOO_LARGE",
-      "it is over 512,000 characters, the most the API takes, so it was not sent. Split it, or edit its variables by hand."
+      "it is over 512,000 characters, the most the API takes, so it was not sent. Split it, then run the command again."
     );
     return;
   }
@@ -325,7 +319,7 @@ async function send(to: LibraryTarget, job: Job): Promise<void> {
     refuse(
       job,
       "REJECTED",
-      `the API refused it (${response.status})${detail}. Fix what that names, or edit its variables by hand.`
+      `the API refused it (${response.status})${detail}. Fix what that names, then run the command again.`
     );
     return;
   }
@@ -380,7 +374,7 @@ function printFile(job: Job): void {
   const lines: string[] = [];
   if (bare.length > 0) {
     lines.push(
-      `You can make ${count(bare.length)} by hand now: ${positions(bare)}`
+      `You can make ${count(bare.length)} by hand now: ${positions(bare)}. Add any new name to the component's props, as the diff shows.`
     );
   }
   if (notYet.length > 0) {
