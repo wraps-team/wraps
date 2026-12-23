@@ -10,6 +10,46 @@ export type StarterTemplate = {
   source: string;
 };
 
+/**
+ * What "Start from scratch" and the editor's empty state save: the smallest
+ * email that opens in the Visual view, every element literal. No preview text
+ * element: the canvas can't show it, so its placeholder could be sent; the
+ * inbox shows the headline instead. Not a gallery card, so not an entry of
+ * `STARTER_TEMPLATES`.
+ */
+export const BLANK_EMAIL_SOURCE = `import {
+  Body,
+  Container,
+  Head,
+  Heading,
+  Html,
+  Tailwind,
+  Text,
+} from "@react-email/components";
+
+export const emailType = "marketing";
+
+export default function Email() {
+  return (
+    <Html>
+      <Head />
+      <Tailwind>
+        <Body className="bg-white font-sans">
+          <Container className="mx-auto max-w-[560px] px-4 py-8">
+            <Heading className="text-2xl font-bold text-gray-900">
+              Your headline
+            </Heading>
+            <Text className="text-base text-gray-600">
+              Write your message here.
+            </Text>
+          </Container>
+        </Body>
+      </Tailwind>
+    </Html>
+  );
+}
+`;
+
 export const STARTER_TEMPLATES: StarterTemplate[] = [
   {
     id: "welcome",

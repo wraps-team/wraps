@@ -42,12 +42,20 @@ vi.mock("@/lib/compile-template", () => ({
   })),
 }));
 
+import { BLANK_EMAIL_SOURCE } from "@/lib/starter-templates";
+import { type ProductsStatus, useProductsStore } from "@/stores/products-store";
 import { TemplateGallery } from "../template-editor/template-gallery";
+
+const rollout = (hasTemplateEditor: boolean) => () =>
+  useProductsStore
+    .getState()
+    .setStatus("org1", { hasTemplateEditor } as unknown as ProductsStatus);
 
 describe("TemplateGallery", () => {
   afterEach(() => {
     cleanup();
     vi.clearAllMocks();
+    useProductsStore.getState().clear();
   });
 
   it("should render all 6 starter template cards when email channel is selected", () => {
@@ -102,6 +110,58 @@ describe("TemplateGallery", () => {
       expect(mockPush).toHaveBeenCalledWith(
         "/test-org/emails/templates/new-template-123"
       );
+    });
+  });
+
+  /** Click one of the two buttons under the starters; what the create got. */
+  async function createWith(button: string) {
+    const user = userEvent.setup();
+    mockMutateAsync.mockResolvedValueOnce({ id: "new-1" });
+    render(<TemplateGallery orgSlug="test-org" />);
+    await user.click(screen.getByRole("button", { name: button }));
+    await waitFor(() =>
+      expect(mockPush).toHaveBeenCalledWith("/test-org/emails/templates/new-1")
+    );
+    expect(mockMutateAsync).toHaveBeenCalledTimes(1);
+    return mockMutateAsync.mock.calls[0]?.[0];
+  }
+
+  it("Start from scratch, in the template-editor rollout, creates a blank email with its source", async () => {
+    rollout(true)();
+
+    expect(await createWith("Start from scratch")).toEqual({
+      name: "Untitled Email",
+      source: BLANK_EMAIL_SOURCE,
+      compiledHtml: "<html><h1>Compiled</h1></html>",
+      subject: "Test Subject",
+      previewText: "Test Preview",
+      emailType: "marketing",
+    });
+    expect(mockCapture).toHaveBeenCalledWith(
+      "template_created",
+      expect.objectContaining({ creation_path: "gallery_blank" })
+    );
+  });
+
+  it.each([
+    { state: "outside the rollout", arrange: rollout(false) },
+    { state: "before the flag has loaded", arrange: () => undefined },
+  ])("Start from scratch, $state, sends only the name", async ({ arrange }) => {
+    arrange();
+
+    expect(await createWith("Start from scratch")).toEqual({
+      name: "Untitled Email",
+    });
+  });
+
+  it.each([
+    { state: "in the rollout", arrange: rollout(true) },
+    { state: "outside it", arrange: rollout(false) },
+  ])("Design with AI, $state, sends only the name", async ({ arrange }) => {
+    arrange();
+
+    expect(await createWith("Design with AI")).toEqual({
+      name: "Untitled Email",
     });
   });
 });
