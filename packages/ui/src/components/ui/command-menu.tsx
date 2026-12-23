@@ -67,7 +67,7 @@ function CommandMenuList({
   return (
     <CommandList
       className={cn(
-        "max-h-72 scroll-py-1 overflow-y-auto overflow-x-hidden p-1",
+        "max-h-80 scroll-py-1 overflow-y-auto overflow-x-hidden p-1",
         className
       )}
       render={partRender({ slot: "command-menu-list", tag: "div", render })}
@@ -104,7 +104,8 @@ function CommandMenuEmpty({
 }) {
   return (
     <CommandEmpty
-      className={cn("py-6 text-center text-sm", className)}
+      // It stays on the page to be announced, so it takes no room until it speaks.
+      className={cn("py-6 text-center text-sm empty:py-0", className)}
       render={partRender({ slot: "command-menu-empty", tag: "div", render })}
       {...props}
     />

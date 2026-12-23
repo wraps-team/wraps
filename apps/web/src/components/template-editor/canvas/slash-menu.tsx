@@ -234,7 +234,11 @@ export function SlashMenu({ menu, onClose, onPick, edit }: SlashMenuProps) {
         side="bottom"
       >
         <CommandMenu filter="startsWith" key={menu?.nth} onAction={insert}>
-          <CommandMenuInput aria-label="Search blocks" ref={search} />
+          <CommandMenuInput
+            aria-label="Search blocks"
+            placeholder="Search blocks"
+            ref={search}
+          />
           <CommandMenuList>
             {INSERT_ITEMS.map((item) => (
               <CommandMenuItem
