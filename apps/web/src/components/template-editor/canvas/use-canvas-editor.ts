@@ -99,6 +99,12 @@ export const NOTICES = {
   fixText: "Fix the text or press Esc, then try again.",
 } as const;
 
+/** Shown while the template changed and its tree couldn't be read. */
+const TREE_UNKNOWN: CanvasNotice = {
+  tone: "error",
+  message: NOTICES.treeUnknown,
+};
+
 /** Why a text edit wasn't saved, when nothing more specific is known (a timeout or a network error). */
 export const COULDNT_SAVE = "Couldn't save";
 /** A text edit's commit got a 409: the template changed under it. */
@@ -645,7 +651,7 @@ function createSession(queryClient: QueryClient, initial: Options) {
       selectedId: null,
       treeStale: true,
       frame: { ...state.frame, shifted: true },
-      notice: { tone: "error", message: NOTICES.treeUnknown },
+      notice: TREE_UNKNOWN,
     });
     treeRetries = 0;
     scheduleTreeRetry();
@@ -849,8 +855,11 @@ function createSession(queryClient: QueryClient, initial: Options) {
             { ...state.tree, bundleHash: parsed.data.bundleHash }
           );
         }
-        // "Your last text edit wasn't saved" outlives the idle keep that follows it.
-        set(state.notice?.message === NOTICES.editLost ? {} : { notice: null });
+        // "Your last text edit wasn't saved" outlives the idle keep that follows
+        // it, and a tree still unread keeps saying why it is out of date.
+        if (state.notice?.message !== NOTICES.editLost) {
+          set({ notice: state.treeStale ? TREE_UNKNOWN : null });
+        }
         return (await opts.onKept?.(parsed.data)) !== false;
       }
       return true;
