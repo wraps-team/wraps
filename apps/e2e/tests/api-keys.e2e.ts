@@ -14,7 +14,15 @@ test(
         params: { name: "CI deploys", workspace: unique(workspace) },
       }
     );
-    await agent.assert("the new API key's secret value is shown once to copy");
+    const dialog = screen.getByRole("dialog", "API Key Created");
+    await expect(dialog).toBeVisible();
+    await expect(dialog.getByRole("button", "Copy to clipboard")).toBeVisible();
+    // The field is masked until revealed. 32+ characters after the prefix is
+    // the whole secret, not the truncated one the key list shows.
+    await dialog.getByRole("button", "Toggle visibility").click();
+    await expect(dialog.getByRole("textbox")).toHaveValue(
+      /^wraps_live_[\w-]{32,}$/
+    );
     await expect(screen.getByText("CI deploys").first()).toBeVisible();
   }
 );
