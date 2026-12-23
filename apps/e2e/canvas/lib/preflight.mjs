@@ -1,8 +1,10 @@
 // Before the first case: does the editor page stay loaded? A dev server can get into a reload loop, telling the page to
-// reload each time it connects, and then every case fails for a reason that has nothing to do with the product.
+// reload each time it connects, and then every case fails for a reason that has nothing to do with the product. Then the
+// editor's routes are compiled (see warmup.mjs).
 import { launch } from "./engines.mjs";
 import { outlineTree } from "./outline-tree.mjs";
 import { createTemplate } from "./templates.mjs";
+import { warmEditorRoutes } from "./warmup.mjs";
 
 /** How long the page must hold still once the outline is up. The loop reloaded every one to four seconds. */
 const QUIET_MS = 15_000;
@@ -37,7 +39,10 @@ export async function probeEditor({ base, slug, state, engine, ws }) {
       while (Date.now() - t0 < 180_000) {
         if (loads > 1) return answer("reloading");
         if (shownAt === null && (await outline.isVisible())) shownAt = Date.now();
-        if (shownAt !== null && Date.now() - shownAt >= QUIET_MS) return answer("ok");
+        if (shownAt !== null && Date.now() - shownAt >= QUIET_MS) {
+          await warmEditorRoutes({ ctx, base, slug }, id);
+          return answer("ok");
+        }
         await page.waitForTimeout(250);
       }
     }
