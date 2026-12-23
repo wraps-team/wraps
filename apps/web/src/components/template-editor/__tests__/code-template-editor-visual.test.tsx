@@ -1722,4 +1722,38 @@ describe("CodeTemplateEditor: a template with no source", () => {
     )) as HTMLTextAreaElement;
     expect(source.value).toBe(BLANK_EMAIL_SOURCE);
   });
+
+  it("a tab click still waiting on a tree read doesn't mount Code during the blank save", async () => {
+    const refused = () => json(422, { error: "unsupported_template" });
+    let holdRead = false;
+    let answerRead: ((r: Response) => void) | undefined;
+    const api = stubApi(
+      () =>
+        holdRead
+          ? new Promise<Response>((resolve) => {
+              answerRead = resolve;
+            })
+          : Promise.resolve(refused()),
+      undefined,
+      undefined,
+      () => new Promise<Response>(() => undefined),
+      () => emptyTemplate
+    );
+    await openEmptyVisual();
+    await screen.findByText("This template is empty");
+
+    // A tab return reads the tree again; the Code click waits behind it.
+    holdRead = true;
+    act(() => {
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    await waitFor(() => expect(answerRead).toBeDefined());
+    fireEvent.click(screen.getByText("tab code"));
+    fireEvent.click(startButton());
+    await waitFor(() => expect(savesOf(api)).toHaveLength(1));
+    await act(async () => answerRead?.(refused()));
+
+    expect(currentView()).toBe("visual");
+    expect(screen.queryByLabelText("source")).toBeNull();
+  });
 });

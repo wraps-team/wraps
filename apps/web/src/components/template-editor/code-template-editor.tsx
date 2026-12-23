@@ -201,11 +201,16 @@ export function CodeTemplateEditor({
     async (next: CodeTemplateView) => {
       // Code mounts on the text held now, and a conflict's "Load latest" would
       // drop what was typed there: stay until the blank save settles.
-      if (next !== "visual" && startingBlankRef.current) {
+      const waitsForBlank = () => next !== "visual" && startingBlankRef.current;
+      if (waitsForBlank()) {
         return;
       }
       dismissSaveConflictToast(templateId);
       if (next !== "visual" && !(await keepCanvasDraft())) {
+        return;
+      }
+      // The save may have started while the keep waited.
+      if (waitsForBlank()) {
         return;
       }
       setChosenView(next);
@@ -625,13 +630,13 @@ export function CodeTemplateEditor({
     startingBlankRef.current = true;
     setStartingBlank(true);
     try {
+      const compiled = await compileTemplate(BLANK_EMAIL_SOURCE);
       // HTML can be written without a source since this row was loaded, which
-      // ifMatch "empty" does not see.
+      // ifMatch "empty" does not see. Read right before the save.
       const latest = await fetchLatest();
       if (!latest.source && latest.compiledHtml) {
         return;
       }
-      const compiled = await compileTemplate(BLANK_EMAIL_SOURCE);
       const result = await saveCompiledSource(
         BLANK_EMAIL_SOURCE,
         compiled,
