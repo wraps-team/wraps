@@ -361,7 +361,10 @@ describe("POST /mcp protocol (read-only key)", () => {
 describe("POST /mcp template editor tools (write key)", () => {
   const EDITOR_TOOLS = [
     "apply_template_ops",
+    "get_library_file",
     "get_template_tree",
+    "list_library_files",
+    "put_library_file",
     "render_template",
   ];
 
