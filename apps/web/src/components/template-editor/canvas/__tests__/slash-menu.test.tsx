@@ -240,14 +240,19 @@ describe("the insert menu", () => {
     };
     window.addEventListener("keydown", mark, true);
     const target = frame();
+    // A refused call is what sends the popup on to a toolbar button.
+    const refused = vi.fn();
     const focus = vi.fn(() => {
-      if (!dispatching) {
+      if (dispatching) {
+        refused();
+      } else {
         HTMLElement.prototype.focus.call(target);
       }
     });
     target.focus = focus;
     return {
       focus,
+      refused,
       off: () => window.removeEventListener("keydown", mark, true),
     };
   }
@@ -266,6 +271,7 @@ describe("the insert menu", () => {
       await flush();
       expect(menu()).toBeNull();
       expect(focused()).toBe(frame());
+      expect(firefox.refused).not.toHaveBeenCalled();
       firefox.off();
     }
   );

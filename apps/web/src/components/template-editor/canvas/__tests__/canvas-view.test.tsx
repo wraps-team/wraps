@@ -224,7 +224,8 @@ describe("CanvasView", () => {
       expect(document.activeElement).toBe(frame);
       await fromFrame({
         type: "wraps-canvas:slash",
-        id: "0.0#h",
+        // For the block that is selected, so only the gate under test refuses it.
+        id: selected ?? "0.0#h",
         rect: { x: 0, y: 0, width: 10, height: 10 },
       });
       expect(
