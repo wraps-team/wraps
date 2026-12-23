@@ -17,9 +17,8 @@ import { isTextField, type useCanvasEditor } from "./use-canvas-editor";
 /** How long the frame has to say where the block is, once asked. */
 const ANSWER_MS = 500;
 
-/** A `/` here is for that control, not for the insert menu. */
-const OWN_KEYS =
-  '[role="dialog"],[role="alertdialog"],[role="listbox"],[role="menu"],[role="combobox"]';
+/** A `/` in one of these is for it, not for the insert menu. */
+const OWN_KEYS = '[role="dialog"],[role="listbox"],[role="menu"]';
 
 /** A block picked up in the outline, which takes every key until it is dropped. */
 const PICKED_UP = '[role="tree"] [data-grabbed],[role="tree"] [data-dragging]';

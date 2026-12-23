@@ -395,7 +395,7 @@ describe("the insert menu", () => {
     expect(view.sent()).toEqual([]);
   });
 
-  it("closes when the template changes elsewhere", async () => {
+  it("closes when the page reads a template saved elsewhere", async () => {
     const view = await mount();
     await slashFromRow(view, "Text one", view.id("Text"));
     view.replaceTemplate(template("<Text>new</Text>"));
@@ -515,6 +515,20 @@ describe("the insert menu", () => {
     fireEvent.click(weight);
     await flush();
     slashOn(screen.getByRole("option", { name: "Bold" }));
+    expect(view.asked()).toBe(0);
+  });
+
+  it("leaves a slash alone in the Insert below menu", async () => {
+    const view = await mount();
+    fireEvent.click(item("Text one"));
+    await flush();
+    const trigger = screen.getByRole("button", { name: "Insert below" });
+    trigger.focus();
+    fireEvent.keyDown(trigger, { key: "ArrowDown" });
+    await flush();
+    const choice = screen.getByRole("menuitem", { name: "Divider" });
+    choice.focus();
+    fireEvent.keyDown(choice, { key: "/" });
     expect(view.asked()).toBe(0);
   });
 
