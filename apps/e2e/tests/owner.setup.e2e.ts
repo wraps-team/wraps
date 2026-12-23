@@ -17,7 +17,8 @@ test.setup(
     await screen.getByLabel("Password").fill(secrets.get("signup-password"));
     await screen.getByRole("button", "Create Account").click();
 
-    await expect(browser).toHaveURL(/\/onboarding(\?|$)/);
+    // next dev compiles this route and the dashboard's on their first visit.
+    await expect(browser).toHaveURL(/\/onboarding(\?|$)/, { timeout: 90_000 });
     await screen.getByLabel("Organization Name").fill("E2E Workspace");
     await screen.getByLabel("URL Slug").fill(workspace);
     await screen.getByRole("button", "Create Organization").click();
@@ -27,7 +28,12 @@ test.setup(
     await screen.getByRole("button", "Continue with Free").click();
     await screen.getByRole("button", "Skip — I'll do this later").click();
     await screen.getByRole("button", "Explore Wraps!").click();
-    await expect(browser).toHaveURL(new RegExp(`/${workspace}$`));
+    await expect(browser).toHaveURL(new RegExp(`/${workspace}$`), {
+      timeout: 90_000,
+    });
+    await expect(
+      screen.getByRole("heading", "Welcome to E2E Workspace")
+    ).toBeVisible();
 
     await session.save("owner");
   }

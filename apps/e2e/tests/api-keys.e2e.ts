@@ -17,12 +17,17 @@ test(
     const dialog = screen.getByRole("dialog", "API Key Created");
     await expect(dialog).toBeVisible();
     await expect(dialog.getByRole("button", "Copy to clipboard")).toBeVisible();
-    // The field is masked until revealed. 32+ characters after the prefix is
-    // the whole secret, not the truncated one the key list shows.
-    await dialog.getByRole("button", "Toggle visibility").click();
-    await expect(dialog.getByRole("textbox")).toHaveValue(
-      /^wraps_live_[\w-]{32,}$/
-    );
+    // The field stays masked and only true or false leaves the page: the report
+    // is a public artifact, and it records field values. 32 characters after the
+    // prefix is the whole secret, not the truncated one the key list shows.
+    await expect
+      .poll(() =>
+        browser.evaluate<boolean>(
+          `[...document.querySelectorAll('[role="dialog"] input[readonly]')]
+            .some((input) => /^wraps_live_[\\w-]{32}$/.test(input.value))`
+        )
+      )
+      .toBe(true);
     await expect(screen.getByText("CI deploys").first()).toBeVisible();
   }
 );
