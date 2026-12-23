@@ -58,8 +58,13 @@ Linux and a working `docker`. `run` starts the container; `stop` removes it.
 | `slash` | required | required | required |
 
 `firefox` is Playwright's build, not the Firefox people run. It can lose the canvas frame (`FRAME EVAL about:srcdoc evaluate
-hung`), so a run may need repeating. The names it can't test or is known to fail are in each scenario's `.checks.json`, under
-`skip` and `known`, with the reason; a known failure still fails the run.
+hung`), so a run may need repeating. Names it can't test are in each scenario's `.checks.json` under `skip`, with the reason.
+
+Known failures in Playwright's Firefox, which still fail the run:
+
+- `inspector`: "D (Weight)" and "D (Insert below)": the pick sends an edit. The case then stops, so its two "unlocks" checks
+  are reported missing.
+- `slash`: "no failed editor requests": the page sends a second save of a draft that was already saved, and gets a 404.
 
 ## Before the first case
 
