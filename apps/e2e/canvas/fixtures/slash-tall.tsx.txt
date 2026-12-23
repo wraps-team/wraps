@@ -1,0 +1,58 @@
+import { Body, Container, Head, Html, Tailwind, Text } from "@react-email/components";
+
+export const subject = "Slash";
+export const emailType = "transactional" as const;
+
+export default function SlashTall() {
+  return (
+    <Html>
+      <Head />
+      <Tailwind>
+        <Body>
+          <Container className="w-[560px]">
+            <Text>line 01</Text>
+            <Text>line 02</Text>
+            <Text>line 03</Text>
+            <Text>line 04</Text>
+            <Text>line 05</Text>
+            <Text>line 06</Text>
+            <Text>line 07</Text>
+            <Text>line 08</Text>
+            <Text>line 09</Text>
+            <Text>line 10</Text>
+            <Text>line 11</Text>
+            <Text>line 12</Text>
+            <Text>line 13</Text>
+            <Text>line 14</Text>
+            <Text>line 15</Text>
+            <Text>line 16</Text>
+            <Text>line 17</Text>
+            <Text>line 18</Text>
+            <Text>line 19</Text>
+            <Text>line 20</Text>
+            <Text>line 21</Text>
+            <Text>line 22</Text>
+            <Text>line 23</Text>
+            <Text>line 24</Text>
+            <Text>line 25</Text>
+            <Text>line 26</Text>
+            <Text>line 27</Text>
+            <Text>line 28</Text>
+            <Text>line 29</Text>
+            <Text>line 30</Text>
+            <Text>line 31</Text>
+            <Text>line 32</Text>
+            <Text>line 33</Text>
+            <Text>line 34</Text>
+            <Text>line 35</Text>
+            <Text>line 36</Text>
+            <Text>line 37</Text>
+            <Text>line 38</Text>
+            <Text>line 39</Text>
+            <Text>line 40</Text>
+          </Container>
+        </Body>
+      </Tailwind>
+    </Html>
+  );
+}

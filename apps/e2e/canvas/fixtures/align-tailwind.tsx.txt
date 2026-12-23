@@ -1,0 +1,35 @@
+import { Body, Button, Column, Container, Head, Html, Img, Row, Section, Tailwind, Text } from "@react-email/components";
+
+export const subject = "Alignment";
+export const emailType = "transactional" as const;
+
+export default function Align() {
+  return (
+    <Html>
+      <Head />
+      <Tailwind>
+        <Body>
+          <Container className="w-[560px]">
+            <Text className="pt-2 text-[14px]">Padded text</Text>
+            <Section>
+              <Button className="bg-black text-white" href="https://wraps.dev">
+                Section button
+              </Button>
+            </Section>
+            <Row>
+              <Column className="w-[50%]">
+                <Button className="bg-black text-white" href="https://wraps.dev">
+                  Column button
+                </Button>
+              </Column>
+              <Column className="w-[50%]">
+                <Img alt="column image" height="60" src="https://img.e2e.test/logo.png" width="100" />
+              </Column>
+            </Row>
+            <Img alt="container image" height="60" src="https://img.e2e.test/logo.png" width="100" />
+          </Container>
+        </Body>
+      </Tailwind>
+    </Html>
+  );
+}
