@@ -41,12 +41,13 @@ let failures = [];
 const consoleErrors = [];
 const writes = watchWrites(page, {
   onWrite(r) {
-    if (r.url().includes("/editor/ops")) ops.push(...r.postDataJSON().ops);
+    if (r.url().includes("/editor/ops"))
+      ops.push(...scenario.postDataJSON(r).ops);
     else undos++;
   },
-  onGivenUp(r) {
+  onGivenUp(r, reason) {
     failures.push(
-      `given up ${new URL(r.url()).pathname.split("/editor")[1]} ${r.failure()?.errorText}`
+      `given up ${new URL(r.url()).pathname.split("/editor")[1]} ${reason}`
     );
   },
 });
@@ -591,7 +592,7 @@ const cases = {
     await fresh("text-edit");
     const editable = canvas.locator('[contenteditable="true"]');
     await inCanvas(() =>
-      canvas.locator("p", { hasText: "bravo" }).first().dblclick()
+      scenario.openEditor(canvas.locator("p", { hasText: "bravo" }).first())
     );
     await inCanvas(() => editable.waitFor({ timeout: 30_000 }));
     await sleep(500);
@@ -791,7 +792,7 @@ const cases = {
   async slowReply() {
     await fresh("slow-reply");
     const late = async (route) => {
-      const response = await route.fetch();
+      const response = await scenario.routeFetch(route);
       await sleep(11_000);
       await route.fulfill({ response }).catch(() => {});
     };

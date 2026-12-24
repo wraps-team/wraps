@@ -2,6 +2,14 @@
 import { writeFileSync } from "node:fs";
 import { check, results } from "./checks.mjs";
 import { launch } from "./engines.mjs";
+import {
+  frameReadMs,
+  installGaps,
+  openEditor,
+  postData,
+  postDataJSON,
+  routeFetch,
+} from "./installed.mjs";
 import { outFile } from "./paths.mjs";
 import { bounded, STALL_MS, STALLED, watchProgress } from "./stall.mjs";
 
@@ -15,6 +23,7 @@ export async function openScenario(name, { viewport }) {
   const browser = await launch(run.engine, run.ws);
   console.log(`${run.engine} ${browser.version()} head ${run.head}`);
   const ctx = await browser.newContext({ viewport, storageState: run.state });
+  await installGaps(ctx, run.engine);
   const page = await ctx.newPage();
   page.setDefaultTimeout(60_000);
 
@@ -33,9 +42,17 @@ export async function openScenario(name, { viewport }) {
     /** Set while runCases has a case going: it applies the no-progress limit itself. */
     inCase: false,
     restarts: {},
+    /** Frames the scenario got back by reloading the page. Each counts as a restart. */
+    reloads: [],
     /** Failed checks a restart threw away. */
     discarded: [],
     sleep: (ms) => page.waitForTimeout(ms),
+    /** The driver's own calls, or what stands in for one the engine lacks (see installed.mjs). */
+    openEditor: (locator, options) => openEditor(run.engine, locator, options),
+    postData,
+    postDataJSON,
+    routeFetch,
+    frameReadMs: frameReadMs(run.engine),
     /** Where a file this scenario writes goes: .out/<engine>-<scenario>-<name>. */
     file: (suffix) => outFile(`${run.engine}-${name}-${suffix}`),
     shot: (suffix) => page.screenshot({ path: scenario.file(`${suffix}.png`) }),
@@ -58,6 +75,7 @@ export async function openScenario(name, { viewport }) {
           failures,
           casesRun: scenario.casesRun,
           restarts: scenario.restarts,
+          reloads: scenario.reloads,
           discarded: scenario.discarded,
         },
         null,

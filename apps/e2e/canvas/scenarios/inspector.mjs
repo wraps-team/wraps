@@ -62,7 +62,7 @@ const consoleErrors = [];
 // Only ops are counted, so the wait after an Undo press lasts its full 30 s: a second undo request has that long to show.
 const writes = watchWrites(page, {
   undo: false,
-  onWrite: (r) => ops.push(r.postDataJSON()),
+  onWrite: (r) => ops.push(scenario.postDataJSON(r)),
 });
 page.on("response", async (r) => {
   const url = r.url();
@@ -174,6 +174,7 @@ async function ready() {
     console.log(
       `RELOAD ${ENGINE}: the frame did not answer (attempt ${attempt + 1})`
     );
+    scenario.reloads.push(`${current} did not answer`);
     await page.reload({ timeout: 180_000 });
   }
   throw new Error("the canvas never answered");
@@ -207,7 +208,7 @@ async function ensureFrame() {
         () => true,
         () => false
       ),
-    new Promise((r) => setTimeout(() => r(false), 5000)),
+    new Promise((r) => setTimeout(() => r(false), scenario.frameReadMs)),
   ]);
   if (answered) return;
   lost++;
@@ -217,6 +218,7 @@ async function ensureFrame() {
     throw new Error("frame lost before the press (contentFrame)");
   }
   note("frame lost, page reloaded", `${alive}, template ${current}`);
+  scenario.reloads.push(`${current}: ${alive}`);
   await page.reload({ timeout: 180_000 });
   await ready();
   if (reselect) await reselect();
@@ -590,7 +592,7 @@ async function lockCase(kind) {
   await fresh(kind, "lock");
   await select(text(), "Text");
   const opsBefore = ops.length;
-  await text().dblclick();
+  await scenario.openEditor(text());
   await editable.waitFor({ timeout: 30_000 });
   await page.keyboard.press("Control+End");
   await page.keyboard.type(" typed");
@@ -841,7 +843,7 @@ async function lockStarting(kind, before, after) {
   await fresh("plain", `lock-${kind}`);
   await select(text(), "Text");
   await delayed(INLINE, 4000, async () => {
-    await text().dblclick();
+    await scenario.openEditor(text());
     await before();
     await editable.waitFor({ timeout: 30_000 }).catch(() => {});
     await after();

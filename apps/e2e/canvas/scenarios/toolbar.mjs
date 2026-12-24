@@ -49,12 +49,12 @@ const writes = watchWrites(page, {
   onWrite(r) {
     if (r.url().includes("/editor/ops")) {
       requests++;
-      ops.push(...r.postDataJSON().ops);
+      ops.push(...scenario.postDataJSON(r).ops);
     } else undos++;
   },
-  onGivenUp(r) {
+  onGivenUp(r, reason) {
     failures.push(
-      `given up ${new URL(r.url()).pathname.split("/editor")[1]} ${r.failure()?.errorText}`
+      `given up ${new URL(r.url()).pathname.split("/editor")[1]} ${reason}`
     );
   },
 });
@@ -456,7 +456,7 @@ const cases = {
       await route.continue();
     };
     await page.route("**/editor/inline*", hold);
-    await inCanvas(() => block("bravo").dblclick());
+    await inCanvas(() => scenario.openEditor(block("bravo")));
     await sleep(800);
     check(
       "text: no toolbar while the edit is pending",
@@ -499,7 +499,7 @@ const cases = {
         canvas.locator("[data-wraps-canvas-selected]").first().textContent()
       )) === "bravo more"
     );
-    await inCanvas(() => block("charlie").dblclick());
+    await inCanvas(() => scenario.openEditor(block("charlie")));
     await inCanvas(() => editable().waitFor({ timeout: 30_000 }));
     await sleep(500);
     check(

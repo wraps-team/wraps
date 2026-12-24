@@ -125,7 +125,7 @@ const islandResponses = [];
 let renderReqs = 0;
 page.on("request", (r) => {
   if (r.url().includes("/editor/ops") && r.method() === "POST")
-    ops.push(r.postDataJSON());
+    ops.push(scenario.postDataJSON(r));
   if (r.url().includes("/editor/inline")) inlines.push(r.url());
   if (r.url().includes("/editor/render")) renderReqs++;
 });
@@ -227,7 +227,7 @@ async function mouseDiag(text) {
 /**
  * Playwright's Firefox driver can lose a srcdoc frame that is alive (the document answers a page-level dblclick
  * while every frame locator call hangs). Before driving the frame, check a locator answers in
- * 5 s; if not, reload the page, which gives Playwright a new frame. Each reload is logged and counted.
+ * `scenario.frameReadMs`; if not, reload the page, which gives Playwright a new frame. Each reload is logged and counted.
  */
 const reloads = [];
 async function ensureFrame(label) {
@@ -239,7 +239,7 @@ async function ensureFrame(label) {
         () => true,
         () => false
       ),
-    new Promise((r) => setTimeout(() => r(false), 5000)),
+    new Promise((r) => setTimeout(() => r(false), scenario.frameReadMs)),
   ]);
   if (answered) return;
   // Before reloading: is the frame's current document alive? A page-level mouse hover over a block it shows
@@ -264,8 +264,9 @@ async function ensureFrame(label) {
   );
   const alive = `document ${nonce} ${hovered ? "ALIVE (answered a page-level hover)" : "SILENT (no hover answer)"}, last height ${lastHeightAgo} ms ago`;
   reloads.push(`${label} [${alive}]`);
+  scenario.reloads.push(label);
   console.log(
-    `RELOAD before ${label}: no frame locator answered in 5 s; ${alive}`
+    `RELOAD before ${label}: no frame locator answered in ${scenario.frameReadMs / 1000} s; ${alive}`
   );
   await dumpTrace(`before the reload (${label})`, 12);
   await page.reload({ timeout: 180_000 });
@@ -277,7 +278,7 @@ async function openOn(text) {
   await ensureFrame(`opening "${text}"`);
   for (let i = 0; i < 3; i++) {
     try {
-      await para(text).dblclick({ timeout: 20_000 });
+      await scenario.openEditor(para(text), { timeout: 20_000 });
     } catch (err) {
       const p = para(text);
       console.log(

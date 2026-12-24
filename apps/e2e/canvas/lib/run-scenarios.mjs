@@ -3,11 +3,13 @@ import { execFileSync, spawn } from "node:child_process";
 import { readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { CLI } from "./args.mjs";
+import { INSTALLED } from "./firefox.mjs";
 import { loadLogin } from "./login.mjs";
 import { ensureOut, outFile, ROOT, readJson, SCENARIO_DIR } from "./paths.mjs";
 import { probeEditor } from "./preflight.mjs";
 import { describe, judge } from "./report.mjs";
 import { serving } from "./servers.mjs";
+import { smokeInstalled } from "./smoke.mjs";
 import { ensureWebkit } from "./webkit.mjs";
 
 const scenarioProcess = (scenario, run) =>
@@ -37,6 +39,7 @@ export async function runScenarios({ engines, scenarios, only, from }) {
   const wsFor = async (engine) =>
     engine === "webkit" ? await ensureWebkit() : undefined;
 
+  if (engines.includes(INSTALLED)) await smokeInstalled();
   const editor = await probeEditor({
     base,
     slug: login.slug,

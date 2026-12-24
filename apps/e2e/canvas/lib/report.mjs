@@ -36,7 +36,9 @@ export function judge({ list, engine, result, partial }) {
       .map((n) => ({ name: n, reason: skip[n] })),
     unlisted: beyond(names, list.checks),
     casesRun: result.casesRun,
-    restarts: Object.values(result.restarts).reduce((sum, n) => sum + n, 0),
+    restarts:
+      Object.values(result.restarts).reduce((sum, n) => sum + n, 0) +
+      (result.reloads?.length ?? 0),
     restartFailures: [],
   };
   if (result.discarded.length) {
@@ -72,6 +74,8 @@ export function describe({ scenario, engine, head, result, verdict }) {
   lines.push(
     `restarts: ${restarted.length ? restarted.map(([c, n]) => `${c} x${n}`).join(", ") : "none"}`
   );
+  for (const label of result.reloads ?? [])
+    lines.push(`reloaded for a lost frame: ${label}`);
   for (const d of result.discarded)
     lines.push(
       `DISCARDED by a restart of ${d.case} (try ${d.try}): FAIL ${d.name} (${d.detail})`
