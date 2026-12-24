@@ -1,0 +1,25 @@
+import { Body, Container, Head, Html, Img, Text } from "@react-email/components";
+
+export const subject = "Tall";
+export const emailType = "transactional" as const;
+
+// The two images differ only in a prop that isn't literal, so they are look-alikes: an undone move keeps the selection.
+const logo = "https://img.e2e.test/logo.png";
+const low = "40";
+const high = "900";
+
+export default function ToolbarTall() {
+  return (
+    <Html>
+      <Head />
+      <Body>
+        <Container style={{ width: "560px" }}>
+          <Text>intro</Text>
+          <Img alt="picture" height={low} src={logo} width="100" />
+          <Img alt="picture" height={high} src={logo} width="100" />
+          <Text>outro</Text>
+        </Container>
+      </Body>
+    </Html>
+  );
+}

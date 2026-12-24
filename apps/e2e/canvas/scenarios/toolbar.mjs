@@ -611,6 +611,73 @@ const cases = {
     );
   },
 
+  async inView() {
+    await page.setViewportSize({ width: 1440, height: 600 });
+    /** The focused toolbar button, and whether it is inside the pane. */
+    const seen = async () => {
+      const p = await pane().boundingBox();
+      const b = await page.locator(":focus").boundingBox();
+      const top = await pane().evaluate((el) => el.scrollTop);
+      return {
+        in: b.y >= p.y && b.y + b.height <= p.y + p.height,
+        say: `${await at()}, at ${b.y.toFixed(0)} in a pane ${p.y.toFixed(0)}-${(p.y + p.height).toFixed(0)}, scrollTop ${top}`,
+      };
+    };
+    const images = () =>
+      page.getByRole("treeitem", { name: "Img", exact: true });
+    const moveFirstDown = async () => {
+      await fresh("view", "toolbar-tall", "outro");
+      await images().nth(0).click();
+      await up();
+      await barButton("Move down").focus();
+      await writing(() => page.keyboard.press("Enter"));
+      await up();
+    };
+
+    await moveFirstDown();
+    let now = await seen();
+    check(
+      "view: after a keyboard Move down past a block taller than the pane, the button is in view",
+      (await selectedBox()).height < 100 &&
+        now.in &&
+        (await at()) === "toolbar Move down",
+      now.say
+    );
+    // The person looks at where the block went, then takes the move back.
+    await centre();
+    const [top, from] = [
+      (await selectedBox()).y,
+      await pane().evaluate((el) => el.scrollTop),
+    ];
+    await writing(() => page.keyboard.press("Control+z"));
+    await up();
+    now = await seen();
+    check(
+      "view: after Cmd+Z in the toolbar takes the move back, the button is in view",
+      undos === 1 && now.in && (await at()) === "toolbar Move down",
+      `${now.say}; undone from scrollTop ${from}, block at ${top.toFixed(0)}, ${undos} undo(s)`
+    );
+
+    await fresh("view menu", "toolbar-tall", "outro");
+    await images().nth(1).click();
+    await up();
+    await barButton("Delete").focus();
+    await page.keyboard.press("/");
+    const menu = page.getByRole("dialog", { name: "Insert block" });
+    await shows(menu);
+    await sleep(500);
+    const under = await pane().evaluate((el) => el.scrollTop);
+    await page.keyboard.press("Escape");
+    await up();
+    now = await seen();
+    check(
+      "view: after / then Escape on a block taller than the pane, the button is in view",
+      under > 100 && now.in && (await at()) === "toolbar Delete",
+      `${now.say}, ${under} under the menu`
+    );
+    await page.setViewportSize({ width: 1440, height: 900 });
+  },
+
   async scrolledAway() {
     await page.setViewportSize({ width: 1440, height: 600 });
     await fresh("away", "slash-tall", "line 01");

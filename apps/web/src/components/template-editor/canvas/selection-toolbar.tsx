@@ -57,6 +57,7 @@ import type { EditBuilder, EditOptions } from "./use-canvas-editor";
 const GUARD_MS = 300;
 const TOOLBAR = '[role="toolbar"][aria-label="Block actions"]';
 const INSERT_MENU = '[aria-label="Insert block"]';
+const PANE = '[data-slot="canvas-pane"]';
 
 const ALIGNMENTS = [
   { value: "left", name: "Align left", Icon: AlignLeft },
@@ -121,7 +122,9 @@ function usePressGuard(place: string | null) {
 /**
  * The toolbar goes away while the preview catches up, which would drop its
  * focus to the page. Focus goes back to the same item once it returns, or to
- * the canvas when the selection is gone, but only if nothing else took it.
+ * the canvas when the selection is gone, but only if nothing else took it. The
+ * item is scrolled into view, unless the person has scrolled the canvas since
+ * they last pressed something in the toolbar or the insert menu.
  */
 function useKeptFocus({
   toolbar,
@@ -141,6 +144,16 @@ function useKeptFocus({
   const within = useRef(false);
   /** It went away with focus, which is still to be given back. */
   const owed = useRef(false);
+  /** The canvas pane, kept for while the toolbar is away. */
+  const pane = useRef<Element | null>(null);
+  /** The pane's scroll at the person's last press here. */
+  const mark = useRef<number | null>(null);
+
+  useLayoutEffect(() => {
+    if (shown) {
+      pane.current = toolbar.current?.closest(PANE) ?? null;
+    }
+  }, [shown, toolbar]);
 
   useLayoutEffect(() => {
     if (!shown && within.current) {
@@ -154,17 +167,33 @@ function useKeptFocus({
     }
   }, [picked]);
   useEffect(() => {
+    const here = ({ target }: Event) =>
+      target instanceof Element &&
+      target.closest(`${TOOLBAR},${INSERT_MENU}`) !== null;
     const elsewhere = (e: Event) => {
-      const at = e.target;
-      if (!(at instanceof Element && at.closest(`${TOOLBAR},${INSERT_MENU}`))) {
+      if (!here(e)) {
         owed.current = false;
       }
     };
-    document.addEventListener("focusin", elsewhere, true);
-    document.addEventListener("pointerdown", elsewhere, true);
+    // Not on focus: giving it back would count as the person's own press.
+    const acted = (e: Event) => {
+      if (here(e)) {
+        mark.current = pane.current?.scrollTop ?? null;
+      }
+    };
+    const listeners = [
+      ["focusin", elsewhere],
+      ["pointerdown", elsewhere],
+      ["pointerdown", acted],
+      ["keydown", acted],
+    ] as const;
+    for (const [type, listener] of listeners) {
+      document.addEventListener(type, listener, true);
+    }
     return () => {
-      document.removeEventListener("focusin", elsewhere, true);
-      document.removeEventListener("pointerdown", elsewhere, true);
+      for (const [type, listener] of listeners) {
+        document.removeEventListener(type, listener, true);
+      }
     };
   }, []);
   // Deferred: Firefox ignores `focus()` on a frame while a key is being handled.
@@ -183,9 +212,11 @@ function useKeptFocus({
         return;
       }
       if (shown) {
+        const scrolled =
+          mark.current !== null && pane.current?.scrollTop !== mark.current;
         toolbar.current
           ?.querySelector<HTMLElement>('[tabindex="0"]')
-          ?.focus({ preventScroll: true });
+          ?.focus({ preventScroll: scrolled });
       } else {
         focusFrame();
       }

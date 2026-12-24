@@ -635,15 +635,61 @@ describe("the toolbar's focus", () => {
     expect(focused()).toBe(frame());
   });
 
-  it("comes back without scrolling the canvas to it", async () => {
-    const view = await mount();
-    await view.select("Text one", view.id("Text"));
-    await view.landing(() => enter("Align center"));
+  /** What the focus that came back asked of the browser. */
+  async function comingBack(view: Awaited<ReturnType<typeof mount>>) {
     const focus = vi.spyOn(HTMLElement.prototype, "focus");
     view.report(view.id("Text"));
     await settle();
-    expect(focusedName()).toBe("Align center");
-    expect(focus.mock.calls).toEqual([[{ preventScroll: true }]]);
+    expect(toolbar()?.contains(focused())).toBe(true);
+    return focus.mock.calls;
+  }
+  const scrollPane = (top: number) => {
+    const pane = document.querySelector(
+      '[data-slot="canvas-pane"]'
+    ) as HTMLElement;
+    pane.scrollTop = top;
+    expect(pane.scrollTop).toBe(top);
+  };
+
+  it.each([
+    { pane: "has not moved", top: 0, preventScroll: false },
+    { pane: "was scrolled away", top: 500, preventScroll: true },
+  ])(
+    "scrolls to the item unless the canvas $pane",
+    async ({ top, preventScroll }) => {
+      const view = await mount();
+      await view.select("Text one", view.id("Text"));
+      await view.landing(() => enter("Align center"));
+      scrollPane(top);
+      expect(await comingBack(view)).toEqual([[{ preventScroll }]]);
+    }
+  );
+
+  it("scrolls to the item when nobody has pressed anything in the toolbar", async () => {
+    const view = await mount();
+    await view.select("Text one", view.id("Text"));
+    act(() => button("Align left").focus());
+    view.report(null);
+    scrollPane(500);
+    expect(await comingBack(view)).toEqual([[{ preventScroll: false }]]);
+  });
+
+  it("counts a key in the insert menu as the person's last place", async () => {
+    const view = await mount();
+    const one = view.id("Text");
+    await view.select("Text one", one);
+    act(() => button("Move up").focus());
+    fireEvent.keyDown(focused(), { key: "/" });
+    frameSays({ type: "wraps-canvas:slash", id: one, rect: RECT });
+    await settle();
+    // As the menu does to make room for itself.
+    scrollPane(300);
+    const focus = vi.spyOn(HTMLElement.prototype, "focus");
+    await userEvent.setup().keyboard("{Escape}");
+    view.report(one);
+    await settle();
+    expect(focusedName()).toBe("Move up");
+    expect(focus.mock.calls.at(-1)).toEqual([{ preventScroll: false }]);
   });
 
   it("goes to the canvas without scrolling to it", async () => {
