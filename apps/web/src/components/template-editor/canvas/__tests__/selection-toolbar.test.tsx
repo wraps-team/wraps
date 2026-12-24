@@ -333,7 +333,13 @@ describe("when the toolbar shows", () => {
       const was = view.source();
       again(view);
       await waitFor(() => expect(view.source()).not.toBe(was));
-      await settle();
+      // The editor is done with the change once the inspector's buttons are on.
+      await waitFor(() =>
+        expect(
+          screen.getByRole("button", { name: "Move up" }).closest("fieldset")
+            ?.disabled
+        ).toBe(false)
+      );
       const before = view.srcdoc();
       releaseRender();
       await waitFor(() => expect(view.srcdoc()).not.toBe(before));
