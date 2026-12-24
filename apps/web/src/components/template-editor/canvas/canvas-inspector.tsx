@@ -17,6 +17,7 @@ import {
   useRef,
 } from "react";
 import { Button } from "@/components/ui/button";
+import { LIBRARY_STYLES } from "./alignment";
 import { canMove, moveEdit, removeEdit, selectedEdit } from "./block-edits";
 import {
   type CanvasNode,
@@ -311,9 +312,7 @@ export function CanvasInspector({
           <StyleGroups node={node} onSelected={onSelected} tree={tree} />
         ) : null}
         {node.kind === "libraryComponent" ? (
-          <p className="text-muted-foreground text-sm">
-            Styles of this component live in its own file
-          </p>
+          <p className="text-muted-foreground text-sm">{LIBRARY_STYLES}</p>
         ) : null}
 
         <Section title="Block">

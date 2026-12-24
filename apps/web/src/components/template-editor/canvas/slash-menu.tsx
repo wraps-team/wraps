@@ -36,6 +36,8 @@ type Menu = {
   anchor: SlashAnchor;
   /** `/` was pressed in the frame, which gets focus back. */
   fromFrame: boolean;
+  /** `/` was pressed in the block's toolbar, which is away while the menu is open. */
+  fromToolbar: boolean;
   /** Closed in a way that leaves focus to us, not by a press elsewhere. */
   back: boolean;
   /** The canvas view the dashboard's `/` was pressed in. */
@@ -157,6 +159,7 @@ export function useSlashMenu(canvas: Canvas) {
     setMenu({
       anchor,
       fromFrame,
+      fromToolbar: !!active?.closest('[aria-label="Block actions"]'),
       back: false,
       view: fromFrame ? null : view,
       picked: false,
@@ -235,7 +238,8 @@ export function useSlashMenu(canvas: Canvas) {
  * whatever had it before. A pick from the dashboard goes to the selected
  * block's outline row instead: the control that had focus may be off while
  * the insert is out, and the outline moves focus on to the new block's row.
- * The frame's focus is `useReturnToFrame`'s to give.
+ * The frame's focus is `useReturnToFrame`'s to give, and the toolbar takes its
+ * own back once it returns.
  */
 function returnTo(menu: Menu | null) {
   if (menu?.fromFrame) {
@@ -246,6 +250,9 @@ function returnTo(menu: Menu | null) {
       menu.view?.querySelector<HTMLElement>(
         '[role="tree"] [aria-selected="true"]'
       );
+  }
+  if (menu?.fromToolbar) {
+    return "none";
   }
 }
 

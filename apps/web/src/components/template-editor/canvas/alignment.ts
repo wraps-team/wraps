@@ -25,6 +25,9 @@ const MARGINS = {
 const AUTO_TOKEN = /^m[lr]-auto$/;
 const ZERO_TOKEN = /^m[lr]-0$/;
 
+/** Why a library component can't be styled, or aligned, from here. */
+export const LIBRARY_STYLES = "Styles of this component live in its own file";
+
 const asAlign = (value: unknown): AlignValue | "" =>
   value === "left" || value === "center" || value === "right" ? value : "";
 
