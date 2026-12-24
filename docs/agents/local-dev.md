@@ -34,6 +34,7 @@ worktree) is the dashboard's local config:
   but every auth request 404s. Run auth flows through `pnpm --filter @wraps/web dev`.
 - The Turnstile keys are Cloudflare's always-pass test pair, so local sign-up needs no real
   challenge. The real keys live in Vercel.
+- Browser checks of the template editor canvas run against these servers' config: `apps/e2e/canvas/README.md`.
 
 ## Rollouts: per-org gates for unreleased work
 
