@@ -183,7 +183,9 @@ function useKeptFocus({
         return;
       }
       if (shown) {
-        toolbar.current?.querySelector<HTMLElement>('[tabindex="0"]')?.focus();
+        toolbar.current
+          ?.querySelector<HTMLElement>('[tabindex="0"]')
+          ?.focus({ preventScroll: true });
       } else {
         focusFrame();
       }

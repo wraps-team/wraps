@@ -459,7 +459,11 @@ export function CanvasFrame({
     geometry.layoutRev === layoutRev
       ? clampToBox({ width, height }, geometry.rect)
       : null;
-  const focusFrame = useCallback(() => frameRef.current?.focus(), []);
+  // No scroll: focus may come here a while after the person has moved on.
+  const focusFrame = useCallback(
+    () => frameRef.current?.focus({ preventScroll: true }),
+    []
+  );
 
   return (
     <div

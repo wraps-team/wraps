@@ -629,6 +629,25 @@ describe("the toolbar's focus", () => {
     expect(focused()).toBe(frame());
   });
 
+  it("comes back without scrolling the canvas to it", async () => {
+    const view = await mount();
+    await view.select("Text one", view.id("Text"));
+    await view.landing(() => enter("Align center"));
+    const focus = vi.spyOn(HTMLElement.prototype, "focus");
+    view.report(view.id("Text"));
+    await settle();
+    expect(focusedName()).toBe("Align center");
+    expect(focus.mock.calls).toEqual([[{ preventScroll: true }]]);
+  });
+
+  it("goes to the canvas without scrolling to it", async () => {
+    const view = await mount();
+    await view.select("Text two", view.id("Text", 1));
+    const focus = vi.spyOn(HTMLIFrameElement.prototype, "focus");
+    await view.landing(() => enter("Delete"));
+    expect(focus.mock.calls).toEqual([[{ preventScroll: true }]]);
+  });
+
   it("stays put when the edit is refused", async () => {
     const view = await mount();
     await view.select("Text two", view.id("Text", 1));
