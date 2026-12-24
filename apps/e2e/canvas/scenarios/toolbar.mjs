@@ -173,6 +173,25 @@ async function writing(act) {
   await sleep(500);
 }
 
+/** Waits for focus to be back on the toolbar button, and no longer. */
+async function focusedOn(name) {
+  const t0 = Date.now();
+  while ((await at()) !== `toolbar ${name}` && Date.now() - t0 < 30_000)
+    await sleep(50);
+}
+
+/**
+ * Presses Cmd+Z once focus is back on `name` and Undo is on, with no pause: the draft is kept 5 s after an edit, and
+ * there is nothing to undo from then on.
+ */
+async function undoByKey(name) {
+  await focusedOn(name);
+  const t0 = Date.now();
+  while ((await canvasButton("Undo").isDisabled()) && Date.now() - t0 < 30_000)
+    await sleep(50);
+  await writing(() => page.keyboard.press("Control+z"));
+}
+
 /** The toolbar is above the selected block, left edges aligned unless that would run past the frame. */
 async function placed(name) {
   if (!(await up())) return check(name, false, "no toolbar");
@@ -310,7 +329,7 @@ const cases = {
             op.op === "setStyle" &&
               op.value === side &&
               (await textAlign("alpha")) === side &&
-              (await up()) &&
+              (await shows(bar(), 20_000)) &&
               (await barButton(`Align ${side}`).getAttribute(
                 "aria-pressed"
               )) === "true",
@@ -509,7 +528,15 @@ const cases = {
       !(await at()).startsWith("toolbar"),
       await at()
     );
-    await barButton("Align left").focus();
+    // Back in from a press on the page: Firefox may not let a script take focus out of the frame.
+    const tabIn = async () => {
+      await item("Text alpha").click();
+      await up();
+      await canvasButton("Mobile").focus();
+      await page.keyboard.press("Tab");
+    };
+    await tabIn();
+    const from = await at();
     const walk = [];
     for (const key of [
       "ArrowRight",
@@ -523,22 +550,29 @@ const cases = {
     }
     check(
       "keys: the arrows, Home and End move within it",
-      walk.join() === "Align center,Delete,Align left,Delete,Align left",
-      walk.join()
+      from === "toolbar Align left" &&
+        walk.join() === "Align center,Delete,Align left,Delete,Align left",
+      `from ${from}: ${walk.join()}`
     );
+    const before = await at();
     await page.keyboard.press("Escape");
     await sleep(500);
     check(
       "keys: Escape gives the canvas focus",
-      (await at()) === "frame",
-      await at()
+      before === "toolbar Align left" && (await at()) === "frame",
+      `${before} -> ${await at()}`
     );
+    await tabIn();
     await barButton("Move down").focus();
+    const slashFrom = await at();
     await page.keyboard.press("/");
     const menu = page.getByRole("dialog", { name: "Insert block" });
     check(
       "keys: / opens the insert menu, and the toolbar is away",
-      (await shows(menu)) && (await bar().count()) === 0
+      slashFrom === "toolbar Move down" &&
+        (await shows(menu)) &&
+        (await bar().count()) === 0,
+      `from ${slashFrom}`
     );
     await page.keyboard.press("Escape");
     await up();
@@ -592,8 +626,10 @@ const cases = {
       (await at()) === "frame",
       await at()
     );
-    await press("Text alpha", "Align right");
-    await writing(() => page.keyboard.press("Control+z"));
+    await select("Text alpha");
+    await barButton("Align right").focus();
+    await writing(() => page.keyboard.press("Enter"));
+    await undoByKey("Align right");
     await sleep(1000);
     check(
       "focus: after an undo that clears the selection it goes to the canvas",
@@ -623,39 +659,45 @@ const cases = {
         say: `${await at()}, at ${b.y.toFixed(0)} in a pane ${p.y.toFixed(0)}-${(p.y + p.height).toFixed(0)}, scrollTop ${top}`,
       };
     };
+    // The case doesn't read the canvas after an edit: Playwright's Firefox loses this fixture's frame when it does.
     const images = () =>
       page.getByRole("treeitem", { name: "Img", exact: true });
     const moveFirstDown = async () => {
       await fresh("view", "toolbar-tall", "outro");
       await images().nth(0).click();
       await up();
+      const row = await selectedRow();
       await barButton("Move down").focus();
       await writing(() => page.keyboard.press("Enter"));
-      await up();
+      await focusedOn("Move down");
+      return row;
     };
 
-    await moveFirstDown();
+    const row = await moveFirstDown();
     let now = await seen();
     check(
       "view: after a keyboard Move down past a block taller than the pane, the button is in view",
-      (await selectedBox()).height < 100 &&
+      (await selectedRow()) === row + 1 &&
         now.in &&
         (await at()) === "toolbar Move down",
       now.say
     );
     // The person looks at where the block went, then takes the move back.
-    await centre();
-    const [top, from] = [
-      (await selectedBox()).y,
-      await pane().evaluate((el) => el.scrollTop),
-    ];
-    await writing(() => page.keyboard.press("Control+z"));
+    const [p, t] = [await pane().boundingBox(), await bar().boundingBox()];
+    await pane().evaluate(
+      (el, by) => {
+        el.scrollTop += by;
+      },
+      t.y - (p.y + p.height / 2)
+    );
+    const from = await pane().evaluate((el) => el.scrollTop);
+    await undoByKey("Move down");
     await up();
     now = await seen();
     check(
       "view: after Cmd+Z in the toolbar takes the move back, the button is in view",
       undos === 1 && now.in && (await at()) === "toolbar Move down",
-      `${now.say}; undone from scrollTop ${from}, block at ${top.toFixed(0)}, ${undos} undo(s)`
+      `${now.say}; undone from scrollTop ${from}, ${undos} undo(s)`
     );
 
     await fresh("view menu", "toolbar-tall", "outro");
