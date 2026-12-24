@@ -17,7 +17,7 @@ type Handler = (request: Request) => Promise<Response>;
 function reportAuthResponse(handler: Handler): Handler {
   return async (request) => {
     const response = await handler(request);
-    const issue = classifyAuthResponse(request.url, response, request.method);
+    const issue = classifyAuthResponse(request.url, response, request);
     if (issue?.kind === "server_error") {
       Sentry.captureMessage(`better-auth ${issue.status} on ${issue.path}`, {
         level: "error",

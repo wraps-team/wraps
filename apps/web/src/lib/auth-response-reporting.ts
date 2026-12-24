@@ -19,28 +19,33 @@ export type AuthResponseIssue =
 const CALLBACK_PATH =
   /^\/api\/auth\/(callback\/[^/]+|sso\/callback(\/[^/]+)?)$/;
 
+type RequestFacts = Pick<Request, "method" | "headers">;
+
 // True when no sign-in could have made this request. Judged by the request, not
 // the code alone: the same codes also follow real failures, which stay reported.
-function isProbe(code: string, url: URL, method: string | undefined): boolean {
-  const has = (param: string) => url.searchParams.has(param);
+function isProbe(code: string, url: URL, request?: RequestFacts): boolean {
   if (code === "state_not_found") {
-    // A provider sending someone back always adds at least one of these.
+    // An IdP adds a parameter (an IdP-started login may send only `iss`), and a
+    // browser mid-sign-in has better-auth's state cookie even if the query is lost.
     return (
-      method === "GET" &&
+      request?.method === "GET" &&
       CALLBACK_PATH.test(url.pathname) &&
-      !(has("state") || has("code") || has("error"))
+      url.search === "" &&
+      !request.headers.has("cookie")
     );
   }
   // The error page opened directly; a code it can't map also becomes UNKNOWN.
   return (
-    code === "UNKNOWN" && url.pathname === "/api/auth/error" && !has("error")
+    code === "UNKNOWN" &&
+    url.pathname === "/api/auth/error" &&
+    !url.searchParams.has("error")
   );
 }
 
 export function classifyAuthResponse(
   requestUrl: string,
   response: Response,
-  method?: string
+  request?: RequestFacts
 ): AuthResponseIssue | undefined {
   const url = new URL(requestUrl);
   const path = url.pathname;
@@ -51,7 +56,7 @@ export function classifyAuthResponse(
     const location = response.headers.get("location");
     if (!location) return;
     const code = new URL(location, requestUrl).searchParams.get("error");
-    if (!code || isProbe(code, url, method)) return;
+    if (!code || isProbe(code, url, request)) return;
     return {
       kind: "error_redirect",
       code,

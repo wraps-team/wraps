@@ -92,7 +92,8 @@ days: typecheck, tests and CI were green, and better-auth swallowed the error.
 - Run `pnpm --filter @wraps/web build` before pushing. A dependency ceiling
   shows up only there, never in typecheck or vitest.
 - `logger.log` routes better-auth's internally caught errors to Sentry
-  (`logAuthEvent`). Do not remove it.
+  (`logAuthEvent`). Do not remove it. It skips a missing state, which only
+  `reportAuthResponse` in `apps/web/src/app/api/auth/[...all]/route.ts` reports.
 
 ## Architecture
 
