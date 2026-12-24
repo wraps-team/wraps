@@ -127,8 +127,13 @@ describe("reportAuthResponse on the real auth route", () => {
       ];
     }
 
-    async function getErrorCode(path: string): Promise<string | null> {
-      const res = await route.GET(new NextRequest(`${BASE}${path}`));
+    async function getErrorCode(
+      path: string,
+      headers?: HeadersInit
+    ): Promise<string | null> {
+      const res = await route.GET(
+        new NextRequest(`${BASE}${path}`, { headers })
+      );
       expect(res.status).toBe(302);
       const location = res.headers.get("location") as string;
       return new URL(location, BASE).searchParams.get("error");
@@ -193,7 +198,20 @@ describe("reportAuthResponse on the real auth route", () => {
       }
     );
 
-    it.each(["code=abc", "error=access_denied"])(
+    it.each(["/callback/google", "/sso/callback/acme"])(
+      "reports a bare %s once when a browser with cookies sent it",
+      async (path) => {
+        expect(
+          await getErrorCode(path, { cookie: "better-auth.state=abc" })
+        ).toBe("state_not_found");
+
+        expect(reports()).toEqual([
+          "better-auth redirected with error=state_not_found",
+        ]);
+      }
+    );
+
+    it.each(["code=abc", "error=access_denied", "iss=https://idp.example"])(
       "reports an SSO callback with only %s once",
       async (query) => {
         expect(await getErrorCode(`/sso/callback/acme?${query}`)).toBe(

@@ -69,37 +69,52 @@ describe("classifyAuthResponse", () => {
         status: 302,
         headers: { location: `/auth?error=${code}` },
       });
-
-    it.each([
-      "/callback/google",
-      "/callback/google?x=1",
-      "/sso/callback/acme",
-      "/sso/callback",
-    ])("returns undefined for state_not_found on GET %s", (path) => {
-      expect(
-        classifyAuthResponse(
-          `${AUTH}${path}`,
-          redirectTo("state_not_found"),
-          "GET"
-        )
-      ).toBeUndefined();
+    const GET = new Request(AUTH);
+    const POST = new Request(AUTH, { method: "POST" });
+    const GET_WITH_COOKIE = new Request(AUTH, {
+      headers: { cookie: "better-auth.state=abc" },
     });
 
+    it.each(["/callback/google", "/sso/callback/acme", "/sso/callback"])(
+      "returns undefined for state_not_found on a cookieless GET %s",
+      (path) => {
+        expect(
+          classifyAuthResponse(
+            `${AUTH}${path}`,
+            redirectTo("state_not_found"),
+            GET
+          )
+        ).toBeUndefined();
+      }
+    );
+
     it.each([
-      ["code", "GET", "/callback/google?code=abc"],
-      ["error", "GET", "/callback/google?error=access_denied"],
-      ["state", "GET", "/callback/google?state=abc"],
-      ["an empty state", "GET", "/callback/google?state="],
-      ["a POST", "POST", "/callback/google"],
-      ["an SSO code", "GET", "/sso/callback/acme?code=abc"],
-      ["another path", "GET", "/sign-in/social"],
-      ["another callback-like path", "GET", "/sso/saml2/callback/acme"],
-    ])("keeps state_not_found an error for %s", (_name, method, path) => {
+      ["code", GET, "/callback/google?code=abc"],
+      ["error", GET, "/callback/google?error=access_denied"],
+      ["state", GET, "/callback/google?state=abc"],
+      ["an empty state", GET, "/callback/google?state="],
+      [
+        "a sign-in started at the IdP",
+        GET,
+        "/sso/callback/acme?iss=https://idp.example",
+      ],
+      ["any other parameter", GET, "/callback/google?x=1"],
+      ["a browser that lost its query", GET_WITH_COOKIE, "/callback/google"],
+      [
+        "an SSO browser that lost its query",
+        GET_WITH_COOKIE,
+        "/sso/callback/acme",
+      ],
+      ["a POST", POST, "/callback/google"],
+      ["an unknown request", undefined, "/callback/google"],
+      ["another path", GET, "/sign-in/social"],
+      ["another callback-like path", GET, "/sso/saml2/callback/acme"],
+    ])("keeps state_not_found an error for %s", (_name, request, path) => {
       expect(
         classifyAuthResponse(
           `${AUTH}${path}`,
           redirectTo("state_not_found"),
-          method
+          request
         )
       ).toMatchObject({ code: "state_not_found", level: "error" });
     });
@@ -108,7 +123,7 @@ describe("classifyAuthResponse", () => {
       const response = redirectTo("UNKNOWN");
 
       expect(
-        classifyAuthResponse(`${AUTH}/error`, response, "GET")
+        classifyAuthResponse(`${AUTH}/error`, response, GET)
       ).toBeUndefined();
       for (const path of [
         "/error?error=account%20not%20linked",
@@ -116,7 +131,7 @@ describe("classifyAuthResponse", () => {
         "/callback/google",
       ]) {
         expect(
-          classifyAuthResponse(`${AUTH}${path}`, response, "GET")
+          classifyAuthResponse(`${AUTH}${path}`, response, GET)
         ).toMatchObject({ code: "UNKNOWN", level: "error" });
       }
     });
@@ -127,14 +142,14 @@ describe("classifyAuthResponse", () => {
           classifyAuthResponse(
             `${AUTH}${path}`,
             redirectTo("internal_server_error"),
-            "GET"
+            GET
           )
         ).toMatchObject({ code: "internal_server_error", level: "error" });
         expect(
           classifyAuthResponse(
             `${AUTH}${path}`,
             new Response(null, { status: 500 }),
-            "GET"
+            GET
           )
         ).toMatchObject({ kind: "server_error", status: 500 });
       }
