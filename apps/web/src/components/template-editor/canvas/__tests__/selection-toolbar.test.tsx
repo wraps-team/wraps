@@ -19,6 +19,7 @@ import type { ModuleSet } from "@wraps/template-engine";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type CanvasTree, pathOf } from "../canvas-api";
 import { CanvasView } from "../canvas-view";
+import { RENDER_DEBOUNCE_MS } from "../use-canvas-editor";
 import { engineApi } from "./engine-api";
 import { byTag, canvasTree, template } from "./engine-tree";
 
@@ -308,6 +309,30 @@ describe("when the toolbar shows", () => {
   const inInspector = (name: string) =>
     fireEvent.click(screen.getByRole("button", { name }));
 
+  /**
+   * Holds the render an edit asks for next, however slow the machine: sending
+   * it would discard the one already out. The result sends it.
+   */
+  function holdNextRender() {
+    const real = globalThis.setTimeout.bind(globalThis);
+    let due: (() => void) | undefined;
+    const spy = vi.spyOn(globalThis, "setTimeout").mockImplementation(((
+      run: () => void,
+      ms?: number
+    ) => {
+      if (ms === RENDER_DEBOUNCE_MS) {
+        due = run;
+        return 0;
+      }
+      return real(run, ms);
+    }) as typeof setTimeout);
+    return () => {
+      spy.mockRestore();
+      expect(due).toBeDefined();
+      act(() => due?.());
+    };
+  }
+
   it.each([
     { when: "moves again", again: () => inInspector("Move down"), place: 2 },
     { when: "is undone", again: () => inInspector("Undo"), place: 1 },
@@ -331,6 +356,7 @@ describe("when the toolbar shows", () => {
       await click("Move down");
       await waitFor(() => expect(view.renders()).toBe(2));
       const was = view.source();
+      const sendNext = holdNextRender();
       again(view);
       await waitFor(() => expect(view.source()).not.toBe(was));
       // The editor is done with the change once the inspector's buttons are on.
@@ -348,6 +374,7 @@ describe("when the toolbar shows", () => {
       view.report(ids[place] as string);
       expect(toolbar()).toBeNull();
       const old = view.srcdoc();
+      sendNext();
       await waitFor(() => expect(view.srcdoc()).not.toBe(old));
       view.loadFrame();
       view.report(ids[place] as string);
