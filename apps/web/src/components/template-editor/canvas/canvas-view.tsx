@@ -256,14 +256,17 @@ export function CanvasView({
               </Centered>
             ) : (
               <CanvasFrame
+                behind={stale || shifted}
                 edits={canvas.frameEdits}
                 html={canvas.frame.html}
+                layoutRev={canvas.layoutRev}
                 onSelect={slash.onSelect}
                 onSlash={slash.onSlash}
                 onSlashUnresolved={slash.onSlashUnresolved}
                 onUndo={canvas.undo}
                 resolveId={resolveId}
                 selectedId={canvas.selectedId}
+                treeStale={canvas.treeStale}
                 width={WIDTHS[device]}
               />
             )}

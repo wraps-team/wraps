@@ -21,6 +21,9 @@ import { ISLAND_GLOBAL } from "./island/global";
  * - posts `wraps-canvas:slash` with the selected block's place on `/`, or
  *   when the parent sends `wraps-canvas:slash-request` with this document's
  *   nonce (neither while a block is being edited);
+ * - posts `wraps-canvas:geometry` with the selected block's place, or null for
+ *   none: in answer to every highlight, and when a resize, a scroll or a late
+ *   load has moved it;
  * - accepts `wraps-canvas:highlight` from the parent;
  * - stops link navigation and form submission inside the frame, also while
  *   a block is being edited: every click's default is prevented (the caret
@@ -65,6 +68,9 @@ const script = (parentOrigin: string, nonce: string) => `(function () {
   // An edit that arrived while the island loads, and where the edit was asked for.
   var queued = null;
   var at = null;
+  // The geometry the parent last heard, and the animation frame the next one waits for.
+  var heard = JSON.stringify([null, null]);
+  var measuring = 0;
   function post(message) {
     var out = Object.assign({}, message);
     out.nonce = NONCE;
@@ -106,6 +112,29 @@ const script = (parentOrigin: string, nonce: string) => `(function () {
     if (!el) return;
     var r = rectOf.call(el);
     post({ type: "wraps-canvas:slash", id: selected, rect: { x: r.x, y: r.y, width: r.width, height: r.height } });
+  }
+  // Where the selected block is, for the toolbar the parent draws over it: of a
+  // block rendered several times, the first that has a size.
+  function geometry() {
+    measuring = 0;
+    var id = null;
+    var rect = null;
+    var all = selected === null ? [] : qsa.call(document, "[" + NODE + "]");
+    for (var i = 0; i < all.length && rect === null; i++) {
+      if (getAttr.call(all[i], NODE) !== selected) continue;
+      var r = rectOf.call(all[i]);
+      if (r.width > 0 || r.height > 0) {
+        id = selected;
+        rect = { x: Math.round(r.x), y: Math.round(r.y), width: Math.round(r.width), height: Math.round(r.height) };
+      }
+    }
+    var now = JSON.stringify([id, rect]);
+    if (now === heard) return;
+    heard = now;
+    post({ type: "wraps-canvas:geometry", id: id, rect: rect });
+  }
+  function measure() {
+    if (!measuring) measuring = requestAnimationFrame(geometry);
   }
   function islandError(message) {
     post({ type: "wraps-canvas:island-error", message: String(message).slice(0, 200) });
@@ -233,6 +262,9 @@ const script = (parentOrigin: string, nonce: string) => `(function () {
     if (m.type === "wraps-canvas:highlight") {
       selected = typeof m.id === "string" ? m.id : null;
       mark(SELECTED, selected);
+      // Always answered: the parent may have dropped what it was told before.
+      heard = null;
+      measure();
     } else if (m.type === "wraps-canvas:edit") {
       edit(m);
     } else if (m.type === "wraps-canvas:finish") {
@@ -248,8 +280,15 @@ const script = (parentOrigin: string, nonce: string) => `(function () {
   function height() {
     post({ type: "wraps-canvas:height", px: Math.ceil(docEl.call(document).scrollHeight) });
   }
-  if (typeof ResizeObserver === "function") new ResizeObserver(height).observe(docEl.call(document));
-  window.addEventListener("load", height);
+  function resized() {
+    height();
+    measure();
+  }
+  if (typeof ResizeObserver === "function") new ResizeObserver(resized).observe(docEl.call(document));
+  window.addEventListener("resize", measure);
+  window.addEventListener("scroll", measure, true);
+  // Images arrive late.
+  window.addEventListener("load", resized);
   height();
 })();`;
 
