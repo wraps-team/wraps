@@ -91,7 +91,7 @@ export async function runScenarios({ engines, scenarios, only, from }) {
       const verdict = judge({ list, engine, result, partial });
       console.log(describe({ scenario, engine, head, result, verdict }));
       summary.push(
-        `${verdict.ok ? "OK  " : "FAIL"} ${scenario} in ${engine}: ${verdict.passed}/${verdict.passed + verdict.failed.length}, ${verdict.missing.length} missing, ${minutes} min`
+        `${verdict.ok ? "OK  " : "FAIL"} ${scenario} in ${engine}: ${verdict.passed}/${verdict.passed + verdict.failed.length}, ${verdict.missing.length} missing, ${verdict.skipped.length} skipped, ${verdict.restarts} restarts, ${minutes} min${partial ? " (partial, missing names not judged)" : ""}`
       );
     }
   }

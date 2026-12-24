@@ -22,9 +22,14 @@ and `--from <case name>` (rich-text is one flow and takes neither). `serve` pick
 `NEON_API_KEY` and `NEON_PROJECT_ID`. Both apps also read `apps/web/.env.local`. Logs, screenshots, results and the login go to
 `canvas/.out/`, which git ignores.
 
-`run` exits non-zero on a failed check, a crash, a run with no case, or an expected check that didn't happen. The expected
-names are in `scenarios/<name>.checks.json`, so a new check goes there too. A case whose canvas frame the driver lost is run
-again, up to three times; a failure a restart threw away is printed, and that run doesn't count as a full pass.
+`run` exits non-zero on a failed check, a crash, a run with no case, an expected check that didn't happen, or a restart that
+counts. The expected names are in `scenarios/<name>.checks.json`, so a new check goes there too. An `--only` or `--from` run
+doesn't judge missing names, and says so.
+
+A case whose canvas frame the driver lost is run again, up to three times. Which restarts count:
+
+- `chromium` and `webkit`: any restart. They don't lose frames, so it is a finding to look at.
+- `firefox`: a restart that threw away a failed check, which is printed.
 
 `run` doesn't wait forever on a lost frame. A case that goes 5 minutes without a `PASS`, `FAIL` or `NOTE` line is stopped:
 if its canvas frame no longer answers it is run again like any lost frame, otherwise it fails. The same silence outside a
@@ -62,9 +67,12 @@ hung`), so a run may need repeating. Names it can't test are in each scenario's 
 
 Known failures in Playwright's Firefox, which still fail the run:
 
-- `inspector`: "D (Weight)" and "D (Insert below)": the pick sends an edit. The case then stops, so its two "unlocks" checks
-  are reported missing.
+- `inspector`: "D (Weight)" and "D (Insert below)": the pick sends an edit. The case then stops: after three restarts it also
+  prints "D weight: threw" and "D insert: threw", and its two "unlocks" checks are reported missing.
 - `slash`: "no failed editor requests": the page sends a second save of a draft that was already saved, and gets a 404.
+
+Two `outline` checks run in no engine, because no driver here blurs the window: "window left while picked up: the row stays up
+meanwhile" and "then a click straight into the canvas: the row goes back".
 
 ## Before the first case
 

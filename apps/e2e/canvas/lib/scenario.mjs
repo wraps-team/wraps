@@ -43,6 +43,8 @@ export async function openScenario(name, { viewport }) {
       stopWatching();
       save(failures);
       await bounded(browser.close());
+      // The result is on disk. A browser that wouldn't close must not keep `run` waiting.
+      process.exit(0);
     },
   };
 

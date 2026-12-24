@@ -206,7 +206,21 @@ export async function serve({ webPort, apiPort }) {
 }
 
 export async function stop() {
-  stopWebkit();
+  let failed = 0;
+  try {
+    stopWebkit();
+  } catch (e) {
+    // A container docker won't stop must not leave the servers running.
+    console.log(
+      `webkit: the container is still recorded: ${(e.stderr || e.message).trim()}`
+    );
+    failed = 1;
+  }
+  const code = await stopServers();
+  return failed || code;
+}
+
+async function stopServers() {
   const state = readJson(SERVERS);
   if (!state) {
     console.log("no servers to stop");

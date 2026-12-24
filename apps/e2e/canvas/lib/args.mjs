@@ -63,6 +63,16 @@ export function parse(argv) {
   );
   const scenarios = scenario ? [scenario] : SCENARIOS;
   const { only, from } = values;
+  for (const [flag, value] of [
+    ["--only", only],
+    ["--from", from],
+  ]) {
+    if (value === "") {
+      throw new UsageError(
+        `${flag} needs a value. Try: ${CLI} run --scenario slash --only scroll`
+      );
+    }
+  }
   if (
     (only !== undefined || from !== undefined) &&
     scenarios.includes("rich-text")

@@ -36,9 +36,24 @@ export function judge({ list, engine, result, partial }) {
       .map((n) => ({ name: n, reason: skip[n] })),
     unlisted: beyond(names, list.checks),
     casesRun: result.casesRun,
+    restarts: Object.values(result.restarts).reduce((sum, n) => sum + n, 0),
+    restartFailures: [],
   };
+  if (result.discarded.length) {
+    verdict.restartFailures.push("a restart threw away a failed check");
+  }
+  // Only Playwright's Firefox loses the canvas frame, so anywhere else a restart is a finding.
+  if (verdict.restarts && engine !== "firefox") {
+    verdict.restartFailures.push(
+      `a case was restarted, which fails a ${engine} run`
+    );
+  }
   verdict.ok =
-    !(verdict.failed.length || verdict.missing.length) && verdict.casesRun > 0;
+    !(
+      verdict.failed.length ||
+      verdict.missing.length ||
+      verdict.restartFailures.length
+    ) && verdict.casesRun > 0;
   return verdict;
 }
 
@@ -61,10 +76,7 @@ export function describe({ scenario, engine, head, result, verdict }) {
     lines.push(
       `DISCARDED by a restart of ${d.case} (try ${d.try}): FAIL ${d.name} (${d.detail})`
     );
-  if (result.discarded.length)
-    lines.push(
-      "a discarded failure means this run does not count as a full pass"
-    );
+  for (const reason of verdict.restartFailures) lines.push(`not ok: ${reason}`);
   for (const s of verdict.skipped)
     lines.push(`skipped in ${engine}: ${s.name} -- ${s.reason}`);
   for (const n of verdict.missing) lines.push(`MISSING expected check: ${n}`);
