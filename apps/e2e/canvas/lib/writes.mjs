@@ -32,8 +32,10 @@ export function watchWrites(page, { onWrite, onGivenUp, undo = true } = {}) {
     const sleep = (ms) => page.waitForTimeout(ms);
     const t0 = Date.now();
     while (writes.sent < expect && Date.now() - t0 < 30_000) await sleep(100);
-    while (writes.done < writes.sent && Date.now() - t0 < 60_000) await sleep(200);
-    while (writes.renderedAfter < writes.done && Date.now() - t0 < 90_000) await sleep(200);
+    while (writes.done < writes.sent && Date.now() - t0 < 60_000)
+      await sleep(200);
+    while (writes.renderedAfter < writes.done && Date.now() - t0 < 90_000)
+      await sleep(200);
     await sleep(2000);
   };
   return writes;

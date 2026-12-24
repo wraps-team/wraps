@@ -1,7 +1,9 @@
+// biome-ignore-all lint/suspicious/noBitwiseOperators: a PNG's CRC
+// biome-ignore-all lint/suspicious/noAssignInExpressions: functions that run in the page, moved with the scenario as written
 // The inspector: the style groups, alignment, columns and the lock while a text edit is open.
 import { deflateSync } from "node:zlib";
-import { check, note } from "../lib/checks.mjs";
 import { runCases } from "../lib/cases.mjs";
+import { check, note } from "../lib/checks.mjs";
 import { openScenario } from "../lib/scenario.mjs";
 import { createTemplate, templateSource } from "../lib/templates.mjs";
 import { watchWrites } from "../lib/writes.mjs";
@@ -10,17 +12,17 @@ import { watchWrites } from "../lib/writes.mjs";
 function png(w, h) {
   const crcTable = Array.from({ length: 256 }, (_, n) => {
     let c = n;
-    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    for (let k = 0; k < 8; k++) c = c & 1 ? 0xed_b8_83_20 ^ (c >>> 1) : c >>> 1;
     return c >>> 0;
   });
   const chunk = (type, data) => {
     const body = Buffer.concat([Buffer.from(type), data]);
-    let c = 0xffffffff;
+    let c = 0xff_ff_ff_ff;
     for (const byte of body) c = crcTable[(c ^ byte) & 0xff] ^ (c >>> 8);
     const out = Buffer.alloc(body.length + 8);
     out.writeUInt32BE(data.length, 0);
     body.copy(out, 4);
-    out.writeUInt32BE((c ^ 0xffffffff) >>> 0, out.length - 4);
+    out.writeUInt32BE((c ^ 0xff_ff_ff_ff) >>> 0, out.length - 4);
     return out;
   };
   const head = Buffer.alloc(13);
@@ -37,8 +39,18 @@ function png(w, h) {
   ]);
 }
 
-const scenario = await openScenario("inspector", { viewport: { width: 1440, height: 1000 } });
-const { base: BASE, slug: SLUG, engine: ENGINE, ctx, page, sleep: sleepy, shot } = scenario;
+const scenario = await openScenario("inspector", {
+  viewport: { width: 1440, height: 1000 },
+});
+const {
+  base: BASE,
+  slug: SLUG,
+  engine: ENGINE,
+  ctx,
+  page,
+  sleep: sleepy,
+  shot,
+} = scenario;
 const IMAGE = png(100, 60);
 await ctx.route("https://img.e2e.test/**", (route) =>
   route.fulfill({ status: 200, contentType: "image/png", body: IMAGE })
@@ -48,7 +60,10 @@ const failures = [];
 let keptRenders = 0;
 const consoleErrors = [];
 // Only ops are counted, so the wait after an Undo press lasts its full 30 s: a second undo request has that long to show.
-const writes = watchWrites(page, { undo: false, onWrite: (r) => ops.push(r.postDataJSON()) });
+const writes = watchWrites(page, {
+  undo: false,
+  onWrite: (r) => ops.push(r.postDataJSON()),
+});
 page.on("response", async (r) => {
   const url = r.url();
   if (url.includes("/editor/render") && r.status() === 404) {
@@ -56,25 +71,38 @@ page.on("response", async (r) => {
     return;
   }
   if (url.includes("/editor/") && r.status() >= 400) {
-    failures.push(`${r.status()} ${new URL(url).pathname.split("/editor")[1]} ${(await r.text().catch(() => "")).slice(0, 300)}`);
+    failures.push(
+      `${r.status()} ${new URL(url).pathname.split("/editor")[1]} ${(await r.text().catch(() => "")).slice(0, 300)}`
+    );
     console.log("HTTP", failures.at(-1));
   }
 });
 page.on("console", (m) => {
-  if (m.type() === "error" && !m.text().startsWith("[PostHog.js]")) consoleErrors.push(m.text().slice(0, 200));
+  if (m.type() === "error" && !m.text().startsWith("[PostHog.js]"))
+    consoleErrors.push(m.text().slice(0, 200));
 });
 
 await page.addInitScript(() => {
   if (window !== window.top) return;
   const heard = (window.__msgs = []);
-  window.addEventListener("message", (e) => {
-    const d = e.data;
-    if (typeof d?.type === "string" && d.type.startsWith("wraps-canvas:")) heard.push({ type: d.type.slice(13), nonce: d.nonce });
-  }, true);
+  window.addEventListener(
+    "message",
+    (e) => {
+      const d = e.data;
+      if (typeof d?.type === "string" && d.type.startsWith("wraps-canvas:"))
+        heard.push({ type: d.type.slice(13), nonce: d.nonce });
+    },
+    true
+  );
 });
 let undoPresses = 0;
 page.on("request", (r) => {
-  if (r.method() === "POST" && r.url().includes("/editor/drafts/") && r.url().endsWith("/undo")) undoPresses++;
+  if (
+    r.method() === "POST" &&
+    r.url().includes("/editor/drafts/") &&
+    r.url().endsWith("/undo")
+  )
+    undoPresses++;
 });
 let lost = 0;
 /** Set while a case needs its Undo history: a lost frame restarts the case instead of reloading the page. */
@@ -82,12 +110,22 @@ let restartOnLoss = false;
 const canvas = page.locator('iframe[title="Template canvas"]');
 /** The page-level diagnostic: moves the real mouse over the canvas and lists what the current document says back. */
 async function aliveness() {
-  const nonce = await canvas.evaluate((f) => /var NONCE = "([^"]+)"/.exec(f.getAttribute("srcdoc") ?? "")?.[1]);
+  const nonce = await canvas.evaluate(
+    (f) => /var NONCE = "([^"]+)"/.exec(f.getAttribute("srcdoc") ?? "")?.[1]
+  );
   const mark = await page.evaluate(() => window.__msgs.length);
   const box = await canvas.boundingBox();
-  for (let y = 15; y < Math.min(box.height, 260); y += 20) await page.mouse.move(box.x + 50, box.y + y);
+  for (let y = 15; y < Math.min(box.height, 260); y += 20)
+    await page.mouse.move(box.x + 50, box.y + y);
   await page.waitForTimeout(1500);
-  const said = await page.evaluate(([m, n]) => window.__msgs.slice(m).filter((x) => x.nonce === n).map((x) => x.type), [mark, nonce]);
+  const said = await page.evaluate(
+    ([m, n]) =>
+      window.__msgs
+        .slice(m)
+        .filter((x) => x.nonce === n)
+        .map((x) => x.type),
+    [mark, nonce]
+  );
   await shot(`frame-lost-${lost}`);
   return `document ${String(nonce).slice(0, 8)} ${said.includes("hover") ? "ALIVE" : "SILENT"} (heard ${said.join(",") || "nothing"})`;
 }
@@ -105,9 +143,12 @@ async function fresh(kind, label) {
     name: `Inspector ${label} ${kind} ${ENGINE} ${Date.now().toString(36)}`,
     subject: "Alignment",
   });
-  await page.goto(`${BASE}/${SLUG}/emails/templates/${current}`, { timeout: 180_000 });
+  await page.goto(`${BASE}/${SLUG}/emails/templates/${current}`, {
+    timeout: 180_000,
+  });
   await page.waitForTimeout(3000);
-  if (page.url().includes("/onboarding")) throw new Error(`redirected to ${page.url()}`);
+  if (page.url().includes("/onboarding"))
+    throw new Error(`redirected to ${page.url()}`);
   await ready();
 }
 
@@ -118,12 +159,17 @@ async function ready() {
       .getByText("Padded text")
       .first()
       .waitFor({ timeout: attempt === 0 ? 120_000 : 30_000 })
-      .then(() => true, () => false);
+      .then(
+        () => true,
+        () => false
+      );
     if (answered) {
       await sleepy(2000);
       return;
     }
-    console.log(`RELOAD ${ENGINE}: the frame did not answer (attempt ${attempt + 1})`);
+    console.log(
+      `RELOAD ${ENGINE}: the frame did not answer (attempt ${attempt + 1})`
+    );
     await page.reload({ timeout: 180_000 });
   }
   throw new Error("the canvas never answered");
@@ -150,7 +196,13 @@ let reselect = null;
  */
 async function ensureFrame() {
   const answered = await Promise.race([
-    frame.locator("body").count().then(() => true, () => false),
+    frame
+      .locator("body")
+      .count()
+      .then(
+        () => true,
+        () => false
+      ),
     new Promise((r) => setTimeout(() => r(false), 5000)),
   ]);
   if (answered) return;
@@ -168,22 +220,29 @@ async function ensureFrame() {
 async function select(locator, title, options) {
   reselect = async () => {
     await locator.click(options);
-    await page.locator("h2", { hasText: new RegExp(`^${title}$`, "i") }).waitFor({ timeout: 30_000 });
+    await page
+      .locator("h2", { hasText: new RegExp(`^${title}$`, "i") })
+      .waitFor({ timeout: 30_000 });
   };
   await ensureFrame();
   await locator.click(options);
-  await page.locator("h2", { hasText: new RegExp(`^${title}$`, "i") }).waitFor({ timeout: 30_000 });
+  await page
+    .locator("h2", { hasText: new RegExp(`^${title}$`, "i") })
+    .waitFor({ timeout: 30_000 });
 }
 const text = () => frame.locator("p", { hasText: "Padded text" }).first();
 const sectionButton = () => frame.locator("a", { hasText: "Section button" });
 const columnButton = () => frame.locator("a", { hasText: "Column button" });
 const columnImage = () => frame.getByAltText("column image");
 const containerImage = () => frame.getByAltText("container image");
-const firstCell = () => frame.locator("td[data-node-id]", { has: columnButton() }).first();
+const firstCell = () =>
+  frame.locator("td[data-node-id]", { has: columnButton() }).first();
 /** Selects the first Column by pressing beside what it holds. */
 async function selectColumn() {
   const box = await firstCell().boundingBox();
-  await select(firstCell(), "Column", { position: { x: box.width - 6, y: box.height / 2 } });
+  await select(firstCell(), "Column", {
+    position: { x: box.width - 6, y: box.height / 2 },
+  });
 }
 
 const computed = async (locator, ...names) => {
@@ -229,8 +288,10 @@ async function backToVisual() {
 /** Every write sent so far has its answer. Page-level only: safe with a lost frame. */
 async function answeredWrites(sentBefore) {
   const t0 = Date.now();
-  while (writes.sent === sentBefore && Date.now() - t0 < 30_000) await sleepy(100);
-  while (writes.done < writes.sent && Date.now() - t0 < 60_000) await sleepy(200);
+  while (writes.sent === sentBefore && Date.now() - t0 < 30_000)
+    await sleepy(100);
+  while (writes.done < writes.sent && Date.now() - t0 < 60_000)
+    await sleepy(200);
 }
 /** Presses `press`, then Undo, with nothing in the canvas in between. Returns what was sent. */
 async function pressThenUndo(press) {
@@ -253,63 +314,151 @@ async function alignCase(kind, name, { block, choose, hint, columnUndo }) {
   restartOnLoss = !!columnUndo;
   await choose();
   const before = await measure(block());
-  check(`${label}: not centred before the press, and narrower than its box`, before.own && Math.abs(before.centre - before.boxCentre) > 2 && before.width < before.boxWidth - 10, JSON.stringify({ centre: n(before.centre), boxCentre: n(before.boxCentre), width: n(before.width), box: `${before.tag} ${n(before.boxWidth)}` }));
+  check(
+    `${label}: not centred before the press, and narrower than its box`,
+    before.own &&
+      Math.abs(before.centre - before.boxCentre) > 2 &&
+      before.width < before.boxWidth - 10,
+    JSON.stringify({
+      centre: n(before.centre),
+      boxCentre: n(before.boxCentre),
+      width: n(before.width),
+      box: `${before.tag} ${n(before.boxWidth)}`,
+    })
+  );
   if (hint) {
-    check(`${label}: says "${hint}"`, await page.getByText(hint, { exact: true }).isVisible());
+    check(
+      `${label}: says "${hint}"`,
+      await page.getByText(hint, { exact: true }).isVisible()
+    );
   }
   if (columnUndo) {
     // The frame is measured before the press and after the Code view, never between the press and Undo.
     await ensureFrame();
     const undo = await pressThenUndo(() => button("Align center").click());
-    check(`${label}: the one request holds both margins and the Column's align`, undo.ops.length === 1 && undo.ops[0].ops.length === 3, JSON.stringify(undo.ops.flatMap((b) => b.ops).map((o) => `${o.op} ${o.key ?? o.name}=${o.value}`)));
-    check(`${label}: one Undo press sends one undo request`, undo.undos === 1, `${undo.undos}`);
-    const source = await codeSource(`${kind}-${name.replaceAll(" ", "-")}-undo`);
-    const left = { marginLeft: /marginLeft/.test(source), marginRight: /marginRight/.test(source), align: /<Column[^>]*\salign=/.test(source) };
-    check(`${label}: after one Undo the Code view has no marginLeft, marginRight or Column align`, source.includes("column image") && !left.marginLeft && !left.marginRight && !left.align, JSON.stringify(left));
+    check(
+      `${label}: the one request holds both margins and the Column's align`,
+      undo.ops.length === 1 && undo.ops[0].ops.length === 3,
+      JSON.stringify(
+        undo.ops
+          .flatMap((b) => b.ops)
+          .map((o) => `${o.op} ${o.key ?? o.name}=${o.value}`)
+      )
+    );
+    check(
+      `${label}: one Undo press sends one undo request`,
+      undo.undos === 1,
+      `${undo.undos}`
+    );
+    const source = await codeSource(
+      `${kind}-${name.replaceAll(" ", "-")}-undo`
+    );
+    const left = {
+      marginLeft: /marginLeft/.test(source),
+      marginRight: /marginRight/.test(source),
+      align: /<Column[^>]*\salign=/.test(source),
+    };
+    check(
+      `${label}: after one Undo the Code view has no marginLeft, marginRight or Column align`,
+      source.includes("column image") &&
+        !left.marginLeft &&
+        !left.marginRight &&
+        !left.align,
+      JSON.stringify(left)
+    );
     await backToVisual();
     const undone = await measure(block());
-    check(`${label}: after the Undo the image renders where it was`, Math.abs(undone.left - before.left) <= 2, `left ${n(undone.left)} was ${n(before.left)}`);
+    check(
+      `${label}: after the Undo the image renders where it was`,
+      Math.abs(undone.left - before.left) <= 2,
+      `left ${n(undone.left)} was ${n(before.left)}`
+    );
     await choose();
   }
   const sent = await writing(() => button("Align center").click());
   const centred = await measure(block());
-  check(`${label}: Center centres it`, Math.abs(centred.centre - centred.boxCentre) <= 2, `centre ${n(centred.centre)} box ${n(centred.boxCentre)}`);
-  check(`${label}: Center shows pressed, one request`, (await button("Align center").getAttribute("aria-pressed")) === "true" && sent.length === 1, JSON.stringify(sent[0]?.ops.map((o) => `${o.op} ${o.key ?? o.name}=${o.value}`)));
+  check(
+    `${label}: Center centres it`,
+    Math.abs(centred.centre - centred.boxCentre) <= 2,
+    `centre ${n(centred.centre)} box ${n(centred.boxCentre)}`
+  );
+  check(
+    `${label}: Center shows pressed, one request`,
+    (await button("Align center").getAttribute("aria-pressed")) === "true" &&
+      sent.length === 1,
+    JSON.stringify(
+      sent[0]?.ops.map((o) => `${o.op} ${o.key ?? o.name}=${o.value}`)
+    )
+  );
   await shot(`${label.replaceAll(" ", "-")}-center`);
   await writing(() => button("Align left").click());
   const l = await measure(block());
-  check(`${label}: Left sits flush with its box's left edge`, Math.abs(l.left - l.contentLeft) <= 2, `left ${n(l.left)} content ${n(l.contentLeft)}`);
+  check(
+    `${label}: Left sits flush with its box's left edge`,
+    Math.abs(l.left - l.contentLeft) <= 2,
+    `left ${n(l.left)} content ${n(l.contentLeft)}`
+  );
   await writing(() => button("Align right").click());
   const r = await measure(block());
-  check(`${label}: Right sits flush with its box's right edge`, Math.abs(r.right - r.contentRight) <= 2, `right ${n(r.right)} content ${n(r.contentRight)}`);
+  check(
+    `${label}: Right sits flush with its box's right edge`,
+    Math.abs(r.right - r.contentRight) <= 2,
+    `right ${n(r.right)} content ${n(r.contentRight)}`
+  );
   if (columnUndo) {
-    const source = await codeSource(`${kind}-${name.replaceAll(" ", "-")}-right`);
-    check(`${label}: after Right the Code view holds both margins and the Column's align`, /marginLeft/.test(source) && /marginRight/.test(source) && /<Column[^>]*\salign="right"/.test(source));
+    const source = await codeSource(
+      `${kind}-${name.replaceAll(" ", "-")}-right`
+    );
+    check(
+      `${label}: after Right the Code view holds both margins and the Column's align`,
+      /marginLeft/.test(source) &&
+        /marginRight/.test(source) &&
+        /<Column[^>]*\salign="right"/.test(source)
+    );
   }
 }
 
 async function styleCase(kind) {
   await fresh(kind, "styles");
   await select(text(), "Text");
-  if (!(await input("Padding top").isVisible())) await button("Split sides: padding").click();
+  if (!(await input("Padding top").isVisible()))
+    await button("Split sides: padding").click();
   let sent = await writing(async () => {
     await input("Padding top").fill("24");
     await input("Padding top").press("Enter");
   });
   let c = await computed(text(), "padding-top");
-  check(`${kind} styles: Padding top 24 renders, one request`, c["padding-top"] === "24px" && sent.length === 1 && (await input("Padding top").inputValue()) === "24px", `${c["padding-top"]} ${sent.length}`);
+  check(
+    `${kind} styles: Padding top 24 renders, one request`,
+    c["padding-top"] === "24px" &&
+      sent.length === 1 &&
+      (await input("Padding top").inputValue()) === "24px",
+    `${c["padding-top"]} ${sent.length}`
+  );
 
   sent = await writing(async () => {
     await page.getByRole("combobox", { name: "Weight" }).click();
     await page.getByRole("option", { name: "Semibold" }).click();
   });
   c = await computed(text(), "font-weight");
-  check(`${kind} styles: Weight Semibold renders`, c["font-weight"] === "600" && sent.length === 1 && (await page.getByRole("combobox", { name: "Weight" }).innerText()).trim() === "Semibold", c["font-weight"]);
+  check(
+    `${kind} styles: Weight Semibold renders`,
+    c["font-weight"] === "600" &&
+      sent.length === 1 &&
+      (
+        await page.getByRole("combobox", { name: "Weight" }).innerText()
+      ).trim() === "Semibold",
+    c["font-weight"]
+  );
 
   await button("Background").click();
   sent = await writing(() => input("Background colour").fill("#ffeeaa"));
   c = await computed(text(), "background-color");
-  check(`${kind} styles: Background colour renders`, c["background-color"] === "rgb(255, 238, 170)" && sent.length === 1, c["background-color"]);
+  check(
+    `${kind} styles: Background colour renders`,
+    c["background-color"] === "rgb(255, 238, 170)" && sent.length === 1,
+    c["background-color"]
+  );
 
   await button("Border").click();
   sent = await writing(async () => {
@@ -317,7 +466,14 @@ async function styleCase(kind) {
     await input("Border width").press("Enter");
   });
   c = await computed(text(), "border-top-width", "border-top-style");
-  check(`${kind} styles: Border width 2 draws a solid border`, c["border-top-width"] === "2px" && c["border-top-style"] === "solid" && sent.length === 1 && sent[0].ops.length === 2, JSON.stringify(c));
+  check(
+    `${kind} styles: Border width 2 draws a solid border`,
+    c["border-top-width"] === "2px" &&
+      c["border-top-style"] === "solid" &&
+      sent.length === 1 &&
+      sent[0].ops.length === 2,
+    JSON.stringify(c)
+  );
 
   await button("Size").click();
   const wide = (await text().boundingBox()).width;
@@ -327,16 +483,32 @@ async function styleCase(kind) {
   });
   c = await computed(text(), "max-width");
   const narrow = (await text().boundingBox()).width;
-  check(`${kind} styles: Max width 400px renders`, c["max-width"] === "400px" && narrow < wide && narrow <= 410 && sent.length === 1, `${c["max-width"]} width ${n(wide)} -> ${n(narrow)}`);
+  check(
+    `${kind} styles: Max width 400px renders`,
+    c["max-width"] === "400px" &&
+      narrow < wide &&
+      narrow <= 410 &&
+      sent.length === 1,
+    `${c["max-width"]} width ${n(wide)} -> ${n(narrow)}`
+  );
   // Leaving the fields sends nothing more.
   const total = ops.length;
   await page.locator("h2").first().click();
   await sleepy(1500);
-  check(`${kind} styles: leaving the fields sends nothing more`, ops.length === total);
+  check(
+    `${kind} styles: leaving the fields sends nothing more`,
+    ops.length === total
+  );
   await shot(`${kind}-styles`);
   const source = await codeSource(`${kind}-styles`);
-  const padded = kind === "tailwind" ? /pt-\[24px\]/.test(source) : /paddingTop: "24px"/.test(source);
-  check(`${kind} styles: the Code view holds ${kind === "tailwind" ? "pt-[24px]" : "an inline paddingTop"}`, padded);
+  const padded =
+    kind === "tailwind"
+      ? /pt-\[24px\]/.test(source)
+      : /paddingTop: "24px"/.test(source);
+  check(
+    `${kind} styles: the Code view holds ${kind === "tailwind" ? "pt-[24px]" : "an inline paddingTop"}`,
+    padded
+  );
 }
 
 async function borderUndoCase(kind) {
@@ -349,13 +521,30 @@ async function borderUndoCase(kind) {
     await input("Border width").fill("2");
     await input("Border width").press("Enter");
   });
-  check(`${kind} border: the width and the style go in one request, and one Undo press sends one undo`, undo.ops.length === 1 && undo.ops[0].ops.map((o) => o.key).join() === "borderWidth,borderStyle" && undo.undos === 1, `${undo.ops.length} requests, ${undo.undos} undo`);
+  check(
+    `${kind} border: the width and the style go in one request, and one Undo press sends one undo`,
+    undo.ops.length === 1 &&
+      undo.ops[0].ops.map((o) => o.key).join() === "borderWidth,borderStyle" &&
+      undo.undos === 1,
+    `${undo.ops.length} requests, ${undo.undos} undo`
+  );
   const source = await codeSource(`${kind}-border-undo`);
-  const left = { borderWidth: /borderWidth|border-\[2px\]/.test(source), borderStyle: /borderStyle/.test(source) };
-  check(`${kind} border: one Undo takes back the width and the style from the Code view`, source.includes("Padded text") && !left.borderWidth && !left.borderStyle, JSON.stringify(left));
+  const left = {
+    borderWidth: /borderWidth|border-\[2px\]/.test(source),
+    borderStyle: /borderStyle/.test(source),
+  };
+  check(
+    `${kind} border: one Undo takes back the width and the style from the Code view`,
+    source.includes("Padded text") && !left.borderWidth && !left.borderStyle,
+    JSON.stringify(left)
+  );
   await backToVisual();
   const after = await computed(text(), "border-top-style");
-  check(`${kind} border: the render has no border afterwards`, after["border-top-style"] === "none", after["border-top-style"]);
+  check(
+    `${kind} border: the render has no border afterwards`,
+    after["border-top-style"] === "none",
+    after["border-top-style"]
+  );
 }
 
 const cellWidths = async () => {
@@ -373,13 +562,23 @@ async function columnsCase(kind) {
   const two = await cellWidths();
   await writing(() => button("3 columns").click());
   const three = await cellWidths();
-  check(`${kind} columns: 2 to 3 renders three cells`, two.length === 2 && three.length === 3, `${two} -> ${three}`);
+  check(
+    `${kind} columns: 2 to 3 renders three cells`,
+    two.length === 2 && three.length === 3,
+    `${two} -> ${three}`
+  );
   await writing(async () => {
     await input("Column 1 width").fill("60");
     await input("Column 1 width").press("Enter");
   });
   const resized = await cellWidths();
-  check(`${kind} columns: a width edit changes the cells' widths`, resized.length === 3 && resized[0] > three[0] + 20 && resized[1] < three[1] - 20, `${three} -> ${resized}`);
+  check(
+    `${kind} columns: a width edit changes the cells' widths`,
+    resized.length === 3 &&
+      resized[0] > three[0] + 20 &&
+      resized[1] < three[1] - 20,
+    `${three} -> ${resized}`
+  );
   await shot(`${kind}-columns`);
 }
 
@@ -394,16 +593,36 @@ async function lockCase(kind) {
   const padding = () => input(kind === "tailwind" ? "Padding top" : "Padding");
   await padding().scrollIntoViewIfNeeded();
   const locked = await padding().isDisabled();
-  const said = await page.getByText("Finish the text edit to use these controls.").isVisible();
-  check(`${kind} lock: the Padding field is disabled and says why while the text edit is open`, locked && said, `disabled ${locked} copy ${said}`);
+  const said = await page
+    .getByText("Finish the text edit to use these controls.")
+    .isVisible();
+  check(
+    `${kind} lock: the Padding field is disabled and says why while the text edit is open`,
+    locked && said,
+    `disabled ${locked} copy ${said}`
+  );
   await shot(`${kind}-locked`);
   const box = await padding().boundingBox();
   await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
-  await editable.waitFor({ state: "detached", timeout: 30_000 }).catch(() => {});
+  await editable
+    .waitFor({ state: "detached", timeout: 30_000 })
+    .catch(() => {});
   await settled();
   const sent = ops.slice(opsBefore).flatMap((b) => b.ops);
-  const after = { sent: sent.map((o) => o.op), editors: await editable.count(), text: await text().innerText(), unlocked: await padding().isEnabled() };
-  check(`${kind} lock: a press on the disabled field saves the text (one setInline) and closes the island`, after.sent.join() === "setInline" && after.editors === 0 && after.text.includes("typed") && after.unlocked, JSON.stringify(after));
+  const after = {
+    sent: sent.map((o) => o.op),
+    editors: await editable.count(),
+    text: await text().innerText(),
+    unlocked: await padding().isEnabled(),
+  };
+  check(
+    `${kind} lock: a press on the disabled field saves the text (one setInline) and closes the island`,
+    after.sent.join() === "setInline" &&
+      after.editors === 0 &&
+      after.text.includes("typed") &&
+      after.unlocked,
+    JSON.stringify(after)
+  );
 }
 
 /** Holds matching requests back, so the next action lands while one is in flight. */
@@ -421,7 +640,11 @@ async function delayed(pattern, ms, run) {
 }
 const OPS = /\/editor\/ops(\?|$)/;
 const INLINE = /\/editor\/inline/;
-const sentSince = (from) => ops.slice(from).flatMap((b) => b.ops).map((o) => `${o.op} ${o.key ?? o.name ?? ""}=${o.value ?? ""}`);
+const sentSince = (from) =>
+  ops
+    .slice(from)
+    .flatMap((b) => b.ops)
+    .map((o) => `${o.op} ${o.key ?? o.name ?? ""}=${o.value ?? ""}`);
 async function waitSent(count) {
   const t0 = Date.now();
   while (ops.length < count && Date.now() - t0 < 30_000) await sleepy(100);
@@ -431,7 +654,9 @@ const focused = () =>
   page.evaluate(() => {
     const a = document.activeElement;
     if (!a || a === document.body) return "body";
-    const label = a.id ? document.querySelector(`label[for="${CSS.escape(a.id)}"]`)?.textContent : null;
+    const label = a.id
+      ? document.querySelector(`label[for="${CSS.escape(a.id)}"]`)?.textContent
+      : null;
     return `${a.tagName.toLowerCase()} "${label ?? a.getAttribute("aria-label") ?? a.getAttribute("title") ?? a.textContent?.trim().slice(0, 30) ?? ""}"`;
   });
 const typeInto = async (label, value, key) => {
@@ -449,7 +674,13 @@ async function switchCase() {
   await waitSent(from + 1);
   const first = await computed(sectionButton(), "padding-top");
   const second = await computed(text(), "padding-top");
-  check("A: clicking another block commits the typed Padding to the first block only, in one edit", first["padding-top"] === "24px" && second["padding-top"] === "0px" && ops.length === from + 1, `button ${first["padding-top"]} text ${second["padding-top"]} ${JSON.stringify(sentSince(from))}`);
+  check(
+    "A: clicking another block commits the typed Padding to the first block only, in one edit",
+    first["padding-top"] === "24px" &&
+      second["padding-top"] === "0px" &&
+      ops.length === from + 1,
+    `button ${first["padding-top"]} text ${second["padding-top"]} ${JSON.stringify(sentSince(from))}`
+  );
 }
 
 async function inFlightAlignedImageCase() {
@@ -469,7 +700,13 @@ async function inFlightAlignedImageCase() {
   await sleepy(3000);
   await settled();
   const m = await measure(containerImage());
-  check("B1: a focused untouched Margin takes the align's value, sends nothing on blur, and the image stays centred", ops.length === from + 1 && shown === "auto" && Math.abs(m.centre - m.boxCentre) <= 2, `shown ${shown} centre ${n(m.centre)} box ${n(m.boxCentre)} ${JSON.stringify(sentSince(from))}`);
+  check(
+    "B1: a focused untouched Margin takes the align's value, sends nothing on blur, and the image stays centred",
+    ops.length === from + 1 &&
+      shown === "auto" &&
+      Math.abs(m.centre - m.boxCentre) <= 2,
+    `shown ${shown} centre ${n(m.centre)} box ${n(m.boxCentre)} ${JSON.stringify(sentSince(from))}`
+  );
   await shot("b1");
 }
 
@@ -484,7 +721,13 @@ async function inFlightPaddingCase() {
     await waitSent(from + 2);
   });
   const c = await computed(sectionButton(), "padding-top");
-  check("B2: 24 then 8 while the first is in flight sends both and ends at 8px", ops.length === from + 2 && c["padding-top"] === "8px" && (await input("Padding").inputValue()) === "8px", `${c["padding-top"]} field ${await input("Padding").inputValue()} ${JSON.stringify(sentSince(from))}`);
+  check(
+    "B2: 24 then 8 while the first is in flight sends both and ends at 8px",
+    ops.length === from + 2 &&
+      c["padding-top"] === "8px" &&
+      (await input("Padding").inputValue()) === "8px",
+    `${c["padding-top"]} field ${await input("Padding").inputValue()} ${JSON.stringify(sentSince(from))}`
+  );
 
   await select(text(), "Text");
   await writing(() => button("Align left").click());
@@ -496,7 +739,13 @@ async function inFlightPaddingCase() {
     await waitSent(start + 2);
   });
   const t = await computed(text(), "text-align");
-  check("B2: Center, Center again, then Left in flight sends two edits and ends left-aligned", ops.length === start + 2 && t["text-align"] === "left" && (await button("Align left").getAttribute("aria-pressed")) === "true", `${t["text-align"]} ${JSON.stringify(sentSince(start))}`);
+  check(
+    "B2: Center, Center again, then Left in flight sends two edits and ends left-aligned",
+    ops.length === start + 2 &&
+      t["text-align"] === "left" &&
+      (await button("Align left").getAttribute("aria-pressed")) === "true",
+    `${t["text-align"]} ${JSON.stringify(sentSince(start))}`
+  );
 }
 
 async function inFlightMarginCase() {
@@ -509,12 +758,23 @@ async function inFlightMarginCase() {
     await page.keyboard.type("10");
     await waitSent(from + 1);
   });
-  const kept = (await input("Margin").count()) === 1 ? await input("Margin").inputValue() : null;
+  const kept =
+    (await input("Margin").count()) === 1
+      ? await input("Margin").inputValue()
+      : null;
   const at = await focused();
-  check("B3: the one Margin field and its typed 10 stay when the align lands", kept === "10" && ops.length === from + 1, `value ${kept} focus ${at}`);
+  check(
+    "B3: the one Margin field and its typed 10 stay when the align lands",
+    kept === "10" && ops.length === from + 1,
+    `value ${kept} focus ${at}`
+  );
   await shot("b3");
   await writing(() => input("Margin").press("Tab"));
-  check("B3: leaving it then sends the typed value", sentSince(from + 1).join() === "setStyle margin=10px", JSON.stringify(sentSince(from + 1)));
+  check(
+    "B3: leaving it then sends the typed value",
+    sentSince(from + 1).join() === "setStyle margin=10px",
+    JSON.stringify(sentSince(from + 1))
+  );
 }
 
 async function keyboardWidthCase(how) {
@@ -532,15 +792,44 @@ async function keyboardWidthCase(how) {
   const typed = await input("Column 2 width").inputValue();
   // Counted now: a later frame check can reload the page, and a reload blurs the field, which commits it.
   const sentAfterTyping = ops.slice(from);
-  check(`C (${how}): focus is in Column 2 width after the edit lands`, at === `input "Column 2 width"`, `focus ${at}`);
+  check(
+    `C (${how}): focus is in Column 2 width after the edit lands`,
+    at === `input "Column 2 width"`,
+    `focus ${at}`
+  );
   // Tab selects the field's text, so typing replaces it; after a click it may also land in the text.
-  check(`C (${how}): typing straight away lands in Column 2 width`, typed === "30", `value ${typed}`);
-  check(`C (${how}): the selection stays on the Column`, (await page.locator("h2").first().innerText()).trim().toLowerCase() === "column", await page.locator("h2").first().innerText());
+  check(
+    `C (${how}): typing straight away lands in Column 2 width`,
+    typed === "30",
+    `value ${typed}`
+  );
+  check(
+    `C (${how}): the selection stays on the Column`,
+    (await page.locator("h2").first().innerText()).trim().toLowerCase() ===
+      "column",
+    await page.locator("h2").first().innerText()
+  );
   await shot(`c-${how}`);
   const widths = await cellWidths();
-  check(`C (${how}): the widths become 60/40 in one edit`, sentAfterTyping.length === 1 && widths.length === 2 && widths[0] > widths[1] * 1.3, `${widths} ${JSON.stringify(sentAfterTyping.map((b) => b.ops))}`);
-  const marked = await frame.locator("[data-wraps-canvas-selected]").evaluate((el) => ({ tag: el.tagName, first: el === el.parentElement.firstElementChild, text: el.textContent.trim() }));
-  check(`C (${how}): the canvas highlight stays on that Column`, marked.tag === "TD" && marked.first && marked.text === "Column button", JSON.stringify(marked));
+  check(
+    `C (${how}): the widths become 60/40 in one edit`,
+    sentAfterTyping.length === 1 &&
+      widths.length === 2 &&
+      widths[0] > widths[1] * 1.3,
+    `${widths} ${JSON.stringify(sentAfterTyping.map((b) => b.ops))}`
+  );
+  const marked = await frame
+    .locator("[data-wraps-canvas-selected]")
+    .evaluate((el) => ({
+      tag: el.tagName,
+      first: el === el.parentElement.firstElementChild,
+      text: el.textContent.trim(),
+    }));
+  check(
+    `C (${how}): the canvas highlight stays on that Column`,
+    marked.tag === "TD" && marked.first && marked.text === "Column button",
+    JSON.stringify(marked)
+  );
 }
 
 /** A text edit whose read is slow, with `before` run while it is pending. */
@@ -559,90 +848,161 @@ async function selectPopupCase() {
   const from = ops.length;
   const option = page.getByRole("option", { name: "Semibold" });
   let openBefore = false;
-  await lockStarting("weight", async () => {
-    await page.getByRole("combobox", { name: "Weight" }).click();
-    openBefore = await option.waitFor({ timeout: 2000 }).then(async () => (await editable.count()) === 0, () => false);
-  }, async () => {
-    await sleepy(500);
-    const open = await option.isVisible();
-    const opened = await editable.count();
-    if (open) await option.click({ timeout: 3000 }).catch(() => {});
-    await sleepy(2000);
-    const state = { openBefore, openAtEditor: open, editor: opened, stillOpen: await option.isVisible().catch(() => false), weight: (await page.getByRole("combobox", { name: "Weight" }).innerText()).trim(), ops: ops.length - from };
-    check("D (Weight): a pick as the lock starts sends no edit, shows the old value and closes", state.editor === 1 && state.ops === 0 && state.weight !== "Semibold" && !state.stillOpen, JSON.stringify(state));
-    await shot("d-weight");
-    await editable.click();
-    await page.keyboard.press("Escape");
-    await sleepy(2000);
-    check("D (Weight): the inspector unlocks when the text edit ends", await page.getByRole("combobox", { name: "Weight" }).isEnabled());
-  });
+  await lockStarting(
+    "weight",
+    async () => {
+      await page.getByRole("combobox", { name: "Weight" }).click();
+      openBefore = await option.waitFor({ timeout: 2000 }).then(
+        async () => (await editable.count()) === 0,
+        () => false
+      );
+    },
+    async () => {
+      await sleepy(500);
+      const open = await option.isVisible();
+      const opened = await editable.count();
+      if (open) await option.click({ timeout: 3000 }).catch(() => {});
+      await sleepy(2000);
+      const state = {
+        openBefore,
+        openAtEditor: open,
+        editor: opened,
+        stillOpen: await option.isVisible().catch(() => false),
+        weight: (
+          await page.getByRole("combobox", { name: "Weight" }).innerText()
+        ).trim(),
+        ops: ops.length - from,
+      };
+      check(
+        "D (Weight): a pick as the lock starts sends no edit, shows the old value and closes",
+        state.editor === 1 &&
+          state.ops === 0 &&
+          state.weight !== "Semibold" &&
+          !state.stillOpen,
+        JSON.stringify(state)
+      );
+      await shot("d-weight");
+      await editable.click();
+      await page.keyboard.press("Escape");
+      await sleepy(2000);
+      check(
+        "D (Weight): the inspector unlocks when the text edit ends",
+        await page.getByRole("combobox", { name: "Weight" }).isEnabled()
+      );
+    }
+  );
 }
 
 async function menuPopupCase() {
   const from = ops.length;
   const item = page.getByRole("menuitem").first();
   let openBefore = false;
-  await lockStarting("insert", async () => {
-    await button("Insert below").click();
-    openBefore = await item.waitFor({ timeout: 2000 }).then(async () => (await editable.count()) === 0, () => false);
-  }, async () => {
-    await sleepy(500);
-    const open = await item.isVisible();
-    const opened = await editable.count();
-    if (open) await item.click({ timeout: 3000 }).catch(() => {});
-    await sleepy(2000);
-    const state = { openBefore, openAtEditor: open, editor: opened, stillOpen: await item.isVisible().catch(() => false), ops: ops.length - from };
-    check("D (Insert below): a pick as the lock starts sends no edit and closes the menu", state.editor === 1 && state.ops === 0 && !state.stillOpen, JSON.stringify(state));
-    await shot("d-insert");
-    await editable.click();
-    await page.keyboard.press("Escape");
-    await sleepy(2000);
-    check("D (Insert below): the inspector unlocks when the text edit ends", await button("Insert below").isEnabled());
-  });
+  await lockStarting(
+    "insert",
+    async () => {
+      await button("Insert below").click();
+      openBefore = await item.waitFor({ timeout: 2000 }).then(
+        async () => (await editable.count()) === 0,
+        () => false
+      );
+    },
+    async () => {
+      await sleepy(500);
+      const open = await item.isVisible();
+      const opened = await editable.count();
+      if (open) await item.click({ timeout: 3000 }).catch(() => {});
+      await sleepy(2000);
+      const state = {
+        openBefore,
+        openAtEditor: open,
+        editor: opened,
+        stillOpen: await item.isVisible().catch(() => false),
+        ops: ops.length - from,
+      };
+      check(
+        "D (Insert below): a pick as the lock starts sends no edit and closes the menu",
+        state.editor === 1 && state.ops === 0 && !state.stillOpen,
+        JSON.stringify(state)
+      );
+      await shot("d-insert");
+      await editable.click();
+      await page.keyboard.press("Escape");
+      await sleepy(2000);
+      check(
+        "D (Insert below): the inspector unlocks when the text edit ends",
+        await button("Insert below").isEnabled()
+      );
+    }
+  );
 }
 
 /** The native picker can't be driven headless: its `change` is sent by hand. */
 async function colourPickCase() {
   const from = ops.length;
   const swatch = () => input("Text colour");
-  await lockStarting("colour", () => swatch().focus(), async () => {
-    const opened = await editable.count();
-    const locked = await swatch().isDisabled();
-    await swatch().evaluate((el) => {
-      el.value = "#ff0000";
-      el.dispatchEvent(new Event("change", { bubbles: true }));
-    });
-    await sleepy(1500);
-    await editable.click();
-    await page.keyboard.press("Escape");
-    await sleepy(2000);
-    const state = { editor: opened, locked, swatch: await swatch().inputValue(), ops: ops.length - from, color: (await computed(text(), "color")).color };
-    check("E: a colour picked as the lock starts sends no edit and the swatch goes back", state.editor === 1 && state.locked && state.ops === 0 && state.swatch === "#000000", JSON.stringify(state));
-    await shot("e-colour");
-  });
+  await lockStarting(
+    "colour",
+    () => swatch().focus(),
+    async () => {
+      const opened = await editable.count();
+      const locked = await swatch().isDisabled();
+      await swatch().evaluate((el) => {
+        el.value = "#ff0000";
+        el.dispatchEvent(new Event("change", { bubbles: true }));
+      });
+      await sleepy(1500);
+      await editable.click();
+      await page.keyboard.press("Escape");
+      await sleepy(2000);
+      const state = {
+        editor: opened,
+        locked,
+        swatch: await swatch().inputValue(),
+        ops: ops.length - from,
+        color: (await computed(text(), "color")).color,
+      };
+      check(
+        "E: a colour picked as the lock starts sends no edit and the swatch goes back",
+        state.editor === 1 &&
+          state.locked &&
+          state.ops === 0 &&
+          state.swatch === "#000000",
+        JSON.stringify(state)
+      );
+      await shot("e-colour");
+    }
+  );
 }
 
 async function typingCase() {
   const from = ops.length;
   let during = null;
-  await lockStarting("typing", async () => {
-    await input("Padding").click();
-    await page.keyboard.type("24");
-    during = await input("Padding").inputValue();
-  }, async () => {
-    await sleepy(2000);
-    const state = {
-      typed: during,
-      editor: await editable.count(),
-      field: await input("Padding").inputValue(),
-      focus: await focused(),
-      ops: sentSince(from),
-      notice: await page.getByText(/Finish the text edit first/).count(),
-    };
-    // Recorded, not judged: dropping the typed text with a notice is accepted.
-    check("F (recorded): typing as the lock starts", true, JSON.stringify(state));
-    await shot("f-typing");
-  });
+  await lockStarting(
+    "typing",
+    async () => {
+      await input("Padding").click();
+      await page.keyboard.type("24");
+      during = await input("Padding").inputValue();
+    },
+    async () => {
+      await sleepy(2000);
+      const state = {
+        typed: during,
+        editor: await editable.count(),
+        field: await input("Padding").inputValue(),
+        focus: await focused(),
+        ops: sentSince(from),
+        notice: await page.getByText(/Finish the text edit first/).count(),
+      };
+      // Recorded, not judged: dropping the typed text with a notice is accepted.
+      check(
+        "F (recorded): typing as the lock starts",
+        true,
+        JSON.stringify(state)
+      );
+      await shot("f-typing");
+    }
+  );
 }
 
 const cases = [];
@@ -650,18 +1010,65 @@ for (const kind of ["tailwind", "plain"]) {
   cases.push(
     [`${kind} styles`, () => styleCase(kind)],
     [`${kind} border-undo`, () => borderUndoCase(kind)],
-    [`${kind} button-section`, () => alignCase(kind, "Button in a Section", { block: sectionButton, choose: () => select(sectionButton(), "Button"), hint: "Aligns everything in this section." })],
-    [`${kind} button-column`, () => alignCase(kind, "Button in a Column", { block: columnButton, choose: () => select(columnButton(), "Button"), hint: "Aligns everything in this column." })],
-    [`${kind} img-column`, () => alignCase(kind, "Img in a Column", { block: columnImage, choose: () => select(columnImage(), "Image"), columnUndo: true })],
-    [`${kind} img-container`, () => alignCase(kind, "Img in the Container", { block: containerImage, choose: () => select(containerImage(), "Image") })],
-    [`${kind} column`, () => alignCase(kind, "Column holding a Button", { block: columnButton, choose: selectColumn })],
+    [
+      `${kind} button-section`,
+      () =>
+        alignCase(kind, "Button in a Section", {
+          block: sectionButton,
+          choose: () => select(sectionButton(), "Button"),
+          hint: "Aligns everything in this section.",
+        }),
+    ],
+    [
+      `${kind} button-column`,
+      () =>
+        alignCase(kind, "Button in a Column", {
+          block: columnButton,
+          choose: () => select(columnButton(), "Button"),
+          hint: "Aligns everything in this column.",
+        }),
+    ],
+    [
+      `${kind} img-column`,
+      () =>
+        alignCase(kind, "Img in a Column", {
+          block: columnImage,
+          choose: () => select(columnImage(), "Image"),
+          columnUndo: true,
+        }),
+    ],
+    [
+      `${kind} img-container`,
+      () =>
+        alignCase(kind, "Img in the Container", {
+          block: containerImage,
+          choose: () => select(containerImage(), "Image"),
+        }),
+    ],
+    [
+      `${kind} column`,
+      () =>
+        alignCase(kind, "Column holding a Button", {
+          block: columnButton,
+          choose: selectColumn,
+        }),
+    ],
     [`${kind} columns`, () => columnsCase(kind)],
     [`${kind} lock`, () => lockCase(kind)]
   );
 }
 
 cases.push(
-  ["A block-switch", ENGINE === "firefox" ? async () => note("A: NOT TESTABLE in this engine", "Playwright's Firefox fires no blur on the parent when the canvas frame is clicked, so nothing can commit; run in real Firefox") : switchCase],
+  [
+    "A block-switch",
+    ENGINE === "firefox"
+      ? async () =>
+          note(
+            "A: NOT TESTABLE in this engine",
+            "Playwright's Firefox fires no blur on the parent when the canvas frame is clicked, so nothing can commit; run in real Firefox"
+          )
+      : switchCase,
+  ],
   ["B1 image-margin", inFlightAlignedImageCase],
   ["B2 padding-align", inFlightPaddingCase],
   ["B3 margin-field", inFlightMarginCase],
@@ -682,8 +1089,22 @@ await runCases(scenario, cases, {
 });
 // Each such 404 also logs one failed resource load.
 let allowed = keptRenders;
-const unexpected = consoleErrors.filter((e) => !(/status of 404/.test(e) && allowed-- > 0));
-if (keptRenders) note("renders of a just-kept draft that answered 404 and were sent again", `${keptRenders}`);
-check("no console errors", unexpected.length === 0, unexpected.slice(0, 3).join(" | "));
-check("no failed editor requests", failures.length === 0, failures.slice(0, 3).join(" | "));
+const unexpected = consoleErrors.filter(
+  (e) => !(/status of 404/.test(e) && allowed-- > 0)
+);
+if (keptRenders)
+  note(
+    "renders of a just-kept draft that answered 404 and were sent again",
+    `${keptRenders}`
+  );
+check(
+  "no console errors",
+  unexpected.length === 0,
+  unexpected.slice(0, 3).join(" | ")
+);
+check(
+  "no failed editor requests",
+  failures.length === 0,
+  failures.slice(0, 3).join(" | ")
+);
 await scenario.finish({ failures });

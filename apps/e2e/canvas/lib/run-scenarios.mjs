@@ -4,7 +4,7 @@ import { readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { CLI } from "./args.mjs";
 import { loadLogin } from "./login.mjs";
-import { ensureOut, outFile, readJson, ROOT, SCENARIO_DIR } from "./paths.mjs";
+import { ensureOut, outFile, ROOT, readJson, SCENARIO_DIR } from "./paths.mjs";
 import { probeEditor } from "./preflight.mjs";
 import { describe, judge } from "./report.mjs";
 import { serving } from "./servers.mjs";
@@ -12,10 +12,14 @@ import { ensureWebkit } from "./webkit.mjs";
 
 const scenarioProcess = (scenario, run) =>
   new Promise((resolve) => {
-    const child = spawn(process.execPath, [join(SCENARIO_DIR, `${scenario}.mjs`)], {
-      stdio: "inherit",
-      env: { ...process.env, CANVAS_RUN: JSON.stringify(run) },
-    });
+    const child = spawn(
+      process.execPath,
+      [join(SCENARIO_DIR, `${scenario}.mjs`)],
+      {
+        stdio: "inherit",
+        env: { ...process.env, CANVAS_RUN: JSON.stringify(run) },
+      }
+    );
     child.on("close", (code) => resolve(code));
   });
 
@@ -24,18 +28,32 @@ export async function runScenarios({ engines, scenarios, only, from }) {
   const login = loadLogin();
   if (!login) throw new Error(`no saved login. Run: ${CLI} setup`);
   ensureOut();
-  const head = execFileSync("git", ["rev-parse", "--short=9", "HEAD"], { cwd: ROOT, encoding: "utf8" }).trim();
+  const head = execFileSync("git", ["rev-parse", "--short=9", "HEAD"], {
+    cwd: ROOT,
+    encoding: "utf8",
+  }).trim();
   const partial = only !== undefined || from !== undefined;
   const summary = [];
-  const wsFor = async (engine) => (engine === "webkit" ? await ensureWebkit() : undefined);
+  const wsFor = async (engine) =>
+    engine === "webkit" ? await ensureWebkit() : undefined;
 
-  const editor = await probeEditor({ base, slug: login.slug, state: login.state, engine: engines[0], ws: await wsFor(engines[0]) });
+  const editor = await probeEditor({
+    base,
+    slug: login.slug,
+    state: login.state,
+    engine: engines[0],
+    ws: await wsFor(engines[0]),
+  });
   if (editor.state === "reloading") {
-    console.log(`the dev server is in a reload loop: run \`${CLI} stop\`, then \`${CLI} serve\``);
+    console.log(
+      `the dev server is in a reload loop: run \`${CLI} stop\`, then \`${CLI} serve\``
+    );
     return 1;
   }
   if (editor.state === "no outline") {
-    console.log(`the editor never showed its outline (the page is at ${editor.path}), so no case was run. See ${outFile("web.log")}; a lost login needs \`${CLI} setup\``);
+    console.log(
+      `the editor never showed its outline (the page is at ${editor.path}), so no case was run. See ${outFile("web.log")}; a lost login needs \`${CLI} setup\``
+    );
     return 1;
   }
 
@@ -60,12 +78,16 @@ export async function runScenarios({ engines, scenarios, only, from }) {
       const minutes = ((Date.now() - t0) / 60_000).toFixed(1);
       const result = readJson(file);
       if (code !== 0 || !result) {
-        summary.push(`CRASH ${scenario} in ${engine}: exit ${code} after ${minutes} min`);
+        summary.push(
+          `CRASH ${scenario} in ${engine}: exit ${code} after ${minutes} min`
+        );
         // Exit 3 is a scenario that found the web server gone: nothing after it can run.
         if (code === 3) return finish(summary);
         continue;
       }
-      const list = JSON.parse(readFileSync(join(SCENARIO_DIR, `${scenario}.checks.json`), "utf8"));
+      const list = JSON.parse(
+        readFileSync(join(SCENARIO_DIR, `${scenario}.checks.json`), "utf8")
+      );
       const verdict = judge({ list, engine, result, partial });
       console.log(describe({ scenario, engine, head, result, verdict }));
       summary.push(

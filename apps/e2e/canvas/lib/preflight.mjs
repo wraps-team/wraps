@@ -17,16 +17,28 @@ const QUIET_MS = 15_000;
 export async function probeEditor({ base, slug, state, engine, ws }) {
   const browser = await launch(engine, ws);
   try {
-    const ctx = await browser.newContext({ viewport: { width: 1440, height: 1300 }, storageState: state });
+    const ctx = await browser.newContext({
+      viewport: { width: 1440, height: 1300 },
+      storageState: state,
+    });
     const page = await ctx.newPage();
     const id = await createTemplate(
       { ctx, base, slug },
-      { fixtureName: "outline-tailwind", name: `Preflight ${Date.now().toString(36)}`, subject: "Outline" }
+      {
+        fixtureName: "outline-tailwind",
+        name: `Preflight ${Date.now().toString(36)}`,
+        subject: "Outline",
+      }
     );
     // Document loads of the page itself; redirects, history changes and the canvas frame don't count.
     let loads = 0;
     page.on("request", (r) => {
-      if (r.isNavigationRequest() && r.frame() === page.mainFrame() && !r.redirectedFrom()) loads++;
+      if (
+        r.isNavigationRequest() &&
+        r.frame() === page.mainFrame() &&
+        !r.redirectedFrom()
+      )
+        loads++;
     });
     const answer = (state) => ({ state, path: new URL(page.url()).pathname });
     const url = `${base}/${slug}/emails/templates/${id}`;
@@ -39,7 +51,8 @@ export async function probeEditor({ base, slug, state, engine, ws }) {
       let shownAt = null;
       while (Date.now() - t0 < 180_000) {
         if (loads > 1) return answer("reloading");
-        if (shownAt === null && (await outline.isVisible())) shownAt = Date.now();
+        if (shownAt === null && (await outline.isVisible()))
+          shownAt = Date.now();
         if (shownAt !== null && Date.now() - shownAt >= QUIET_MS) {
           await warmEditorRoutes({ ctx, base, slug }, id);
           return answer("ok");

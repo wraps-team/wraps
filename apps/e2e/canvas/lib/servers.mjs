@@ -4,7 +4,15 @@ import { closeSync, openSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { CLI } from "./args.mjs";
-import { API, ensureOut, outFile, readJson, ROOT, WEB, writeJson } from "./paths.mjs";
+import {
+  API,
+  ensureOut,
+  outFile,
+  ROOT,
+  readJson,
+  WEB,
+  writeJson,
+} from "./paths.mjs";
 import { freePort, HOST, listening } from "./ports.mjs";
 import { stopWebkit } from "./webkit.mjs";
 
@@ -19,8 +27,12 @@ async function branchDatabaseUrl() {
   const load = (path) => import(pathToFileURL(path).href);
   // The resolver names the branch after the checkout it is run from.
   process.chdir(WEB);
-  const { loadEnv } = await load(join(WEB, "node_modules/vite/dist/node/index.js"));
-  const { resolveTestDatabaseUrl } = await load(join(ROOT, "scripts/test-db/resolve-branch.mjs"));
+  const { loadEnv } = await load(
+    join(WEB, "node_modules/vite/dist/node/index.js")
+  );
+  const { resolveTestDatabaseUrl } = await load(
+    join(ROOT, "scripts/test-db/resolve-branch.mjs")
+  );
   const env = loadEnv("test", WEB, "");
   const url = await resolveTestDatabaseUrl(env.DATABASE_URL, env);
   return url && url !== env.DATABASE_URL ? url : null;
@@ -28,15 +40,31 @@ async function branchDatabaseUrl() {
 
 /** Packages the two apps import, and the canvas island: a stale one would test old code. */
 function build() {
-  const pnpm = (...args) => execFileSync("pnpm", args, { cwd: ROOT, stdio: "inherit" });
-  pnpm("exec", "turbo", "run", "build", "--filter=@wraps/web^...", "--filter=@wraps/api^...");
-  pnpm("--filter", "@wraps/web", "exec", "node", "scripts/build-canvas-island.mjs");
+  const pnpm = (...args) =>
+    execFileSync("pnpm", args, { cwd: ROOT, stdio: "inherit" });
+  pnpm(
+    "exec",
+    "turbo",
+    "run",
+    "build",
+    "--filter=@wraps/web^...",
+    "--filter=@wraps/api^..."
+  );
+  pnpm(
+    "--filter",
+    "@wraps/web",
+    "exec",
+    "node",
+    "scripts/build-canvas-island.mjs"
+  );
 }
 
 /** What a PID is running, or "" when nothing is. */
 function commandOf(pid) {
   try {
-    return execFileSync("ps", ["-ww", "-o", "args=", "-p", String(pid)], { encoding: "utf8" }).trim();
+    return execFileSync("ps", ["-ww", "-o", "args=", "-p", String(pid)], {
+      encoding: "utf8",
+    }).trim();
   } catch {
     return "";
   }
@@ -63,7 +91,11 @@ export async function serving() {
     (await listening(state.web)) &&
     (await listening(state.api));
   if (!up) throw new Error(`the servers aren't running. Run: ${CLI} serve`);
-  return { web: state.web, api: state.api, base: `http://${HOST}:${state.web}` };
+  return {
+    web: state.web,
+    api: state.api,
+    base: `http://${HOST}:${state.web}`,
+  };
 }
 
 export async function serve({ webPort, apiPort }) {
@@ -80,16 +112,24 @@ export async function serve({ webPort, apiPort }) {
   }
   build();
 
-  const state = { web: webPort ?? (await freePort()), api: apiPort ?? (await freePort()), servers: [] };
+  const state = {
+    web: webPort ?? (await freePort()),
+    api: apiPort ?? (await freePort()),
+    servers: [],
+  };
   for (const port of [state.web, state.api]) {
     if (await listening(port)) {
-      console.log(`port ${port} is in use. Pass another with --web-port or --api-port.`);
+      console.log(
+        `port ${port} is in use. Pass another with --web-port or --api-port.`
+      );
       return 1;
     }
   }
   const web = `http://${HOST}:${state.web}`;
   const api = `http://${HOST}:${state.api}`;
-  const shell = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("AWS_")));
+  const shell = Object.fromEntries(
+    Object.entries(process.env).filter(([key]) => !key.startsWith("AWS_"))
+  );
   const env = {
     ...shell,
     DATABASE_URL: databaseUrl,
@@ -116,7 +156,12 @@ export async function serve({ webPort, apiPort }) {
   const exited = [];
   const start = (name, cwd, command, args, extra = {}) => {
     const log = openSync(outFile(`${name}.log`), "a");
-    const child = spawn(command, args, { cwd, env: { ...env, ...extra }, detached: true, stdio: ["ignore", log, log] });
+    const child = spawn(command, args, {
+      cwd,
+      env: { ...env, ...extra },
+      detached: true,
+      stdio: ["ignore", log, log],
+    });
     closeSync(log);
     child.on("error", () => exited.push(name));
     child.on("exit", () => exited.push(name));
@@ -128,13 +173,29 @@ export async function serve({ webPort, apiPort }) {
     console.log(`${name}: pid ${child.pid}, log ${outFile(`${name}.log`)}`);
   };
   // Next run by path under node, not through its shell shim, so its command stays what `stop` recorded.
-  start("web", WEB, process.execPath, [join(WEB, "node_modules/next/dist/bin/next"), "dev", "--turbopack", "-H", HOST, "-p", String(state.web)]);
-  start("api", API, "bun", ["run", "--env-file=../web/.env.local", "src/index.ts"], { PORT: String(state.api) });
+  start("web", WEB, process.execPath, [
+    join(WEB, "node_modules/next/dist/bin/next"),
+    "dev",
+    "--turbopack",
+    "-H",
+    HOST,
+    "-p",
+    String(state.web),
+  ]);
+  start(
+    "api",
+    API,
+    "bun",
+    ["run", "--env-file=../web/.env.local", "src/index.ts"],
+    { PORT: String(state.api) }
+  );
 
   const t0 = Date.now();
   while (!((await listening(state.web)) && (await listening(state.api)))) {
     if (exited.length || Date.now() - t0 > 180_000) {
-      console.log(`${exited[0] ?? "a server"} did not come up; see the logs in ${outFile("")}`);
+      console.log(
+        `${exited[0] ?? "a server"} did not come up; see the logs in ${outFile("")}`
+      );
       await stop();
       return 1;
     }
@@ -153,7 +214,9 @@ export async function stop() {
   }
   for (const server of state.servers) {
     if (!startedByUs(server)) {
-      console.log(`${server.name}: pid ${server.pid} is not running what was started, so it is not signalled`);
+      console.log(
+        `${server.name}: pid ${server.pid} is not running what was started, so it is not signalled`
+      );
       continue;
     }
     // Each server leads its own process group, so its children go with it.
@@ -169,7 +232,9 @@ export async function stop() {
     if (await listening(port)) busy.push(port);
   }
   if (busy.length) {
-    console.log(`still listening on ${busy.join(", ")}; nothing else was signalled`);
+    console.log(
+      `still listening on ${busy.join(", ")}; nothing else was signalled`
+    );
     return 1;
   }
   rmSync(outFile(SERVERS), { force: true });

@@ -31,11 +31,14 @@ export function judge({ list, engine, result, partial }) {
     notes: result.results.filter((r) => r.note),
     known: list.known?.[engine] ?? {},
     missing: absent.filter((n) => !(n in skip)),
-    skipped: absent.filter((n) => n in skip).map((n) => ({ name: n, reason: skip[n] })),
+    skipped: absent
+      .filter((n) => n in skip)
+      .map((n) => ({ name: n, reason: skip[n] })),
     unlisted: beyond(names, list.checks),
     casesRun: result.casesRun,
   };
-  verdict.ok = !(verdict.failed.length || verdict.missing.length) && verdict.casesRun > 0;
+  verdict.ok =
+    !(verdict.failed.length || verdict.missing.length) && verdict.casesRun > 0;
   return verdict;
 }
 
@@ -45,14 +48,25 @@ export function describe({ scenario, engine, head, result, verdict }) {
   ];
   for (const r of verdict.failed) {
     const reason = verdict.known[r.name];
-    lines.push(`FAIL${reason ? " (known)" : ""} ${r.name}${r.detail ? ` (${r.detail})` : ""}${reason ? ` -- ${reason}` : ""}`);
+    lines.push(
+      `FAIL${reason ? " (known)" : ""} ${r.name}${r.detail ? ` (${r.detail})` : ""}${reason ? ` -- ${reason}` : ""}`
+    );
   }
   for (const n of verdict.notes) lines.push(`NOTE ${n.name} (${n.detail})`);
   const restarted = Object.entries(result.restarts);
-  lines.push(`restarts: ${restarted.length ? restarted.map(([c, n]) => `${c} x${n}`).join(", ") : "none"}`);
-  for (const d of result.discarded) lines.push(`DISCARDED by a restart of ${d.case} (try ${d.try}): FAIL ${d.name} (${d.detail})`);
-  if (result.discarded.length) lines.push("a discarded failure means this run does not count as a full pass");
-  for (const s of verdict.skipped) lines.push(`skipped in ${engine}: ${s.name} -- ${s.reason}`);
+  lines.push(
+    `restarts: ${restarted.length ? restarted.map(([c, n]) => `${c} x${n}`).join(", ") : "none"}`
+  );
+  for (const d of result.discarded)
+    lines.push(
+      `DISCARDED by a restart of ${d.case} (try ${d.try}): FAIL ${d.name} (${d.detail})`
+    );
+  if (result.discarded.length)
+    lines.push(
+      "a discarded failure means this run does not count as a full pass"
+    );
+  for (const s of verdict.skipped)
+    lines.push(`skipped in ${engine}: ${s.name} -- ${s.reason}`);
   for (const n of verdict.missing) lines.push(`MISSING expected check: ${n}`);
   for (const n of verdict.unlisted) lines.push(`not on the list: ${n}`);
   if (!verdict.casesRun) lines.push("NO CASE RAN");

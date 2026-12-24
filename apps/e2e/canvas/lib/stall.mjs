@@ -30,7 +30,7 @@ export function watchProgress(limit, onStall) {
 export function bounded(promise, ms = 30_000) {
   let timer;
   return Promise.race([
-    promise.catch(() => undefined),
+    promise.catch(() => {}),
     new Promise((resolve) => {
       timer = setTimeout(resolve, ms);
     }),

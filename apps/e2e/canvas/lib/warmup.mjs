@@ -8,10 +8,16 @@ const COMPILE_MS = 180_000;
 /** Throws if the edit, the undo or the keep is refused: the cases would all fail on the same thing. */
 export async function warmEditorRoutes({ ctx, base, slug }, templateId) {
   const editor = `${base}/api/${slug}/emails/templates/${templateId}/editor`;
-  const send = (method, path, data) => ctx.request.fetch(`${editor}${path}`, { method, data, timeout: COMPILE_MS });
+  const send = (method, path, data) =>
+    ctx.request.fetch(`${editor}${path}`, {
+      method,
+      data,
+      timeout: COMPILE_MS,
+    });
   const need = async (method, path, data) => {
     const reply = await send(method, path, data);
-    if (!reply.ok()) throw new Error(`${method} editor${path} answered ${reply.status()}`);
+    if (!reply.ok())
+      throw new Error(`${method} editor${path} answered ${reply.status()}`);
     return reply.json();
   };
 
@@ -19,7 +25,12 @@ export async function warmEditorRoutes({ ctx, base, slug }, templateId) {
   const node = read.nodes.find((n) => n.tag === "Text");
   if (!node) throw new Error("the scratch template has no Text block");
   const turnId = `warmup-${Date.now().toString(36)}`;
-  const edit = (text) => ({ ops: [{ op: "setText", id: node.id, text }], bundleHash: read.bundleHash, turnId, client: "canvas" });
+  const edit = (text) => ({
+    ops: [{ op: "setText", id: node.id, text }],
+    bundleHash: read.bundleHash,
+    turnId,
+    client: "canvas",
+  });
 
   const applied = await need("POST", "/ops", edit("warm-up"));
   await need("POST", `/drafts/${turnId}/undo`, { seq: applied.seq });

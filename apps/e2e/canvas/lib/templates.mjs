@@ -2,7 +2,10 @@
 import { fixture } from "./paths.mjs";
 
 /** Creates a template from a fixture. Returns the response, for a scenario that checks it. */
-export function postTemplate({ ctx, base, slug }, { fixtureName, name, subject }) {
+export function postTemplate(
+  { ctx, base, slug },
+  { fixtureName, name, subject }
+) {
   return ctx.request.post(`${base}/api/${slug}/emails/templates`, {
     data: {
       name,
@@ -24,11 +27,17 @@ export async function createTemplate(scenario, template) {
 }
 
 /** The template's source after switching to Code, which keeps the draft. */
-export async function templateSource({ page, ctx, base, slug, sleep, shot }, id, label) {
+export async function templateSource(
+  { page, ctx, base, slug, sleep, shot },
+  id,
+  label
+) {
   await page.getByRole("tab", { name: "Code" }).click();
   await page.locator(".monaco-editor").first().waitFor({ timeout: 90_000 });
   await sleep(5000);
   await shot(`${label}-code`);
-  const row = await (await ctx.request.get(`${base}/api/${slug}/emails/templates/${id}`)).json();
+  const row = await (
+    await ctx.request.get(`${base}/api/${slug}/emails/templates/${id}`)
+  ).json();
   return row.source ?? row.template?.source ?? "";
 }

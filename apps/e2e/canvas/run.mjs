@@ -18,6 +18,8 @@ try {
   const { runScenarios } = await import("./lib/run-scenarios.mjs");
   process.exit(await runScenarios(options));
 } catch (e) {
-  console.log(e instanceof UsageError ? e.message : `failed: ${e.message.split("\n")[0]}`);
+  console.log(
+    e instanceof UsageError ? e.message : `failed: ${e.message.split("\n")[0]}`
+  );
   process.exit(1);
 }

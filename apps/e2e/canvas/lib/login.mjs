@@ -6,7 +6,9 @@ export const STATE_FILE = outFile("state.json");
 
 export function loadLogin() {
   const login = readJson("login.json");
-  return login && existsSync(STATE_FILE) ? { ...login, state: STATE_FILE } : null;
+  return login && existsSync(STATE_FILE)
+    ? { ...login, state: STATE_FILE }
+    : null;
 }
 
 export async function saveLogin(context, slug) {

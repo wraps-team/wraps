@@ -15,6 +15,10 @@ function record(result, line) {
 }
 
 export const check = (name, ok, detail = "") =>
-  record({ name, ok: !!ok, detail }, `${ok ? "PASS" : "FAIL"} ${name}${detail ? ` (${detail})` : ""}`);
+  record(
+    { name, ok: !!ok, detail },
+    `${ok ? "PASS" : "FAIL"} ${name}${detail ? ` (${detail})` : ""}`
+  );
 
-export const note = (name, detail) => record({ name, note: true, detail }, `NOTE ${name} (${detail})`);
+export const note = (name, detail) =>
+  record({ name, note: true, detail }, `NOTE ${name} (${detail})`);

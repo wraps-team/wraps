@@ -3,17 +3,22 @@ import { execFileSync } from "node:child_process";
 import { rmSync } from "node:fs";
 import { createRequire } from "node:module";
 import { basename } from "node:path";
-import { outFile, readJson, ROOT, writeJson } from "./paths.mjs";
+import { outFile, ROOT, readJson, writeJson } from "./paths.mjs";
 import { freePort, HOST, listening } from "./ports.mjs";
 
 const STATE = "webkit.json";
 /** The client and the server must be the same Playwright. */
-const { version } = createRequire(import.meta.url)("playwright-core/package.json");
+const { version } = createRequire(import.meta.url)(
+  "playwright-core/package.json"
+);
 const IMAGE = `mcr.microsoft.com/playwright:v${version}-noble`;
 const NAME = `canvas-webkit-${basename(ROOT).replace(/[^\w.-]/g, "-")}`;
 
 const docker = (...args) =>
-  execFileSync("docker", args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+  execFileSync("docker", args, {
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "pipe"],
+  }).trim();
 
 function running(id) {
   try {
@@ -29,8 +34,18 @@ export async function ensureWebkit() {
   if (saved && running(saved.id)) return `ws://${HOST}:${saved.port}/`;
   const port = await freePort();
   const id = docker(
-    "run", "-d", "--rm", "--name", NAME, "--network", "host", "--init", IMAGE,
-    "/bin/sh", "-c", `npx -y playwright@${version} run-server --port ${port} --host ${HOST}`
+    "run",
+    "-d",
+    "--rm",
+    "--name",
+    NAME,
+    "--network",
+    "host",
+    "--init",
+    IMAGE,
+    "/bin/sh",
+    "-c",
+    `npx -y playwright@${version} run-server --port ${port} --host ${HOST}`
   );
   writeJson(STATE, { id, name: NAME, port });
   console.log(`webkit: container ${NAME} from ${IMAGE}`);

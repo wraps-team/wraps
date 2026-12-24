@@ -49,11 +49,24 @@ export function parse(argv) {
       `Give one command: ${COMMANDS.join(", ")}. Try: ${CLI} serve`
     );
   }
-  const engine = oneOf("--engine", values.engine, ENGINES, "run --engine chromium");
-  const scenario = oneOf("--scenario", values.scenario, SCENARIOS, "run --scenario slash");
+  const engine = oneOf(
+    "--engine",
+    values.engine,
+    ENGINES,
+    "run --engine chromium"
+  );
+  const scenario = oneOf(
+    "--scenario",
+    values.scenario,
+    SCENARIOS,
+    "run --scenario slash"
+  );
   const scenarios = scenario ? [scenario] : SCENARIOS;
   const { only, from } = values;
-  if ((only !== undefined || from !== undefined) && scenarios.includes("rich-text")) {
+  if (
+    (only !== undefined || from !== undefined) &&
+    scenarios.includes("rich-text")
+  ) {
     throw new UsageError(
       `rich-text is one flow and takes no --only or --from: name another scenario, e.g. ${CLI} run --scenario slash --only scroll`
     );
