@@ -2,7 +2,13 @@
 import { parseArgs } from "node:util";
 import { ENGINES } from "./engines.mjs";
 
-export const SCENARIOS = ["rich-text", "inspector", "outline", "slash"];
+export const SCENARIOS = [
+  "rich-text",
+  "inspector",
+  "outline",
+  "slash",
+  "toolbar",
+];
 const COMMANDS = ["serve", "setup", "run", "stop"];
 export const CLI = "pnpm --filter @wraps/e2e canvas";
 

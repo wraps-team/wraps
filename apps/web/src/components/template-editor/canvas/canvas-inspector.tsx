@@ -17,6 +17,8 @@ import {
   useRef,
 } from "react";
 import { Button } from "@/components/ui/button";
+import { LIBRARY_STYLES } from "./alignment";
+import { canMove, moveEdit, removeEdit, selectedEdit } from "./block-edits";
 import {
   type CanvasNode,
   type CanvasTree,
@@ -172,11 +174,7 @@ export function CanvasInspector({
   const onSelected = (
     make: (n: CanvasNode, t: CanvasTree) => CanvasEdit | null,
     options?: EditOptions
-  ) =>
-    edit(({ targetId: id, tree: t }) => {
-      const n = nodeById(t, id);
-      return n ? make(n, t) : null;
-    }, options);
+  ) => edit(selectedEdit(make), options);
   const structural: EditOptions = { structural: true };
 
   if (!node) {
@@ -214,36 +212,14 @@ export function CanvasInspector({
   const path = pathOf(node.id);
   const text = plainText(tree, node);
   const placement = placementOf(tree, node.id);
-  const siblings = placement?.parent.childIds.length ?? 0;
 
   const setProp = (name: string, value: string) =>
     onSelected((n) => ({ ops: [{ op: "setProp", id: n.id, name, value }] }));
   const setText = (value: string) =>
     onSelected((n) => ({ ops: [{ op: "setText", id: n.id, text: value }] }));
 
-  const move = (delta: -1 | 1) =>
-    onSelected((n, t) => {
-      const p = placementOf(t, n.id);
-      if (!p) {
-        return null;
-      }
-      const index = p.index + delta;
-      if (index < 0 || index >= p.parent.childIds.length) {
-        return null;
-      }
-      return {
-        ops: [{ op: "move", id: n.id, parentId: p.parent.id, index }],
-        select: { kind: "path", path: `${p.parentPath}.${index}` },
-      };
-    }, structural);
-  const remove = () =>
-    onSelected(
-      (n) => ({
-        ops: [{ op: "remove", id: n.id }],
-        select: { kind: "clear" },
-      }),
-      structural
-    );
+  const move = (delta: -1 | 1) => onSelected(moveEdit(delta), structural);
+  const remove = () => onSelected(removeEdit(), structural);
 
   const row = columnsRow(tree, node);
   const isTextBlock = tag === "Text" || tag === "Heading";
@@ -336,15 +312,13 @@ export function CanvasInspector({
           <StyleGroups node={node} onSelected={onSelected} tree={tree} />
         ) : null}
         {node.kind === "libraryComponent" ? (
-          <p className="text-muted-foreground text-sm">
-            Styles of this component live in its own file
-          </p>
+          <p className="text-muted-foreground text-sm">{LIBRARY_STYLES}</p>
         ) : null}
 
         <Section title="Block">
           <div className="flex flex-wrap gap-1">
             <Button
-              disabled={!placement || placement.index === 0}
+              disabled={!canMove(tree, node, -1)}
               onClick={() => move(-1)}
               size="sm"
               variant="outline"
@@ -353,7 +327,7 @@ export function CanvasInspector({
               Move up
             </Button>
             <Button
-              disabled={!placement || placement.index >= siblings - 1}
+              disabled={!canMove(tree, node, 1)}
               onClick={() => move(1)}
               size="sm"
               variant="outline"
@@ -412,7 +386,10 @@ function InspectorShell({
   children: ReactNode;
 }) {
   return (
-    <div className="flex h-full flex-col gap-4 overflow-y-auto p-4">
+    <div
+      className="flex h-full flex-col gap-4 overflow-y-auto p-4"
+      data-slot="canvas-inspector"
+    >
       {title ? (
         <h2 className="font-medium font-mono text-muted-foreground text-xs uppercase tracking-wide">
           {title}

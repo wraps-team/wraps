@@ -3,7 +3,8 @@
  */
 
 import { act, cleanup, render } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import type { ComponentProps } from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   CanvasFrame,
   type FrameChannel,
@@ -398,13 +399,17 @@ describe("the canvas script", () => {
     running.push(done);
     return {
       sent,
-      /** What the script posted, less its height and hover reports and the nonce each carries. */
+      /**
+       * What the script posted, less its height, hover and geometry reports
+       * (sent on the script's own schedule) and the nonce each carries.
+       */
       posted: () =>
         sent
           .filter(
             (m) =>
               m.type !== "wraps-canvas:height" &&
-              m.type !== "wraps-canvas:hover"
+              m.type !== "wraps-canvas:hover" &&
+              m.type !== "wraps-canvas:geometry"
           )
           .map(({ nonce: _n, ...m }) => m),
       done,
@@ -763,6 +768,112 @@ describe("the canvas script", () => {
     expect(island.finish).toHaveBeenCalledTimes(1);
     s.done();
   });
+
+  /** Past the animation frame the script measures on, and the delivery of what it posts. */
+  const measured = () =>
+    new Promise<void>((resolve) => {
+      requestAnimationFrame(() => setTimeout(resolve, 0));
+    });
+  // A frame an earlier test's script still waits on posts before this one listens.
+  beforeEach(measured);
+  /** The geometry the script posted, as `[id, rect]`. */
+  const geometries = (s: ReturnType<typeof runScript>) =>
+    s.sent
+      .filter((m) => m.type === "wraps-canvas:geometry")
+      .map((m) => [m.id, m.rect]);
+  const PLACE = { x: 8, y: 60, width: 200, height: 30 };
+  const NOWHERE = [null, null];
+
+  it("answers each highlight with where the selected block is", async () => {
+    const spy = placed();
+    const s = runScript(TWO);
+    highlight("0.2#u");
+    await measured();
+    highlight("0.2#u");
+    await measured();
+    highlight(null);
+    await measured();
+    expect(geometries(s)).toEqual([
+      ["0.2#u", PLACE],
+      ["0.2#u", PLACE],
+      NOWHERE,
+    ]);
+    expect(s.sent.at(-1)?.nonce).toBe(NONCE);
+    spy.mockRestore();
+  });
+
+  it("answers null for a block that isn't there, or has no size", async () => {
+    const spy = vi
+      .spyOn(Element.prototype, "getBoundingClientRect")
+      .mockReturnValue(new DOMRect(5, 5, 0, 0));
+    const s = runScript(TWO);
+    highlight("9.9#gone");
+    await measured();
+    highlight("0.1#t");
+    await measured();
+    expect(geometries(s)).toEqual([NOWHERE, NOWHERE]);
+    spy.mockRestore();
+  });
+
+  it("measures the first copy that has a size of a block rendered more than once", async () => {
+    const spy = vi
+      .spyOn(Element.prototype, "getBoundingClientRect")
+      .mockImplementation(function (this: Element) {
+        const places: Record<string, DOMRect> = {
+          hidden: new DOMRect(0, 0, 0, 0),
+          first: new DOMRect(8, 60, 200, 30),
+          second: new DOMRect(8, 160, 200, 30),
+        };
+        return places[this.className] ?? new DOMRect();
+      });
+    const copy = (name: string) =>
+      `<p data-node-id="0.1#t" class="${name}">a</p>`;
+    const s = runScript(`${copy("hidden")}${copy("first")}${copy("second")}`);
+    highlight("0.1#t");
+    await measured();
+    expect(geometries(s)).toEqual([["0.1#t", PLACE]]);
+    spy.mockRestore();
+  });
+
+  it("on a resize, a scroll or a late load, sends only a place that moved", async () => {
+    let at = new DOMRect(8, 60, 200, 30);
+    const spy = vi
+      .spyOn(Element.prototype, "getBoundingClientRect")
+      .mockImplementation(() => at);
+    const s = runScript(TWO);
+    const events = ["resize", "scroll", "load"];
+    const all = async () => {
+      for (const type of events) {
+        window.dispatchEvent(new Event(type));
+        await measured();
+      }
+    };
+    highlight("0.1#t");
+    await measured();
+    await all();
+    // Less than a pixel is no move.
+    at = new DOMRect(8.2, 60.4, 200, 30);
+    await all();
+    expect(geometries(s)).toHaveLength(1);
+    for (const [i, type] of events.entries()) {
+      at = new DOMRect(8, 100 + i * 10, 200, 30);
+      window.dispatchEvent(new Event(type));
+      await measured();
+      expect(geometries(s).at(-1)).toEqual([
+        "0.1#t",
+        { x: 8, y: 100 + i * 10, width: 200, height: 30 },
+      ]);
+    }
+    expect(geometries(s)).toHaveLength(4);
+    spy.mockRestore();
+  });
+
+  it("reports nothing on a resize before a block is selected", async () => {
+    const s = runScript(TWO);
+    window.dispatchEvent(new Event("resize"));
+    await measured();
+    expect(geometries(s)).toEqual([]);
+  });
 });
 
 describe("withCanvasScript", () => {
@@ -795,5 +906,131 @@ describe("withCanvasScript", () => {
     expect(html.match(/<\/script>/gi)).toHaveLength(1);
     expect(html).not.toContain("<b>");
     expect(html).not.toContain("<i>");
+  });
+});
+
+describe("the selected block's place", () => {
+  const PLACE = { x: 10, y: 20, width: 300, height: 40 };
+
+  /** The frame with what its overlay is given written out. */
+  function mountPlaced(selectedId = "0.0#h") {
+    const view = mount(selectedId);
+    const props = {
+      ...view.props,
+      overlay: (block: unknown) => <output>{JSON.stringify(block)}</output>,
+    };
+    const show = (more: Partial<ComponentProps<typeof CanvasFrame>> = {}) =>
+      view.rerender(<CanvasFrame {...props} {...more} />);
+    show();
+    const given = () =>
+      JSON.parse(view.container.querySelector("output")?.textContent ?? "");
+    const report = (more: Record<string, unknown> = {}) =>
+      view.send({
+        type: "wraps-canvas:geometry",
+        id: "0.0#h",
+        rect: PLACE,
+        ...more,
+      });
+    return { ...view, show, given, report };
+  }
+
+  it("gives the overlay, before the frame, the place the frame reports for the selected block", () => {
+    const { given, report, container, iframe } = mountPlaced();
+    expect(given()).toBeNull();
+    report();
+    expect(given()).toEqual(PLACE);
+    expect(
+      container.querySelector("output")?.compareDocumentPosition(iframe)
+    ).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  });
+
+  it("takes a stale id for the block it now is", () => {
+    const { given, report } = mountPlaced();
+    report({ id: "0.0#old" });
+    expect(given()).toEqual(PLACE);
+  });
+
+  it("keeps the place inside the frame's box", () => {
+    const { given, report } = mountPlaced();
+    report({ rect: { x: -40, y: 90_000, width: 100_000, height: 40 } });
+    expect(given()).toEqual({ x: 0, y: 480, width: 600, height: 0 });
+  });
+
+  it.each([
+    ["a wrong nonce", { nonce: "guess" }],
+    ["an extra key", { extra: 1 }],
+    ["an extra key in the rect", { rect: { ...PLACE, extra: 1 } }],
+    ["a rect out of range", { rect: { ...PLACE, x: 100_001 } }],
+    ["a negative size", { rect: { ...PLACE, height: -1 } }],
+    ["an id that isn't in the tree", { id: "9.9#zz" }],
+    ["a block that isn't selected", { id: "0.1#t" }],
+  ])("ignores %s", (_name, wrong) => {
+    const { given, report, iframe } = mountPlaced();
+    report();
+    post(
+      {
+        type: "wraps-canvas:geometry",
+        id: "0.0#h",
+        rect: { ...PLACE, y: 200 },
+        nonce: nonceOf(iframe),
+        ...wrong,
+      },
+      iframe.contentWindow
+    );
+    expect(given()).toEqual(PLACE);
+  });
+
+  it("forgets the place when the frame has none for the block", () => {
+    const { given, report } = mountPlaced();
+    report();
+    report({ id: null, rect: null });
+    expect(given()).toBeNull();
+  });
+
+  it("forgets the place with a new html, until that document reports", () => {
+    const { given, report, show } = mountPlaced();
+    report();
+    show({ html: '<p data-node-id="0.0#h">new</p>' });
+    expect(given()).toBeNull();
+    report();
+    expect(given()).toEqual(PLACE);
+  });
+
+  it("gives no place for another selection, another layout or an unread tree", () => {
+    const { given, report, show } = mountPlaced();
+    report();
+    show({ selectedId: "0.1#t" });
+    expect(given()).toBeNull();
+    // The same block, though an edit changed its id.
+    show({ selectedId: "0.0#edited" });
+    expect(given()).toEqual(PLACE);
+    show({ layoutRev: 1 });
+    expect(given()).toBeNull();
+    show({ treeStale: true });
+    expect(given()).toBeNull();
+  });
+
+  it("ignores every report while the frame is behind, a null one too", () => {
+    const { given, report, show } = mountPlaced();
+    report();
+    show({ behind: true });
+    report({ id: null, rect: null });
+    report({ rect: { ...PLACE, y: 200 } });
+    show({ behind: false });
+    expect(given()).toEqual(PLACE);
+  });
+
+  it("asks the frame again once it has caught up, or blocks may have moved", () => {
+    const { iframe, show } = mountPlaced();
+    const spy = vi.spyOn(iframe.contentWindow as Window, "postMessage");
+    const asked = () => spy.mock.calls.length;
+    show({ behind: true });
+    expect(asked()).toBe(0);
+    show({ behind: false });
+    expect(spy.mock.calls).toEqual([
+      [{ type: "wraps-canvas:highlight", id: "0.0#h" }, "*"],
+    ]);
+    show({ layoutRev: 1 });
+    expect(asked()).toBe(2);
   });
 });

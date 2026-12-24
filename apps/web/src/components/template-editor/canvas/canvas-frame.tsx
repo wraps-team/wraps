@@ -6,6 +6,7 @@ import {
 } from "@wraps/template-engine/inline-schema";
 import {
   type CSSProperties,
+  type ReactNode,
   useCallback,
   useEffect,
   useMemo,
@@ -13,6 +14,7 @@ import {
   useState,
 } from "react";
 import { z } from "zod";
+import { pathOf } from "./canvas-api";
 import { newFrameNonce, withCanvasScript } from "./canvas-script";
 
 const nodeId = z.string().max(256);
@@ -44,6 +46,14 @@ const frameMessageSchema = z.discriminatedUnion("type", [
     })
     .strict(),
   z.object({ type: z.literal("wraps-canvas:undo"), nonce }).strict(),
+  z
+    .object({
+      type: z.literal("wraps-canvas:geometry"),
+      id: nodeId.nullable(),
+      rect: frameRect.nullable(),
+      nonce,
+    })
+    .strict(),
   z
     .object({
       type: z.literal("wraps-canvas:slash"),
@@ -153,14 +163,34 @@ export type SlashAnchor = {
 const clamp = (value: number, min: number, max: number) =>
   Math.min(Math.max(value, min), max);
 
-/** `rect`, which the frame reports, as a place in the page: never outside `box`. */
-function placeInFrame(box: DOMRect, rect: z.infer<typeof frameRect>): DOMRect {
-  const left = clamp(rect.x, 0, box.width);
-  const top = clamp(rect.y, 0, box.height);
-  const right = clamp(rect.x + rect.width, left, box.width);
-  const bottom = clamp(rect.y + rect.height, top, box.height);
-  return new DOMRect(box.x + left, box.y + top, right - left, bottom - top);
+/** A block's place, from the frame's top left corner. */
+export type BlockRect = z.infer<typeof frameRect>;
+
+/** `rect`, which the frame reports, kept inside the frame's box. */
+function clampToBox(
+  box: { width: number; height: number },
+  rect: BlockRect
+): BlockRect {
+  const x = clamp(rect.x, 0, box.width);
+  const y = clamp(rect.y, 0, box.height);
+  const right = clamp(rect.x + rect.width, x, box.width);
+  const bottom = clamp(rect.y + rect.height, y, box.height);
+  return { x, y, width: right - x, height: bottom - y };
 }
+
+/** `rect` as a place in the page: never outside `box`. */
+function placeInFrame(box: DOMRect, rect: BlockRect): DOMRect {
+  const { x, y, width, height } = clampToBox(box, rect);
+  return new DOMRect(box.x + x, box.y + y, width, height);
+}
+
+/** The selected block's place as last reported, and what it was reported for. */
+type Geometry = {
+  rect: BlockRect;
+  nonce: string;
+  path: string;
+  layoutRev: number;
+};
 
 export const FRAME_SANDBOX = "allow-scripts";
 
@@ -199,6 +229,17 @@ type CanvasFrameProps = {
   /** A `slash` for a block `resolveId` can't name: the frame is behind. */
   onSlashUnresolved?: (anchor: SlashAnchor) => void;
   edits?: FrameEditHandlers;
+  /** The frame shows an older tree (`stale` or `shifted`): where it says a block is, is ignored. */
+  behind?: boolean;
+  /** The tree's `layoutRev`: a block's place holds only within the one it was reported in. */
+  layoutRev?: number;
+  /** The tree couldn't be read, so no block's place holds. */
+  treeStale?: boolean;
+  /**
+   * Drawn over the frame, and before it in the DOM, given the selected block's
+   * place while it is known.
+   */
+  overlay?: (block: BlockRect | null, focusFrame: () => void) => ReactNode;
 };
 
 /**
@@ -220,9 +261,14 @@ export function CanvasFrame({
   onSlash,
   onSlashUnresolved,
   edits,
+  behind = false,
+  layoutRev = 0,
+  treeStale = false,
+  overlay,
 }: CanvasFrameProps) {
   const frameRef = useRef<HTMLIFrameElement>(null);
   const [height, setHeight] = useState(480);
+  const [geometry, setGeometry] = useState<Geometry | null>(null);
   const frame = useMemo(() => {
     const n = newFrameNonce();
     return {
@@ -242,6 +288,9 @@ export function CanvasFrame({
     onSlashUnresolved,
     edits,
     frame,
+    selectedId,
+    behind,
+    layoutRev,
   };
   const latest = useRef(handlers);
   latest.current = handlers;
@@ -282,6 +331,28 @@ export function CanvasFrame({
         case "wraps-canvas:undo":
           cb.onUndo();
           return;
+        // Sets where the toolbar is drawn, and reaches no write.
+        case "wraps-canvas:geometry": {
+          if (cb.behind) {
+            return;
+          }
+          if (m.id === null || m.rect === null) {
+            setGeometry(null);
+            return;
+          }
+          const id = cb.resolveId(m.id);
+          if (id !== null && id === cb.selectedId) {
+            const { rect, nonce: from } = m;
+            const { layoutRev: rev } = cb;
+            setGeometry({
+              rect,
+              nonce: from,
+              path: pathOf(id),
+              layoutRev: rev,
+            });
+          }
+          return;
+        }
         case "wraps-canvas:slash": {
           const id = cb.resolveId(m.id);
           const anchor: SlashAnchor = {
@@ -363,6 +434,15 @@ export function CanvasFrame({
     el?.addEventListener("load", highlight);
     return () => el?.removeEventListener("load", highlight);
   }, [highlight]);
+  // Asked again once the frame has caught up, or blocks may have moved: what it
+  // said meanwhile was dropped, and a render that came back the same loads no
+  // new document to ask after. `null` while the frame is behind.
+  const settled = behind ? null : layoutRev;
+  useEffect(() => {
+    if (settled !== null) {
+      highlight();
+    }
+  }, [settled, highlight]);
 
   // On the element, not in an effect: a load that came before a passive effect ran would be missed.
   const onLoad = () => {
@@ -370,9 +450,24 @@ export function CanvasFrame({
     latest.current.edits?.onFrameLoad();
   };
 
+  const block =
+    geometry !== null &&
+    selectedId !== null &&
+    !treeStale &&
+    geometry.nonce === frame.nonce &&
+    geometry.path === pathOf(selectedId) &&
+    geometry.layoutRev === layoutRev
+      ? clampToBox({ width, height }, geometry.rect)
+      : null;
+  // No scroll: focus may come here a while after the person has moved on.
+  const focusFrame = useCallback(
+    () => frameRef.current?.focus({ preventScroll: true }),
+    []
+  );
+
   return (
     <div
-      className="mx-auto w-(--canvas-w) max-w-full rounded-lg bg-card shadow-sm ring-1 ring-border"
+      className="relative mx-auto w-(--canvas-w) max-w-full rounded-lg bg-card shadow-sm ring-1 ring-border"
       style={
         {
           "--canvas-w": `${width}px`,
@@ -380,6 +475,7 @@ export function CanvasFrame({
         } as CSSProperties
       }
     >
+      {overlay?.(block, focusFrame)}
       {/** biome-ignore lint/a11y/noNoninteractiveElementInteractions: `load` is the document finishing, not a person's interaction; there is nothing here for a keyboard user to miss */}
       <iframe
         className="block h-(--canvas-h) w-full border-0"

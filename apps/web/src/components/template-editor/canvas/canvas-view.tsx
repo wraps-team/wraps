@@ -24,6 +24,7 @@ import {
 import { CanvasFrame } from "./canvas-frame";
 import { CanvasInspector, type InspectorLock } from "./canvas-inspector";
 import { CanvasOutline } from "./canvas-outline";
+import { SelectionToolbar } from "./selection-toolbar";
 import { SlashMenu, useSlashMenu } from "./slash-menu";
 import {
   type CanvasNotice,
@@ -141,6 +142,7 @@ export function CanvasView({
   }
 
   const lock = lockOf(canvas.textEdit?.phase, canvas.structuralPending);
+  const shownTree = canvas.tree;
 
   return (
     <ResizablePanelGroup
@@ -246,8 +248,9 @@ export function CanvasView({
               ) : null}
             </div>
           ) : null}
+          {/* The top padding is the room the first block's toolbar takes. */}
           <div
-            className="min-h-0 flex-1 overflow-auto p-6"
+            className="min-h-0 flex-1 overflow-auto p-6 pt-12"
             data-slot="canvas-pane"
           >
             {canvas.frame.html === null ? (
@@ -256,14 +259,29 @@ export function CanvasView({
               </Centered>
             ) : (
               <CanvasFrame
+                behind={stale || shifted}
                 edits={canvas.frameEdits}
                 html={canvas.frame.html}
+                layoutRev={canvas.layoutRev}
                 onSelect={slash.onSelect}
                 onSlash={slash.onSlash}
                 onSlashUnresolved={slash.onSlashUnresolved}
                 onUndo={canvas.undo}
+                overlay={(block, focusFrame) => (
+                  <SelectionToolbar
+                    block={block}
+                    edit={canvas.edit}
+                    focusFrame={focusFrame}
+                    hidden={canvas.textEdit !== null || !!slash.menu?.open}
+                    locked={canvas.structuralPending}
+                    picked={!!slash.menu?.picked && !slash.menu.open}
+                    selectedId={canvas.selectedId}
+                    tree={shownTree}
+                  />
+                )}
                 resolveId={resolveId}
                 selectedId={canvas.selectedId}
+                treeStale={canvas.treeStale}
                 width={WIDTHS[device]}
               />
             )}
