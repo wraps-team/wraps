@@ -16,6 +16,7 @@ import type { ModuleSet } from "@wraps/template-engine";
 import { readStyle } from "@wraps/template-engine/style-read";
 import { useRef, useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { canDuplicate, duplicateEdit } from "../block-edits";
 import { type CanvasNode, type CanvasTree, pathOf } from "../canvas-api";
 import { CanvasInspector } from "../canvas-inspector";
 import type { CanvasEdit, EditBuilder } from "../use-canvas-editor";
@@ -226,5 +227,104 @@ describe("columns", () => {
       "a Column that would be removed has content"
     );
     expect(sourceOf(session.ms)).toBe(sourceOf(initial));
+  });
+});
+
+/** How much of the start of `a` is also the start of `b`. */
+function sharedStart(a: string, b: string): number {
+  let i = 0;
+  while (i < a.length && a[i] === b[i]) {
+    i += 1;
+  }
+  return i;
+}
+
+/**
+ * Where `after` added to `before`, when it only added: `before` is whole on
+ * both sides of the added text. Null when anything of `before` changed.
+ */
+function insertedAt(before: string, after: string) {
+  const reversed = (s: string) => [...s].reverse().join("");
+  const start = sharedStart(before, after);
+  const end = sharedStart(reversed(before), reversed(after));
+  return start + end >= before.length ? start : null;
+}
+
+describe("a duplicated block, over the real engine", () => {
+  const CARD = "function Card() {\n  return <Text>card</Text>;\n}\n";
+  it.each([
+    [
+      "a Text",
+      template("<Text>one</Text>\n<Text>two</Text>"),
+      "Text",
+      "<Text>one</Text>",
+      1,
+      "0.0.1.0.1",
+    ],
+    [
+      "a Section holding a Row",
+      template(
+        "<Section>\n<Row>\n<Column><Text>a</Text></Column>\n</Row>\n</Section>"
+      ),
+      "Section",
+      "<Section>\n<Row>\n<Column><Text>a</Text></Column>\n</Row>\n</Section>",
+      1,
+      "0.0.1.0.1",
+    ],
+    [
+      "a Button in a Tailwind template",
+      template(
+        '<Text>one</Text>\n<Button className="bg-black" href="https://a.dev">go</Button>'
+      ),
+      "Button",
+      '<Button className="bg-black" href="https://a.dev">go</Button>',
+      2,
+      "0.0.1.0.2",
+    ],
+    [
+      "a library component",
+      template("<Card />\n<Text>two</Text>", true, CARD),
+      "Card",
+      "<Card />",
+      1,
+      "0.0.1.0.1",
+    ],
+    [
+      "an only child on one line",
+      template("<Section><Text>only</Text></Section>"),
+      "Text",
+      "<Text>only</Text>",
+      1,
+      "0.0.1.0.0.1",
+    ],
+    [
+      "a block holding a .map()",
+      template(
+        "<Section>\n{x.map((i) => (\n<Text key={i}>{i}</Text>\n))}\n</Section>"
+      ),
+      "Section",
+      "{x.map((i) => (",
+      1,
+      "0.0.1.0.1",
+    ],
+  ])("%s", (_name, ms, tag, written, index, path) => {
+    const tree = canvasTree(ms);
+    const node = byTag(tree, tag);
+    expect(canDuplicate(tree, node)).toBe(true);
+    const edit = duplicateEdit()(node, tree);
+    expect(edit?.ops).toEqual([
+      expect.objectContaining({ op: "insert", index }),
+    ]);
+    expect(edit?.select).toEqual({ kind: "path", path });
+
+    const after = applyTo(ms, edit?.ops ?? []).moduleSet;
+    const at = insertedAt(sourceOf(ms), sourceOf(after));
+    // Nothing of the template changed, and the copy went in after the original.
+    expect(at).not.toBeNull();
+    expect(at).toBeGreaterThan(sourceOf(ms).indexOf(written));
+    expect(sourceOf(after).split(written)).toHaveLength(3);
+    const copy = canvasTree(after).nodes.find((n) => pathOf(n.id) === path);
+    expect(copy?.tag).toBe(tag);
+    expect(copy?.childIds).toHaveLength(node.childIds.length);
   });
 });
