@@ -108,8 +108,9 @@ export function engineApi(first: ModuleSet) {
       return ok({ turnId: "t", bundleHash: bundleHash(ms) });
     }
     if (path === "/render") {
-      await rendersHeld;
+      // The template as it was asked for, as the route renders it.
       const of = rendersBySource ? ` data-of="${bundleHash(ms)}"` : "";
+      await rendersHeld;
       return ok({ html: `<p${of}>rendered</p>`, issues: [] });
     }
     return ok({});

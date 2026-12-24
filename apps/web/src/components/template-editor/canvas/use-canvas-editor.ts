@@ -689,6 +689,18 @@ function createSession(queryClient: QueryClient, initial: Options) {
     }, delay);
   }
 
+  /**
+   * A render still out shows the blocks as they were before this session's op
+   * or undo, and must not count as current. A new tree can't say so: two
+   * look-alikes that swap leave every id as it was. Not for `ops` that move no
+   * block. Only for a caller that goes on to `scheduleRender`.
+   */
+  function outdateRenders(ops?: unknown[]) {
+    if (!(ops && keepsPaths(ops))) {
+      treeRev += 1;
+    }
+  }
+
   function scheduleRender(delay = RENDER_DEBOUNCE_MS) {
     clearTimeout(renderTimer);
     if (disposed) {
@@ -968,6 +980,7 @@ function createSession(queryClient: QueryClient, initial: Options) {
           });
         }
         const held = bundleHash;
+        outdateRenders(edit.ops);
         const tree = await refreshTree({ adoptHash: true, afterOp: true });
         scheduleRender();
         // Still a refusal: `open` and `seqs` don't move on a reply not understood.
@@ -981,6 +994,7 @@ function createSession(queryClient: QueryClient, initial: Options) {
       seqs.push(parsed.data.seq);
       bundleHash = parsed.data.bundleHash;
       set({ canUndo: true, notice: null });
+      outdateRenders(edit.ops);
       await refreshTree({
         adoptHash: false,
         keepPaths: keepsPaths(edit.ops),
@@ -1054,6 +1068,7 @@ function createSession(queryClient: QueryClient, initial: Options) {
     trimSeqs(parsed.data.lastSeq);
     bundleHash = parsed.data.bundleHash;
     set({ opError: null });
+    outdateRenders();
     await refreshTree({ adoptHash: false, afterOp: true });
     scheduleRender();
     armIdleKeep();

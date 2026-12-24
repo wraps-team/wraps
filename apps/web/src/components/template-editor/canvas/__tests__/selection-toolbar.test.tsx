@@ -304,6 +304,50 @@ describe("when the toolbar shows", () => {
     view.report(ids[1] as string);
     expect(off()).toContain("Move down");
   });
+
+  const inInspector = (name: string) =>
+    fireEvent.click(screen.getByRole("button", { name }));
+
+  it.each([
+    { when: "moves again", again: () => inInspector("Move down"), place: 2 },
+    { when: "is undone", again: () => inInspector("Undo"), place: 1 },
+    {
+      when: "moves again, its reply unread",
+      again: (api: ReturnType<typeof engineApi>) => {
+        api.garbleNextOp();
+        inInspector("Move down");
+      },
+      place: 1,
+    },
+  ])(
+    "does not take a render that was out when a look-alike $when",
+    async ({ again, place }) => {
+      const view = await mount(
+        template("<Img src={a} />\n<Img src={b} />\n<Img src={c} />")
+      );
+      const ids = [0, 1, 2].map((n) => view.id("Img", n));
+      await view.select("Img", ids[0] as string);
+      const releaseRender = view.holdRenders();
+      await click("Move down");
+      await waitFor(() => expect(view.renders()).toBe(2));
+      const was = view.source();
+      again(view);
+      await waitFor(() => expect(view.source()).not.toBe(was));
+      await settle();
+      const before = view.srcdoc();
+      releaseRender();
+      await waitFor(() => expect(view.srcdoc()).not.toBe(before));
+      view.loadFrame();
+      // The document that loaded shows the blocks as they were a change ago.
+      view.report(ids[place] as string);
+      expect(toolbar()).toBeNull();
+      const old = view.srcdoc();
+      await waitFor(() => expect(view.srcdoc()).not.toBe(old));
+      view.loadFrame();
+      view.report(ids[place] as string);
+      expect(toolbar()).toBeTruthy();
+    }
+  );
 });
 
 describe("what the toolbar does", () => {
