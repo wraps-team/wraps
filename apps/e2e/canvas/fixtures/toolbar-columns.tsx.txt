@@ -1,0 +1,36 @@
+import { Body, Column, Container, Head, Html, Row, Tailwind, Text } from "@react-email/components";
+
+export const subject = "Columns";
+export const emailType = "transactional" as const;
+
+export default function ToolbarColumns() {
+  return (
+    <Html>
+      <Head />
+      <Tailwind>
+        <Body>
+          <Container className="w-[560px]">
+            <Text>heading</Text>
+            <Row>
+              <Column className="w-[20%]">
+                <Text>one</Text>
+              </Column>
+              <Column className="w-[20%]">
+                <Text>two</Text>
+              </Column>
+              <Column className="w-[20%]">
+                <Text>three</Text>
+              </Column>
+              <Column className="w-[20%]">
+                <Text>four</Text>
+              </Column>
+              <Column className="w-[20%]">
+                <Text>five</Text>
+              </Column>
+            </Row>
+          </Container>
+        </Body>
+      </Tailwind>
+    </Html>
+  );
+}

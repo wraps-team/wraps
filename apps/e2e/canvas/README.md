@@ -14,7 +14,7 @@ pnpm --filter @wraps/e2e canvas run     # every scenario in every engine; takes 
 pnpm --filter @wraps/e2e canvas stop    # stops what serve and run started
 ```
 
-`run` takes `--engine chromium|webkit|firefox`, `--scenario rich-text|inspector|outline|slash`, `--only <text in a case name>`
+`run` takes `--engine chromium|webkit|firefox`, `--scenario rich-text|inspector|outline|slash|toolbar`, `--only <text in a case name>`
 and `--from <case name>` (rich-text is one flow and takes neither). `serve` picks free ports unless you pass `--web-port` and
 `--api-port`.
 
@@ -52,6 +52,7 @@ Linux and a working `docker`. `run` starts the container; `stop` removes it.
 | `inspector` | Style groups, alignment, column count and widths, and the lock while a text edit is open |
 | `outline` | The Outline panel: selection, drag and keyboard moves, and what happens while a move is out |
 | `slash` | The `/` insert menu: where it opens, what it inserts, where focus goes, when it stays shut |
+| `toolbar` | The toolbar over the selected block: its place, each action and its Undo, what stays clickable around it, when it is away, where focus goes |
 
 ## Which engine is required
 
@@ -61,6 +62,7 @@ Linux and a working `docker`. `run` starts the container; `stop` removes it.
 | `inspector` | required | required | required |
 | `outline` | required | required | required |
 | `slash` | required | required | required |
+| `toolbar` | required | required | required |
 
 `firefox` is Playwright's build, not the Firefox people run. It can lose the canvas frame (`FRAME EVAL about:srcdoc evaluate
 hung`), so a run may need repeating. Names it can't test are in each scenario's `.checks.json` under `skip`, with the reason.

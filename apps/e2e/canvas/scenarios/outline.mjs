@@ -548,7 +548,10 @@ const cases = {
   async inspectorFocus() {
     await fresh("inspector-focus");
     await item("Text alpha").click();
-    await page.getByRole("button", { name: "Move down", exact: true }).click();
+    await page
+      .locator('[data-slot="canvas-inspector"]')
+      .getByRole("button", { name: "Move down", exact: true })
+      .click();
     await settled(1);
     check(
       "inspector Move down: the outline follows",

@@ -131,7 +131,11 @@ async function aliveness() {
 }
 const frame = page.frameLocator('iframe[title="Template canvas"]');
 const editable = frame.locator('[contenteditable="true"]');
-const button = (name) => page.getByRole("button", { name, exact: true });
+/** A button of the inspector: the block's toolbar has buttons of the same names. */
+const button = (name) =>
+  page
+    .locator('[data-slot="canvas-inspector"]')
+    .getByRole("button", { name, exact: true });
 const input = (label) => page.getByLabel(label, { exact: true });
 
 let current = null;
@@ -302,7 +306,7 @@ async function pressThenUndo(press) {
   await press();
   await answeredWrites(before);
   before = writes.sent;
-  await button("Undo").click();
+  await page.getByRole("button", { name: "Undo", exact: true }).click();
   await answeredWrites(before);
   await sleepy(1500);
   return { ops: ops.slice(opsBefore), undos: undoPresses - undosBefore };

@@ -386,7 +386,10 @@ function InspectorShell({
   children: ReactNode;
 }) {
   return (
-    <div className="flex h-full flex-col gap-4 overflow-y-auto p-4">
+    <div
+      className="flex h-full flex-col gap-4 overflow-y-auto p-4"
+      data-slot="canvas-inspector"
+    >
       {title ? (
         <h2 className="font-medium font-mono text-muted-foreground text-xs uppercase tracking-wide">
           {title}
