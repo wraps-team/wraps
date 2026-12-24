@@ -69,6 +69,6 @@ Known failures in Playwright's Firefox, which still fail the run:
 ## Before the first case
 
 `run` first opens one editor page. It stops with one line if the page keeps reloading by itself (the dev server's "HMR hash
-mismatch" loop, seen once after a server restart; cause not known: run `stop`, then `serve`), or if the outline never shows.
+mismatch" loop, seen twice after a server restart; cause not known: run `stop`, then `serve`), or if the outline never shows.
 It then sends one edit, undo and keep on a scratch template, so `next dev` has compiled the editor's routes: a first compile
 can take longer than the 10 s the editor waits for a reply, which would fail whichever case got there first.
