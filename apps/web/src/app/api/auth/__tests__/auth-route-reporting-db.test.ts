@@ -12,6 +12,7 @@ import { like } from "drizzle-orm";
 import { NextRequest } from "next/server";
 import {
   afterAll,
+  afterEach,
   beforeAll,
   beforeEach,
   describe,
@@ -115,5 +116,137 @@ describe("reportAuthResponse on the real auth route", () => {
         tags: expect.objectContaining({ feature: "better-auth" }),
       })
     );
+  });
+
+  describe("requests no sign-in could produce", () => {
+    /** Every Sentry report, whichever capture function made it. */
+    function reports(): string[] {
+      return [
+        ...captureException.mock.calls.map(([error]) => String(error)),
+        ...captureMessage.mock.calls.map(([message]) => String(message)),
+      ];
+    }
+
+    async function getErrorCode(
+      path: string,
+      headers?: HeadersInit
+    ): Promise<string | null> {
+      const res = await route.GET(
+        new NextRequest(`${BASE}${path}`, { headers })
+      );
+      expect(res.status).toBe(302);
+      const location = res.headers.get("location") as string;
+      return new URL(location, BASE).searchParams.get("error");
+    }
+
+    beforeEach(() => {
+      vi.spyOn(console, "error").mockImplementation(() => undefined);
+    });
+
+    afterEach(() => {
+      vi.mocked(console.error).mockRestore();
+    });
+
+    it("reports nothing for a bare callback, but still writes the console line", async () => {
+      expect(await getErrorCode("/callback/google")).toBe("state_not_found");
+
+      expect(reports()).toEqual([]);
+      expect(console.error).toHaveBeenCalledWith(
+        "[better-auth] State not found",
+        undefined
+      );
+    });
+
+    it.each(["code=abc", "error=access_denied", "state="])(
+      "reports a callback with only %s once",
+      async (query) => {
+        expect(await getErrorCode(`/callback/google?${query}`)).toBe(
+          "state_not_found"
+        );
+
+        expect(reports()).toEqual([
+          "better-auth redirected with error=state_not_found",
+        ]);
+        expect(captureMessage).toHaveBeenCalledWith(
+          expect.any(String),
+          expect.objectContaining({ level: "error" })
+        );
+      }
+    );
+
+    it("reports a callback with only an unknown state as before", async () => {
+      expect(await getErrorCode("/callback/google?state=nonexistent")).toBe(
+        "state_mismatch"
+      );
+
+      expect(reports()).toEqual([
+        expect.stringContaining("State mismatch: verification not found"),
+        "better-auth redirected with error=state_mismatch",
+      ]);
+    });
+
+    it.each(["/sso/callback/acme", "/sso/callback"])(
+      "reports nothing for a bare %s, but still writes the console line",
+      async (path) => {
+        expect(await getErrorCode(path)).toBe("state_not_found");
+
+        expect(reports()).toEqual([]);
+        expect(console.error).toHaveBeenCalledWith(
+          "[better-auth] Failed to parse state",
+          expect.objectContaining({ code: "state_not_found" })
+        );
+      }
+    );
+
+    it.each(["/callback/google", "/sso/callback/acme"])(
+      "reports a bare %s once when a browser with cookies sent it",
+      async (path) => {
+        expect(
+          await getErrorCode(path, { cookie: "better-auth.state=abc" })
+        ).toBe("state_not_found");
+
+        expect(reports()).toEqual([
+          "better-auth redirected with error=state_not_found",
+        ]);
+      }
+    );
+
+    it.each(["code=abc", "error=access_denied", "iss=https://idp.example"])(
+      "reports an SSO callback with only %s once",
+      async (query) => {
+        expect(await getErrorCode(`/sso/callback/acme?${query}`)).toBe(
+          "state_not_found"
+        );
+
+        expect(reports()).toEqual([
+          "better-auth redirected with error=state_not_found",
+        ]);
+      }
+    );
+
+    it("reports an SSO callback with an unknown state as before", async () => {
+      expect(await getErrorCode("/sso/callback/acme?state=nonexistent")).toBe(
+        "state_mismatch"
+      );
+
+      expect(reports()).toEqual([
+        expect.stringContaining("State mismatch: verification not found"),
+        "better-auth redirected with error=state_mismatch",
+      ]);
+    });
+
+    it("reports nothing for a bare /api/auth/error", async () => {
+      expect(await getErrorCode("/error")).toBe("UNKNOWN");
+
+      expect(reports()).toEqual([]);
+    });
+
+    it("reports /api/auth/error with a code better-auth cannot map", async () => {
+      expect(await getErrorCode("/error?error=account%20not%20linked")).toBe(
+        "UNKNOWN"
+      );
+
+      expect(reports()).toEqual(["better-auth redirected with error=UNKNOWN"]);
+    });
   });
 });
