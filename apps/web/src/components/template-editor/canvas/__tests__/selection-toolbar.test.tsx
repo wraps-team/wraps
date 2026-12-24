@@ -692,6 +692,14 @@ describe("the toolbar's focus", () => {
     }
   );
 
+  it("counts a pointer press as the person's last place", async () => {
+    const view = await mount();
+    await view.select("Text one", view.id("Text"));
+    await view.landing(() => click("Align center"));
+    scrollPane(500);
+    expect(await comingBack(view)).toEqual([[{ preventScroll: true }]]);
+  });
+
   it("scrolls to the item when nobody has pressed anything in the toolbar", async () => {
     const view = await mount();
     await view.select("Text one", view.id("Text"));
