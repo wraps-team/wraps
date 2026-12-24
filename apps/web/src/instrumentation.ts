@@ -25,4 +25,18 @@ export async function register() {
   }
 }
 
-export const onRequestError = Sentry.captureRequestError;
+// Next throws this for a `next-router-state-tree` request header it can't parse:
+// a bad client request, not a server failure. Every other error is reported.
+const MALFORMED_ROUTER_STATE =
+  "The router state header was sent but could not be parsed.";
+
+export const onRequestError: typeof Sentry.captureRequestError = (
+  error,
+  request,
+  context
+) => {
+  if (error instanceof Error && error.message === MALFORMED_ROUTER_STATE) {
+    return;
+  }
+  return Sentry.captureRequestError(error, request, context);
+};

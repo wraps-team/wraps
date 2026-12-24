@@ -783,11 +783,28 @@ function extraTrustedIdpOrigins(): string[] {
 }
 
 /**
+ * A callback that arrived without a `state`. better-auth logs it and always
+ * redirects with `error=state_not_found`, which the auth route in `apps/web`
+ * reports, so reporting the log line too would count one request twice.
+ * "Failed to parse state" also covers real failures, so its error's code decides.
+ */
+function isMissingStateLog(message: string, error: Error | undefined): boolean {
+  return (
+    message === "State not found" ||
+    (message === "Failed to parse state" &&
+      error !== undefined &&
+      "code" in error &&
+      error.code === "state_not_found")
+  );
+}
+
+/**
  * better-auth catches its own failures. An OAuth callback that cannot query
  * the database logs and redirects to `/auth?error=internal_server_error`; an
  * endpoint that throws logs and answers 500. Neither reaches Sentry, so the
  * 1.7.1 `account.issuer` break stopped every signup for nine days in silence.
- * Error-level entries are reported here; everything still goes to the console.
+ * Error-level entries are reported here, except a missing state (above);
+ * everything still goes to the console.
  */
 export function logAuthEvent(
   level: "debug" | "info" | "warn" | "error",
@@ -801,6 +818,9 @@ export function logAuthEvent(
   }
   console.error(line, ...args);
   const error = args.find((arg) => arg instanceof Error);
+  if (isMissingStateLog(message, error)) {
+    return;
+  }
   captureException(error ?? new Error(line), {
     tags: { feature: "better-auth" },
     extra: { message },
