@@ -648,6 +648,53 @@ describe("the toolbar's focus", () => {
     expect(focus.mock.calls).toEqual([[{ preventScroll: true }]]);
   });
 
+  it.each([
+    { after: "an align", press: "Align center", stays: true },
+    { after: "a move", press: "Move down", stays: false },
+  ])(
+    "with a render that keeps failing after $after, is up: $stays",
+    async ({ press, stays }) => {
+      const view = await mount();
+      await view.select("Text one", view.id("Text"));
+      view.failRenders();
+      await click(press);
+      await screen.findByText("The preview couldn't render");
+      expect(toolbar() !== null).toBe(stays);
+      // The old document reports again, with whatever ids it has.
+      view.report(view.id("Text", stays ? 0 : 1));
+      expect(toolbar() !== null).toBe(stays);
+    }
+  );
+
+  it.each([
+    {
+      when: "the template changed elsewhere",
+      lose: (api: ReturnType<typeof engineApi>) => {
+        api.replaceTemplate(template("<Text>other</Text>"));
+        return api.hold();
+      },
+      reply: { status: 409, body: { error: "conflict" } },
+    },
+    {
+      when: "the changed template can't be read",
+      lose: (api: ReturnType<typeof engineApi>) => {
+        api.failTree(100);
+        return api.hold();
+      },
+      reply: undefined,
+    },
+  ])("goes to the canvas when $when", async ({ lose, reply }) => {
+    const view = await mount();
+    await view.select("Text two", view.id("Text", 1));
+    const release = lose(view);
+    await enter("Move down");
+    await release(reply);
+    await waitFor(() => expect(selected()).toBeNull());
+    await settle();
+    expect(toolbar()).toBeNull();
+    expect(focused()).toBe(frame());
+  });
+
   it("stays put when the edit is refused", async () => {
     const view = await mount();
     await view.select("Text two", view.id("Text", 1));

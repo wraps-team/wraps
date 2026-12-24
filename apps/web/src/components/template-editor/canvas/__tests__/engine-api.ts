@@ -32,6 +32,7 @@ export function engineApi(first: ModuleSet) {
   let keepReply: { status: 404 | 409; now: ModuleSet } | null = null;
   let unreadable = false;
   let rendersHeld: Promise<void> | null = null;
+  let renderFails = false;
   /** Renders differ when the template does, as the real route's do. */
   let rendersBySource = false;
   const discard = (): Reply => {
@@ -111,6 +112,9 @@ export function engineApi(first: ModuleSet) {
       // The template as it was asked for, as the route renders it.
       const of = rendersBySource ? ` data-of="${bundleHash(ms)}"` : "";
       await rendersHeld;
+      if (renderFails) {
+        return { status: 500, body: {} };
+      }
       return ok({ html: `<p${of}>rendered</p>`, issues: [] });
     }
     return ok({});
@@ -140,6 +144,9 @@ export function engineApi(first: ModuleSet) {
         .flatMap((c) => c.body?.ops as Record<string, unknown>[]),
     undos: () => calls.filter((c) => c.path.endsWith("/undo")).length,
     renders: () => calls.filter((c) => c.path === "/render").length,
+    failRenders() {
+      renderFails = true;
+    },
     /** From now on each template renders its own html, so the frame loads it. */
     renderBySource() {
       rendersBySource = true;
