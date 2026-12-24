@@ -19,11 +19,8 @@ export type AuthResponseIssue =
 const CALLBACK_PATH =
   /^\/api\/auth\/(callback\/[^/]+|sso\/callback(\/[^/]+)?)$/;
 
-/**
- * True when no sign-in could have made this request, such as a scanner opening
- * the URL bare. Judged by the request and not the code alone, because the same
- * codes also follow real failures, which must stay reported.
- */
+// True when no sign-in could have made this request. Judged by the request, not
+// the code alone: the same codes also follow real failures, which stay reported.
 function isProbe(code: string, url: URL, method: string | undefined): boolean {
   const has = (param: string) => url.searchParams.has(param);
   if (code === "state_not_found") {

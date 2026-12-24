@@ -782,12 +782,8 @@ function extraTrustedIdpOrigins(): string[] {
     .filter((origin) => /^https?:\/\/.+/.test(origin));
 }
 
-/**
- * A callback that arrived without a `state`. better-auth logs it and always
- * redirects with `error=state_not_found`, which the auth route in `apps/web`
- * reports, so reporting the log line too would count one request twice.
- * "Failed to parse state" also covers real failures, so its error's code decides.
- */
+// The auth route in `apps/web` reports the `state_not_found` redirect that follows
+// these. Other "Failed to parse state" errors are real failures: match on the code.
 function isMissingStateLog(message: string, error: Error | undefined): boolean {
   return (
     message === "State not found" ||
