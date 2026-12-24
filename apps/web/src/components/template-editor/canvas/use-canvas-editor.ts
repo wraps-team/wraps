@@ -1455,6 +1455,15 @@ function createSession(queryClient: QueryClient, initial: Options) {
     });
   }
 
+  function load(): Promise<void> {
+    return enqueue(async () => {
+      const tree = await refreshTree({ adoptHash: true });
+      if (tree && tree.rootId !== null && !tree.codeOnly) {
+        scheduleRender(0);
+      }
+    });
+  }
+
   function keep(keepalive = false): Promise<void> {
     return enqueue(async () => {
       await keepTask(keepalive);
@@ -1472,13 +1481,14 @@ function createSession(queryClient: QueryClient, initial: Options) {
     setOptions(next: Options) {
       opts = next;
     },
-    load() {
-      return enqueue(async () => {
-        const tree = await refreshTree({ adoptHash: true });
-        if (tree && tree.rootId !== null && !tree.codeOnly) {
-          scheduleRender(0);
-        }
-      });
+    load,
+    /** Reads the tree again when the last read failed and left none. */
+    rereadFailedTree() {
+      if (state.tree === null && state.treeError !== null) {
+        // Back to the loader: the error no longer says what is there.
+        set({ treeError: null });
+        load();
+      }
     },
     select(id: string | null) {
       set({ selectedId: id });
@@ -1790,6 +1800,7 @@ export function useCanvasEditor(options: Options) {
   return {
     ...state,
     select: session.select,
+    rereadFailedTree: session.rereadFailedTree,
     edit: session.edit,
     undo: session.undo,
     requestEdit: session.requestEdit,

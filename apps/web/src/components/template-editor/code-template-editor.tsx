@@ -22,13 +22,15 @@ import {
   useUnpublishTemplate,
   useUpdateTemplate,
 } from "@/hooks/use-template-queries";
-import type { CompileResult } from "@/lib/compile-template";
+import { type CompileResult, compileTemplate } from "@/lib/compile-template";
 import { renderForPreview } from "@/lib/handlebars";
 import {
   buildSaveSourcePayload,
+  type CompiledTemplateForSave,
   ifMatchFor,
   postSaveSource,
 } from "@/lib/save-source-payload";
+import { BLANK_EMAIL_SOURCE } from "@/lib/starter-templates";
 import { cn } from "@/lib/utils";
 import { useTemplateStore } from "@/stores/template-store";
 import {
@@ -49,7 +51,11 @@ import {
   type CodeTemplateView,
 } from "./code-template-toolbar";
 import { EditorErrorBoundary } from "./editor-error-boundary";
-import { dismissSaveConflictToast } from "./save-conflict-toast";
+import { EmptyTemplateView } from "./empty-template-view";
+import {
+  dismissSaveConflictToast,
+  showSaveConflictToast,
+} from "./save-conflict-toast";
 import type { SaveStatus } from "./save-status-indicator";
 import { VersionHistoryPanel } from "./version-history-panel";
 
@@ -106,6 +112,9 @@ export function CodeTemplateEditor({
     }
   }, [chosenView, tree.isFetched, tree.data]);
   const view = chosenView ?? "design";
+  // The empty state's blank save, and a ref the view switch reads.
+  const [startingBlank, setStartingBlank] = useState(false);
+  const startingBlankRef = useRef(false);
   // The Visual view's keep-now, set while it is mounted.
   const canvasFlushRef = useRef<(() => Promise<FlushResult>) | null>(null);
   const [showSendTestModal, setShowSendTestModal] = useState(false);
@@ -190,8 +199,18 @@ export function CodeTemplateEditor({
   // the next view starts from the kept source; if it didn't land, stay.
   const handleViewChange = useCallback(
     async (next: CodeTemplateView) => {
+      // Code mounts on the text held now, and a conflict's "Load latest" would
+      // drop what was typed there: stay until the blank save settles.
+      const waitsForBlank = () => next !== "visual" && startingBlankRef.current;
+      if (waitsForBlank()) {
+        return;
+      }
       dismissSaveConflictToast(templateId);
       if (next !== "visual" && !(await keepCanvasDraft())) {
+        return;
+      }
+      // The save may have started while the keep waited.
+      if (waitsForBlank()) {
         return;
       }
       setChosenView(next);
@@ -427,12 +446,11 @@ export function CodeTemplateEditor({
     [queryClient, orgSlug, templateId, adoptBase]
   );
 
-  // Refetch the template and move the base to it. Source and hash come from
-  // the same response, and the code view remounts from them.
+  // The template row as it is now, which also refreshes the `template` prop.
   // Bounded like the canvas's own calls: a Visual keep, and a text edit's
   // save behind it, wait on this. A timeout also aborts the request, so the
   // next reload sends a new one instead of joining the hung one.
-  const reloadBase = useCallback(async () => {
+  const fetchLatest = useCallback(async () => {
     const queryKey = templateKeys.detail(orgSlug, templateId);
     let timer: ReturnType<typeof setTimeout> | undefined;
     const timedOut = new Promise<never>((_, reject) => {
@@ -441,7 +459,7 @@ export function CodeTemplateEditor({
         reject(new Error("Timed out loading the template"));
       }, EDITOR_TIMEOUT_MS);
     });
-    const latest = await Promise.race([
+    return Promise.race([
       queryClient.fetchQuery({
         queryKey,
         queryFn: async ({ signal }) => {
@@ -458,12 +476,18 @@ export function CodeTemplateEditor({
       }),
       timedOut,
     ]).finally(() => clearTimeout(timer));
+  }, [queryClient, orgSlug, templateId]);
+
+  // Refetch the template and move the base to it. Source and hash come from
+  // the same response, and the code view remounts from them.
+  const reloadBase = useCallback(async () => {
+    const latest = await fetchLatest();
     adoptBase({
       source: latest.source ?? null,
       hash: latest.sourceHash ?? null,
     });
     setCodeViewKey((k) => k + 1);
-  }, [queryClient, orgSlug, templateId, adoptBase]);
+  }, [fetchLatest, adoptBase]);
 
   // A Visual keep changed the stored source: follow it, so Code, the AI panel
   // and the preview don't work from the source before it.
@@ -517,15 +541,15 @@ export function CodeTemplateEditor({
     [adoptBase]
   );
 
-  // Handle AI "Apply": save source and update preview. `ifMatch` is the hash
-  // the proposal was generated against (or a 409's, for Overwrite). A conflict
-  // is handed back to the panel, which owns the proposal and its toast.
-  const handleAIApply = useCallback(
+  // Save a whole source compiled here (an AI apply, the blank start): the base
+  // and the cached template follow the saved row. A conflict is handed back;
+  // any other failure throws.
+  const saveCompiledSource = useCallback(
     async (
       source: string,
-      compiled: CompileResult,
+      compiled: CompiledTemplateForSave,
       ifMatch: string | null
-    ): Promise<AIApplyOutcome> => {
+    ) => {
       setSaveStatus("saving");
       try {
         const result = await postSaveSource<Template>(
@@ -561,18 +585,80 @@ export function CodeTemplateEditor({
 
         setSaveStatus("saved");
         setLastSavedAt(new Date());
-        toast.success("Template applied");
-        return { kind: "ok" };
+        return { kind: "ok" as const };
       } catch (error) {
         setSaveStatus("error");
+        throw error;
+      }
+    },
+    [orgSlug, templateId, queryClient, adoptBase]
+  );
+
+  // Handle AI "Apply": save source and update preview. `ifMatch` is the hash
+  // the proposal was generated against (or a 409's, for Overwrite). A conflict
+  // is handed back to the panel, which owns the proposal and its toast.
+  const handleAIApply = useCallback(
+    async (
+      source: string,
+      compiled: CompileResult,
+      ifMatch: string | null
+    ): Promise<AIApplyOutcome> => {
+      try {
+        const result = await saveCompiledSource(source, compiled, ifMatch);
+        if (result.kind === "ok") {
+          toast.success("Template applied");
+        }
+        return result;
+      } catch (error) {
         toast.error("Failed to apply template", {
           description: error instanceof Error ? error.message : "Unknown error",
         });
         return { kind: "error" };
       }
     },
-    [orgSlug, templateId, queryClient, adoptBase]
+    [saveCompiledSource]
   );
+
+  // A template created without a source (Design with AI, the API, MCP) has no
+  // tree for Visual to show, and the empty state's button writes the first
+  // one. It is empty only with no HTML either: a save would replace HTML
+  // written without a source. save-source refuses tiptap templates.
+  const hasSource = base.source !== null || (template.source ?? null) !== null;
+  const isEmpty =
+    !(hasSource || template.compiledHtml) && template.sourceFormat !== "tiptap";
+  const handleStartBlank = useCallback(async () => {
+    startingBlankRef.current = true;
+    setStartingBlank(true);
+    try {
+      const compiled = await compileTemplate(BLANK_EMAIL_SOURCE);
+      // HTML can be written without a source since this row was loaded, which
+      // ifMatch "empty" does not see. Read right before the save.
+      const latest = await fetchLatest();
+      if (!latest.source && latest.compiledHtml) {
+        return;
+      }
+      const result = await saveCompiledSource(
+        BLANK_EMAIL_SOURCE,
+        compiled,
+        ifMatchFor(base)
+      );
+      if (result.kind === "conflict") {
+        // A source was written elsewhere since this one loaded empty.
+        showSaveConflictToast(result, {
+          templateId,
+          subject: "blank",
+          onLoadLatest: handleLoadLatest,
+        });
+      }
+    } catch (error) {
+      toast.error("Failed to save", {
+        description: error instanceof Error ? error.message : "Unknown error",
+      });
+    } finally {
+      startingBlankRef.current = false;
+      setStartingBlank(false);
+    }
+  }, [base, fetchLatest, saveCompiledSource, templateId, handleLoadLatest]);
 
   return (
     <>
@@ -618,7 +704,17 @@ export function CodeTemplateEditor({
           <div className="flex min-h-0 flex-1 overflow-hidden">
             {view === "visual" ? (
               <CanvasView
+                emptyState={
+                  isEmpty ? (
+                    <EmptyTemplateView
+                      onOpenCode={() => handleViewChange("code")}
+                      onStart={handleStartBlank}
+                      starting={startingBlank}
+                    />
+                  ) : undefined
+                }
                 flushRef={canvasFlushRef}
+                hasSource={hasSource}
                 onKept={handleCanvasKept}
                 onOpenCode={() => handleViewChange("code")}
                 onRefusedTextEnded={clearRefusedSaveStatus}
