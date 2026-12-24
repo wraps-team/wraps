@@ -51,6 +51,46 @@ describe("better-auth error reporting", () => {
     );
   });
 
+  it("writes State not found to the console and leaves the report to the auth route", async () => {
+    const ctx = await auth.$context;
+
+    ctx.logger.error("State not found", "access_denied");
+
+    expect(console.error).toHaveBeenCalledWith(
+      "[better-auth] State not found",
+      "access_denied"
+    );
+    expect(captureException).not.toHaveBeenCalled();
+  });
+
+  it("leaves a state parse failure to the auth route only when no state was sent", async () => {
+    const ctx = await auth.$context;
+    const missing = Object.assign(new Error("State not found"), {
+      code: "state_not_found",
+    });
+    const mismatch = Object.assign(new Error("State mismatch"), {
+      code: "state_mismatch",
+    });
+    const dbFailure = new Error('relation "verification" does not exist');
+
+    ctx.logger.error("Failed to parse state", missing);
+    expect(console.error).toHaveBeenCalledWith(
+      "[better-auth] Failed to parse state",
+      missing
+    );
+    expect(captureException).not.toHaveBeenCalled();
+
+    ctx.logger.error("Failed to parse state", mismatch);
+    ctx.logger.error("Failed to parse state", dbFailure);
+    // Same code under another message: SAML relay state answers without a redirect.
+    ctx.logger.error("Failed to parse relay state", missing);
+    expect(captureException.mock.calls.map(([error]) => error)).toEqual([
+      mismatch,
+      dbFailure,
+      missing,
+    ]);
+  });
+
   it("does not report warnings", async () => {
     const ctx = await auth.$context;
 

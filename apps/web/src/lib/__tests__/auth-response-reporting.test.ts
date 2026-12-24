@@ -61,4 +61,83 @@ describe("classifyAuthResponse", () => {
 
     expect(classifyAuthResponse(URL_, response)).toBeUndefined();
   });
+
+  describe("requests no sign-in could produce", () => {
+    const AUTH = "http://localhost:3000/api/auth";
+    const redirectTo = (code: string) =>
+      new Response(null, {
+        status: 302,
+        headers: { location: `/auth?error=${code}` },
+      });
+
+    it.each([
+      "/callback/google",
+      "/callback/google?x=1",
+      "/sso/callback/acme",
+      "/sso/callback",
+    ])("returns undefined for state_not_found on GET %s", (path) => {
+      expect(
+        classifyAuthResponse(
+          `${AUTH}${path}`,
+          redirectTo("state_not_found"),
+          "GET"
+        )
+      ).toBeUndefined();
+    });
+
+    it.each([
+      ["code", "GET", "/callback/google?code=abc"],
+      ["error", "GET", "/callback/google?error=access_denied"],
+      ["state", "GET", "/callback/google?state=abc"],
+      ["an empty state", "GET", "/callback/google?state="],
+      ["a POST", "POST", "/callback/google"],
+      ["an SSO code", "GET", "/sso/callback/acme?code=abc"],
+      ["another path", "GET", "/sign-in/social"],
+      ["another callback-like path", "GET", "/sso/saml2/callback/acme"],
+    ])("keeps state_not_found an error for %s", (_name, method, path) => {
+      expect(
+        classifyAuthResponse(
+          `${AUTH}${path}`,
+          redirectTo("state_not_found"),
+          method
+        )
+      ).toMatchObject({ code: "state_not_found", level: "error" });
+    });
+
+    it("returns undefined for UNKNOWN only when /api/auth/error got no error", () => {
+      const response = redirectTo("UNKNOWN");
+
+      expect(
+        classifyAuthResponse(`${AUTH}/error`, response, "GET")
+      ).toBeUndefined();
+      for (const path of [
+        "/error?error=account%20not%20linked",
+        "/error?error=",
+        "/callback/google",
+      ]) {
+        expect(
+          classifyAuthResponse(`${AUTH}${path}`, response, "GET")
+        ).toMatchObject({ code: "UNKNOWN", level: "error" });
+      }
+    });
+
+    it("still reports a real failure on a bare callback or error page", () => {
+      for (const path of ["/callback/google", "/error"]) {
+        expect(
+          classifyAuthResponse(
+            `${AUTH}${path}`,
+            redirectTo("internal_server_error"),
+            "GET"
+          )
+        ).toMatchObject({ code: "internal_server_error", level: "error" });
+        expect(
+          classifyAuthResponse(
+            `${AUTH}${path}`,
+            new Response(null, { status: 500 }),
+            "GET"
+          )
+        ).toMatchObject({ kind: "server_error", status: 500 });
+      }
+    });
+  });
 });
