@@ -110,7 +110,8 @@ before, the page was being left, and the saved template's tree is the tree the p
 `NOTE` each time. Any other 404 on a keep fails as before (`lib/drafts.mjs`).
 
 A case that undoes reads what it compares first and then presses Undo as soon as it is on (`lib/undo.mjs`): the draft is kept
-5 s after an edit, and there is nothing to undo from then on.
+5 s after an edit, and there is nothing to undo from then on. A case that finds it already kept fails at once and says how long
+after the last write's answer the keep was sent: under 5 s the editor kept it too soon, otherwise the script was too slow.
 
 ## Before the first case
 
