@@ -61,13 +61,13 @@ engine only:
 - `requestfailed` never fires for a held request the page gives up on, so the wrapped `fetch` reports that too.
 - `route.fetch` of a POST hangs without the body, which is passed in.
 
-It is also slower, so a frame read gets 15 s here and 5 s in the other engines: one has taken 4.8 s with the frame still
-alive. A canvas that takes 5 to 15 s to answer is accepted here, where in Chromium or WebKit the case would reload and fail
-the run.
+It is also slower, so the frame read before a press in `inspector` and `rich-text` gets 15 s here and 5 s in the other
+engines: one has taken 4.8 s with the frame still alive. A canvas that takes 5 to 15 s to answer is accepted here, where in
+Chromium or WebKit the case would reload and fail the run.
 
-`inspector`'s two D picks ("D (Weight)" and "D (Insert below)": "a pick as the lock starts sends no edit") have nothing to
-pick in this engine: the popup has already closed by the time the pick would be made, so both pass without testing
-anything. Chromium and WebKit cover them, and stay required for them.
+`inspector`'s "D (Weight)" and "D (Insert below)" checks ("a pick as the lock starts sends no edit") make no pick in this
+engine, nor in Chromium or WebKit: the popup has closed by itself before the script would click. There they show only that
+it closes and that no edit is sent.
 
 A double-click on an item of the insert menu is left as it is: two clicks land there, so it no longer tests a double-click.
 
