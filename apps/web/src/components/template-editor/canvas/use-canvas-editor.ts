@@ -53,7 +53,8 @@ import { ISLAND_PATH } from "./island/island-url";
  *   `adoptTree`). An edit targets the block selected when it was made.
  * - Undo pops the open draft's staged seqs; there is no undo after a keep.
  * - Auto-keep: 5 s idle, a view switch (`flush`), the page going hidden, and
- *   unmount or `pagehide` (a `keepalive` fetch with no body).
+ *   unmount or `pagehide` (a `keepalive` fetch with no body). An idle timer
+ *   that fires while the queue has work waits another 5 s instead.
  * - Text edits: a block's rich text is edited in place by the island in the
  *   canvas frame, one session at a time. A session is pending from the edit
  *   request until the inline read lands (read inside the queue, with the
@@ -505,6 +506,12 @@ function createSession(queryClient: QueryClient, initial: Options) {
       return;
     }
     idleTimer = setTimeout(() => {
+      // A keep queued behind an edit or undo would save it as soon as it
+      // lands, and take Undo with it.
+      if (pending > 0) {
+        armIdleKeep();
+        return;
+      }
       keep();
     }, IDLE_KEEP_MS);
   }
