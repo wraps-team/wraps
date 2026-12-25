@@ -1,13 +1,17 @@
 // The command line of run.mjs.
 import { parseArgs } from "node:util";
 import { ENGINES } from "./engines.mjs";
+import { INSTALLED } from "./firefox.mjs";
 
+/** Real gestures over WebDriver BiDi: these run in firefox-installed alone. */
+export const GESTURES = ["real-inspector", "real-outline", "real-slash"];
 export const SCENARIOS = [
   "rich-text",
   "inspector",
   "outline",
   "slash",
   "toolbar",
+  ...GESTURES,
 ];
 const COMMANDS = ["serve", "setup", "run", "stop"];
 export const CLI = "pnpm --filter @wraps/e2e canvas";
@@ -87,9 +91,16 @@ export function parse(argv) {
       `rich-text is one flow and takes no --only or --from: name another scenario, e.g. ${CLI} run --scenario slash --only scroll`
     );
   }
+  const gesture = GESTURES.includes(scenario);
+  if (gesture && engine && engine !== INSTALLED) {
+    throw new UsageError(
+      `${scenario} runs in ${INSTALLED} alone, not "${engine}". Try: ${CLI} run --scenario ${scenario}`
+    );
+  }
+  const all = gesture ? [INSTALLED] : ENGINES;
   return {
     command,
-    engines: engine ? [engine] : ENGINES,
+    engines: engine ? [engine] : all,
     scenarios,
     only,
     from,

@@ -14,7 +14,7 @@ pnpm --filter @wraps/e2e canvas run     # every scenario in every engine; takes 
 pnpm --filter @wraps/e2e canvas stop    # stops what serve and run started
 ```
 
-`run` takes `--engine chromium|webkit|firefox`, `--scenario rich-text|inspector|outline|slash|toolbar`, `--only <text in a case name>`
+`run` takes `--engine chromium|webkit|firefox|firefox-installed`, `--scenario <name>` (the table below), `--only <text in a case name>`
 and `--from <case name>` (rich-text is one flow and takes neither). `serve` picks free ports unless you pass `--web-port` and
 `--api-port`.
 
@@ -28,7 +28,8 @@ doesn't judge missing names, and says so.
 
 A case whose canvas frame the driver lost is run again, up to three times. Which restarts count:
 
-- `chromium` and `webkit`: any restart. They don't lose frames, so it is a finding to look at.
+- `chromium`, `webkit` and `firefox-installed`: any restart, a reload that got a lost frame back included. They don't lose
+  frames, so it is a finding to look at.
 - `firefox`: a restart that threw away a failed check, which is printed.
 
 `run` doesn't wait forever on a lost frame. A case that goes 5 minutes without a `PASS`, `FAIL` or `NOTE` line is stopped:
@@ -44,6 +45,24 @@ pnpm --filter @wraps/e2e exec playwright-core install chromium firefox
 WebKit runs in Docker, in `mcr.microsoft.com/playwright:v<playwright-core version>-noble` on the host network, so it needs
 Linux and a working `docker`. `run` starts the container; `stop` removes it.
 
+`firefox-installed` is the machine's own `/usr/bin/firefox`, run headless with a `HOME` under `.out/`, a new profile and no
+display, so a Firefox you have open and its profile are not touched. The system's package manager moves its version, so `run`
+prints it and first checks that it launches, reads a canvas-like frame and blurs the page on a click into it.
+
+## What `firefox-installed` does differently
+
+Playwright drives it over WebDriver BiDi, where four things are missing. `lib/installed.mjs` stands in for them, in this
+engine only:
+
+- A double-click never fires `dblclick`. The text editor is opened by two real clicks and a `dblclick` the script dispatches.
+  This does not show that a person's double-click opens the editor, or that it selects the word. The `real-slash` scenario
+  checks the first with a real double-click.
+- A request's body reads as null, so the page's `fetch` is wrapped to hand each body to the script.
+- `requestfailed` never fires for a held request the page gives up on, so the wrapped `fetch` reports that too.
+- `route.fetch` of a POST hangs without the body, which is passed in.
+
+A double-click on an item of the insert menu is left as it is: two clicks land there, so it no longer tests a double-click.
+
 ## Scenarios
 
 | Scenario | What it checks |
@@ -53,6 +72,12 @@ Linux and a working `docker`. `run` starts the container; `stop` removes it.
 | `outline` | The Outline panel: selection, drag and keyboard moves, and what happens while a move is out |
 | `slash` | The `/` insert menu: where it opens, what it inserts, where focus goes, when it stays shut |
 | `toolbar` | The toolbar over the selected block: its place, each action and its Undo, what stays clickable around it, when it is away, where focus goes |
+| `real-inspector` | A press on another block with a value typed but not sent, and focus after a column width is set |
+| `real-outline` | Picked-up rows against presses into the canvas and another window, keyboard moves, a held drag |
+| `real-slash` | Where focus goes around the insert menu, and a real double-click opening the text editor |
+
+The `real-*` scenarios run in `firefox-installed` alone. They drive Firefox over WebDriver BiDi with no Playwright between,
+so each gesture is the browser's own. They don't check Firefox's quick find on `/`: headless Firefox has no quick find bar.
 
 ## Which engine is required
 
@@ -73,8 +98,9 @@ Known failures in Playwright's Firefox, which still fail the run:
   prints "D weight: threw" and "D insert: threw", and its two "unlocks" checks are reported missing.
 - `slash`: "no failed editor requests": the page sends a second save of a draft that was already saved, and gets a 404.
 
-Two `outline` checks run in no engine, because no driver here blurs the window: "window left while picked up: the row stays up
-meanwhile" and "then a click straight into the canvas: the row goes back".
+Two `outline` checks run in `firefox-installed` alone, the one engine here whose driver blurs the window when a second page
+is brought to the front: "window left while picked up: the row stays up meanwhile" and "then a click straight into the canvas:
+the row goes back".
 
 ## Before the first case
 

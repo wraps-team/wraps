@@ -62,6 +62,8 @@
     "dragging still works after the pick-ups",
     "keyboard steps, Home and End: the row stays up through each",
     "keyboard steps, Home and End: Escape puts it back, no op",
+    "window left while picked up: the row stays up meanwhile",
+    "then a click straight into the canvas: the row goes back",
     "a reply slower than the editor's 10 s: the request is given up and the rows go back (as before this change)",
     "typing a name with a space: focus moves to it",
     "typing a name with a space: nothing is picked up",
@@ -84,7 +86,17 @@
   "skip": {
     "firefox": {
       "click into the canvas while picked up: the row goes back": "no blur reaches the page in Playwright's Firefox",
-      "click into the canvas while picked up: the outline takes no focus back": "no blur reaches the page in Playwright's Firefox"
+      "click into the canvas while picked up: the outline takes no focus back": "no blur reaches the page in Playwright's Firefox",
+      "window left while picked up: the row stays up meanwhile": "this driver doesn't blur the window when a second page is brought to the front",
+      "then a click straight into the canvas: the row goes back": "this driver doesn't blur the window when a second page is brought to the front"
+    },
+    "chromium": {
+      "window left while picked up: the row stays up meanwhile": "this driver doesn't blur the window when a second page is brought to the front",
+      "then a click straight into the canvas: the row goes back": "this driver doesn't blur the window when a second page is brought to the front"
+    },
+    "webkit": {
+      "window left while picked up: the row stays up meanwhile": "this driver doesn't blur the window when a second page is brought to the front",
+      "then a click straight into the canvas: the row goes back": "this driver doesn't blur the window when a second page is brought to the front"
     }
   },
   "known": {}

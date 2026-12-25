@@ -2,7 +2,7 @@
 import { execFileSync, spawn } from "node:child_process";
 import { readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { CLI } from "./args.mjs";
+import { CLI, GESTURES } from "./args.mjs";
 import { INSTALLED } from "./firefox.mjs";
 import { loadLogin } from "./login.mjs";
 import { ensureOut, outFile, ROOT, readJson, SCENARIO_DIR } from "./paths.mjs";
@@ -62,6 +62,7 @@ export async function runScenarios({ engines, scenarios, only, from }) {
 
   for (const engine of engines) {
     for (const scenario of scenarios) {
+      if (GESTURES.includes(scenario) && engine !== INSTALLED) continue;
       const file = `${engine}-${scenario}-results.json`;
       rmSync(outFile(file), { force: true });
       console.log(`\n#### ${scenario} in ${engine}`);

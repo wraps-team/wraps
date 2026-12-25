@@ -1,0 +1,15 @@
+{
+  "checks": [
+    "A: clicking another block commits the typed Padding to the first block only, in one edit",
+    "C (tab): focus is in Column 2 width after the edit lands",
+    "C (tab): typing straight away lands in Column 2 width",
+    "C (tab): the selection stays on the Column",
+    "C (tab): the canvas highlight stays on that Column",
+    "C (tab): one edit",
+    "C (click): focus is in Column 2 width after the edit lands",
+    "C (click): typing straight away lands in Column 2 width",
+    "C (click): the selection stays on the Column",
+    "C (click): the canvas highlight stays on that Column",
+    "C (click): one edit"
+  ]
+}
