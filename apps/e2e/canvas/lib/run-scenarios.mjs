@@ -59,7 +59,7 @@ export async function runScenarios({ engines, scenarios, only, from }) {
   });
   if (editor.state === "reloading") {
     console.log(
-      `the dev server is in a reload loop: run \`${CLI} stop\`, then \`${CLI} serve\``
+      `the dev server is in a reload loop: run \`${CLI} stop\`, then \`${CLI} serve\`; if it still loops, delete apps/web/.next/dev between the two`
     );
     return 1;
   }

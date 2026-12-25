@@ -96,15 +96,27 @@ Known failures in Playwright's Firefox, which still fail the run:
 
 - `inspector`: "D (Weight)" and "D (Insert below)": the pick sends an edit. The case then stops: after three restarts it also
   prints "D weight: threw" and "D insert: threw", and its two "unlocks" checks are reported missing.
-- `slash`: "no failed editor requests": the page sends a second save of a draft that was already saved, and gets a 404.
 
 Two `outline` checks run in `firefox-installed` alone, the one engine here whose driver blurs the window when a second page
 is brought to the front: "window left while picked up: the row stays up meanwhile" and "then a click straight into the canvas:
 the row goes back".
 
+## A second keep that isn't a failure
+
+The editor keeps a draft 5 s after an edit, and again as the page is left. When a case leaves the page while the first keep
+is still out, the browser drops its reply, so the page sends a second keep and gets a 404. That retry protects the edit, so
+"no failed editor requests" doesn't count such a 404, in any engine, when all three of these hold: the same draft had a keep
+before, the page was being left, and the saved template's tree is the tree the page last read of the draft. It is printed as a
+`NOTE` each time. Any other 404 on a keep fails as before (`lib/drafts.mjs`).
+
+A case that undoes reads what it compares first and then presses Undo as soon as it is on (`lib/undo.mjs`): the draft is kept
+5 s after an edit, and there is nothing to undo from then on.
+
 ## Before the first case
 
 `run` first opens one editor page. It stops with one line if the page keeps reloading by itself (the dev server's "HMR hash
-mismatch" loop, seen twice after a server restart; cause not known: run `stop`, then `serve`), or if the outline never shows.
+mismatch" loop, seen after a server restart; cause not known: run `stop`, then `serve`), or if the outline never shows. Seen
+once: a restart alone didn't clear the loop, and deleting `apps/web/.next/dev` while the servers were stopped did. `serve`
+doesn't delete it by itself. `setup` meets the same loop as a timeout on `/auth`.
 It then sends one edit, undo and keep on a scratch template, so `next dev` has compiled the editor's routes: a first compile
 can take longer than the 10 s the editor waits for a reply, which would fail whichever case got there first.

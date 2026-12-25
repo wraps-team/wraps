@@ -1,0 +1,158 @@
+// What the page does with its draft: the writes that change it, the reads of its tree and the keeps that save it.
+//
+// The editor keeps a draft 5 s after an edit, and again as the page is left. When the page is left while the first keep
+// is still out, the browser drops its reply, so the page, which still holds the draft open, sends a second one. The API
+// answers 404 because the first landed. That retry protects the edit, so such a 404 isn't a failed request, as long as
+// all three of these can be shown: the same draft had a keep before, the page was being left, and the saved template
+// holds what the draft held. It is noted each time. Anything less stays a failure.
+import { note } from "./checks.mjs";
+import { postDataJSON } from "./installed.mjs";
+
+const OPS = /\/editor\/ops$/;
+const UNDO = /\/editor\/drafts\/([^/]+)\/undo$/;
+const KEEP = /\/templates\/([^/]+)\/editor\/drafts\/[^/]+\/keep$/;
+const TREE = /\/editor\/tree$/;
+
+export function watchDrafts({ page, ctx, base, slug }) {
+  /** Orders what the page does: each event takes the next number. */
+  let at = 0;
+  /** A write whose draft couldn't be told: no 404 after it can be shown to have lost nothing. */
+  let unread = 0;
+  let lastWrite = 0;
+  let lastKeep = 0;
+  let lastNavigation = 0;
+  let navigating = false;
+  /** By draft id: writes sent and unanswered, the last write event, and the last tree the page read of it. */
+  const drafts = new Map();
+  /** By keep URL, which names the draft: its requests, oldest first. A draft id lives in one page's memory. */
+  const keeps = new Map();
+  const pending = [];
+
+  const draft = (id) => {
+    if (!drafts.has(id)) drafts.set(id, { out: 0, written: 0, tree: null });
+    return drafts.get(id);
+  };
+  /** The draft a write changes, or null for a request that writes nothing. */
+  const writes = (request) => {
+    if (request.method() !== "POST") return null;
+    const { pathname } = new URL(request.url());
+    const undo = UNDO.exec(pathname);
+    if (undo) return undo[1];
+    return OPS.test(pathname) ? postDataJSON(request).turnId : null;
+  };
+  /** The draft each write and tree read in flight belongs to, and when a tree read was sent. */
+  const sentWrite = new WeakMap();
+  const sentRead = new WeakMap();
+
+  page.on("request", (request) => {
+    if (request.isNavigationRequest() && request.frame() === page.mainFrame()) {
+      at += 1;
+      lastNavigation = at;
+      navigating = true;
+      return;
+    }
+    const url = new URL(request.url());
+    const turnId = url.searchParams.get("turnId");
+    if (request.method() === "GET" && TREE.test(url.pathname) && turnId) {
+      at += 1;
+      sentRead.set(request, { turnId, at });
+    } else if (request.method() === "POST" && KEEP.test(url.pathname)) {
+      at += 1;
+      lastKeep = at;
+      if (!keeps.has(request.url())) keeps.set(request.url(), []);
+      const earlier = keeps.get(request.url());
+      earlier.push({
+        request,
+        at,
+        time: new Date().toISOString().slice(11, 23),
+        leaving:
+          navigating || (earlier.length > 0 && lastNavigation > earlier[0].at),
+      });
+    } else {
+      let id;
+      try {
+        id = writes(request);
+      } catch (e) {
+        at += 1;
+        lastWrite = at;
+        unread = at;
+        console.log(`could not tell which draft a write changed: ${e.message}`);
+        return;
+      }
+      if (!id) return;
+      at += 1;
+      lastWrite = at;
+      const written = draft(id);
+      written.out += 1;
+      written.written = at;
+      sentWrite.set(request, written);
+    }
+  });
+  page.on("response", (response) => {
+    const request = response.request();
+    const written = sentWrite.get(request);
+    if (written) {
+      at += 1;
+      written.out -= 1;
+      written.written = at;
+    }
+    const read = sentRead.get(request);
+    if (read && response.status() === 200) {
+      // Read at once: a page that is then left no longer has the body.
+      draft(read.turnId).tree = {
+        at: read.at,
+        body: response.json().catch(() => null),
+      };
+    }
+  });
+  page.on("framenavigated", (frame) => {
+    if (frame === page.mainFrame()) navigating = false;
+  });
+
+  /** The note to print if `response` is the 404 of a late second keep that lost nothing, otherwise null. */
+  async function lateKeep(response) {
+    const request = response.request();
+    const sent = keeps.get(request.url()) ?? [];
+    const mine = sent.findIndex((k) => k.request === request);
+    if (mine < 1 || !sent[mine].leaving) return null;
+    const templateId = KEEP.exec(new URL(request.url()).pathname)[1];
+    const turnId = decodeURIComponent(request.url().split("/").at(-2));
+    const { out, written, tree } = drafts.get(turnId) ?? {};
+    // The page's last read of the draft has to be from after its last write, or it says nothing about that write.
+    if (!tree || out !== 0 || tree.at < written || tree.at < unread)
+      return null;
+    const held = await tree.body;
+    const saved = await ctx.request.get(
+      `${base}/api/${slug}/emails/templates/${templateId}/editor/tree`,
+      { timeout: 60_000 }
+    );
+    if (!(held?.nodes?.length && saved.ok())) return null;
+    const { nodes } = await saved.json();
+    if (JSON.stringify(nodes) !== JSON.stringify(held.nodes)) return null;
+    return `template ${templateId}: /keep sent at ${sent[0].time} and again at ${sent[mine].time} as the page was left; the saved template's ${nodes.length} nodes are the draft's`;
+  }
+
+  return {
+    /** Whether a keep has been sent since the last write: Undo then has nothing left to take back. */
+    keptSinceEdit: () => lastKeep > lastWrite,
+    /** Calls `fail()` for a failed editor request, unless it is a late second keep that lost nothing. */
+    failUnlessLateKeep(response, fail) {
+      const { pathname } = new URL(response.url());
+      if (response.status() !== 404 || !KEEP.test(pathname)) return fail();
+      pending.push(
+        lateKeep(response)
+          .catch((e) => {
+            console.log(`could not judge a keep's 404: ${e.message}`);
+            return null;
+          })
+          .then((why) =>
+            why
+              ? note("a late second /keep is not counted as failed", why)
+              : fail()
+          )
+      );
+    },
+    /** Resolves once every keep's 404 so far is noted or failed. Await it before counting failures. */
+    judged: () => Promise.all(pending),
+  };
+}
