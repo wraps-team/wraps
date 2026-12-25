@@ -20,7 +20,8 @@ const failures = [];
 const consoleErrors = [];
 const writes = watchWrites(page, {
   onWrite(r) {
-    if (r.url().includes("/editor/ops")) ops.push(...scenario.postDataJSON(r).ops);
+    if (r.url().includes("/editor/ops"))
+      ops.push(...scenario.postDataJSON(r).ops);
     else undos++;
   },
   onGivenUp(r, reason) {

@@ -2,13 +2,7 @@
 // double-click. Firefox's quick find on / can't be checked here: headless Firefox has no quick find bar.
 
 import { check } from "../lib/checks.mjs";
-import {
-  END,
-  ENTER,
-  ESC,
-  openGestures,
-  pause,
-} from "../lib/gestures.mjs";
+import { END, ENTER, ESC, openGestures, pause } from "../lib/gestures.mjs";
 
 const g = await openGestures("real-slash");
 const {
@@ -30,7 +24,7 @@ const {
 
 const fresh = (label) => openOutline(`Slash real Firefox ${label}`);
 const sent = () =>
-  evaluate(`window.__ops.flatMap((b) => b.ops).map((o) => o.op)`);
+  evaluate("window.__ops.flatMap((b) => b.ops).map((o) => o.op)");
 
 const MENU = `document.querySelector('[role="dialog"][aria-label="Insert block"]')`;
 const menuOpen = () =>
@@ -95,7 +89,11 @@ async function backInFrame(name) {
   check(`${name}: the next Enter opens the text edit`, !!opened, await at());
   if (opened) {
     await press(ESC);
-    await until("the text edit to close", async () => !(await editing()), 15_000);
+    await until(
+      "the text edit to close",
+      async () => !(await editing()),
+      15_000
+    );
     await pause(700);
   }
 }
@@ -197,7 +195,11 @@ await g.runCases({
       await at()
     );
     check("canvas: / opens the menu", await slash(), await at());
-    check("canvas: focus is in the search", (await at()) === "search", await at());
+    check(
+      "canvas: focus is in the search",
+      (await at()) === "search",
+      await at()
+    );
     await under("canvas: the menu is under the block");
     await type("But");
     await pause(500);

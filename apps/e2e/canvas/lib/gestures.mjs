@@ -245,10 +245,10 @@ export async function openGestures(name) {
   /** The template's source as the database holds it. */
   async function savedSource() {
     const row = await (
-      await fetch(
-        `${run.base}/api/${run.slug}/emails/templates/${current}`,
-        { headers: { cookie }, signal: AbortSignal.timeout(180_000) }
-      )
+      await fetch(`${run.base}/api/${run.slug}/emails/templates/${current}`, {
+        headers: { cookie },
+        signal: AbortSignal.timeout(180_000),
+      })
     ).json();
     return row.source ?? row.template?.source ?? "";
   }

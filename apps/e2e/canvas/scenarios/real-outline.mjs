@@ -48,11 +48,7 @@ const grabbed = () =>
 async function drag(name, under, release = true) {
   const from = await rowBox(name);
   const to = (await rowBox(under)).bottom - 3;
-  const steps = [
-    move(from.x, from.y, 0),
-    down,
-    move(from.x, from.y + 6),
-  ];
+  const steps = [move(from.x, from.y, 0), down, move(from.x, from.y + 6)];
   for (let i = 1; i <= 8; i++)
     steps.push(move(from.x, from.y + 6 + ((to - from.y - 6) * i) / 8), {
       type: "pause",
@@ -63,7 +59,7 @@ async function drag(name, under, release = true) {
   await pause(600);
 }
 const sent = () =>
-  evaluate(`window.__ops.flatMap((b) => b.ops).map((o) => o.op)`);
+  evaluate("window.__ops.flatMap((b) => b.ops).map((o) => o.op)");
 async function source() {
   const tab = await until("the Code tab", () =>
     evaluate(
@@ -146,7 +142,7 @@ await g.runCases({
     });
     await send("browsingContext.activate", { context: other });
     await pause(1500);
-    const away = await evaluate(`window.__away`);
+    const away = await evaluate("window.__away");
     const stillUp = await grabbed();
     await send("browsingContext.activate", { context });
     await g.pressCanvas(await g.canvasPoint(byText("p", "charlie")));
