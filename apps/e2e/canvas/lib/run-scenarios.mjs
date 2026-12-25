@@ -25,15 +25,25 @@ const scenarioProcess = (scenario, run) =>
     child.on("close", (code) => resolve(code));
   });
 
+const git = (...args) =>
+  execFileSync("git", args, { cwd: ROOT, encoding: "utf8" }).trim();
+
+/**
+ * The commit under test, marked when the code a run loads differs from it. `.claude` is left out: in a worktree it is a
+ * link, which git reports as changed.
+ */
+function headLabel() {
+  const head = git("rev-parse", "--short=9", "HEAD");
+  const dirty = git("status", "--porcelain", "--", ":/apps", ":/packages");
+  return dirty ? `${head} + uncommitted changes` : head;
+}
+
 export async function runScenarios({ engines, scenarios, only, from }) {
   const { base } = await serving();
   const login = loadLogin();
   if (!login) throw new Error(`no saved login. Run: ${CLI} setup`);
   ensureOut();
-  const head = execFileSync("git", ["rev-parse", "--short=9", "HEAD"], {
-    cwd: ROOT,
-    encoding: "utf8",
-  }).trim();
+  const head = headLabel();
   const partial = only !== undefined || from !== undefined;
   const summary = [];
   const wsFor = async (engine) =>
