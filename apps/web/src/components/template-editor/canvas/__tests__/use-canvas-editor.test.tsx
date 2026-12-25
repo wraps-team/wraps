@@ -27,7 +27,7 @@ const BASE = "/api/acme/emails/templates/tpl_1/editor";
 
 type Call = { method: string; path: string; body: unknown; keepalive: boolean };
 type Reply = { status: number; body: unknown; headers?: HeadersInit };
-type Override = (call: Call) => Reply | Promise<Reply> | undefined;
+type Override = (call: Call) => Reply | Promise<Reply | undefined> | undefined;
 
 /**
  * A stateful stand-in for the API. Like the real engine, every edit changes
@@ -222,6 +222,56 @@ function holdNextOps() {
     });
   };
   return () => release?.();
+}
+
+/**
+ * Holds the next request `match` names. The returned call answers it with
+ * `reply`, or without one as the API would.
+ */
+function holdNext(match: (c: Call) => boolean) {
+  const others = api.s.override;
+  let release: ((reply?: Reply) => void) | undefined;
+  let held = false;
+  api.s.override = (c) => {
+    if (held || !match(c)) {
+      return others?.(c);
+    }
+    held = true;
+    return new Promise<Reply | undefined>((resolve) => {
+      release = resolve;
+    });
+  };
+  return (reply?: Reply) => release?.(reply);
+}
+
+const isOps = (c: Call) => c.path === "/ops";
+const isUndo = (c: Call) => c.path.endsWith("/undo");
+const isTreeRead = (c: Call) => c.path.startsWith("/tree");
+
+const undoNow = (h: Hook) =>
+  act(async () => {
+    h.result.current.undo();
+  });
+
+/** The action taken just before the last one's idle time is up. */
+const SECOND = {
+  edit: {
+    match: isOps,
+    run: (h: Hook) => styleSelected(h, "padding", "16px"),
+  },
+  undo: { match: isUndo, run: undoNow },
+};
+
+/** `edits` edits landed, and the idle keep the last one armed 1 ms from firing. */
+async function nearlyIdle(edits = 1) {
+  const h = await mount();
+  await selectHeading(h);
+  for (let i = 0; i < edits; i++) {
+    await styleSelected(h, "textAlign", "center");
+  }
+  await tick();
+  await tick(IDLE_KEEP_MS - 1);
+  return h;
 }
 
 const opIds = () =>
@@ -425,6 +475,110 @@ describe("useCanvasEditor", () => {
     expect(h.onKept).toHaveBeenCalledWith(
       expect.objectContaining({ bundleHash: "kept-2" })
     );
+  });
+
+  describe("the idle keep waits while the queue has work", () => {
+    it.each([
+      { name: "edit", second: SECOND.edit, undone: [4] },
+      { name: "undo", second: SECOND.undo, undone: [3, 2] },
+    ])(
+      "an $name whose reply and tree read outlast the last edit's idle time: no keep until 5 s after it, and Undo works in between",
+      async ({ second, undone }) => {
+        const h = await nearlyIdle(3);
+        const reply = holdNext(second.match);
+        const read = holdNext(isTreeRead);
+        await second.run(h);
+        // The earlier edit's 5 s are up.
+        await tick(2);
+        await act(async () => reply());
+        await tick(100);
+        await act(async () => read());
+        await tick();
+        expect(api.keeps()).toHaveLength(0);
+        expect(h.result.current.canUndo).toBe(true);
+
+        await tick(IDLE_KEEP_MS - 1);
+        expect(api.keeps()).toHaveLength(0);
+        await undoNow(h);
+        await tick();
+        expect(api.undos().map((c) => c.body)).toEqual(
+          undone.map((seq) => ({ seq }))
+        );
+
+        await tick(IDLE_KEEP_MS - 1);
+        expect(api.keeps()).toHaveLength(0);
+        await tick(1);
+        expect(api.keeps()).toHaveLength(1);
+      }
+    );
+
+    it.each<[keyof typeof SECOND, string, Reply]>([
+      [
+        "edit",
+        "is refused",
+        {
+          status: 422,
+          body: { error: "invalid_op", message: "op 0: nope", opIndex: 0 },
+        },
+      ],
+      ["edit", "fails", { status: 500, body: {} }],
+      ["edit", "gets a 409", CONFLICT],
+      ["edit", "gets a 429", { status: 429, body: {} }],
+      ["edit", "gets a reply that doesn't parse", { status: 200, body: {} }],
+      ["undo", "fails", { status: 500, body: {} }],
+      [
+        "undo",
+        "gets a 409",
+        { status: 409, body: { error: "not_last", lastSeq: 1 } },
+      ],
+      ["undo", "gets a 429", { status: 429, body: {} }],
+      ["undo", "gets a reply that doesn't parse", { status: 200, body: {} }],
+    ])(
+      "an %s that %s after the earlier edit's idle time: the draft is still kept",
+      async (name, _, outcome) => {
+        const h = await nearlyIdle();
+        const reply = holdNext(SECOND[name].match);
+        await SECOND[name].run(h);
+        await tick(2);
+        await act(async () => reply(outcome));
+        await tick();
+        expect(api.keeps()).toHaveLength(0);
+        await tick(IDLE_KEEP_MS);
+        expect(api.keeps()).toHaveLength(1);
+      }
+    );
+
+    it.each<keyof typeof SECOND>(["edit", "undo"])(
+      "an %s that never answers: the draft is still kept after it times out",
+      async (name) => {
+        const h = await nearlyIdle();
+        api.s.override = (c) =>
+          SECOND[name].match(c)
+            ? new Promise<Reply>(() => undefined)
+            : undefined;
+        await SECOND[name].run(h);
+        await tick(EDITOR_TIMEOUT_MS);
+        expect(api.keeps()).toHaveLength(0);
+        await tick(IDLE_KEEP_MS);
+        expect(api.keeps()).toHaveLength(1);
+      }
+    );
+
+    it("an edit that changes nothing, queued behind a slow read when the idle time is up: the draft is still kept", async () => {
+      const h = await nearlyIdle();
+      const read = holdNext(isTreeRead);
+      await act(async () => setVisibility("visible"));
+      await act(async () => {
+        h.result.current.edit(() => null);
+      });
+      await tick(2);
+      await act(async () => read());
+      await tick();
+      expect(api.ops()).toHaveLength(1);
+      expect(api.keeps()).toHaveLength(0);
+      await tick(IDLE_KEEP_MS);
+      expect(api.keeps()).toHaveLength(1);
+    });
   });
 
   it("asks for the selected block's place only from a bound frame whose document has loaded", async () => {
