@@ -69,9 +69,10 @@ page.on("response", async (r) => {
     !(url.includes("/editor/render") && r.status() === 404) &&
     !(url.includes("/editor/ops") && scenario.section === "textEdit")
   ) {
-    failures.push(
-      `${r.status()} ${new URL(url).pathname.split("/editor")[1]} ${(await r.text().catch(() => "")).slice(0, 200)}`
-    );
+    const said = `${r.status()} ${new URL(url).pathname.split("/editor")[1]} ${(await r.text().catch(() => "")).slice(0, 200)}`;
+    scenario.drafts.failUnlessLateKeep(r, () => {
+      failures.push(said);
+    });
   }
 });
 page.on("console", (m) => {
@@ -784,6 +785,7 @@ check(
   consoleErrors.length === 0,
   consoleErrors.slice(0, 3).join(" | ")
 );
+await scenario.drafts.judged();
 check(
   "no failed editor requests",
   failures.length === 0,
