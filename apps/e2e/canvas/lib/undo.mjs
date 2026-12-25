@@ -6,17 +6,14 @@ const ON_MS = 30_000;
 
 /**
  * Runs `read`, then presses Undo (`press`, or the button) and returns what `read` returned. Says so at once if the
- * draft was kept meanwhile, instead of waiting on a button that stays off.
+ * draft was kept meanwhile, and whether the keep came too soon, instead of waiting on a button that stays off.
  */
 export async function undo({ page, drafts }, { read, press } = {}) {
   const compared = await read?.();
   const button = page.getByRole("button", { name: "Undo", exact: true });
   const kept = () => {
-    if (drafts.keptSinceEdit()) {
-      throw new Error(
-        "the draft was already kept, so there is nothing left to undo"
-      );
-    }
+    const why = drafts.keptSinceEdit();
+    if (why) throw new Error(why);
   };
   const t0 = Date.now();
   for (;;) {

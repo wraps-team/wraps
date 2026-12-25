@@ -13,6 +13,11 @@ const UNDO = /\/editor\/drafts\/([^/]+)\/undo$/;
 const KEEP = /\/templates\/([^/]+)\/editor\/drafts\/[^/]+\/keep$/;
 const TREE = /\/editor\/tree$/;
 
+/** How long the editor is meant to wait, from the answer to a write, before it keeps the draft. */
+const IDLE_KEEP_MS = 5000;
+
+const clock = (ms) => new Date(ms).toISOString().slice(11, 23);
+
 export function watchDrafts({ page, ctx, base, slug }) {
   /** Orders what the page does: each event takes the next number. */
   let at = 0;
@@ -20,6 +25,9 @@ export function watchDrafts({ page, ctx, base, slug }) {
   let unread = 0;
   let lastWrite = 0;
   let lastKeep = 0;
+  /** Wall clock: when the last write was answered, and when the last keep was sent. */
+  let answeredAt = 0;
+  let keepSentAt = 0;
   let lastNavigation = 0;
   let navigating = false;
   /** By draft id: writes sent and unanswered, the last write event, and the last tree the page read of it. */
@@ -59,6 +67,7 @@ export function watchDrafts({ page, ctx, base, slug }) {
     } else if (request.method() === "POST" && KEEP.test(url.pathname)) {
       at += 1;
       lastKeep = at;
+      keepSentAt = Date.now();
       if (!keeps.has(request.url())) keeps.set(request.url(), []);
       const earlier = keeps.get(request.url());
       earlier.push({
@@ -95,6 +104,7 @@ export function watchDrafts({ page, ctx, base, slug }) {
       at += 1;
       written.out -= 1;
       written.written = at;
+      answeredAt = Date.now();
     }
     const read = sentRead.get(request);
     if (read && response.status() === 200) {
@@ -133,8 +143,18 @@ export function watchDrafts({ page, ctx, base, slug }) {
   }
 
   return {
-    /** Whether a keep has been sent since the last write: Undo then has nothing left to take back. */
-    keptSinceEdit: () => lastKeep > lastWrite,
+    /**
+     * Why Undo has nothing left to take back, when a keep was sent since the last write, otherwise null. A keep sent
+     * too soon after the write's answer is the editor's doing; a later one means the script was too slow.
+     */
+    keptSinceEdit() {
+      if (lastKeep <= lastWrite) return null;
+      const waited = keepSentAt - answeredAt;
+      const after = `${(waited / 1000).toFixed(1)} s after the last write was answered (answer ${clock(answeredAt)}, /keep ${clock(keepSentAt)})`;
+      return waited < IDLE_KEEP_MS
+        ? `the editor kept the draft ${after}, sooner than its 5 s, so Undo went off early`
+        : `the draft was already kept, ${after}: the script was too slow to undo`;
+    },
     /** Calls `fail()` for a failed editor request, unless it is a late second keep that lost nothing. */
     failUnlessLateKeep(response, fail) {
       const { pathname } = new URL(response.url());

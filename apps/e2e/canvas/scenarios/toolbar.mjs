@@ -19,6 +19,7 @@ import {
 } from "../lib/outline-tree.mjs";
 import { openScenario } from "../lib/scenario.mjs";
 import { createTemplate } from "../lib/templates.mjs";
+import { undo } from "../lib/undo.mjs";
 import { watchWrites } from "../lib/writes.mjs";
 
 const scenario = await openScenario("toolbar", {
@@ -186,10 +187,9 @@ async function focusedOn(name) {
  */
 async function undoByKey(name) {
   await focusedOn(name);
-  const t0 = Date.now();
-  while ((await canvasButton("Undo").isDisabled()) && Date.now() - t0 < 30_000)
-    await sleep(50);
-  await writing(() => page.keyboard.press("Control+z"));
+  await undo(scenario, {
+    press: () => writing(() => page.keyboard.press("Control+z")),
+  });
 }
 
 /** The toolbar is above the selected block, left edges aligned unless that would run past the frame. */
@@ -232,8 +232,10 @@ async function once(name, row, action, { done, undone }) {
     requests === r + 1 && undos === u,
     `${requests - r} request(s), ${ops.slice(-1).map((o) => `${o.op} ${o.key ?? ""} ${o.value ?? o.index ?? ""}`)}`
   );
-  await done();
-  await writing(() => canvasButton("Undo").click());
+  await undo(scenario, {
+    read: done,
+    press: () => writing(() => canvasButton("Undo").click({ timeout: 5000 })),
+  });
   await undone();
   check(
     `${name}: one Undo, one request`,

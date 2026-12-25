@@ -20,6 +20,7 @@ import {
 } from "../lib/outline-tree.mjs";
 import { openScenario } from "../lib/scenario.mjs";
 import { createTemplate, templateSource } from "../lib/templates.mjs";
+import { undo } from "../lib/undo.mjs";
 import { watchWrites } from "../lib/writes.mjs";
 
 const scenario = await openScenario("outline", {
@@ -437,7 +438,7 @@ const cases = {
     await offered();
     await g.off();
     const keepsAtUndo = keeps;
-    await keys("Control+z");
+    await undo(scenario, { press: () => keys("Control+z") });
     await settled(3);
     page.off("request", count);
     check(
@@ -452,7 +453,7 @@ const cases = {
     await drag("Text alpha", "Text bravo");
     await settled(1);
     await lift("Text charlie", (await middle("Button delta")).bottom - 3);
-    await page.keyboard.press("Control+z");
+    await undo(scenario, { press: () => page.keyboard.press("Control+z") });
     await settled(2);
     await page.mouse.move(500, (await middle("Text bravo")).y, { steps: 4 });
     await page.mouse.up();

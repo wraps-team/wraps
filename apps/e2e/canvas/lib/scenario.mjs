@@ -1,6 +1,7 @@
 // What every scenario starts and ends with. run.mjs passes the run in CANVAS_RUN and reads the result file back.
 import { writeFileSync } from "node:fs";
 import { check, results } from "./checks.mjs";
+import { watchDrafts } from "./drafts.mjs";
 import { launch } from "./engines.mjs";
 import {
   frameReadMs,
@@ -82,6 +83,9 @@ export async function openScenario(name, { viewport }) {
         2
       )
     );
+
+  // Before any scenario's own listeners, so a failed keep is judged on everything the page did before it.
+  scenario.drafts = watchDrafts(scenario);
 
   // The same limit for everything outside a case, which fails the scenario. Inside one it is only the backstop.
   const stopWatching = watchProgress(

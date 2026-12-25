@@ -6,6 +6,7 @@ import { runCases } from "../lib/cases.mjs";
 import { check, note } from "../lib/checks.mjs";
 import { openScenario } from "../lib/scenario.mjs";
 import { createTemplate, templateSource } from "../lib/templates.mjs";
+import { undo } from "../lib/undo.mjs";
 import { watchWrites } from "../lib/writes.mjs";
 
 // A solid 100x60 PNG, served to the canvas in place of a remote image.
@@ -308,7 +309,7 @@ async function pressThenUndo(press) {
   await press();
   await answeredWrites(before);
   before = writes.sent;
-  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await undo(scenario);
   await answeredWrites(before);
   await sleepy(1500);
   return { ops: ops.slice(opsBefore), undos: undoPresses - undosBefore };
