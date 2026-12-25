@@ -69,9 +69,10 @@ page.on("response", async (r) => {
     !(url.includes("/editor/render") && r.status() === 404) &&
     !(url.includes("/editor/ops") && scenario.section === "textEdit")
   ) {
-    const said = `${r.status()} ${new URL(url).pathname.split("/editor")[1]} ${(await r.text().catch(() => "")).slice(0, 200)}`;
-    scenario.drafts.failUnlessLateKeep(r, () => {
-      failures.push(said);
+    scenario.drafts.failUnlessLateKeep(r, (body) => {
+      failures.push(
+        `${r.status()} ${new URL(url).pathname.split("/editor")[1]} ${body.slice(0, 200)}`
+      );
     });
   }
 });
@@ -188,9 +189,9 @@ async function focusedOn(name) {
  */
 async function undoByKey(name) {
   await focusedOn(name);
-  await undo(scenario, {
-    press: () => writing(() => page.keyboard.press("Control+z")),
-  });
+  await writing(() =>
+    undo(scenario, { press: () => page.keyboard.press("Control+z") })
+  );
 }
 
 /** The toolbar is above the selected block, left edges aligned unless that would run past the frame. */
@@ -233,10 +234,7 @@ async function once(name, row, action, { done, undone }) {
     requests === r + 1 && undos === u,
     `${requests - r} request(s), ${ops.slice(-1).map((o) => `${o.op} ${o.key ?? ""} ${o.value ?? o.index ?? ""}`)}`
   );
-  await undo(scenario, {
-    read: done,
-    press: () => writing(() => canvasButton("Undo").click({ timeout: 5000 })),
-  });
+  await writing(() => undo(scenario, { read: done }));
   await undone();
   check(
     `${name}: one Undo, one request`,

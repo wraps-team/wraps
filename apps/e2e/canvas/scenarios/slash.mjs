@@ -42,9 +42,10 @@ page.on("response", async (r) => {
     console.log(
       `note failed request in ${scenario.section}: ${r.status()} ${new URL(url).pathname.split("/editor")[1]} sent ${sent}, page ${new URL(page.url()).pathname.split("/").pop()}`
     );
-    const said = `${r.status()} ${new URL(url).pathname.split("/editor")[1]} ${(await r.text().catch(() => "")).slice(0, 200)}`;
-    scenario.drafts.failUnlessLateKeep(r, () => {
-      failures.push(said);
+    scenario.drafts.failUnlessLateKeep(r, (body) => {
+      failures.push(
+        `${r.status()} ${new URL(url).pathname.split("/editor")[1]} ${body.slice(0, 200)}`
+      );
     });
   }
 });

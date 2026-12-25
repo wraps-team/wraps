@@ -61,6 +61,14 @@ engine only:
 - `requestfailed` never fires for a held request the page gives up on, so the wrapped `fetch` reports that too.
 - `route.fetch` of a POST hangs without the body, which is passed in.
 
+It is also slower, so a frame read gets 15 s here and 5 s in the other engines: one has taken 4.8 s with the frame still
+alive. A canvas that takes 5 to 15 s to answer is accepted here, where in Chromium or WebKit the case would reload and fail
+the run.
+
+`inspector`'s two D picks ("D (Weight)" and "D (Insert below)": "a pick as the lock starts sends no edit") have nothing to
+pick in this engine: the popup has already closed by the time the pick would be made, so both pass without testing
+anything. Chromium and WebKit cover them, and stay required for them.
+
 A double-click on an item of the insert menu is left as it is: two clicks land there, so it no longer tests a double-click.
 
 ## Scenarios
@@ -105,13 +113,15 @@ the row goes back".
 
 The editor keeps a draft 5 s after an edit, and again as the page is left. When a case leaves the page while the first keep
 is still out, the browser drops its reply, so the page sends a second keep and gets a 404. That retry protects the edit, so
-"no failed editor requests" doesn't count such a 404, in any engine, when all three of these hold: the same draft had a keep
-before, the page was being left, and the saved template's tree is the tree the page last read of the draft. It is printed as a
-`NOTE` each time. Any other 404 on a keep fails as before (`lib/drafts.mjs`).
+"no failed editor requests" doesn't count such a 404, in any engine, when all of these hold: the same draft had a keep
+before, the page was being left, no earlier keep of the draft had been answered when it began to leave, and the saved
+template's tree is the tree the page last read of the draft. It is printed as a `NOTE` each time. Any other 404 on a keep
+fails as before (`lib/drafts.mjs`).
 
 A case that undoes reads what it compares first and then presses Undo as soon as it is on (`lib/undo.mjs`): the draft is kept
 5 s after an edit, and there is nothing to undo from then on. A case that finds it already kept fails at once and says how long
 after the last write's answer the keep was sent: under 5 s the editor kept it too soon, otherwise the script was too slow.
+A keep that comes too soon is looked for only where a case presses Undo.
 
 ## Before the first case
 

@@ -60,9 +60,10 @@ page.on("response", async (r) => {
     r.status() >= 400 &&
     !(url.includes("/editor/render") && r.status() === 404)
   ) {
-    const said = `${r.status()} ${new URL(url).pathname.split("/editor")[1]} ${(await r.text().catch(() => "")).slice(0, 200)}`;
-    scenario.drafts.failUnlessLateKeep(r, () => {
-      failures.push(said);
+    scenario.drafts.failUnlessLateKeep(r, (body) => {
+      failures.push(
+        `${r.status()} ${new URL(url).pathname.split("/editor")[1]} ${body.slice(0, 200)}`
+      );
     });
   }
 });

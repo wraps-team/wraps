@@ -23,12 +23,19 @@ export async function undo({ page, drafts }, { read, press } = {}) {
     if (Date.now() - t0 > ON_MS) throw new Error("Undo did not come on");
     await page.waitForTimeout(50);
   }
+  const sent = drafts.undos();
   try {
     // Short: a keep that goes between the check and the press leaves the button off.
     await (press ? press() : button.click({ timeout: 5000 }));
   } catch (e) {
     kept();
     throw e;
+  }
+  // A key press on a button that is off does nothing and says nothing, so watch for the request.
+  const t1 = Date.now();
+  while (press && drafts.undos() === sent && Date.now() - t1 < 1000) {
+    kept();
+    await page.waitForTimeout(50);
   }
   return compared;
 }
