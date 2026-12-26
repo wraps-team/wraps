@@ -5,6 +5,7 @@
  * true; a Tailwind upgrade that changes the shape of its CSS fails here.
  */
 import { createRequire } from "node:module";
+import { createElement as h } from "react";
 import { describe, expect, it } from "vitest";
 import { compile, render } from "../src/index";
 
@@ -166,6 +167,13 @@ const cases: [string, string, string][] = [
     "border-style:solid;border-width:1px",
     ".hover_border-2:hover{border-style:var(--tw-border-style)!important;border-width:2px!important}",
   ],
+  // `rtl:` is not a query, and Tailwind puts it after `sm:`, so it has to stay
+  // there to win.
+  [
+    "sm:text-left rtl:text-right",
+    "",
+    `${SM}{.sm_text-left{text-align:left!important}}.rtl_text-right:where(:dir(rtl),[dir="rtl"],[dir="rtl"] *){text-align:right!important}`,
+  ],
   [
     "hover:underline sm:pt-2",
     "",
@@ -229,14 +237,25 @@ describe("tailwind variants", () => {
       );
     }
   });
+});
 
-  // The package ships a second build for `require`; the patch edits both.
-  it("applies the condition in the CommonJS build too", async () => {
-    const require = createRequire(import.meta.url);
-    const { createElement: h } = require("react");
-    const C = require("@react-email/components");
+/** The package ships one build for `import` and one for `require`. */
+const builds = [
+  ["ESM", () => import("@react-email/components")],
+  [
+    "CommonJS",
+    async () =>
+      createRequire(import.meta.url)(
+        "@react-email/components"
+      ) as typeof import("@react-email/components"),
+  ],
+] as const;
 
-    const html: string = await C.render(
+// Class names the engine refuses can only be tried on the package itself.
+describe.each(builds)("the %s build", (_name, load) => {
+  async function css(className: string) {
+    const C = await load();
+    const html = await C.render(
       h(
         C.Html,
         null,
@@ -244,13 +263,24 @@ describe("tailwind variants", () => {
           C.Tailwind,
           null,
           h(C.Head),
-          h(C.Body, null, h(C.Section, { className: "sm:pt-2" }))
+          h(C.Body, null, h(C.Section, { className }))
         )
       )
     );
+    return html.match(STYLE)?.[1];
+  }
 
-    expect(html.match(STYLE)?.[1]).toBe(
-      `${SM}{.sm_pt-2{padding-top:0.5rem!important}}`
+  it("applies the condition, in Tailwind's order", async () => {
+    expect(await css("sm:text-left rtl:text-right")).toBe(
+      `${SM}{.sm_text-left{text-align:left!important}}.rtl_text-right:where(:dir(rtl),[dir="rtl"],[dir="rtl"] *){text-align:right!important}`
     );
   });
+
+  // Rewriting part of these would make them invalid.
+  it.each(["(400px<width<700px)", "(device-width>=400px)"])(
+    "leaves %s as written",
+    async (query) => {
+      expect(await css(`[@media${query}]:pt-2`)).toContain(`@media ${query}{`);
+    }
+  );
 });
