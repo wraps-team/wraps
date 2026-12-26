@@ -227,7 +227,7 @@ import {
   usePublishTemplate,
 } from "@/hooks/use-template-queries";
 import { BLANK_EMAIL_SOURCE } from "@/lib/starter-templates";
-import { EDITOR_TIMEOUT_MS } from "../canvas/canvas-api";
+import { canvasKeys, EDITOR_TIMEOUT_MS } from "../canvas/canvas-api";
 import {
   COULDNT_SAVE,
   IDLE_KEEP_MS,
@@ -347,8 +347,10 @@ function stubApi(
   };
 }
 
-function renderEditor(loaded: Template = template) {
-  const queryClient = new QueryClient();
+function renderEditor(
+  loaded: Template = template,
+  queryClient = new QueryClient()
+) {
   queryClient.setQueryData(["templates", "detail", "acme", "t1"], loaded);
   return render(
     <QueryClientProvider client={queryClient}>
@@ -535,6 +537,7 @@ describe("CodeTemplateEditor: the Visual view", () => {
     ],
     ["a 502", async () => json(502, { error: "Failed to reach the API" })],
     ["a 429", async () => json(429, { error: "rate_limited" })],
+    ["a 200 that doesn't parse", async () => json(200, {})],
   ];
 
   it.each(NO_ANSWER)(
@@ -581,6 +584,90 @@ describe("CodeTemplateEditor: the Visual view", () => {
     fireEvent.click(screen.getByText("tab visual"));
     expect(await screen.findByTitle("Template canvas")).toBeTruthy();
   });
+
+  // The query client outlives the editor, and its cache with it.
+  it("opened again after both reads failed, waits for the new read before choosing", async () => {
+    let down = true;
+    stubApi(() =>
+      Promise.resolve(down ? json(502, {}) : json(200, editableTree))
+    );
+    const client = new QueryClient();
+    const first = renderEditor(template, client);
+    await waitFor(() => expect(toast.error).toHaveBeenCalledTimes(1), {
+      timeout: 3000,
+    });
+    first.unmount();
+    vi.mocked(toast.error).mockClear();
+
+    down = false;
+    renderEditor(template, client);
+    await waitFor(() => expect(currentView()).toBe("visual"), {
+      timeout: 3000,
+    });
+    expect(toast.error).not.toHaveBeenCalled();
+  });
+
+  it("opened again after a later read failed, opens on Visual without saying it couldn't", async () => {
+    let down = false;
+    stubApi(() =>
+      Promise.resolve(down ? json(502, {}) : json(200, editableTree))
+    );
+    const client = new QueryClient();
+    const first = renderEditor(template, client);
+    expect(await screen.findByTitle("Template canvas")).toBeTruthy();
+    down = true;
+    // The tab-return read.
+    await act(async () => {
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    const key = canvasKeys.tree("acme", "t1", null);
+    await waitFor(() =>
+      expect(client.getQueryState(key)?.status).toBe("error")
+    );
+    first.unmount();
+
+    renderEditor(template, client);
+    await waitFor(() => expect(currentView()).toBe("visual"));
+    expect(toast.error).not.toHaveBeenCalled();
+  });
+
+  it.each<[string, () => void]>([
+    [
+      "a press in the Design panel",
+      () => fireEvent.pointerDown(screen.getByText("AI panel")),
+    ],
+    [
+      "a key in the Design panel",
+      () => fireEvent.keyDown(screen.getByText("apply proposal"), { key: "a" }),
+    ],
+    [
+      "a click on the Design tab",
+      () => fireEvent.click(screen.getByText("tab design")),
+    ],
+  ])(
+    "%s before the tree arrives picks Design, and the panel stays",
+    async (_, pick) => {
+      let answer: (r: Response) => void = () => undefined;
+      stubApi(
+        () =>
+          new Promise<Response>((resolve) => {
+            answer = resolve;
+          })
+      );
+      const client = new QueryClient();
+      renderEditor(template, client);
+      const panel = screen.getByText("AI panel");
+      await act(async () => pick());
+      await act(async () => answer(json(200, editableTree)));
+      const key = canvasKeys.tree("acme", "t1", null);
+      await waitFor(() =>
+        expect(client.getQueryState(key)?.status).toBe("success")
+      );
+      await act(async () => {});
+      expect(currentView()).toBe("design");
+      expect(screen.getByText("AI panel")).toBe(panel);
+    }
+  );
 
   it("keeps a tab picked while the tree is being read again", async () => {
     let answer: (r: Response) => void = () => undefined;

@@ -75,11 +75,15 @@ const TREE_RETRY_MS = 500;
 
 /**
  * Whether a tree read failed without saying anything about the template: no
- * reply, a 5xx or a 429. Any other failure is the API's answer about it.
+ * reply, a 5xx, a 429 or a 200 that didn't parse. Any other failure is the
+ * API's answer about it.
  */
 const unansweredRead = (error: unknown) =>
   error instanceof TreeError &&
-  (error.status === 0 || error.status === 429 || error.status >= 500);
+  (error.status === 0 ||
+    error.status === 200 ||
+    error.status === 429 ||
+    error.status >= 500);
 
 /** The rollout editor's tabs: the legacy editor shows the toolbar's default two. */
 const VIEWS: CodeTemplateView[] = ["visual", "design", "code"];
@@ -121,16 +125,21 @@ export function CodeTemplateEditor({
     refetchOnWindowFocus: false,
   });
   useEffect(() => {
-    if (chosenView === null && tree.isFetched) {
+    // Not `isFetched`: that counts a failed read from before the editor was
+    // opened again, while this one is still out.
+    if (chosenView === null && !tree.isPending) {
       setChosenView(isVisualEditable(tree.data) ? "visual" : "design");
-      if (unansweredRead(tree.error)) {
+      if (tree.data === undefined && unansweredRead(tree.error)) {
         toast.error("Couldn't open the visual editor", {
           description: "Select the Visual tab to try again.",
         });
       }
     }
-  }, [chosenView, tree.isFetched, tree.data, tree.error]);
+  }, [chosenView, tree.isPending, tree.data, tree.error]);
+  // Design shows until then. A press or key in its panel picks it, so a tree
+  // that arrives later can't take away what was typed there.
   const view = chosenView ?? "design";
+  const pickDesign = () => setChosenView((picked) => picked ?? "design");
   // The empty state's blank save, and a ref the view switch reads.
   const [startingBlank, setStartingBlank] = useState(false);
   const startingBlankRef = useRef(false);
@@ -222,7 +231,8 @@ export function CodeTemplateEditor({
       // Code mounts on the text held now, and a conflict's "Load latest" would
       // drop what was typed there: stay until the blank save settles.
       const waitsForBlank = () => next !== "visual" && startingBlankRef.current;
-      if (waitsForBlank()) {
+      // A click on the tab already picked changes nothing.
+      if (next === chosenView || waitsForBlank()) {
         return;
       }
       dismissSaveConflictToast(templateId);
@@ -235,7 +245,7 @@ export function CodeTemplateEditor({
       }
       setChosenView(next);
     },
-    [templateId, keepCanvasDraft]
+    [chosenView, templateId, keepCanvasDraft]
   );
   useEffect(() => () => dismissSaveConflictToast(templateId), [templateId]);
 
@@ -746,15 +756,21 @@ export function CodeTemplateEditor({
                 {/* Left Panel: AI chat or Monaco editor */}
                 <ResizablePanel defaultSize={50} minSize={30}>
                   {view === "design" ? (
-                    <CodeTemplateAIPanel
-                      aiConversationId={template.aiConversationId ?? null}
-                      currentHash={ifMatchFor(base)}
-                      currentSource={base.source ?? ""}
-                      onApply={handleAIApply}
-                      onLoadLatest={handleLoadLatest}
-                      orgSlug={orgSlug}
-                      templateId={templateId}
-                    />
+                    <div
+                      className="contents"
+                      onKeyDownCapture={pickDesign}
+                      onPointerDownCapture={pickDesign}
+                    >
+                      <CodeTemplateAIPanel
+                        aiConversationId={template.aiConversationId ?? null}
+                        currentHash={ifMatchFor(base)}
+                        currentSource={base.source ?? ""}
+                        onApply={handleAIApply}
+                        onLoadLatest={handleLoadLatest}
+                        orgSlug={orgSlug}
+                        templateId={templateId}
+                      />
+                    </div>
                   ) : (
                     <CodeTemplateCodeView
                       base={base}

@@ -269,6 +269,8 @@ export function CodeTemplateToolbar({
                     aria-label={label}
                     className="h-7 gap-1.5"
                     key={v}
+                    // Tabs reports no change for the tab already selected.
+                    onClick={v === view ? () => onViewChange(v) : undefined}
                     value={v}
                   >
                     <Icon className="h-3.5 w-3.5" />
