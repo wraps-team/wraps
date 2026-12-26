@@ -36,6 +36,9 @@ A case whose canvas frame the driver lost is run again, up to three times. Which
 if its canvas frame no longer answers it is run again like any lost frame, otherwise it fails. The same silence outside a
 case (all of `rich-text`, which has none) fails the scenario.
 
+The editor gives its first read of a template 10 s. When a very busy machine runs that out, the template opens on Design
+instead of Visual and no canvas comes, so `inspector` reloads the page. That is the editor's behaviour, not a lost frame.
+
 ## Browsers
 
 ```bash
@@ -89,16 +92,26 @@ so each gesture is the browser's own. They don't check Firefox's quick find on `
 
 ## Which engine is required
 
-| Scenario | `chromium` | `webkit` | `firefox` |
-|---|---|---|---|
-| `rich-text` | required | required | required |
-| `inspector` | required | required | required |
-| `outline` | required | required | required |
-| `slash` | required | required | required |
-| `toolbar` | required | required | required |
+| Scenario | `chromium` | `webkit` | `firefox` | `firefox-installed` |
+|---|---|---|---|---|
+| `rich-text` | required | required | information | required |
+| `inspector` | required | required | required, for the two D picks | required |
+| `outline` | required | required | information | required |
+| `slash` | required | required | information | required |
+| `toolbar` | required | required | information | required |
+| `real-inspector`, `real-outline`, `real-slash` | not run | not run | not run | required |
 
-`firefox` is Playwright's build, not the Firefox people run. It can lose the canvas frame (`FRAME EVAL about:srcdoc evaluate
-hung`), so a run may need repeating. Names it can't test are in each scenario's `.checks.json` under `skip`, with the reason.
+`firefox` is Playwright's build, not the Firefox people run. A scenario's result there is information, not a gate, once
+`firefox-installed` has passed that scenario in full three runs in a row. `run` still exits non-zero when it fails.
+
+`inspector`'s two D checks are the exception. Their passes in `firefox-installed` mean "popup closes, no edit sent; pick not
+exercised", so they are no proof of the pick. Only Playwright's Firefox still has the popup open and makes the pick, and it
+fails both today: dropping it for `inspector` would lose the only browser run that makes that pick. The editor's unit test
+"while a text edit is open, saving or refused, edit and undo are refused and edit requests ignored" covers that such an edit
+is refused. It opens no popup, so it doesn't cover the control showing the old value and closing.
+
+Playwright's Firefox can lose the canvas frame (`FRAME EVAL about:srcdoc evaluate hung`), so a run may need repeating. Names it
+can't test are in each scenario's `.checks.json` under `skip`, with the reason.
 
 Known failures in Playwright's Firefox, which still fail the run:
 
@@ -127,7 +140,7 @@ A keep that comes too soon is looked for only where a case presses Undo.
 
 `run` first opens one editor page. It stops with one line if the page keeps reloading by itself (the dev server's "HMR hash
 mismatch" loop, seen after a server restart; cause not known: run `stop`, then `serve`), or if the outline never shows. Seen
-once: a restart alone didn't clear the loop, and deleting `apps/web/.next/dev` while the servers were stopped did. `serve`
-doesn't delete it by itself. `setup` meets the same loop as a timeout on `/auth`.
+twice: once a restart alone didn't clear the loop, and both times deleting `apps/web/.next/dev` while the servers were stopped
+did. `serve` doesn't delete it by itself. `setup` meets the same loop as a timeout on `/auth`.
 It then sends one edit, undo and keep on a scratch template, so `next dev` has compiled the editor's routes: a first compile
 can take longer than the 10 s the editor waits for a reply, which would fail whichever case got there first.
