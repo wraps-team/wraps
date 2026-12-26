@@ -195,7 +195,6 @@ const KEY = {
   bottom: "paddingBottom",
   left: "paddingLeft",
 };
-const cap = (s) => s[0].toUpperCase() + s.slice(1);
 
 /** Each side of the block that has a grip: dragged, read in the render, and taken back with one Undo. */
 async function eachSide(label, row, nth, sides) {
