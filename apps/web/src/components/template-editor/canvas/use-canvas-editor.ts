@@ -46,6 +46,9 @@ import { ISLAND_PATH } from "./island/island-url";
  *   discard resolves. The tree and render are read with it only while open.
  * - The bundleHash sent is the last ops, undo or keep response's, or the
  *   tree's on load.
+ * - An ops call that neither lands nor is refused (no answer, a 5xx, or a 200
+ *   that doesn't parse) while no draft is open abandons its turnId (see
+ *   `abandonTurn`).
  * - Node ids change after an edit (they hash literal props and are
  *   positional), so after each ops or undo call the tree is refetched inside
  *   the queue. Ids are re-mapped by index path only after this session's own
@@ -299,7 +302,8 @@ type Options = {
  * - `text`: a refused text edit, still open in the island with the person's
  *   text (it ends when they fix it or press Escape);
  * - `lost`: the text edit it waited on was lost with its frame;
- * - `keep`: the draft's keep didn't land (or its template didn't reload).
+ * - `keep`: the draft's keep didn't land (or its template didn't reload), or
+ *   an edit it waited behind was dropped with its turn (see `abandonTurn`).
  */
 export type FlushResult = "saved" | "text" | "lost" | "keep";
 
@@ -423,6 +427,8 @@ function createSession(queryClient: QueryClient, initial: Options) {
 
   let turnId = newTurnId();
   let open = false;
+  // Counts the turns abandoned (see `abandonTurn`), for `flush`.
+  let abandonedTurns = 0;
   let seqs: number[] = [];
   let bundleHash: string | null = null;
   let queue: Promise<unknown> = Promise.resolve();
@@ -498,6 +504,29 @@ function createSession(queryClient: QueryClient, initial: Options) {
     turnId = newTurnId();
     clearTimeout(idleTimer);
     set({ canUndo: false });
+  }
+
+  /**
+   * For an ops call whose outcome is unknown, with no draft open: the draft
+   * the API may hold under this turnId has only that edit, which is reported
+   * as not applied, and its hash never reached us, so every later op would get
+   * a 409. The next edit starts a new turn, and the old draft is discarded
+   * without waiting, so a dead connection holds nothing up. A DELETE that
+   * misses (no connection, or ahead of an op still short of the template's
+   * lock) leaves the draft to the API's idle-draft reaper, which saves it if
+   * the template hasn't changed since. An editor that has gone told nobody the
+   * edit failed, so it leaves the draft to the reaper too.
+   */
+  function abandonTurn() {
+    if (open || disposed) {
+      return;
+    }
+    const abandoned = turnId;
+    abandonedTurns += 1;
+    endTurn();
+    callEditor(url(`/drafts/${encodeURIComponent(abandoned)}`), {
+      method: "DELETE",
+    });
   }
 
   function armIdleKeep() {
@@ -983,9 +1012,12 @@ function createSession(queryClient: QueryClient, initial: Options) {
       if (!parsed.success) {
         if (!quiet) {
           set({
-            opError: "The change was applied but the response didn't parse",
+            opError: open
+              ? "The change was applied but the response didn't parse"
+              : "Couldn't apply the change",
           });
         }
+        abandonTurn();
         const held = bundleHash;
         outdateRenders(edit.ops);
         const tree = await refreshTree({ adoptHash: true, afterOp: true });
@@ -1033,10 +1065,14 @@ function createSession(queryClient: QueryClient, initial: Options) {
     if (draftLimit && !draftCap && (await keepTask(false)) && !open) {
       return editTask(build, target, true, quiet);
     }
-    // Status 0 (a timeout or a network failure) doesn't prove the op wasn't
-    // applied: the server may have staged it. That stays safe, because the
-    // bundleHash wasn't moved on, so the next ops call 409s and the tree is
-    // taken as changed (queued edits drop).
+    // No answer (a timeout or a network failure) or a 5xx doesn't prove the op
+    // wasn't applied: the server may have staged it. With a draft open, the
+    // bundleHash wasn't moved on, so the next ops call 409s, the draft is read
+    // and the tree is taken as changed (queued edits drop). With none open,
+    // that read would be of the saved template, and every later op would 409.
+    if (r.status === 0 || r.status >= 500) {
+      abandonTurn();
+    }
     const message = messageOf(r.body);
     if (!quiet) {
       set({ opError: message ?? "Couldn't apply the change" });
@@ -1566,12 +1602,16 @@ function createSession(queryClient: QueryClient, initial: Options) {
      * Saves an open text edit (see `finishText`), then keeps the open draft;
      * resolves what is left unsaved (see `FlushResult`, and `keepTask`). A
      * text edit that isn't saved makes it resolve without keeping: the island
-     * stays open with the text, and the caller stops.
+     * stays open with the text, and the caller stops. An edit dropped while it
+     * waited (see `abandonTurn`) resolves "keep" too: leaving the view would
+     * hide that it wasn't applied.
      */
     flush(): Promise<FlushResult> {
+      const before = abandonedTurns;
       const keepDraft = () =>
         enqueue(() => keepTask(false)).then(
-          (kept): FlushResult => (kept ? "saved" : "keep")
+          (kept): FlushResult =>
+            kept && abandonedTurns === before ? "saved" : "keep"
         );
       if (!text) {
         // Queued now, so an edit made after it queues behind it.

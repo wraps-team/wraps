@@ -41,30 +41,42 @@ function fakeApi() {
     calls: [] as Call[],
     override: undefined as Override | undefined,
   };
-  const hash = () => `hash-${s.version}`;
-  const tree = () => ({
-    bundleHash: hash(),
+  const hash = (version = s.version) => `hash-${version}`;
+  const tree = (version = s.version) => ({
+    bundleHash: hash(version),
     entry: "templates/t.tsx",
     codeOnly: false,
     codeOnlyReasons: [],
     codeNodes: [],
     issues: [],
-    rootId: `0#r${s.version}`,
+    rootId: `0#r${version}`,
     nodes: [
       {
-        id: `0#r${s.version}`,
+        id: `0#r${version}`,
         kind: "element",
         tag: "Html",
-        childIds: [`0.0#a${s.version}`, `0.1#b${s.version}`],
+        childIds: [`0.0#a${version}`, `0.1#b${version}`],
       },
       {
-        id: `0.0#a${s.version}`,
+        id: `0.0#a${version}`,
         kind: "element",
         tag: "Heading",
         childIds: [],
       },
-      { id: `0.1#b${s.version}`, kind: "element", tag: "Text", childIds: [] },
+      { id: `0.1#b${version}`, kind: "element", tag: "Text", childIds: [] },
     ],
+  });
+  const inline = (version = s.version) => ({
+    bundleHash: hash(version),
+    ok: true,
+    blockId: `0.1#b${version}`,
+    runs: [{ type: "text", text: "Hello", marks: [] }],
+    stringOnly: false,
+    plainOnly: false,
+    stringOnlyKeys: [],
+    newStringOnlyMarks: ["link"],
+    keyNodeIds: {},
+    variables: ["firstName"],
   });
   const fetchMock = vi.fn(async (url: string, init: RequestInit = {}) => {
     const call: Call = {
@@ -82,21 +94,7 @@ function fakeApi() {
           return { status: 200, body: tree() };
         }
         if (p.startsWith("/inline")) {
-          return {
-            status: 200,
-            body: {
-              bundleHash: hash(),
-              ok: true,
-              blockId: `0.1#b${s.version}`,
-              runs: [{ type: "text", text: "Hello", marks: [] }],
-              stringOnly: false,
-              plainOnly: false,
-              stringOnlyKeys: [],
-              newStringOnlyMarks: ["link"],
-              keyNodeIds: {},
-              variables: ["firstName"],
-            },
-          };
+          return { status: 200, body: inline() };
         }
         if (p === "/ops") {
           s.version++;
@@ -145,6 +143,8 @@ function fakeApi() {
   return {
     s,
     fetchMock,
+    tree,
+    inline,
     ops: () => of((c) => c.path === "/ops"),
     keeps: () => of((c) => c.path.endsWith("/keep")),
     undos: () => of((c) => c.path.endsWith("/undo")),
@@ -318,6 +318,124 @@ async function selectHeading(h: Hook) {
     h.result.current.select(`0.0#a${api.s.version}`);
   });
 }
+
+type LostReply = () => Reply | Promise<Reply>;
+
+/** What becomes of an op the API applied, when the editor never learns it did. */
+const LOST_REPLIES: Record<string, LostReply> = {
+  "no answer in time": () => new Promise<Reply>(() => undefined),
+  "a dropped connection": () => Promise.reject(new TypeError("Load failed")),
+  "a 200 that doesn't parse": () => ({ status: 200, body: {} }),
+  "a 502 from the proxy": () => ({ status: 502, body: {} }),
+};
+const noAnswer = LOST_REPLIES["no answer in time"] as LostReply;
+
+type Change = { seq: number; version: number; ops: unknown[] };
+
+/**
+ * The API's drafts, over `fakeApi` (as `api.s.override`): one per turnId, an
+ * op checked against its draft's hash or else the template's, a draft read
+ * only with its turnId.
+ */
+function draftApi() {
+  const template = { version: api.s.version, ops: [] as unknown[] };
+  const drafts = new Map<string, Change[]>();
+  let version = template.version;
+  let lost: LostReply | null = null;
+  const headOf = (changes: Change[]) =>
+    changes.at(-1)?.version ?? template.version;
+  const notFound: Reply = { status: 404, body: { error: "not_found" } };
+  const ok = (body: unknown): Reply => ({ status: 200, body });
+
+  function apply(call: Call): Reply {
+    const { turnId, bundleHash, ops } = call.body as {
+      turnId: string;
+      bundleHash: string;
+      ops: unknown[];
+    };
+    const changes = drafts.get(turnId) ?? [];
+    if (bundleHash !== `hash-${headOf(changes)}`) {
+      return CONFLICT;
+    }
+    version += 1;
+    drafts.set(turnId, [...changes, { seq: version, version, ops }]);
+    return ok({ seq: version, turnId, bundleHash: `hash-${version}` });
+  }
+
+  function read(call: Call): Reply {
+    const url = new URL(call.path, "http://api");
+    const turnId = url.searchParams.get("turnId");
+    const changes = turnId === null ? [] : drafts.get(turnId);
+    if (!changes) {
+      return notFound;
+    }
+    const at = headOf(changes);
+    return ok(url.pathname === "/tree" ? api.tree(at) : api.inline(at));
+  }
+
+  function draftCall(call: Call): Reply {
+    const turnId = call.path.split("/")[2] ?? "";
+    const changes = drafts.get(turnId);
+    if (!changes) {
+      return notFound;
+    }
+    if (call.method === "DELETE") {
+      drafts.delete(turnId);
+      return ok({ turnId, discarded: true });
+    }
+    if (call.path.endsWith("/keep")) {
+      template.version = headOf(changes);
+      template.ops.push(...changes.flatMap((c) => c.ops));
+      drafts.delete(turnId);
+      return ok({ turnId, bundleHash: `hash-${template.version}` });
+    }
+    const { seq } = call.body as { seq: number };
+    if (seq !== changes.at(-1)?.seq) {
+      return {
+        status: 409,
+        body: { reason: "not_last", lastSeq: changes.at(-1)?.seq ?? null },
+      };
+    }
+    changes.pop();
+    return ok({
+      seq,
+      bundleHash: `hash-${headOf(changes)}`,
+      lastSeq: changes.at(-1)?.seq ?? null,
+    });
+  }
+
+  api.s.override = (call) => {
+    if (call.path.startsWith("/tree") || call.path.startsWith("/inline")) {
+      return read(call);
+    }
+    if (call.path === "/ops") {
+      const reply = apply(call);
+      const lose = lost;
+      lost = null;
+      return lose ? lose() : reply;
+    }
+    if (call.path.startsWith("/drafts/")) {
+      return draftCall(call);
+    }
+    return undefined;
+  };
+
+  return {
+    /** The ops the template holds: only a keep puts any there. */
+    saved: () => template.ops,
+    /** The ops of each open draft. */
+    open: () => [...drafts.values()].map((d) => d.flatMap((c) => c.ops)),
+    /** The next op is applied, and answered by `reply` instead. */
+    loseNext(reply: LostReply) {
+      lost = reply;
+    },
+  };
+}
+
+const turnIds = () =>
+  api.ops().map((c) => (c.body as { turnId: string }).turnId);
+const opKeys = (ops: unknown[]) => ops.map((op) => (op as { key: string }).key);
+const discardPaths = () => api.discards().map((c) => c.path);
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -2039,6 +2157,197 @@ describe("useCanvasEditor", () => {
   });
 });
 
+describe("useCanvasEditor, a first edit whose reply is lost", () => {
+  /** A first edit (`padding`) the API applied and the editor gave up on. */
+  async function loseFirstEdit(
+    store: ReturnType<typeof draftApi>,
+    reply = noAnswer
+  ) {
+    const h = await mount();
+    await selectHeading(h);
+    store.loseNext(reply);
+    await styleSelected(h, "padding", "8px");
+    await tick(EDITOR_TIMEOUT_MS);
+    return h;
+  }
+
+  it.each(Object.entries(LOST_REPLIES))(
+    "%s: the next edit is applied, undoable and saved, and the lost one is not",
+    async (_, reply) => {
+      const store = draftApi();
+      const h = await loseFirstEdit(store, reply);
+      const told = h.result.current.opError;
+
+      await styleSelected(h, "margin", "16px");
+      await tick(RENDER_DEBOUNCE_MS);
+      // The next edit lands, alone in a new draft: the lost edit's is gone.
+      expect(store.open().map(opKeys)).toEqual([["margin"]]);
+      expect(told).toBe("Couldn't apply the change");
+      expect(h.result.current.opError).toBeNull();
+      expect(h.result.current.canUndo).toBe(true);
+
+      await styleSelected(h, "color", "red");
+      await tick();
+      await undoNow(h);
+      await tick();
+      expect(store.open().map(opKeys)).toEqual([["margin"]]);
+
+      await tick(IDLE_KEEP_MS);
+      expect(opKeys(store.saved())).toEqual(["margin"]);
+      expect(store.open()).toEqual([]);
+      // Only the lost edit's turn is discarded.
+      expect(discardPaths()).toEqual([`/drafts/${turnIds()[0]}`]);
+      expect(turnIds()[1]).not.toBe(turnIds()[0]);
+    }
+  );
+
+  it("an op that never reached the API: the next edit starts a new draft and is saved", async () => {
+    const store = draftApi();
+    const drafts = api.s.override;
+    let down = true;
+    api.s.override = (c) => {
+      if (c.path === "/ops" && down) {
+        down = false;
+        return Promise.reject(new TypeError("Load failed"));
+      }
+      return drafts?.(c);
+    };
+    const h = await mount();
+    await selectHeading(h);
+    await styleSelected(h, "padding", "8px");
+    await tick();
+    expect(h.result.current.opError).toBe("Couldn't apply the change");
+    await styleSelected(h, "margin", "16px");
+    await tick(IDLE_KEEP_MS);
+    expect(opKeys(store.saved())).toEqual(["margin"]);
+    // The discard finds nothing, and says nothing about it.
+    expect(discardPaths()).toEqual([`/drafts/${turnIds()[0]}`]);
+    expect(h.result.current.notice).toBeNull();
+  });
+
+  it.each<[string, () => Reply | Promise<Reply>]>([
+    ["finds no draft (404)", () => ({ status: 404, body: {} })],
+    ["can't get through", () => Promise.reject(new TypeError("Load failed"))],
+    ["is never answered", noAnswer],
+  ])(
+    "a discard that %s: the next edit still lands in a new draft and is saved",
+    async (_, miss) => {
+      const store = draftApi();
+      const drafts = api.s.override;
+      api.s.override = (c) => (c.method === "DELETE" ? miss() : drafts?.(c));
+      const h = await loseFirstEdit(store);
+      // The discard holds up neither the refusal nor the next edit.
+      expect(h.result.current.opError).toBe("Couldn't apply the change");
+      await styleSelected(h, "margin", "16px");
+      await tick();
+      expect(h.result.current.canUndo).toBe(true);
+      await tick(IDLE_KEEP_MS);
+      expect(opKeys(store.saved())).toEqual(["margin"]);
+      // The draft left behind: the editor never writes to it or keeps it.
+      expect(store.open().map(opKeys)).toEqual([["padding"]]);
+      const [left, next] = turnIds();
+      expect(next).not.toBe(left);
+      expect(discardPaths()).toEqual([`/drafts/${left}`]);
+      expect(api.keeps().map((c) => c.path)).toEqual([`/drafts/${next}/keep`]);
+      await tick(EDITOR_TIMEOUT_MS);
+      expect(h.result.current.notice).toBeNull();
+      expect(api.discards()).toHaveLength(1);
+    }
+  );
+
+  it("the retry after a draft_limit keep loses its reply: the edit after it is applied and saved", async () => {
+    const store = draftApi();
+    const h = await mount();
+    await selectHeading(h);
+    await styleSelected(h, "textAlign", "center");
+    await tick();
+    const drafts = api.s.override;
+    let full = true;
+    api.s.override = (c) => {
+      if (c.path === "/ops" && full) {
+        full = false;
+        store.loseNext(noAnswer);
+        return { status: 422, body: { error: "draft_limit", message: "full" } };
+      }
+      return drafts?.(c);
+    };
+    await styleSelected(h, "padding", "8px");
+    await tick(EDITOR_TIMEOUT_MS);
+    await styleSelected(h, "margin", "16px");
+    await tick(IDLE_KEEP_MS);
+    expect(opKeys(store.saved())).toEqual(["textAlign", "margin"]);
+    expect(store.open()).toEqual([]);
+  });
+
+  it("a flush queued behind the lost edit resolves keep, so the view stays; the next is saved", async () => {
+    const store = draftApi();
+    const h = await mount();
+    await selectHeading(h);
+    store.loseNext(noAnswer);
+    await styleSelected(h, "padding", "8px");
+    let left: FlushResult | null = null;
+    await act(async () => {
+      h.result.current.flush().then((r) => {
+        left = r;
+      });
+    });
+    await tick(EDITOR_TIMEOUT_MS);
+    expect(left).toBe("keep");
+    expect(h.result.current.opError).toBe("Couldn't apply the change");
+    await expect(h.result.current.flush()).resolves.toBe("saved");
+  });
+
+  it("a flush called once the failure is showing is saved", async () => {
+    const h = await loseFirstEdit(draftApi());
+    await expect(h.result.current.flush()).resolves.toBe("saved");
+  });
+
+  it("an unmount before the lost reply discards nothing: nobody was told, so the draft stays", async () => {
+    const store = draftApi();
+    const h = await mount();
+    await selectHeading(h);
+    store.loseNext(noAnswer);
+    await styleSelected(h, "padding", "8px");
+    h.unmount();
+    await tick(EDITOR_TIMEOUT_MS);
+    expect(api.discards()).toEqual([]);
+    expect(store.open().map(opKeys)).toEqual([["padding"]]);
+  });
+
+  it("a refused op keeps the turnId and discards nothing", async () => {
+    draftApi();
+    const drafts = api.s.override;
+    api.s.override = (c) =>
+      c.path === "/ops"
+        ? { status: 429, body: { error: "rate_limited" } }
+        : drafts?.(c);
+    const h = await mount();
+    await selectHeading(h);
+    await styleSelected(h, "padding", "8px");
+    await styleSelected(h, "margin", "16px");
+    await tick();
+    expect(turnIds()[1]).toBe(turnIds()[0]);
+    expect(api.discards()).toEqual([]);
+  });
+
+  it("with a draft open, a lost reply keeps the draft: the next edit's 409 reads it", async () => {
+    const store = draftApi();
+    const h = await mount();
+    await selectHeading(h);
+    await styleSelected(h, "textAlign", "center");
+    await tick();
+    // No answer would take 10 s, and the idle keep would save the draft.
+    store.loseNext(LOST_REPLIES["a dropped connection"] as LostReply);
+    await styleSelected(h, "padding", "8px");
+    await tick();
+    await styleSelected(h, "margin", "16px");
+    await tick();
+    expect(api.trees().at(-1)?.path).toBe(`/tree?turnId=${turnIds()[0]}`);
+    expect(api.discards()).toEqual([]);
+    expect(store.open().map(opKeys)).toEqual([["textAlign", "padding"]]);
+  });
+});
+
 describe("useCanvasEditor text edits", () => {
   const RUNS = [
     { type: "text" as const, text: "Hello ", marks: [] },
@@ -3225,6 +3534,52 @@ describe("useCanvasEditor text edits", () => {
     expect(h.result.current.textEdit).toEqual({ phase: "refused", id });
   });
 
+  it("a first commit that times out after the API applied it is saved once when sent again", async () => {
+    const store = draftApi();
+    const h = await mount();
+    const frame = bindFrame(h);
+    store.loseNext(noAnswer);
+    await openEdit(h);
+    const id = block();
+    frame.enter(RUNS);
+    await tick(EDITOR_TIMEOUT_MS);
+    expect(frame.answers()).toEqual([
+      expect.objectContaining({
+        type: "wraps-canvas:refused",
+        id,
+        reason: COULDNT_SAVE,
+        retry: true,
+      }),
+    ]);
+    frame.enter(RUNS);
+    await tick();
+    expect(frame.answers().at(-1)).toEqual(
+      expect.objectContaining({ type: "wraps-canvas:saved", id })
+    );
+    await tick(IDLE_KEEP_MS);
+    expect(store.saved()).toEqual([{ op: "setInline", id, runs: RUNS }]);
+    expect(store.open()).toEqual([]);
+  });
+
+  it("a flush that drops a still-reading text edit, behind a lost first edit, resolves keep", async () => {
+    const store = draftApi();
+    const h = await mount();
+    bindFrame(h);
+    await selectHeading(h);
+    store.loseNext(noAnswer);
+    await styleSelected(h, "padding", "8px");
+    await openEdit(h);
+    expect(h.result.current.textEdit?.phase).toBe("pending");
+    let left: FlushResult | null = null;
+    await act(async () => {
+      h.result.current.flush().then((r) => {
+        left = r;
+      });
+    });
+    await tick(EDITOR_TIMEOUT_MS);
+    expect(left).toBe("keep");
+  });
+
   it("a finish the frame never answers refuses with Couldn't save: no cancel, no keep, flush resolves text", async () => {
     const h = await mount();
     const frame = bindFrame(h, "silent");
@@ -3808,9 +4163,10 @@ describe("useCanvasEditor text edits", () => {
     /**
      * Every exit still goes ahead: a save still out ends on its own (its
      * timeout at the latest), Escape closes an island, and then a flush
-     * resolves true.
+     * resolves true. A flush queued behind a save that is then lost with its
+     * turn (`lost`) says so, once.
      */
-    async function exitsWork(s: Session) {
+    async function exitsWork(s: Session, lost: boolean) {
       if (s.h.result.current.textEdit?.phase === "saving") {
         await tick(EDITOR_TIMEOUT_MS);
       }
@@ -3819,7 +4175,10 @@ describe("useCanvasEditor text edits", () => {
       const { done } = await flush(s);
       // A text read still out for a pending session gives up first.
       await tick(EDITOR_TIMEOUT_MS);
-      await expect(done).resolves.toBe("saved");
+      await expect(done).resolves.toBe(lost ? "keep" : "saved");
+      if (lost) {
+        await expect((await flush(s)).done).resolves.toBe("saved");
+      }
       expect(s.h.result.current.textEdit).toBeNull();
     }
 
@@ -3844,7 +4203,11 @@ describe("useCanvasEditor text edits", () => {
           return;
         }
         expect(settledOf(s)).toBe(settled);
-        await exitsWork(s);
+        // The island went with its save still out, and no reply ever comes.
+        const lost =
+          phase === "saving" &&
+          (event === "frame unbind" || event === "frame load");
+        await exitsWork(s, lost);
       }
     );
 
