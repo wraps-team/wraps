@@ -1,6 +1,9 @@
-// The expected sides were checked against renders: a side listed here moves when
-// written, and every one left out is covered, overridden, locked, or behind
-// `!`, a variant or an arbitrary property.
+// The rows of SECTIONS, SPREADS, ON_TAGS and OTHERS were checked against
+// renders: a side listed there moves when written. One left out is covered,
+// overridden or behind `!`, a variant or an arbitrary property; beside a spread
+// some are left out that would move, since the tree doesn't say what it holds.
+// The engine refuses the write of a side left out of QUARTERS. The locked and
+// computed-key rows were not rendered: a computed key drops the element.
 import { describe, expect, it } from "vitest";
 import {
   draggableSides,
@@ -67,7 +70,34 @@ const SECTIONS: [className: string, style: string, sides: string][] = [
   ["", "paddingTop: 5", ALL],
   ["", 'padding: "5%"', ALL],
 ];
-const BASE = 'const base = { padding: "10px" };\n';
+const declare = (base: string) => `const base = { ${base} };\n`;
+const BASE = declare('padding: "10px"');
+
+/** A spread puts its keys where it stands, ahead of whatever is written after it. */
+const SPREADS: [
+  base: string,
+  className: string,
+  style: string,
+  sides: string,
+][] = [
+  ['padding: "10px"', "px-6", "...base", "Top Bottom"],
+  ['padding: "10px"', "py-3", "...base", "Right Left"],
+  ['padding: "10px"', "px-6", 'paddingTop: "7px", ...base', "Bottom"],
+  ['padding: "10px"', "pt-4", '...base, paddingTop: "7px"', NO_TOP],
+  ['paddingTop: "5px"', "", '...base, padding: "10px"', ""],
+  ['paddingLeft: "5px"', "py-3", '...base, padding: "10px"', ""],
+  ['paddingBlock: "10px"', "pt-4 px-6", '...base, paddingTop: "7px"', "Bottom"],
+];
+
+/** The engine rewrites a one-side class by whole and half steps only. */
+const QUARTERS: [className: string, sides: string][] = [
+  ["pt-4.25", NO_TOP],
+  ["pl-4.75", "Top Right Bottom"],
+  ["pt-4.5", ALL],
+  ["pt-[4.25px]", ALL],
+  ["p-4.25", ALL],
+  ["px-4.25", ALL],
+];
 
 const TAGS = ["Heading", "Text", "Button", "Link"];
 const ON_TAGS: [props: string, sides: string][] = [
@@ -88,6 +118,19 @@ const OTHERS: [tag: string, jsx: (props: string) => string][] = [
 describe("draggableSides", () => {
   it.each(SECTIONS)("Section [%s] {%s} gives %s", (className, style, sides) => {
     expect(sidesOf(section(className, style), "Section", BASE)).toBe(sides);
+  });
+
+  it.each(SPREADS)(
+    "base { %s }, Section [%s] {%s} gives %s",
+    (base, className, style, sides) => {
+      expect(sidesOf(section(className, style), "Section", declare(base))).toBe(
+        sides
+      );
+    }
+  );
+
+  it.each(QUARTERS)("Section [%s] gives %s", (className, sides) => {
+    expect(sidesOf(section(className, ""), "Section")).toBe(sides);
   });
 
   it.each(TAGS.flatMap((tag) => ON_TAGS.map(([p, s]) => [tag, p, s] as const)))(

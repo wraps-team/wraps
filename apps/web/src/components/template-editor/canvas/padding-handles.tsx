@@ -137,7 +137,7 @@ function Guides({ pad, drag }: { pad: BlockPad; drag: Drag | null }) {
       ))}
       {drag ? (
         <div
-          className="absolute top-[min(var(--y),calc(100%-1.5rem))] left-[min(var(--x),calc(100%-3.5rem))] rounded bg-foreground px-1.5 py-0.5 font-mono text-background text-xs"
+          className="absolute top-[max(0px,min(var(--y),calc(100%-1.5rem)))] left-[max(0px,min(var(--x),calc(100%-3.5rem)))] rounded bg-foreground px-1.5 py-0.5 font-mono text-background text-xs"
           data-slot="padding-value"
           style={
             {
@@ -218,10 +218,9 @@ export function PaddingHandles({
   };
 
   /** Whether the dragged side of the dragged block still has its grip. */
-  const holds =
-    drag !== null &&
-    drag.path === path &&
-    grips.some((grip) => grip.side === drag.side);
+  const holds = (of: Drag) =>
+    of.path === path && grips.some((grip) => grip.side === of.side);
+  const held = drag !== null && holds(drag);
 
   const end = (write: boolean) => {
     const last = current.current;
@@ -246,10 +245,10 @@ export function PaddingHandles({
   latestEnd.current = end;
 
   useLayoutEffect(() => {
-    if (drag && !holds) {
+    if (drag && !held) {
       latestEnd.current(false);
     }
-  }, [drag, holds]);
+  }, [drag, held]);
 
   const dragging = drag !== null;
   useEffect(() => {
@@ -265,11 +264,18 @@ export function PaddingHandles({
       }
     };
     const onBlur = () => latestEnd.current(false);
+    // The press keeps its default, so a travel would select the page's text.
+    // WebKit then drags that selection at the next press, and hears no Escape.
+    const refuse = (e: Event) => e.preventDefault();
     window.addEventListener("keydown", onKeyDown, true);
     window.addEventListener("blur", onBlur);
+    window.addEventListener("selectstart", refuse, true);
+    window.addEventListener("dragstart", refuse, true);
     return () => {
       window.removeEventListener("keydown", onKeyDown, true);
       window.removeEventListener("blur", onBlur);
+      window.removeEventListener("selectstart", refuse, true);
+      window.removeEventListener("dragstart", refuse, true);
     };
   }, [dragging]);
 
@@ -299,7 +305,8 @@ export function PaddingHandles({
 
   // No `preventDefault` on the press: a field being typed in has to blur, and commit.
   const press = (side: Side) => (e: PointerEvent<HTMLDivElement>) => {
-    if (e.button !== 0 || current.current || path === null) {
+    // Control makes a primary press open the context menu on a Mac.
+    if (e.button !== 0 || e.ctrlKey || current.current || path === null) {
       return;
     }
     e.currentTarget.setPointerCapture(e.pointerId);
@@ -350,15 +357,22 @@ export function PaddingHandles({
           onPointerLeave={() => setHovered(false)}
           onPointerMove={(e) => {
             const last = ours(e);
-            if (last) {
-              update(moved(last, e));
+            if (!last) {
+              return;
             }
+            // The primary button is up and no release came.
+            // biome-ignore lint/suspicious/noBitwiseOperators: `buttons` is a bit field
+            if ((e.buttons & 1) === 0) {
+              end(false);
+              return;
+            }
+            update(moved(last, e));
           }}
           onPointerUp={(e) => {
             const last = ours(e);
             if (last) {
               current.current = moved(last, e);
-              end(holds);
+              end(holds(last));
             }
           }}
           style={boxStyle(box)}

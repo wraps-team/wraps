@@ -23,6 +23,7 @@ export function engineApi(first: ModuleSet) {
   const staged: { seq: number; before: ModuleSet }[] = [];
   let seq = 0;
   let held: Promise<Reply | undefined> | null = null;
+  let heldUndo: Promise<void> | null = null;
   let treeFails = 0;
   let treeDownUntil = 0;
   let opsSeen = 0;
@@ -88,6 +89,9 @@ export function engineApi(first: ModuleSet) {
       return reply;
     }
     if (path.endsWith("/undo")) {
+      const wait = heldUndo;
+      heldUndo = null;
+      await wait;
       if (gone === "undo") {
         return discard();
       }
@@ -189,6 +193,14 @@ export function engineApi(first: ModuleSet) {
     /** Fails the next `n` reads of the tree. */
     failTree(n: number) {
       treeFails = n;
+    },
+    /** Holds the next undo; the result releases it. */
+    holdUndo() {
+      let release!: () => void;
+      heldUndo = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      return () => act(async () => release());
     },
     /** Holds the next op; the result releases it, or answers it with `reply`. */
     hold() {

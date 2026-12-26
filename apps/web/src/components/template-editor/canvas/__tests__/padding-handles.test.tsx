@@ -75,8 +75,10 @@ const bands = () =>
 const takesPointer = (el: HTMLElement) =>
   el.classList.contains("pointer-events-auto");
 
+/** A pointer with its primary button down, as a press or a move under capture has it. */
 const at = (x: number, y: number) => ({
   button: 0,
+  buttons: 1,
   pointerId: 1,
   clientX: x,
   clientY: y,
@@ -269,6 +271,71 @@ describe("PaddingHandles", () => {
     expect(view.edit).not.toHaveBeenCalled();
   });
 
+  it("starts no drag on a press with Control, which opens the context menu on a Mac", () => {
+    const view = mount();
+    const el = grip("top");
+    fireEvent.pointerDown(el, { ...at(100, 100), ctrlKey: true });
+    move(el, 100, 130);
+    release(el, 100, 130);
+    expect(capture).not.toHaveBeenCalled();
+    expect(value()).toBeNull();
+    expect(view.edit).not.toHaveBeenCalled();
+  });
+
+  it("ends without a write on a move with the primary button up: its release was lost", () => {
+    const view = mount();
+    const el = grip("top");
+    press(el);
+    move(el, 100, 130);
+    fireEvent.pointerMove(el, { ...at(100, 140), buttons: 0 });
+    expect(value()).toBeNull();
+    // The next click starts a drag of its own, which writes nothing by itself.
+    press(el, 100, 140);
+    release(el, 100, 140);
+    expect(view.edit).not.toHaveBeenCalled();
+  });
+
+  it("leaves a drag to the pointer that began it", () => {
+    const view = mount();
+    const el = grip("top");
+    press(el);
+    move(el, 100, 130);
+    const other = (x: number, y: number) => ({ ...at(x, y), pointerId: 2 });
+    fireEvent.pointerDown(grip("bottom"), other(100, 100));
+    expect(capture).toHaveBeenCalledTimes(1);
+    fireEvent.pointerMove(el, other(100, 190));
+    fireEvent.pointerCancel(el, other(100, 190));
+    fireEvent.lostPointerCapture(el, { pointerId: 2 });
+    fireEvent.pointerUp(el, other(100, 190));
+    expect(value()).toBe("40px");
+    expect(view.edit).not.toHaveBeenCalled();
+    release(el, 100, 130);
+    expect(view.edit).toHaveBeenCalledTimes(1);
+    expect(view.ops()).toEqual(wrote("Top", 40));
+  });
+
+  it("clips the bands and the number to the frame, and neither takes a pointer", () => {
+    mount();
+    const el = grip("top");
+    press(el);
+    move(el, 100, 130);
+    const guides = [
+      ...document.querySelectorAll(
+        '[data-slot="padding-band"], [data-slot="padding-value"]'
+      ),
+    ];
+    expect(guides).toHaveLength(5);
+    const layer = el.closest('[data-slot="padding-handles"]') as HTMLElement;
+    expect(layer.classList.contains("pointer-events-none")).toBe(true);
+    for (const guide of guides) {
+      const clip = guide.closest(".overflow-hidden") as HTMLElement;
+      // The clip is the layer's own box, which lies over the frame.
+      expect(clip.classList.contains("inset-0")).toBe(true);
+      expect(clip.parentElement).toBe(layer);
+      expect(guide.closest(".pointer-events-auto")).toBeNull();
+    }
+  });
+
   it("starts a drag only with the primary button", () => {
     const view = mount();
     const el = grip("top");
@@ -311,6 +378,24 @@ describe("PaddingHandles", () => {
     release(grip("top"), 100, 140);
     expect(view.edit).not.toHaveBeenCalled();
   });
+
+  // A selection the pointer paints becomes a native drag at the next press, and no keydown is heard during one.
+  it.each(["selectstart", "dragstart"])(
+    "lets no %s through while dragging",
+    (type) => {
+      mount();
+      const goes = () =>
+        fireEvent(
+          document.body,
+          new Event(type, { bubbles: true, cancelable: true })
+        );
+      const el = grip("top");
+      press(el);
+      expect(goes()).toBe(false);
+      release(el, 100, 130);
+      expect(goes()).toBe(true);
+    }
+  );
 
   it("takes Escape for itself only while dragging", () => {
     mount();
@@ -512,6 +597,45 @@ describe("the grips in the Visual view", () => {
     expect(view.sent()).toEqual([
       expect.objectContaining({ key: "padding", value: "30px" }),
     ]);
+  });
+
+  it("comes back over the old padding after a refused write, with the inspector's error", async () => {
+    const view = await mount();
+    const send = view.hold();
+    drag("top", 0, 14);
+    await waitFor(() => expect(view.sent()).toHaveLength(1));
+    expect(grips()).toEqual([]);
+    await send({
+      status: 422,
+      body: { error: "invalid_op", message: "nope", opIndex: 0 },
+    });
+    await flush();
+    expect(screen.getByRole("alert").textContent).toBe("nope");
+    expect(sides()).toEqual(["top", "right", "bottom", "left"]);
+    // From the padding the block still has.
+    drag("top", 0, 6);
+    await waitFor(() => expect(view.sent()).toHaveLength(2));
+    expect(view.sent()[1]).toMatchObject({ value: "16px" });
+  });
+
+  it("is away while an Undo is out", async () => {
+    const view = await mount();
+    const before = srcdoc();
+    drag("top", 0, 14);
+    await view.rendered(before);
+    view.report(24);
+    expect(sides()).toHaveLength(4);
+    const answer = view.holdUndo();
+    const undo = screen.getByRole<HTMLButtonElement>("button", {
+      name: "Undo",
+    });
+    await waitFor(() => expect(undo.disabled).toBe(false));
+    fireEvent.click(undo);
+    await waitFor(() => expect(view.undos()).toBe(1));
+    expect(grips()).toEqual([]);
+    view.report(24);
+    expect(grips()).toEqual([]);
+    await answer();
   });
 
   it("is away while the insert menu is open, and while a text edit is wanted", async () => {

@@ -37,6 +37,8 @@ const UTILITY = /^(p[xytrblse]?)-/;
 const SPACES = /\s+/;
 const LEADING_BANG = /^!/;
 const ONE_SIDE = /^p[trbl]$/;
+/** The engine rewrites a one-side class by whole and half steps: `pt-4.25` it can't. */
+const ODD_STEP = /^p[trbl]-\d+\.(?!5$)/;
 /** Padding as an arbitrary property, behind a variant or not: `[padding:10px]`. */
 const ARBITRARY = /(^|:)!?\[padding/;
 
@@ -47,51 +49,60 @@ function coverKeys(side: Side): string[] {
   return ["padding", `padding${axis}`, `padding${axis}${edge}`];
 }
 
+/** The sides a class that sets `keys` reaches. */
+const reachedBy = (keys: string[]) =>
+  SIDES.filter((side) =>
+    [`padding${side}`, ...coverKeys(side)].some((key) => keys.includes(key))
+  );
+
 /**
- * The class list's padding in order, and the sides it hides: an arbitrary
- * property hides all four, and a class with `!` or behind a variant hides the
- * sides it covers.
+ * What one class adds to the padding, and the sides it hides: an arbitrary
+ * property hides all four, a class with `!` or behind a variant hides the sides
+ * it covers, and a one-side class the engine can't rewrite hides its own.
  */
-function readClasses(className: string) {
-  const entries: Entry[] = [];
-  const hidden = new Set<Side>();
-  for (const token of className.split(SPACES)) {
-    if (ARBITRARY.test(token)) {
-      for (const side of SIDES) {
-        hidden.add(side);
-      }
-      continue;
-    }
-    const variants = token.split(":");
-    const utility = variants.pop() ?? "";
-    const important = utility.startsWith("!") || utility.endsWith("!");
-    const name = UTILITY.exec(utility.replace(LEADING_BANG, ""))?.[1];
-    const keys = name ? UTILITIES[name] : undefined;
-    if (!(name && keys)) {
-      continue;
-    }
-    if (variants.length > 0 || important) {
-      for (const side of SIDES) {
-        const reach = [`padding${side}`, ...coverKeys(side)];
-        if (keys.some((key) => reach.includes(key))) {
-          hidden.add(side);
-        }
-      }
-      continue;
-    }
-    for (const key of keys) {
-      entries.push({ key, from: "class", own: ONE_SIDE.test(name) });
-    }
+function readClass(token: string): { sets: Entry[]; hides: readonly Side[] } {
+  if (ARBITRARY.test(token)) {
+    return { sets: [], hides: SIDES };
   }
-  return { entries, hidden };
+  const variants = token.split(":");
+  const utility = variants.pop() ?? "";
+  const bare = utility.replace(LEADING_BANG, "");
+  const name = UTILITY.exec(bare)?.[1];
+  const keys = name ? UTILITIES[name] : undefined;
+  if (!(name && keys)) {
+    return { sets: [], hides: [] };
+  }
+  const important = utility.startsWith("!") || utility.endsWith("!");
+  if (variants.length > 0 || important || ODD_STEP.test(bare)) {
+    return { sets: [], hides: reachedBy(keys) };
+  }
+  const own = ONE_SIDE.test(name);
+  return {
+    sets: keys.map((key) => ({ key, from: "class", own })),
+    hides: [],
+  };
 }
+
+/** The class list's padding in order, and the sides it hides. */
+function readClasses(className: string) {
+  const read = className.split(SPACES).map(readClass);
+  return {
+    entries: read.flatMap((r) => r.sets),
+    hidden: new Set(read.flatMap((r) => r.hides)),
+  };
+}
+
+/** A spread or a computed key in `style`. */
+const isUnknown = (e: Entry) =>
+  e.from === "inline" && (e.key === "..." || e.key === "?");
 
 /**
  * Whether a write of `padding<side>` would show. The render puts class tokens,
  * then inline entries, into one object: a key keeps the place where it first
  * appears and takes the last value, and the browser lets a later key win. The
  * write lands on the side's inline entry, else on its class token, else on a
- * new last inline entry.
+ * new last inline entry. A spread or a computed key puts keys the tree doesn't
+ * name where it stands: any of them may set the side or one that covers it.
  */
 function shows(entries: Entry[], side: Side): boolean {
   const key = `padding${side}`;
@@ -107,15 +118,18 @@ function shows(entries: Entry[], side: Side): boolean {
   }
   const first = entries.findIndex((e) => e.key === key);
   const place = first === -1 ? entries.length : first;
+  const unknown = entries.findIndex(isUnknown);
+  // Where the side may first appear, which decides what covers it.
+  const earliest = unknown === -1 ? place : Math.min(place, unknown);
   const covered = coverKeys(side).some(
-    (cover) => entries.findIndex((e) => e.key === cover) > place
+    (cover) => entries.findIndex((e) => e.key === cover) > earliest
   );
-  // A later value wins; a later spread or computed key may set this one.
+  // A later value wins; an unknown after the write or after the key's place may
+  // set this side or a cover.
   const overridden = entries.some(
     (e, i) =>
-      i > write &&
-      (e.key === key ||
-        (e.from === "inline" && (e.key === "..." || e.key === "?")))
+      (i > write && e.key === key) ||
+      (i > Math.min(write, place) && isUnknown(e))
   );
   return !(covered || overridden);
 }
