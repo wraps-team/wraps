@@ -138,7 +138,9 @@ function shows(entries: Entry[], side: Side): boolean {
  * The sides of a block's padding a drag can set: the inspector's field for the
  * side isn't locked, and the render would show what it writes. A `className`
  * that isn't a literal, spread props and padding classes without `<Tailwind>`
- * are not seen, as in the inspector.
+ * are not seen, as in the inspector. Nor is what a spread in `style` holds: when
+ * it sets a side and then `padding`, the side keeps its grip and the write
+ * doesn't show.
  */
 export function draggableSides(node: CanvasNode): Side[] {
   if (!takesStyle(node)) {

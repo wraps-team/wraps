@@ -585,7 +585,12 @@ describe("the grips in the Visual view", () => {
     });
     await waitFor(() => expect(view.sent()).toHaveLength(1));
     expect(grips()).toEqual([]);
-    fireEvent.pointerMove(el, { pointerId: 1, clientX: 500, clientY: 540 });
+    fireEvent.pointerMove(el, {
+      buttons: 1,
+      pointerId: 1,
+      clientX: 500,
+      clientY: 540,
+    });
     fireEvent.pointerUp(el, {
       button: 0,
       pointerId: 1,

@@ -1,7 +1,7 @@
 // The rows of SECTIONS, SPREADS, ON_TAGS and OTHERS were checked against
-// renders: a side listed there moves when written. One left out is covered,
-// overridden or behind `!`, a variant or an arbitrary property; beside a spread
-// some are left out that would move, since the tree doesn't say what it holds.
+// renders: a side listed there moves when written. One left out is covered or
+// overridden, or it is behind `!`, a variant, an arbitrary property or a spread,
+// where some are left out that would move: the rule doesn't read what those do.
 // The engine refuses the write of a side left out of QUARTERS. The locked and
 // computed-key rows were not rendered: a computed key drops the element.
 import { describe, expect, it } from "vitest";
