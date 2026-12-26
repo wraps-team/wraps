@@ -9,6 +9,7 @@ export const GESTURES = [
   "real-outline",
   "real-slash",
   "real-padding",
+  "real-columns",
 ];
 export const SCENARIOS = [
   "rich-text",
@@ -17,6 +18,7 @@ export const SCENARIOS = [
   "slash",
   "toolbar",
   "padding",
+  "columns",
   ...GESTURES,
 ];
 const COMMANDS = ["serve", "setup", "run", "stop"];

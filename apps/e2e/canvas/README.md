@@ -86,10 +86,12 @@ A double-click on an item of the insert menu is left as it is: two clicks land t
 | `slash` | The `/` insert menu: where it opens, what it inserts, where focus goes, when it stays shut |
 | `toolbar` | The toolbar over the selected block: its place, each action and its Undo, what stays clickable around it, when it is away, where focus goes |
 | `padding` | The grips that set the selected block's padding: a drag of each side and its Undo, when nothing is sent, which sides have a grip, and what stays clickable around them |
+| `columns` | The grips on the edges between a Row's columns: a drag and its Undo, which Rows have them, the 5% limit, both preview widths and a change of width mid-drag, clicks beside a grip, and how they sit with the padding grips and `/` |
 | `real-inspector` | A press on another block with a value typed but not sent, and focus after a column width is set |
 | `real-outline` | Picked-up rows against presses into the canvas and another window, keyboard moves, a held drag |
 | `real-slash` | Where focus goes around the insert menu, and a real double-click opening the text editor |
 | `real-padding` | A padding drag over the frame and out of its pane, where focus goes around it, and real double-clicks past the grips |
+| `real-columns` | A column drag over the frame, where focus goes around it, one Undo, and a double-click beside a grip |
 
 The `real-*` scenarios run in `firefox-installed` alone. They drive Firefox over WebDriver BiDi with no Playwright between,
 so each gesture is the browser's own. They don't check Firefox's quick find on `/`: headless Firefox has no quick find bar.
@@ -104,7 +106,8 @@ so each gesture is the browser's own. They don't check Firefox's quick find on `
 | `slash` | required | required | information | required |
 | `toolbar` | required | required | information | required |
 | `padding` | required | required | information | required |
-| `real-inspector`, `real-outline`, `real-slash`, `real-padding` | not run | not run | not run | required |
+| `columns` | required | required | information | required |
+| `real-inspector`, `real-outline`, `real-slash`, `real-padding`, `real-columns` | not run | not run | not run | required |
 
 `firefox` is Playwright's build, not the Firefox people run. A scenario's result there is information, not a gate, once
 `firefox-installed` has passed that scenario in full three runs in a row. `run` still exits non-zero when it fails.

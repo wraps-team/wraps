@@ -6,29 +6,15 @@ import {
   ToggleGroupItem,
 } from "@wraps/ui/components/ui/toggle-group";
 import { type CanvasNode, type CanvasTree, pathOf } from "./canvas-api";
-import { nodeById, placementOf } from "./insert-items";
+import { columnsOf, columnsRow, MAX_COLUMNS } from "./column-drag";
 import { CommitInput } from "./inspector-fields";
 import type { CanvasEdit, EditOptions } from "./use-canvas-editor";
 
-/** The `setColumns` op takes 1 to 4. */
-const COUNTS = ["1", "2", "3", "4"];
+/** The column counts on offer: 1 to as many as `setColumns` takes. */
+const COUNTS = Array.from({ length: MAX_COLUMNS }, (_, i) => `${i + 1}`);
 const TOO_MANY = `Widths can be set for up to ${COUNTS.length} columns.`;
 const PERCENT = /^(\d+(?:\.\d+)?)%$/;
 const WHOLE = /^(\d{1,3})%?$/;
-
-/** The `<Row>` whose columns the selected block shows: itself, or a `<Column>`'s. */
-export function columnsRow(
-  tree: CanvasTree,
-  node: CanvasNode
-): CanvasNode | null {
-  const row = node.tag === "Column" ? placementOf(tree, node.id)?.parent : node;
-  return row?.kind === "element" && row.tag === "Row" ? row : null;
-}
-
-const columnsOf = (tree: CanvasTree, row: CanvasNode): CanvasNode[] =>
-  row.childIds
-    .map((id) => nodeById(tree, id))
-    .filter((n): n is CanvasNode => n?.tag === "Column");
 
 /** Whole percents that add to 100, the remainder on the last. */
 function equalWidths(count: number): number[] {
