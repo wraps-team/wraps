@@ -36,8 +36,8 @@ const STARTER_SOURCE = `import { Body, Container, Head, Html, Tailwind, Text } f
 export default function Email() {
   return (
     <Html>
-      <Head />
       <Tailwind>
+        <Head />
         <Body className="bg-background font-sans">
           <Container className="mx-auto max-w-[600px] py-10">
             <Text className="text-foreground text-base">

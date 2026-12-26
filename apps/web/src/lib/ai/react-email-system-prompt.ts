@@ -62,9 +62,9 @@ type Props = {
 export default function MyEmail({ firstName, actionUrl }: Props) {
   return (
     <Html>
-      <Head />
-      <Preview>{previewText}</Preview>
       <Tailwind>
+        <Head />
+        <Preview>{previewText}</Preview>
         <Body className="bg-[#f6f9fc] font-sans">
           <Container className="mx-auto max-w-[580px] py-10">
             {/* Email content here */}
@@ -80,7 +80,7 @@ export default function MyEmail({ firstName, actionUrl }: Props) {
 
 ### Layout
 - **Html** - Root wrapper. Always use as outermost element.
-- **Head** - Goes inside Html, before Body. Self-closing.
+- **Head** - Goes inside Tailwind, before Body. Self-closing.
 - **Preview** - Preheader text shown in inbox. \`<Preview>text</Preview>\`
 - **Body** - Wraps all visible content. Use className for bg color + font.
 - **Container** - Centers content. \`className="mx-auto max-w-[580px]"\`
@@ -96,7 +96,7 @@ export default function MyEmail({ firstName, actionUrl }: Props) {
 - **Hr** - Horizontal rule. \`<Hr className="border-gray-200" />\`
 
 ### Utility
-- **Tailwind** - Wraps Body to enable Tailwind CSS classes. Always include this.
+- **Tailwind** - Wraps Head, Preview and Body to enable Tailwind CSS classes. Always include this.
 
 ## Tailwind CSS
 All styling uses Tailwind CSS classes via the \`<Tailwind>\` wrapper. Common patterns:
@@ -107,7 +107,7 @@ All styling uses Tailwind CSS classes via the \`<Tailwind>\` wrapper. Common pat
 - Border: \`rounded-lg\`, \`rounded-md\`, \`border-gray-200\`
 - Effects: \`no-underline\`, \`underline\`
 
-**CRITICAL: Do NOT use pseudo-class or responsive Tailwind classes** such as \`hover:\`, \`focus:\`, \`active:\`, \`group-hover:\`, \`sm:\`, \`md:\`, \`lg:\`, etc. These cannot be inlined: React Email leaves them in a \`<style>\` block, and email clients do not support CSS pseudo-classes or media queries reliably, so in many inboxes they do nothing. Use only static utility classes.
+**CRITICAL: Do NOT use pseudo-class or responsive Tailwind classes** such as \`hover:\`, \`focus:\`, \`active:\`, \`group-hover:\`, \`sm:\`, \`md:\`, \`lg:\`, etc. These cannot be inlined. They go in a \`<style>\` block, which needs \`<Head />\` inside \`<Tailwind>\` or the template fails to compile, and many email clients ignore them. Use only static utility classes.
 
 ## Variable Syntax
 Props are passed to the component function. When rendered, they produce \`{{variableName}}\` handlebars placeholders for AWS SES.
@@ -143,7 +143,7 @@ ${brandKit.logoUrl ? `- Logo URL: ${brandKit.logoUrl}` : ""}
 }
 
 ## Email Best Practices
-1. Always wrap in Html > Head + Tailwind > Body > Container
+1. Always wrap in Html > Tailwind > Head + Body > Container
 2. Use clear hierarchy with Heading and Text
 3. Include a prominent CTA Button
 4. For marketing emails, include an unsubscribe link in the footer
