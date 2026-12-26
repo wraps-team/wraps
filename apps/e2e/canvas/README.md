@@ -110,6 +110,10 @@ fails both today: dropping it for `inspector` would lose the only browser run th
 "while a text edit is open, saving or refused, edit and undo are refused and edit requests ignored" covers that such an edit
 is refused. It opens no popup, so it doesn't cover the control showing the old value and closing.
 
+`slash`'s "double-click on an item" check is two clicks in `firefox-installed`, so dropping Playwright's Firefox for `slash`
+loses the only Firefox run that double-clicks a menu item. `chromium` and `webkit` still test it as a double-click;
+`real-slash`'s double-click is on canvas text.
+
 Playwright's Firefox can lose the canvas frame (`FRAME EVAL about:srcdoc evaluate hung`), so a run may need repeating. Names it
 can't test are in each scenario's `.checks.json` under `skip`, with the reason.
 
