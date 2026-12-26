@@ -302,7 +302,8 @@ type Options = {
  * - `text`: a refused text edit, still open in the island with the person's
  *   text (it ends when they fix it or press Escape);
  * - `lost`: the text edit it waited on was lost with its frame;
- * - `keep`: the draft's keep didn't land (or its template didn't reload).
+ * - `keep`: the draft's keep didn't land (or its template didn't reload), or
+ *   an edit it waited behind was dropped with its turn (see `abandonTurn`).
  */
 export type FlushResult = "saved" | "text" | "lost" | "keep";
 
@@ -426,6 +427,8 @@ function createSession(queryClient: QueryClient, initial: Options) {
 
   let turnId = newTurnId();
   let open = false;
+  // Counts the turns abandoned (see `abandonTurn`), for `flush`.
+  let abandonedTurns = 0;
   let seqs: number[] = [];
   let bundleHash: string | null = null;
   let queue: Promise<unknown> = Promise.resolve();
@@ -519,6 +522,7 @@ function createSession(queryClient: QueryClient, initial: Options) {
       return;
     }
     const abandoned = turnId;
+    abandonedTurns += 1;
     endTurn();
     callEditor(url(`/drafts/${encodeURIComponent(abandoned)}`), {
       method: "DELETE",
@@ -1598,12 +1602,16 @@ function createSession(queryClient: QueryClient, initial: Options) {
      * Saves an open text edit (see `finishText`), then keeps the open draft;
      * resolves what is left unsaved (see `FlushResult`, and `keepTask`). A
      * text edit that isn't saved makes it resolve without keeping: the island
-     * stays open with the text, and the caller stops.
+     * stays open with the text, and the caller stops. An edit dropped while it
+     * waited (see `abandonTurn`) resolves "keep" too: leaving the view would
+     * hide that it wasn't applied.
      */
     flush(): Promise<FlushResult> {
+      const before = abandonedTurns;
       const keepDraft = () =>
         enqueue(() => keepTask(false)).then(
-          (kept): FlushResult => (kept ? "saved" : "keep")
+          (kept): FlushResult =>
+            kept && abandonedTurns === before ? "saved" : "keep"
         );
       if (!text) {
         // Queued now, so an edit made after it queues behind it.

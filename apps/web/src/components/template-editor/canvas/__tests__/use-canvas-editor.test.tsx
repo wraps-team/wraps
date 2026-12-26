@@ -2279,6 +2279,41 @@ describe("useCanvasEditor, a first edit whose reply is lost", () => {
     expect(store.open()).toEqual([]);
   });
 
+  it("a flush queued behind the lost edit resolves keep, so the view stays; the next is saved", async () => {
+    const store = draftApi();
+    const h = await mount();
+    await selectHeading(h);
+    store.loseNext(noAnswer);
+    await styleSelected(h, "padding", "8px");
+    let left: FlushResult | null = null;
+    await act(async () => {
+      h.result.current.flush().then((r) => {
+        left = r;
+      });
+    });
+    await tick(EDITOR_TIMEOUT_MS);
+    expect(left).toBe("keep");
+    expect(h.result.current.opError).toBe("Couldn't apply the change");
+    await expect(h.result.current.flush()).resolves.toBe("saved");
+  });
+
+  it("a flush called once the failure is showing is saved", async () => {
+    const h = await loseFirstEdit(draftApi());
+    await expect(h.result.current.flush()).resolves.toBe("saved");
+  });
+
+  it("an unmount before the lost reply discards nothing: nobody was told, so the draft stays", async () => {
+    const store = draftApi();
+    const h = await mount();
+    await selectHeading(h);
+    store.loseNext(noAnswer);
+    await styleSelected(h, "padding", "8px");
+    h.unmount();
+    await tick(EDITOR_TIMEOUT_MS);
+    expect(api.discards()).toEqual([]);
+    expect(store.open().map(opKeys)).toEqual([["padding"]]);
+  });
+
   it("a refused op keeps the turnId and discards nothing", async () => {
     draftApi();
     const drafts = api.s.override;
@@ -3526,6 +3561,25 @@ describe("useCanvasEditor text edits", () => {
     expect(store.open()).toEqual([]);
   });
 
+  it("a flush that drops a still-reading text edit, behind a lost first edit, resolves keep", async () => {
+    const store = draftApi();
+    const h = await mount();
+    bindFrame(h);
+    await selectHeading(h);
+    store.loseNext(noAnswer);
+    await styleSelected(h, "padding", "8px");
+    await openEdit(h);
+    expect(h.result.current.textEdit?.phase).toBe("pending");
+    let left: FlushResult | null = null;
+    await act(async () => {
+      h.result.current.flush().then((r) => {
+        left = r;
+      });
+    });
+    await tick(EDITOR_TIMEOUT_MS);
+    expect(left).toBe("keep");
+  });
+
   it("a finish the frame never answers refuses with Couldn't save: no cancel, no keep, flush resolves text", async () => {
     const h = await mount();
     const frame = bindFrame(h, "silent");
@@ -4109,9 +4163,10 @@ describe("useCanvasEditor text edits", () => {
     /**
      * Every exit still goes ahead: a save still out ends on its own (its
      * timeout at the latest), Escape closes an island, and then a flush
-     * resolves true.
+     * resolves true. A flush queued behind a save that is then lost with its
+     * turn (`lost`) says so, once.
      */
-    async function exitsWork(s: Session) {
+    async function exitsWork(s: Session, lost: boolean) {
       if (s.h.result.current.textEdit?.phase === "saving") {
         await tick(EDITOR_TIMEOUT_MS);
       }
@@ -4120,7 +4175,10 @@ describe("useCanvasEditor text edits", () => {
       const { done } = await flush(s);
       // A text read still out for a pending session gives up first.
       await tick(EDITOR_TIMEOUT_MS);
-      await expect(done).resolves.toBe("saved");
+      await expect(done).resolves.toBe(lost ? "keep" : "saved");
+      if (lost) {
+        await expect((await flush(s)).done).resolves.toBe("saved");
+      }
       expect(s.h.result.current.textEdit).toBeNull();
     }
 
@@ -4145,7 +4203,11 @@ describe("useCanvasEditor text edits", () => {
           return;
         }
         expect(settledOf(s)).toBe(settled);
-        await exitsWork(s);
+        // The island went with its save still out, and no reply ever comes.
+        const lost =
+          phase === "saving" &&
+          (event === "frame unbind" || event === "frame load");
+        await exitsWork(s, lost);
       }
     );
 
