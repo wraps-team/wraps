@@ -40,6 +40,7 @@ type CanvasViewProps = {
   templateId: string;
   /** After each keep: the editor reloads the template so Code and AI see it. */
   onKept: (result: KeepResult) => Promise<boolean> | boolean;
+  onNothingToKeep?: () => void;
   /** Set to the canvas's flush while mounted; a view switch awaits it. */
   flushRef: RefObject<(() => Promise<FlushResult>) | null>;
   /**
@@ -66,6 +67,7 @@ export function CanvasView({
   orgSlug,
   templateId,
   onKept,
+  onNothingToKeep,
   flushRef,
   onRefusedTextEnded,
   onOpenCode,
@@ -76,6 +78,7 @@ export function CanvasView({
     orgSlug,
     templateId,
     onKept,
+    onNothingToKeep,
     onRefusedTextEnded,
   });
   const [device, setDevice] = useState<Device>("desktop");

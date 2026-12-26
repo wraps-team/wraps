@@ -227,7 +227,7 @@ import {
   usePublishTemplate,
 } from "@/hooks/use-template-queries";
 import { BLANK_EMAIL_SOURCE } from "@/lib/starter-templates";
-import { EDITOR_TIMEOUT_MS } from "../canvas/canvas-api";
+import { canvasKeys, EDITOR_TIMEOUT_MS } from "../canvas/canvas-api";
 import {
   COULDNT_SAVE,
   IDLE_KEEP_MS,
@@ -347,8 +347,10 @@ function stubApi(
   };
 }
 
-function renderEditor(loaded: Template = template) {
-  const queryClient = new QueryClient();
+function renderEditor(
+  loaded: Template = template,
+  queryClient = new QueryClient()
+) {
   queryClient.setQueryData(["templates", "detail", "acme", "t1"], loaded);
   return render(
     <QueryClientProvider client={queryClient}>
@@ -500,13 +502,190 @@ describe("CodeTemplateEditor: the Visual view", () => {
     expect(screen.getByRole("button", { name: "Open in Code" })).toBeTruthy();
   });
 
-  it("opens on Design when the tree can't be read", async () => {
-    stubApi(() =>
-      Promise.resolve(json(422, { error: "unsupported_template" }))
+  it.each<[number, string]>([
+    [422, "unsupported_template"],
+    [404, "not_found"],
+  ])(
+    "opens on Design after one read when the API says it can't be read (%i)",
+    async (status, error) => {
+      const api = stubApi(() => Promise.resolve(json(status, { error })));
+      renderEditor();
+      await screen.findByText("AI panel");
+      await waitFor(() => expect(currentView()).toBe("design"));
+      // Past the wait before a second read.
+      await act(() => new Promise((resolve) => setTimeout(resolve, 700)));
+      expect(api.of((c) => c.url.includes("/editor/tree"))).toHaveLength(1);
+      expect(toast.error).not.toHaveBeenCalled();
+    }
+  );
+
+  /** A tree route that fails `failures` reads with `failed`, then answers. */
+  function treeFailing(failures: number, failed: () => Promise<Response>) {
+    let reads = 0;
+    return () => {
+      reads += 1;
+      return reads <= failures
+        ? failed()
+        : Promise.resolve(json(200, editableTree));
+    };
+  }
+
+  const NO_ANSWER: [string, () => Promise<Response>][] = [
+    [
+      "a dropped connection",
+      () => Promise.reject(new TypeError("Load failed")),
+    ],
+    ["a 502", async () => json(502, { error: "Failed to reach the API" })],
+    ["a 429", async () => json(429, { error: "rate_limited" })],
+    ["a 200 that doesn't parse", async () => json(200, {})],
+  ];
+
+  it.each(NO_ANSWER)(
+    "reads the tree again after %s, and opens on Visual",
+    async (_, failed) => {
+      stubApi(treeFailing(1, failed));
+      renderEditor();
+      await waitFor(() => expect(currentView()).toBe("visual"), {
+        timeout: 3000,
+      });
+      expect(await screen.findByTitle("Template canvas")).toBeTruthy();
+      expect(toast.error).not.toHaveBeenCalled();
+    }
+  );
+
+  it("opens on Visual when the first read is never answered and the second is", async () => {
+    vi.useFakeTimers();
+    try {
+      stubApi(treeFailing(1, () => new Promise<Response>(() => undefined)));
+      renderEditor();
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(EDITOR_TIMEOUT_MS + 1000);
+      });
+      expect(currentView()).toBe("visual");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("opens on Design and says why when neither read is answered; Visual reads again", async () => {
+    const api = stubApi(
+      treeFailing(2, async () => json(502, { error: "Failed to reach" }))
     );
     renderEditor();
-    await screen.findByText("AI panel");
-    await waitFor(() => expect(currentView()).toBe("design"));
+    await waitFor(() => expect(toast.error).toHaveBeenCalledTimes(1), {
+      timeout: 3000,
+    });
+    expect(vi.mocked(toast.error).mock.calls[0]?.[0]).toBe(
+      "Couldn't open the visual editor"
+    );
+    expect(currentView()).toBe("design");
+    expect(api.of((c) => c.url.includes("/editor/tree"))).toHaveLength(2);
+
+    fireEvent.click(screen.getByText("tab visual"));
+    expect(await screen.findByTitle("Template canvas")).toBeTruthy();
+  });
+
+  // The query client outlives the editor, and its cache with it.
+  it("opened again after both reads failed, waits for the new read before choosing", async () => {
+    let down = true;
+    stubApi(() =>
+      Promise.resolve(down ? json(502, {}) : json(200, editableTree))
+    );
+    const client = new QueryClient();
+    const first = renderEditor(template, client);
+    await waitFor(() => expect(toast.error).toHaveBeenCalledTimes(1), {
+      timeout: 3000,
+    });
+    first.unmount();
+    vi.mocked(toast.error).mockClear();
+
+    down = false;
+    renderEditor(template, client);
+    await waitFor(() => expect(currentView()).toBe("visual"), {
+      timeout: 3000,
+    });
+    expect(toast.error).not.toHaveBeenCalled();
+  });
+
+  it("opened again after a later read failed, opens on Visual without saying it couldn't", async () => {
+    let down = false;
+    stubApi(() =>
+      Promise.resolve(down ? json(502, {}) : json(200, editableTree))
+    );
+    const client = new QueryClient();
+    const first = renderEditor(template, client);
+    expect(await screen.findByTitle("Template canvas")).toBeTruthy();
+    down = true;
+    // The tab-return read.
+    await act(async () => {
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    const key = canvasKeys.tree("acme", "t1", null);
+    await waitFor(() =>
+      expect(client.getQueryState(key)?.status).toBe("error")
+    );
+    first.unmount();
+
+    renderEditor(template, client);
+    await waitFor(() => expect(currentView()).toBe("visual"));
+    expect(toast.error).not.toHaveBeenCalled();
+  });
+
+  it.each<[string, () => void]>([
+    [
+      "a press in the Design panel",
+      () => fireEvent.pointerDown(screen.getByText("AI panel")),
+    ],
+    [
+      "a key in the Design panel",
+      () => fireEvent.keyDown(screen.getByText("apply proposal"), { key: "a" }),
+    ],
+    [
+      "a click on the Design tab",
+      () => fireEvent.click(screen.getByText("tab design")),
+    ],
+  ])(
+    "%s before the tree arrives picks Design, and the panel stays",
+    async (_, pick) => {
+      let answer: (r: Response) => void = () => undefined;
+      stubApi(
+        () =>
+          new Promise<Response>((resolve) => {
+            answer = resolve;
+          })
+      );
+      const client = new QueryClient();
+      renderEditor(template, client);
+      const panel = screen.getByText("AI panel");
+      await act(async () => pick());
+      await act(async () => answer(json(200, editableTree)));
+      const key = canvasKeys.tree("acme", "t1", null);
+      await waitFor(() =>
+        expect(client.getQueryState(key)?.status).toBe("success")
+      );
+      await act(async () => {});
+      expect(currentView()).toBe("design");
+      expect(screen.getByText("AI panel")).toBe(panel);
+    }
+  );
+
+  it("keeps a tab picked while the tree is being read again", async () => {
+    let answer: (r: Response) => void = () => undefined;
+    let reads = 0;
+    stubApi(() => {
+      reads += 1;
+      return reads === 1
+        ? Promise.resolve(json(502, {}))
+        : new Promise<Response>((resolve) => {
+            answer = resolve;
+          });
+    });
+    renderEditor();
+    await waitFor(() => expect(reads).toBe(2), { timeout: 3000 });
+    fireEvent.click(screen.getByText("tab code"));
+    await act(async () => answer(json(200, editableTree)));
+    expect(currentView()).toBe("code");
+    expect(toast.error).not.toHaveBeenCalled();
   });
 
   it("keeps a tab picked before the tree arrives", async () => {
@@ -665,6 +844,125 @@ describe("CodeTemplateEditor: the Visual view", () => {
     }
   });
 
+  /** `stubApi`, with an undo that takes back the draft's only change. */
+  function withUndo() {
+    const answered = globalThis.fetch;
+    vi.stubGlobal("fetch", async (url: string, init?: RequestInit) =>
+      url.endsWith("/undo")
+        ? json(200, { seq: 2, bundleHash: "bh-1", lastSeq: null })
+        : answered(url, init)
+    );
+  }
+
+  /** The canvas's next edit, undone, and the idle keep that drops its draft. */
+  async function editUndoAndIdle(sent: () => number) {
+    const before = sent();
+    fireEvent.click(screen.getByRole("button", { name: "Align right" }));
+    await waitFor(() => expect(sent()).toBe(before + 1));
+    const undo = screen.getByRole("button", { name: "Undo" });
+    await waitFor(() =>
+      expect((undo as HTMLButtonElement).disabled).toBe(false)
+    );
+    fireEvent.click(undo);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(IDLE_KEEP_MS);
+    });
+  }
+
+  it("the Save failed of a switch clears once every change after it is undone", async () => {
+    let drop: () => void = () => undefined;
+    let sent = 0;
+    const api = stubApi(editableTree, undefined, () => {
+      sent += 1;
+      return sent === 1
+        ? new Promise<Response>((_, reject) => {
+            drop = () => reject(new TypeError("Load failed"));
+          })
+        : Promise.resolve(json(200, { seq: 2, turnId: "t", bundleHash: "b2" }));
+    });
+    withUndo();
+    renderEditor();
+    await centreHeading(api);
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      fireEvent.click(screen.getByText("tab code"));
+      await waitFor(() => expect(saveStatus()).toBe("saving"));
+      await act(async () => drop());
+      await waitFor(() => expect(saveStatus()).toBe("error"));
+
+      await editUndoAndIdle(() => sent);
+      await waitFor(() => expect(saveStatus()).toBe("saved"));
+      expect(api.of((c) => c.method === "DELETE").length).toBeGreaterThan(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("another save's Save failed stays when the canvas drops an undone draft", async () => {
+    let sent = 0;
+    stubApi(
+      editableTree,
+      undefined,
+      () => {
+        sent += 1;
+        return Promise.resolve(
+          json(200, { seq: 2, turnId: "t", bundleHash: "b2" })
+        );
+      },
+      async () => json(500, { error: "nope" })
+    );
+    withUndo();
+    renderEditor();
+    expect(await screen.findByTitle("Template canvas")).toBeTruthy();
+    fireEvent.click(screen.getByText("tab design"));
+    fireEvent.click(await screen.findByText("apply proposal"));
+    await waitFor(() => expect(saveStatus()).toBe("error"));
+    fireEvent.click(screen.getByText("tab visual"));
+    const frame = (await screen.findByTitle(
+      "Template canvas"
+    )) as HTMLIFrameElement;
+    fromFrame(frame, { type: "wraps-canvas:select", id: "0.0#h" });
+    await screen.findByRole("button", { name: "Align right" });
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      await editUndoAndIdle(() => sent);
+      expect(saveStatus()).toBe("error");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("a switch made with a second edit queued behind a lost first one says why it stays on Visual", async () => {
+    let drop: () => void = () => undefined;
+    let sent = 0;
+    stubApi(editableTree, undefined, () => {
+      sent += 1;
+      return sent === 1
+        ? new Promise<Response>((_, reject) => {
+            drop = () => reject(new TypeError("Load failed"));
+          })
+        : Promise.resolve(json(200, { seq: 2, turnId: "t", bundleHash: "b2" }));
+    });
+    renderEditor();
+    const frame = (await screen.findByTitle(
+      "Template canvas"
+    )) as HTMLIFrameElement;
+    fromFrame(frame, { type: "wraps-canvas:select", id: "0.0#h" });
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Align center" })
+    );
+    await waitFor(() => expect(sent).toBe(1));
+    fireEvent.click(screen.getByRole("button", { name: "Align right" }));
+    fireEvent.click(screen.getByText("tab code"));
+    await waitFor(() => expect(saveStatus()).toBe("saving"));
+    await act(async () => drop());
+
+    await waitFor(() => expect(saveStatus()).toBe("error"));
+    expect(sent).toBe(2);
+    expect(currentView()).toBe("visual");
+    expect(screen.getByText("Couldn't apply the change")).toBeTruthy();
+  });
+
   it("Publish and Send test keep the canvas draft first, and stop when it didn't land", async () => {
     const publish = usePublishTemplate("acme", "t1").mutateAsync as ReturnType<
       typeof vi.fn
@@ -765,11 +1063,12 @@ describe("CodeTemplateEditor: the Visual view", () => {
         "*",
       ],
     ]);
+    // The shell hears of the refusal a step after the notice renders.
+    await waitFor(() => expect(saveStatus()).toBe("error"));
     expect(publish).not.toHaveBeenCalled();
     expect(commands("wraps-canvas:finish")).toHaveLength(1);
     expect(commands("wraps-canvas:cancel")).toHaveLength(0);
     expect(keepsOf(api)).toHaveLength(0);
-    expect(saveStatus()).toBe("error");
   });
 
   describe("a text edit the engine refused stops every exit, and the island keeps the text", () => {

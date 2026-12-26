@@ -1029,6 +1029,96 @@ describe("useCanvasEditor", () => {
     expect(h.onKept).toHaveBeenCalledTimes(1);
   });
 
+  describe("a keep's retry after a 429 waits for what the person did since", () => {
+    /** Three edits landed, and the idle keep got a 429: it retries in 10 s. */
+    async function retrying(keeps = 1) {
+      const h = await mount();
+      await selectHeading(h);
+      for (let i = 0; i < 3; i++) {
+        await styleSelected(h, "textAlign", "center");
+      }
+      await tick();
+      let limited = keeps;
+      api.s.override = (c) => {
+        if (c.path.endsWith("/keep") && limited > 0) {
+          limited -= 1;
+          return { status: 429, body: {} };
+        }
+        return undefined;
+      };
+      await tick(IDLE_KEEP_MS);
+      expect(api.keeps()).toHaveLength(1);
+      return h;
+    }
+
+    /** The retried keep comes 5 s after what just landed, and not before. */
+    async function keptFiveSecondsLater(h: Hook, since = 0) {
+      await tick(IDLE_KEEP_MS - since - 1);
+      expect(api.keeps()).toHaveLength(1);
+      expect(h.result.current.canUndo).toBe(true);
+      await tick(1);
+      expect(api.keeps()).toHaveLength(2);
+      expect(h.onKept).toHaveBeenCalledTimes(1);
+    }
+
+    it.each<keyof typeof SECOND>(["edit", "undo"])(
+      "an %s landed 9 s in: no keep until 5 s after it",
+      async (name) => {
+        const h = await retrying();
+        await tick(KEEP_RETRY_MS - 1000);
+        await SECOND[name].run(h);
+        await tick();
+        // The retry's time.
+        await tick(1000);
+        expect(api.keeps()).toHaveLength(1);
+        await keptFiveSecondsLater(h, 1000);
+      }
+    );
+
+    it.each<keyof typeof SECOND>(["edit", "undo"])(
+      "an %s still out when the retry is due: no keep until 5 s after it lands",
+      async (name) => {
+        const h = await retrying();
+        await tick(KEEP_RETRY_MS - 1000);
+        const reply = holdNext(SECOND[name].match);
+        await SECOND[name].run(h);
+        await tick(3000);
+        await act(async () => reply());
+        await tick();
+        expect(api.keeps()).toHaveLength(1);
+        await keptFiveSecondsLater(h);
+      }
+    );
+
+    it("an edit that fails after the retry was due: the draft is still kept", async () => {
+      const h = await retrying();
+      await tick(KEEP_RETRY_MS - 1000);
+      const reply = holdNext(isOps);
+      await SECOND.edit.run(h);
+      await tick(3000);
+      await act(async () => reply({ status: 500, body: {} }));
+      await tick(IDLE_KEEP_MS);
+      expect(api.keeps()).toHaveLength(2);
+      expect(h.onKept).toHaveBeenCalledTimes(1);
+    });
+
+    it("an edit in between, then a second 429: the person is told, and the next edit saves", async () => {
+      const h = await retrying(2);
+      await tick(KEEP_RETRY_MS - 1000);
+      await SECOND.edit.run(h);
+      await tick();
+      await tick(IDLE_KEEP_MS);
+      expect(api.keeps()).toHaveLength(2);
+      expect(h.result.current.notice?.message).toBe(
+        "Couldn't save your changes: too many changes. They save on your next edit."
+      );
+      await SECOND.edit.run(h);
+      await tick(IDLE_KEEP_MS);
+      expect(api.keeps()).toHaveLength(3);
+      expect(h.onKept).toHaveBeenCalledTimes(1);
+    });
+  });
+
   it("flush resolves keep while the keep didn't land, and saved once it did", async () => {
     const h = await mount();
     await selectHeading(h);
@@ -2345,6 +2435,169 @@ describe("useCanvasEditor, a first edit whose reply is lost", () => {
     expect(api.trees().at(-1)?.path).toBe(`/tree?turnId=${turnIds()[0]}`);
     expect(api.discards()).toEqual([]);
     expect(store.open().map(opKeys)).toEqual([["textAlign", "padding"]]);
+  });
+});
+
+describe("useCanvasEditor, a failure message with more queued behind it", () => {
+  const NOT_APPLIED = "Couldn't apply the change";
+
+  it.each<[string, Reply, string]>([
+    ["gets a 429", { status: 429, body: {} }, NOT_APPLIED],
+    [
+      "is refused",
+      {
+        status: 422,
+        body: { error: "invalid_op", message: "op 0: nope", opIndex: 0 },
+      },
+      "op 0: nope",
+    ],
+    ["fails", { status: 500, body: {} }, NOT_APPLIED],
+  ])(
+    "an edit queued behind one that %s lands, and the message stays until the next edit is made",
+    async (_, outcome, message) => {
+      const h = await mount();
+      await selectHeading(h);
+      const reply = holdNext(isOps);
+      await styleSelected(h, "padding", "8px");
+      const next = await queueEdit(h, (id) => ({
+        ...padding(id),
+        key: "margin",
+      }));
+      await act(async () => reply(outcome));
+      await tick();
+      await expect(next.applied).resolves.toBe(true);
+      expect(h.result.current.opError).toBe(message);
+
+      await styleSelected(h, "color", "red");
+      await tick();
+      expect(h.result.current.opError).toBeNull();
+    }
+  );
+
+  it("an edit queued behind a lost first one lands, and the message stays", async () => {
+    const store = draftApi();
+    const h = await mount();
+    await selectHeading(h);
+    store.loseNext(noAnswer);
+    await styleSelected(h, "padding", "8px");
+    await styleSelected(h, "margin", "16px");
+    await tick(EDITOR_TIMEOUT_MS);
+    expect(store.open().map(opKeys)).toEqual([["margin"]]);
+    expect(h.result.current.opError).toBe(NOT_APPLIED);
+  });
+
+  it("an undo queued behind a failed edit lands, and the message stays until the next undo", async () => {
+    const h = await mount();
+    await selectHeading(h);
+    await styleSelected(h, "textAlign", "center");
+    await styleSelected(h, "color", "red");
+    await tick();
+    const reply = holdNext(isOps);
+    await styleSelected(h, "padding", "8px");
+    await undoNow(h);
+    await act(async () => reply({ status: 429, body: {} }));
+    await tick();
+    expect(api.undos()).toHaveLength(1);
+    expect(h.result.current.opError).toBe(NOT_APPLIED);
+
+    await undoNow(h);
+    await tick();
+    expect(h.result.current.opError).toBeNull();
+  });
+
+  it("an undo with nothing to undo leaves the message", async () => {
+    const h = await mount();
+    await selectHeading(h);
+    api.s.override = (c) => (isOps(c) ? { status: 429, body: {} } : undefined);
+    await styleSelected(h, "padding", "8px");
+    await tick();
+    await undoNow(h);
+    await tick();
+    expect(h.result.current.opError).toBe(NOT_APPLIED);
+  });
+
+  /** One edit landed and one staged whose reply was lost: Undo gets `not_last`. */
+  async function lostSecondEdit() {
+    const store = draftApi();
+    const h = await mount();
+    await selectHeading(h);
+    await styleSelected(h, "textAlign", "center");
+    await tick();
+    store.loseNext(LOST_REPLIES["a dropped connection"] as LostReply);
+    await styleSelected(h, "padding", "8px");
+    await tick();
+    return { h, store };
+  }
+
+  it("an Undo that takes nothing back leaves the message up", async () => {
+    const { h, store } = await lostSecondEdit();
+    await undoNow(h);
+    await tick();
+    expect(api.undos()).toHaveLength(1);
+    expect(store.open().map(opKeys)).toEqual([["textAlign", "padding"]]);
+    expect(h.result.current.opError).toBe(NOT_APPLIED);
+  });
+
+  it("an Undo that lands takes the earlier message down", async () => {
+    draftApi();
+    const h = await mount();
+    await selectHeading(h);
+    await styleSelected(h, "textAlign", "center");
+    await tick();
+    const reply = holdNext(isOps);
+    await styleSelected(h, "padding", "8px");
+    await act(async () => reply({ status: 429, body: {} }));
+    await tick();
+    expect(h.result.current.opError).toBe(NOT_APPLIED);
+
+    await undoNow(h);
+    await tick();
+    expect(h.result.current.canUndo).toBe(false);
+    expect(h.result.current.opError).toBeNull();
+  });
+
+  it("an Undo queued behind an edit that fails lands, and the message stays", async () => {
+    draftApi();
+    const h = await mount();
+    await selectHeading(h);
+    await styleSelected(h, "textAlign", "center");
+    await tick();
+    const reply = holdNext(isOps);
+    await styleSelected(h, "padding", "8px");
+    await undoNow(h);
+    await act(async () => reply({ status: 429, body: {} }));
+    await tick();
+    expect(h.result.current.canUndo).toBe(false);
+    expect(h.result.current.opError).toBe(NOT_APPLIED);
+  });
+});
+
+// A queued read that ran after the editor had gone joined the query the next
+// editor would share, and revived a retry that leaving had cancelled.
+describe("useCanvasEditor, a read still queued when the editor goes", () => {
+  const treeReads = () => api.s.calls.filter(isTreeRead);
+
+  it("the first read isn't made", async () => {
+    const client = new QueryClient();
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    );
+    // Not awaited: the read is queued and hasn't started.
+    const hook = renderHook(
+      () => useCanvasEditor({ orgSlug: "acme", templateId: "tpl_1" }),
+      { wrapper }
+    );
+    hook.unmount();
+    await tick();
+    expect(treeReads()).toHaveLength(0);
+  });
+
+  it("a tab-return read isn't made", async () => {
+    const h = await mount();
+    act(() => setVisibility("visible"));
+    h.unmount();
+    await tick();
+    expect(treeReads()).toHaveLength(1);
   });
 });
 

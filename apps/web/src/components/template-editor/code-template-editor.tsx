@@ -38,6 +38,7 @@ import {
   EDITOR_TIMEOUT_MS,
   fetchTree,
   isVisualEditable,
+  TreeError,
 } from "./canvas/canvas-api";
 import type { FlushResult } from "./canvas/use-canvas-editor";
 import {
@@ -69,6 +70,21 @@ const CanvasView = dynamic(
   { ssr: false }
 );
 
+/** The wait before the second try of a first tree read that got no answer. */
+const TREE_RETRY_MS = 500;
+
+/**
+ * Whether a tree read failed without saying anything about the template: no
+ * reply, a 5xx, a 429 or a 200 that didn't parse. Any other failure is the
+ * API's answer about it.
+ */
+const unansweredRead = (error: unknown) =>
+  error instanceof TreeError &&
+  (error.status === 0 ||
+    error.status === 200 ||
+    error.status === 429 ||
+    error.status >= 500);
+
 /** The rollout editor's tabs: the legacy editor shows the toolbar's default two. */
 const VIEWS: CodeTemplateView[] = ["visual", "design", "code"];
 
@@ -98,20 +114,32 @@ export function CodeTemplateEditor({
   const router = useRouter();
   const queryClient = useQueryClient();
   // The template's tree decides the first view once: Visual when it can be
-  // edited visually, else Design. A tab the person picked always wins.
+  // edited visually, else Design. A tab the person picked always wins. A read
+  // that got no answer is made once more before it counts.
   const [chosenView, setChosenView] = useState<CodeTemplateView | null>(null);
   const tree = useQuery({
     queryKey: canvasKeys.tree(orgSlug, templateId, null),
     queryFn: () => fetchTree(orgSlug, templateId, null),
-    retry: false,
+    retry: (failures, error) => failures < 1 && unansweredRead(error),
+    retryDelay: TREE_RETRY_MS,
     refetchOnWindowFocus: false,
   });
   useEffect(() => {
-    if (chosenView === null && tree.isFetched) {
+    // Not `isFetched`: that counts a failed read from before the editor was
+    // opened again, while this one is still out.
+    if (chosenView === null && !tree.isPending) {
       setChosenView(isVisualEditable(tree.data) ? "visual" : "design");
+      if (tree.data === undefined && unansweredRead(tree.error)) {
+        toast.error("Couldn't open the visual editor", {
+          description: "Select the Visual tab to try again.",
+        });
+      }
     }
-  }, [chosenView, tree.isFetched, tree.data]);
+  }, [chosenView, tree.isPending, tree.data, tree.error]);
+  // Design shows until then. A press or key in its panel picks it, so a tree
+  // that arrives later can't take away what was typed there.
   const view = chosenView ?? "design";
+  const pickDesign = () => setChosenView((picked) => picked ?? "design");
   // The empty state's blank save, and a ref the view switch reads.
   const [startingBlank, setStartingBlank] = useState(false);
   const startingBlankRef = useRef(false);
@@ -154,12 +182,15 @@ export function CodeTemplateEditor({
   // Set while "Save failed" stands for a refused text edit the island still
   // holds (an exit stopped on it), and only then.
   const textHeldErrorRef = useRef(false);
+  // The "Save failed" showing is from a view switch or another exit's keep.
+  const keepFailedRef = useRef(false);
 
   /**
    * Keeps the Visual view's open draft, when it is mounted. False when the
-   * draft is still open (a 429, a failure, or a conflict that dropped it), or
-   * when a kept source still isn't loaded: the status shows the error and the
-   * canvas keeps its notice up.
+   * draft is still open (a 429, a failure, or a conflict that dropped it), when
+   * an edit it waited behind was dropped with its turn, or when a kept source
+   * still isn't loaded: the status shows the error and the canvas keeps its
+   * message up.
    */
   const keepCanvasDraft = useCallback(async () => {
     if (keptNotLoadedRef.current && !(await reloadKeptRef.current?.())) {
@@ -175,6 +206,7 @@ export function CodeTemplateEditor({
     setSaveStatus("saving");
     const left = await flush();
     textHeldErrorRef.current = left === "text";
+    keepFailedRef.current = left !== "saved";
     if (left === "saved") {
       setSaveStatus((s) => (s === "saving" ? "saved" : s));
     } else {
@@ -194,6 +226,16 @@ export function CodeTemplateEditor({
     }
   }, []);
 
+  // Every change since was undone, so that "Save failed" no longer stands for
+  // anything, unless a kept source still isn't loaded or a text edit is held.
+  const clearKeepFailure = useCallback(() => {
+    const failed = keepFailedRef.current;
+    keepFailedRef.current = false;
+    if (failed && !(textHeldErrorRef.current || keptNotLoadedRef.current)) {
+      setSaveStatus((s) => (s === "error" ? "saved" : s));
+    }
+  }, []);
+
   // A conflict toast acts on the tab that raised it: dismiss it when the tab
   // changes or the editor goes away. Leaving Visual keeps its draft first, so
   // the next view starts from the kept source; if it didn't land, stay.
@@ -202,7 +244,8 @@ export function CodeTemplateEditor({
       // Code mounts on the text held now, and a conflict's "Load latest" would
       // drop what was typed there: stay until the blank save settles.
       const waitsForBlank = () => next !== "visual" && startingBlankRef.current;
-      if (waitsForBlank()) {
+      // A click on the tab already picked changes nothing.
+      if (next === chosenView || waitsForBlank()) {
         return;
       }
       dismissSaveConflictToast(templateId);
@@ -215,7 +258,7 @@ export function CodeTemplateEditor({
       }
       setChosenView(next);
     },
-    [templateId, keepCanvasDraft]
+    [chosenView, templateId, keepCanvasDraft]
   );
   useEffect(() => () => dismissSaveConflictToast(templateId), [templateId]);
 
@@ -716,6 +759,7 @@ export function CodeTemplateEditor({
                 flushRef={canvasFlushRef}
                 hasSource={hasSource}
                 onKept={handleCanvasKept}
+                onNothingToKeep={clearKeepFailure}
                 onOpenCode={() => handleViewChange("code")}
                 onRefusedTextEnded={clearRefusedSaveStatus}
                 orgSlug={orgSlug}
@@ -726,15 +770,21 @@ export function CodeTemplateEditor({
                 {/* Left Panel: AI chat or Monaco editor */}
                 <ResizablePanel defaultSize={50} minSize={30}>
                   {view === "design" ? (
-                    <CodeTemplateAIPanel
-                      aiConversationId={template.aiConversationId ?? null}
-                      currentHash={ifMatchFor(base)}
-                      currentSource={base.source ?? ""}
-                      onApply={handleAIApply}
-                      onLoadLatest={handleLoadLatest}
-                      orgSlug={orgSlug}
-                      templateId={templateId}
-                    />
+                    <div
+                      className="contents"
+                      onKeyDownCapture={pickDesign}
+                      onPointerDownCapture={pickDesign}
+                    >
+                      <CodeTemplateAIPanel
+                        aiConversationId={template.aiConversationId ?? null}
+                        currentHash={ifMatchFor(base)}
+                        currentSource={base.source ?? ""}
+                        onApply={handleAIApply}
+                        onLoadLatest={handleLoadLatest}
+                        orgSlug={orgSlug}
+                        templateId={templateId}
+                      />
+                    </div>
                   ) : (
                     <CodeTemplateCodeView
                       base={base}

@@ -36,8 +36,9 @@ A case whose canvas frame the driver lost is run again, up to three times. Which
 if its canvas frame no longer answers it is run again like any lost frame, otherwise it fails. The same silence outside a
 case (all of `rich-text`, which has none) fails the scenario.
 
-The editor gives its first read of a template 10 s. When a very busy machine runs that out, the template opens on Design
-instead of Visual and no canvas comes, so `inspector` reloads the page. That is the editor's behaviour, not a lost frame.
+The editor gives its first read of a template 10 s, and makes it once more. When a very busy machine runs both out, the
+template opens on Design instead of Visual and no canvas comes, so `inspector` reloads the page. That is the editor's
+behaviour, not a lost frame.
 
 ## Browsers
 
