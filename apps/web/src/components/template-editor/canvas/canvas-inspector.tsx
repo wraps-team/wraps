@@ -26,7 +26,8 @@ import {
   pathOf,
   takesStyle,
 } from "./canvas-api";
-import { ColumnsSection, columnsRow } from "./columns-section";
+import { columnsRow } from "./column-drag";
+import { ColumnsSection } from "./columns-section";
 import {
   INSERT_ITEMS,
   insertBelowEdit,
