@@ -1,4 +1,4 @@
-// The edits of the selected block that the inspector and the toolbar both make.
+// The edits of the selected block that the inspector, toolbar and grips make.
 
 import type { CanvasNode, CanvasTree } from "./canvas-api";
 import { nodeById, placementOf } from "./insert-items";
@@ -7,6 +7,16 @@ import type { CanvasEdit, EditBuilder } from "./use-canvas-editor";
 
 /** An edit of one block, built against the block and its tree. */
 type BlockEdit = (node: CanvasNode, tree: CanvasTree) => CanvasEdit | null;
+
+export const SIDES = ["Top", "Right", "Bottom", "Left"] as const;
+
+/** One style write on a block. */
+export const styleOp = (id: string, key: string, value: string) => ({
+  op: "setStyle",
+  id,
+  key,
+  value,
+});
 
 /** `edit` of the block selected when it was made, built when the queue reaches it. */
 export function selectedEdit(edit: BlockEdit): EditBuilder {

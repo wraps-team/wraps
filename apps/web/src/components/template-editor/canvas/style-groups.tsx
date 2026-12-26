@@ -16,6 +16,7 @@ import {
 import { AlignCenter, AlignLeft, AlignRight } from "lucide-react";
 import { type ReactNode, useId, useState } from "react";
 import { type AlignValue, alignEdit, alignHint, alignRead } from "./alignment";
+import { SIDES, styleOp } from "./block-edits";
 import {
   type CanvasNode,
   type CanvasTree,
@@ -32,18 +33,9 @@ import {
 } from "./inspector-fields";
 import type { CanvasEdit } from "./use-canvas-editor";
 
-const SIDES = ["Top", "Right", "Bottom", "Left"] as const;
-
 /** A border style written as a class, which `readStyle` doesn't read. */
 const BORDER_STYLE_CLASS =
   /(?:^|\s)border-(?:solid|dashed|dotted|double|hidden|none)(?=\s|$)/;
-
-const styleOp = (id: string, key: string, value: string) => ({
-  op: "setStyle",
-  id,
-  key,
-  value,
-});
 
 /**
  * A border width, with a solid style when the block has none: without a style

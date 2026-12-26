@@ -22,8 +22,8 @@ import { ISLAND_GLOBAL } from "./island/global";
  *   when the parent sends `wraps-canvas:slash-request` with this document's
  *   nonce (neither while a block is being edited);
  * - posts `wraps-canvas:geometry` with the selected block's place, or null for
- *   none: in answer to every highlight, and when a resize, a scroll or a late
- *   load has moved it;
+ *   none, and its padding: in answer to every highlight, and when a resize, a
+ *   scroll or a late load has changed either;
  * - accepts `wraps-canvas:highlight` from the parent;
  * - stops link navigation and form submission inside the frame, also while
  *   a block is being edited: every click's default is prevented (the caret
@@ -52,6 +52,9 @@ const script = (parentOrigin: string, nonce: string) => `(function () {
   var removeAttr = Element.prototype.removeAttribute;
   var closest = Element.prototype.closest;
   var rectOf = Element.prototype.getBoundingClientRect;
+  var within = Element.prototype.querySelectorAll;
+  var tagOf = Object.getOwnPropertyDescriptor(Element.prototype, "tagName").get;
+  var computed = window.getComputedStyle;
   var ownProperty = Object.getOwnPropertyDescriptor;
   var NODE = "data-node-id";
   var HOVER = "data-wraps-canvas-hover";
@@ -69,7 +72,7 @@ const script = (parentOrigin: string, nonce: string) => `(function () {
   var queued = null;
   var at = null;
   // The geometry the parent last heard, and the animation frame the next one waits for.
-  var heard = JSON.stringify([null, null]);
+  var heard = JSON.stringify([null, null, null]);
   var measuring = 0;
   function post(message) {
     var out = Object.assign({}, message);
@@ -113,12 +116,48 @@ const script = (parentOrigin: string, nonce: string) => `(function () {
     var r = rectOf.call(el);
     post({ type: "wraps-canvas:slash", id: selected, rect: { x: r.x, y: r.y, width: r.width, height: r.height } });
   }
-  // Where the selected block is, for the toolbar the parent draws over it: of a
-  // block rendered several times, the first that has a size.
+  // The block's padding box and computed padding, for the grips the parent draws;
+  // null where padding draws nothing, or a side is too big to be one. Body's is
+  // on the cell inside it, which has no id.
+  function padding(el) {
+    var target = el;
+    if (tagOf.call(el) === "BODY") {
+      var cells = within.call(el, "td");
+      target = null;
+      for (var i = 0; i < cells.length && target === null; i++) {
+        if (getAttr.call(cells[i], NODE) === null) target = cells[i];
+      }
+    }
+    if (target === null) return null;
+    var s = computed.call(window, target);
+    if (/^(inline|contents|table-row|table-row-group|table-header-group|table-footer-group)$/.test(s.display) ||
+        (s.display === "table" && s.borderCollapse === "collapse")) return null;
+    var px = function (value) { return parseFloat(value) || 0; };
+    var sides = {
+      top: Math.round(px(s.paddingTop)),
+      right: Math.round(px(s.paddingRight)),
+      bottom: Math.round(px(s.paddingBottom)),
+      left: Math.round(px(s.paddingLeft))
+    };
+    if (Math.max(sides.top, sides.right, sides.bottom, sides.left) > 2000) return null;
+    var r = rectOf.call(target);
+    var left = px(s.borderLeftWidth);
+    var top = px(s.borderTopWidth);
+    sides.rect = {
+      x: Math.round(r.x + left),
+      y: Math.round(r.y + top),
+      width: Math.max(0, Math.round(r.width - left - px(s.borderRightWidth))),
+      height: Math.max(0, Math.round(r.height - top - px(s.borderBottomWidth)))
+    };
+    return sides;
+  }
+  // Where the selected block is, for the toolbar and grips the parent draws over
+  // it: of a block rendered several times, the first that has a size.
   function geometry() {
     measuring = 0;
     var id = null;
     var rect = null;
+    var pad = null;
     var all = selected === null ? [] : qsa.call(document, "[" + NODE + "]");
     for (var i = 0; i < all.length && rect === null; i++) {
       if (getAttr.call(all[i], NODE) !== selected) continue;
@@ -126,12 +165,13 @@ const script = (parentOrigin: string, nonce: string) => `(function () {
       if (r.width > 0 || r.height > 0) {
         id = selected;
         rect = { x: Math.round(r.x), y: Math.round(r.y), width: Math.round(r.width), height: Math.round(r.height) };
+        pad = padding(all[i]);
       }
     }
-    var now = JSON.stringify([id, rect]);
+    var now = JSON.stringify([id, rect, pad]);
     if (now === heard) return;
     heard = now;
-    post({ type: "wraps-canvas:geometry", id: id, rect: rect });
+    post({ type: "wraps-canvas:geometry", id: id, rect: rect, pad: pad });
   }
   function measure() {
     if (!measuring) measuring = requestAnimationFrame(geometry);
