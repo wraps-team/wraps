@@ -500,13 +500,105 @@ describe("CodeTemplateEditor: the Visual view", () => {
     expect(screen.getByRole("button", { name: "Open in Code" })).toBeTruthy();
   });
 
-  it("opens on Design when the tree can't be read", async () => {
-    stubApi(() =>
-      Promise.resolve(json(422, { error: "unsupported_template" }))
+  it.each<[number, string]>([
+    [422, "unsupported_template"],
+    [404, "not_found"],
+  ])(
+    "opens on Design after one read when the API says it can't be read (%i)",
+    async (status, error) => {
+      const api = stubApi(() => Promise.resolve(json(status, { error })));
+      renderEditor();
+      await screen.findByText("AI panel");
+      await waitFor(() => expect(currentView()).toBe("design"));
+      // Past the wait before a second read.
+      await act(() => new Promise((resolve) => setTimeout(resolve, 700)));
+      expect(api.of((c) => c.url.includes("/editor/tree"))).toHaveLength(1);
+      expect(toast.error).not.toHaveBeenCalled();
+    }
+  );
+
+  /** A tree route that fails `failures` reads with `failed`, then answers. */
+  function treeFailing(failures: number, failed: () => Promise<Response>) {
+    let reads = 0;
+    return () => {
+      reads += 1;
+      return reads <= failures
+        ? failed()
+        : Promise.resolve(json(200, editableTree));
+    };
+  }
+
+  const NO_ANSWER: [string, () => Promise<Response>][] = [
+    [
+      "a dropped connection",
+      () => Promise.reject(new TypeError("Load failed")),
+    ],
+    ["a 502", async () => json(502, { error: "Failed to reach the API" })],
+    ["a 429", async () => json(429, { error: "rate_limited" })],
+  ];
+
+  it.each(NO_ANSWER)(
+    "reads the tree again after %s, and opens on Visual",
+    async (_, failed) => {
+      stubApi(treeFailing(1, failed));
+      renderEditor();
+      await waitFor(() => expect(currentView()).toBe("visual"), {
+        timeout: 3000,
+      });
+      expect(await screen.findByTitle("Template canvas")).toBeTruthy();
+      expect(toast.error).not.toHaveBeenCalled();
+    }
+  );
+
+  it("opens on Visual when the first read is never answered and the second is", async () => {
+    vi.useFakeTimers();
+    try {
+      stubApi(treeFailing(1, () => new Promise<Response>(() => undefined)));
+      renderEditor();
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(EDITOR_TIMEOUT_MS + 1000);
+      });
+      expect(currentView()).toBe("visual");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("opens on Design and says why when neither read is answered; Visual reads again", async () => {
+    const api = stubApi(
+      treeFailing(2, async () => json(502, { error: "Failed to reach" }))
     );
     renderEditor();
-    await screen.findByText("AI panel");
-    await waitFor(() => expect(currentView()).toBe("design"));
+    await waitFor(() => expect(toast.error).toHaveBeenCalledTimes(1), {
+      timeout: 3000,
+    });
+    expect(vi.mocked(toast.error).mock.calls[0]?.[0]).toBe(
+      "Couldn't open the visual editor"
+    );
+    expect(currentView()).toBe("design");
+    expect(api.of((c) => c.url.includes("/editor/tree"))).toHaveLength(2);
+
+    fireEvent.click(screen.getByText("tab visual"));
+    expect(await screen.findByTitle("Template canvas")).toBeTruthy();
+  });
+
+  it("keeps a tab picked while the tree is being read again", async () => {
+    let answer: (r: Response) => void = () => undefined;
+    let reads = 0;
+    stubApi(() => {
+      reads += 1;
+      return reads === 1
+        ? Promise.resolve(json(502, {}))
+        : new Promise<Response>((resolve) => {
+            answer = resolve;
+          });
+    });
+    renderEditor();
+    await waitFor(() => expect(reads).toBe(2), { timeout: 3000 });
+    fireEvent.click(screen.getByText("tab code"));
+    await act(async () => answer(json(200, editableTree)));
+    expect(currentView()).toBe("code");
+    expect(toast.error).not.toHaveBeenCalled();
   });
 
   it("keeps a tab picked before the tree arrives", async () => {

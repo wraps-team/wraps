@@ -38,6 +38,7 @@ import {
   EDITOR_TIMEOUT_MS,
   fetchTree,
   isVisualEditable,
+  TreeError,
 } from "./canvas/canvas-api";
 import type { FlushResult } from "./canvas/use-canvas-editor";
 import {
@@ -69,6 +70,17 @@ const CanvasView = dynamic(
   { ssr: false }
 );
 
+/** The wait before the second try of a first tree read that got no answer. */
+const TREE_RETRY_MS = 500;
+
+/**
+ * Whether a tree read failed without saying anything about the template: no
+ * reply, a 5xx or a 429. Any other failure is the API's answer about it.
+ */
+const unansweredRead = (error: unknown) =>
+  error instanceof TreeError &&
+  (error.status === 0 || error.status === 429 || error.status >= 500);
+
 /** The rollout editor's tabs: the legacy editor shows the toolbar's default two. */
 const VIEWS: CodeTemplateView[] = ["visual", "design", "code"];
 
@@ -98,19 +110,26 @@ export function CodeTemplateEditor({
   const router = useRouter();
   const queryClient = useQueryClient();
   // The template's tree decides the first view once: Visual when it can be
-  // edited visually, else Design. A tab the person picked always wins.
+  // edited visually, else Design. A tab the person picked always wins. A read
+  // that got no answer is made once more before it counts.
   const [chosenView, setChosenView] = useState<CodeTemplateView | null>(null);
   const tree = useQuery({
     queryKey: canvasKeys.tree(orgSlug, templateId, null),
     queryFn: () => fetchTree(orgSlug, templateId, null),
-    retry: false,
+    retry: (failures, error) => failures < 1 && unansweredRead(error),
+    retryDelay: TREE_RETRY_MS,
     refetchOnWindowFocus: false,
   });
   useEffect(() => {
     if (chosenView === null && tree.isFetched) {
       setChosenView(isVisualEditable(tree.data) ? "visual" : "design");
+      if (unansweredRead(tree.error)) {
+        toast.error("Couldn't open the visual editor", {
+          description: "Select the Visual tab to try again.",
+        });
+      }
     }
-  }, [chosenView, tree.isFetched, tree.data]);
+  }, [chosenView, tree.isFetched, tree.data, tree.error]);
   const view = chosenView ?? "design";
   // The empty state's blank save, and a ref the view switch reads.
   const [startingBlank, setStartingBlank] = useState(false);
