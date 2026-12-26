@@ -1063,11 +1063,12 @@ describe("CodeTemplateEditor: the Visual view", () => {
         "*",
       ],
     ]);
+    // The shell hears of the refusal a step after the notice renders.
+    await waitFor(() => expect(saveStatus()).toBe("error"));
     expect(publish).not.toHaveBeenCalled();
     expect(commands("wraps-canvas:finish")).toHaveLength(1);
     expect(commands("wraps-canvas:cancel")).toHaveLength(0);
     expect(keepsOf(api)).toHaveLength(0);
-    expect(saveStatus()).toBe("error");
   });
 
   describe("a text edit the engine refused stops every exit, and the island keeps the text", () => {
