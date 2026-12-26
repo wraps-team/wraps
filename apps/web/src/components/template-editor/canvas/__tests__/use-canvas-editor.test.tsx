@@ -1029,6 +1029,96 @@ describe("useCanvasEditor", () => {
     expect(h.onKept).toHaveBeenCalledTimes(1);
   });
 
+  describe("a keep's retry after a 429 waits for what the person did since", () => {
+    /** Three edits landed, and the idle keep got a 429: it retries in 10 s. */
+    async function retrying(keeps = 1) {
+      const h = await mount();
+      await selectHeading(h);
+      for (let i = 0; i < 3; i++) {
+        await styleSelected(h, "textAlign", "center");
+      }
+      await tick();
+      let limited = keeps;
+      api.s.override = (c) => {
+        if (c.path.endsWith("/keep") && limited > 0) {
+          limited -= 1;
+          return { status: 429, body: {} };
+        }
+        return undefined;
+      };
+      await tick(IDLE_KEEP_MS);
+      expect(api.keeps()).toHaveLength(1);
+      return h;
+    }
+
+    /** The retried keep comes 5 s after what just landed, and not before. */
+    async function keptFiveSecondsLater(h: Hook, since = 0) {
+      await tick(IDLE_KEEP_MS - since - 1);
+      expect(api.keeps()).toHaveLength(1);
+      expect(h.result.current.canUndo).toBe(true);
+      await tick(1);
+      expect(api.keeps()).toHaveLength(2);
+      expect(h.onKept).toHaveBeenCalledTimes(1);
+    }
+
+    it.each<keyof typeof SECOND>(["edit", "undo"])(
+      "an %s landed 9 s in: no keep until 5 s after it",
+      async (name) => {
+        const h = await retrying();
+        await tick(KEEP_RETRY_MS - 1000);
+        await SECOND[name].run(h);
+        await tick();
+        // The retry's time.
+        await tick(1000);
+        expect(api.keeps()).toHaveLength(1);
+        await keptFiveSecondsLater(h, 1000);
+      }
+    );
+
+    it.each<keyof typeof SECOND>(["edit", "undo"])(
+      "an %s still out when the retry is due: no keep until 5 s after it lands",
+      async (name) => {
+        const h = await retrying();
+        await tick(KEEP_RETRY_MS - 1000);
+        const reply = holdNext(SECOND[name].match);
+        await SECOND[name].run(h);
+        await tick(3000);
+        await act(async () => reply());
+        await tick();
+        expect(api.keeps()).toHaveLength(1);
+        await keptFiveSecondsLater(h);
+      }
+    );
+
+    it("an edit that fails after the retry was due: the draft is still kept", async () => {
+      const h = await retrying();
+      await tick(KEEP_RETRY_MS - 1000);
+      const reply = holdNext(isOps);
+      await SECOND.edit.run(h);
+      await tick(3000);
+      await act(async () => reply({ status: 500, body: {} }));
+      await tick(IDLE_KEEP_MS);
+      expect(api.keeps()).toHaveLength(2);
+      expect(h.onKept).toHaveBeenCalledTimes(1);
+    });
+
+    it("an edit in between, then a second 429: the person is told, and the next edit saves", async () => {
+      const h = await retrying(2);
+      await tick(KEEP_RETRY_MS - 1000);
+      await SECOND.edit.run(h);
+      await tick();
+      await tick(IDLE_KEEP_MS);
+      expect(api.keeps()).toHaveLength(2);
+      expect(h.result.current.notice?.message).toBe(
+        "Couldn't save your changes: too many changes. They save on your next edit."
+      );
+      await SECOND.edit.run(h);
+      await tick(IDLE_KEEP_MS);
+      expect(api.keeps()).toHaveLength(3);
+      expect(h.onKept).toHaveBeenCalledTimes(1);
+    });
+  });
+
   it("flush resolves keep while the keep didn't land, and saved once it did", async () => {
     const h = await mount();
     await selectHeading(h);
