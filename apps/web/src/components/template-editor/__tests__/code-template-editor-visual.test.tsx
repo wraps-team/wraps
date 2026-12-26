@@ -230,6 +230,7 @@ import { BLANK_EMAIL_SOURCE } from "@/lib/starter-templates";
 import { EDITOR_TIMEOUT_MS } from "../canvas/canvas-api";
 import {
   COULDNT_SAVE,
+  IDLE_KEEP_MS,
   KEEP_RETRY_MS,
   NOTICES,
 } from "../canvas/use-canvas-editor";
@@ -625,6 +626,43 @@ describe("CodeTemplateEditor: the Visual view", () => {
     fireEvent.click(screen.getByText("tab code"));
     await waitFor(() => expect(currentView()).toBe("code"));
     expect(keepsOf(api)).toHaveLength(1);
+  });
+
+  it("a switch made while a first edit's reply is out, and lost, stays on Visual; the next good save clears the error", async () => {
+    let drop: () => void = () => undefined;
+    let sent = 0;
+    const api = stubApi(editableTree, undefined, () => {
+      sent += 1;
+      return sent === 1
+        ? new Promise<Response>((_, reject) => {
+            drop = () => reject(new TypeError("Load failed"));
+          })
+        : Promise.resolve(json(200, { seq: 2, turnId: "t", bundleHash: "b2" }));
+    });
+    renderEditor();
+    await centreHeading(api);
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      fireEvent.click(screen.getByText("tab code"));
+      await waitFor(() => expect(saveStatus()).toBe("saving"));
+      await act(async () => drop());
+
+      await waitFor(() => expect(saveStatus()).toBe("error"));
+      expect(currentView()).toBe("visual");
+      expect(screen.queryByLabelText("source")).toBeNull();
+      expect(screen.getByText("Couldn't apply the change")).toBeTruthy();
+
+      fireEvent.click(screen.getByRole("button", { name: "Align right" }));
+      await waitFor(() => expect(sent).toBe(2));
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(IDLE_KEEP_MS);
+      });
+      await waitFor(() => expect(saveStatus()).toBe("saved"));
+      fireEvent.click(screen.getByText("tab code"));
+      await waitFor(() => expect(currentView()).toBe("code"));
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("Publish and Send test keep the canvas draft first, and stop when it didn't land", async () => {
