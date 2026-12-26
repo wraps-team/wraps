@@ -1,0 +1,12 @@
+{
+  "checks": [
+    "drag: a click in the canvas leaves focus in the frame",
+    "drag: both widths follow over the frame, with focus out of it",
+    "drag: it is still on a second later",
+    "drag: the release writes the widths shown, once",
+    "drag: focus is back in the frame",
+    "drag: one Undo takes both widths back"
+  ],
+  "skip": {},
+  "known": {}
+}

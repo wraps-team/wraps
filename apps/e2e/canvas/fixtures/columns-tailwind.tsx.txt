@@ -1,0 +1,112 @@
+import { Body, Column, Container, Head, Html, Row, Tailwind, Text } from "@react-email/components";
+
+export const subject = "Columns";
+export const emailType = "transactional" as const;
+
+export default function Columns() {
+  return (
+    <Html>
+      <Head />
+      <Tailwind>
+        <Body>
+          <Container>
+            <Text>intro</Text>
+            <Row>
+              <Column style={{ width: "50%" }}>
+                <Text>two a</Text>
+              </Column>
+              <Column style={{ width: "50%" }}>
+                <Text>two b</Text>
+              </Column>
+            </Row>
+            <Row>
+              <Column className="w-1/3">
+                <Text>third a</Text>
+              </Column>
+              <Column className="w-1/3">
+                <Text>third b</Text>
+              </Column>
+              <Column className="w-1/3">
+                <Text>third c</Text>
+              </Column>
+            </Row>
+            <Row>
+              <Column style={{ width: "25%" }}>
+                <Text>quarter a</Text>
+              </Column>
+              <Column style={{ width: "25%" }}>
+                <Text>quarter b</Text>
+              </Column>
+              <Column style={{ width: "25%" }}>
+                <Text>quarter c</Text>
+              </Column>
+              <Column style={{ width: "25%" }}>
+                <Text>quarter d</Text>
+              </Column>
+            </Row>
+            <Row>
+              <Column style={{ width: "33.33%" }}>
+                <Text>precise a</Text>
+              </Column>
+              <Column style={{ width: "33.33%" }}>
+                <Text>precise b</Text>
+              </Column>
+              <Column style={{ width: "33.33%" }}>
+                <Text>precise c</Text>
+              </Column>
+            </Row>
+            <Row className="px-6">
+              <Column>
+                <Text>bare a</Text>
+              </Column>
+              <Column>
+                <Text>bare b</Text>
+              </Column>
+            </Row>
+            <Row>
+              <Column width={40}>
+                <Text>px a</Text>
+              </Column>
+              <Column width={40}>
+                <Text>px b</Text>
+              </Column>
+            </Row>
+            <Row>
+              <Column>
+                <Text>five a</Text>
+              </Column>
+              <Column>
+                <Text>five b</Text>
+              </Column>
+              <Column>
+                <Text>five c</Text>
+              </Column>
+              <Column>
+                <Text>five d</Text>
+              </Column>
+              <Column>
+                <Text>five e</Text>
+              </Column>
+            </Row>
+            <Row>
+              <Column style={{ width: "50%", padding: "8px" }}>
+                <Text>pad a</Text>
+              </Column>
+              <Column style={{ width: "50%", padding: "8px" }}>
+                <Text>pad b</Text>
+              </Column>
+            </Row>
+            <Row>
+              <Column style={{ width: "50%" }}>
+                <Text style={{ whiteSpace: "nowrap" }}>held open by one long line that cannot wrap</Text>
+              </Column>
+              <Column style={{ width: "50%" }}>
+                <Text>beside</Text>
+              </Column>
+            </Row>
+          </Container>
+        </Body>
+      </Tailwind>
+    </Html>
+  );
+}
