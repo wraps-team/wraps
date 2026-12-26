@@ -1,0 +1,37 @@
+import { Body, Button, Column, Container, Head, Html, Link, Row, Section, Tailwind, Text } from "@react-email/components";
+
+export const subject = "Padding";
+export const emailType = "transactional" as const;
+
+export default function Padding() {
+  return (
+    <Html>
+      <Head />
+      <Tailwind>
+        <Body style={{ padding: "16px 24px" }}>
+          <Container>
+            <Text>intro</Text>
+            <Section style={{ padding: "10px 20px" }}>
+              <Text>section</Text>
+            </Section>
+            <Row>
+              <Column style={{ padding: "8px" }}>
+                <Text>column</Text>
+              </Column>
+              <Column>
+                <Text>other</Text>
+              </Column>
+            </Row>
+            <Button href="https://example.com" style={{ padding: "12px 20px", backgroundColor: "#111111", color: "#ffffff" }}>button</Button>
+            <Section className="pt-4 p-6">
+              <Text>covered</Text>
+            </Section>
+            <Text>
+              a line with <Link href="https://example.com">a link</Link>
+            </Text>
+          </Container>
+        </Body>
+      </Tailwind>
+    </Html>
+  );
+}

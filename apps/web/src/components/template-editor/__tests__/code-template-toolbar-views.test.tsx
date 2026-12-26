@@ -5,7 +5,7 @@
  * keeps the Design and Code tabs only.
  */
 
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import type { Template } from "@wraps/db";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
@@ -22,7 +22,7 @@ const template = {
   lastEditedFrom: "dashboard",
 } as unknown as Template;
 
-function renderToolbar(views?: CodeTemplateView[]) {
+function renderToolbar(views?: CodeTemplateView[], onViewChange = vi.fn()) {
   render(
     <CodeTemplateToolbar
       emailType="marketing"
@@ -35,7 +35,7 @@ function renderToolbar(views?: CodeTemplateView[]) {
       onSubjectChange={vi.fn()}
       onToggleVersionHistory={vi.fn()}
       onUnpublish={vi.fn()}
-      onViewChange={vi.fn()}
+      onViewChange={onViewChange}
       orgSlug="acme"
       previewText=""
       saveStatus="saved"
@@ -66,5 +66,14 @@ describe("CodeTemplateToolbar view tabs", () => {
       .getAllByRole("tab")
       .map((t) => t.getAttribute("aria-label"));
     expect(tabs).toEqual(["Visual", "Design", "Code"]);
+  });
+
+  // The editor shows Design while it is still deciding the first view, so a
+  // click on it then is a pick.
+  it("reports a click on the Design tab that is already selected", () => {
+    const onViewChange = vi.fn();
+    renderToolbar(["visual", "design", "code"], onViewChange);
+    fireEvent.click(screen.getByRole("tab", { name: "Design" }));
+    expect(onViewChange).toHaveBeenCalledWith("design");
   });
 });

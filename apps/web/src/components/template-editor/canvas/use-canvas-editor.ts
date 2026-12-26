@@ -56,8 +56,10 @@ import { ISLAND_PATH } from "./island/island-url";
  *   `adoptTree`). An edit targets the block selected when it was made.
  * - Undo pops the open draft's staged seqs; there is no undo after a keep.
  * - Auto-keep: 5 s idle, a view switch (`flush`), the page going hidden, and
- *   unmount or `pagehide` (a `keepalive` fetch with no body). An idle timer
- *   that fires while the queue has work waits another 5 s instead.
+ *   unmount or `pagehide` (a `keepalive` fetch with no body). A keep that got
+ *   a 429 is retried once after 10 s; an edit or undo that lands replaces the
+ *   retry with its own 5 s. An idle or retry timer that fires while the queue
+ *   has work waits 5 s instead.
  * - Text edits: a block's rich text is edited in place by the island in the
  *   canvas frame, one session at a time. A session is pending from the edit
  *   request until the inline read lands (read inside the queue, with the
@@ -289,6 +291,8 @@ type Options = {
    * (the editor couldn't reload the kept template) makes the flush fail.
    */
   onKept?: (result: KeepResult) => Promise<boolean> | boolean;
+  /** A keep found every change undone, and dropped the draft. */
+  onNothingToKeep?: () => void;
   /**
    * A text edit that was refused at least once has ended: saved or
    * discarded (Escape), or `lost` with its frame or document.
@@ -418,7 +422,12 @@ function createSession(queryClient: QueryClient, initial: Options) {
   let opts = initial;
   let state = INITIAL;
   const listeners = new Set<() => void>();
+  // Counts the failure messages shown, for `undo`.
+  let opFailures = 0;
   const set = (patch: Partial<CanvasState>) => {
+    if (patch.opError) {
+      opFailures += 1;
+    }
     state = { ...state, ...patch };
     for (const l of listeners) {
       l();
@@ -534,6 +543,8 @@ function createSession(queryClient: QueryClient, initial: Options) {
     if (disposed || text) {
       return;
     }
+    // What was just applied gets its own 5 s of Undo, not what is left of a 429's wait.
+    clearTimeout(keepRetryTimer);
     idleTimer = setTimeout(() => {
       // A keep queued behind an edit or undo would save it as soon as it
       // lands, and take Undo with it.
@@ -886,6 +897,7 @@ function createSession(queryClient: QueryClient, initial: Options) {
     if (seqs.length === 0) {
       // Every change was undone: there is nothing to keep.
       await discardTask(keepalive);
+      opts.onNothingToKeep?.();
       if (!(keepalive || disposed)) {
         await readAfterDraft();
       }
@@ -952,6 +964,11 @@ function createSession(queryClient: QueryClient, initial: Options) {
       set({ notice: { tone: "info", message: NOTICES.retrying } });
       if (!disposed) {
         keepRetryTimer = setTimeout(() => {
+          // As the idle keep: an edit or undo still out keeps its Undo.
+          if (pending > 0) {
+            armIdleKeep();
+            return;
+          }
           keep();
         }, KEEP_RETRY_MS);
       }
@@ -998,9 +1015,6 @@ function createSession(queryClient: QueryClient, initial: Options) {
     const edit = build({ targetId: target.id, tree });
     if (!edit) {
       return failed(BLOCK_CHANGED);
-    }
-    if (!quiet) {
-      set({ opError: null });
     }
     const sentTurn = turnId;
     const r = await callEditor(url("/ops"), {
@@ -1103,21 +1117,25 @@ function createSession(queryClient: QueryClient, initial: Options) {
     set({ canUndo: seqs.length > 0 });
   }
 
-  async function afterUndo(r: ApiResult) {
+  async function afterUndo(r: ApiResult, seen: number) {
     const parsed = undoResponseSchema.safeParse(r.body);
     if (!parsed.success) {
       return;
     }
+    // What showed at the click is done with. A newer failure, from an edit
+    // queued ahead of this Undo, stays.
+    if (opFailures === seen) {
+      set({ opError: null });
+    }
     trimSeqs(parsed.data.lastSeq);
     bundleHash = parsed.data.bundleHash;
-    set({ opError: null });
     outdateRenders();
     await refreshTree({ adoptHash: false, afterOp: true });
     scheduleRender();
     armIdleKeep();
   }
 
-  async function undoTask() {
+  async function undoTask(seen: number) {
     const top = seqs.at(-1);
     if (!open || top === undefined) {
       return;
@@ -1127,7 +1145,7 @@ function createSession(queryClient: QueryClient, initial: Options) {
       { method: "POST", body: { seq: top } }
     );
     if (r.status === 200) {
-      await afterUndo(r);
+      await afterUndo(r, seen);
       return;
     }
     if (r.status === 409) {
@@ -1505,6 +1523,9 @@ function createSession(queryClient: QueryClient, initial: Options) {
       return Promise.resolve();
     }
     return enqueue(async () => {
+      if (disposed) {
+        return;
+      }
       const before = state.tree?.bundleHash;
       const tree = await refreshTree({ adoptHash: true });
       if (tree && tree.bundleHash !== before) {
@@ -1515,6 +1536,11 @@ function createSession(queryClient: QueryClient, initial: Options) {
 
   function load(): Promise<void> {
     return enqueue(async () => {
+      // Queued, so the editor may have gone. Its read would join the query the
+      // next editor shares, and revive a retry that leaving had cancelled.
+      if (disposed) {
+        return;
+      }
       const tree = await refreshTree({ adoptHash: true });
       if (tree && tree.rootId !== null && !tree.codeOnly) {
         scheduleRender(0);
@@ -1569,6 +1595,9 @@ function createSession(queryClient: QueryClient, initial: Options) {
         // Pending: no island yet, so nothing typed is dropped.
         endText();
       }
+      // Cleared as the person acts, not when a queued task starts: that would
+      // wipe the message of the task before it unseen.
+      set({ opError: null });
       const target: Target = { id: state.selectedId, dropped: false };
       pendingTargets.add(target);
       let applied = false;
@@ -1595,7 +1624,13 @@ function createSession(queryClient: QueryClient, initial: Options) {
       if (text) {
         endText();
       }
-      return structural > 0 ? Promise.resolve() : enqueueStructural(undoTask);
+      if (structural > 0) {
+        return Promise.resolve();
+      }
+      // Unlike `edit`, the message isn't cleared here: an Undo can come back
+      // having done nothing, and it is cleared once one lands.
+      const seen = opFailures;
+      return enqueueStructural(() => undoTask(seen));
     },
     keep,
     /**

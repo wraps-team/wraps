@@ -36,8 +36,10 @@ A case whose canvas frame the driver lost is run again, up to three times. Which
 if its canvas frame no longer answers it is run again like any lost frame, otherwise it fails. The same silence outside a
 case (all of `rich-text`, which has none) fails the scenario.
 
-The editor gives its first read of a template 10 s. When a very busy machine runs that out, the template opens on Design
-instead of Visual and no canvas comes, so `inspector` reloads the page. That is the editor's behaviour, not a lost frame.
+The editor gives its first read of a template 10 s, and makes it once more. When a very busy machine runs both out, the
+template opens on Design instead of Visual and no canvas comes, so `inspector` reloads the page. That is the editor's
+behaviour, not a lost frame, but `inspector` can't tell the two apart: it prints this reload as one for a lost frame and
+counts it as a restart.
 
 ## Browsers
 
@@ -64,9 +66,9 @@ engine only:
 - `requestfailed` never fires for a held request the page gives up on, so the wrapped `fetch` reports that too.
 - `route.fetch` of a POST hangs without the body, which is passed in.
 
-It is also slower, so the frame read before a press in `inspector` and `rich-text` gets 15 s here and 5 s in the other
-engines: one has taken 4.8 s with the frame still alive. A canvas that takes 5 to 15 s to answer is accepted here, where in
-Chromium or WebKit the case would reload and fail the run.
+It is also slower, so the check that the canvas frame is alive, which `inspector` and `rich-text` make before they press or
+read in it, gets 15 s here and 5 s in the other engines: one has taken 4.8 s with the frame still alive. A canvas that
+takes 5 to 15 s to answer is accepted here, where in Chromium or WebKit the case would reload and fail the run.
 
 `inspector`'s "D (Weight)" and "D (Insert below)" checks ("a pick as the lock starts sends no edit") make no pick in this
 engine, nor in Chromium or WebKit: the popup has closed by itself before the script would click. There they show only that
@@ -83,9 +85,11 @@ A double-click on an item of the insert menu is left as it is: two clicks land t
 | `outline` | The Outline panel: selection, drag and keyboard moves, and what happens while a move is out |
 | `slash` | The `/` insert menu: where it opens, what it inserts, where focus goes, when it stays shut |
 | `toolbar` | The toolbar over the selected block: its place, each action and its Undo, what stays clickable around it, when it is away, where focus goes |
+| `padding` | The grips that set the selected block's padding: a drag of each side and its Undo, when nothing is sent, which sides have a grip, and what stays clickable around them |
 | `real-inspector` | A press on another block with a value typed but not sent, and focus after a column width is set |
 | `real-outline` | Picked-up rows against presses into the canvas and another window, keyboard moves, a held drag |
 | `real-slash` | Where focus goes around the insert menu, and a real double-click opening the text editor |
+| `real-padding` | A padding drag over the frame and out of its pane, where focus goes around it, and real double-clicks past the grips |
 
 The `real-*` scenarios run in `firefox-installed` alone. They drive Firefox over WebDriver BiDi with no Playwright between,
 so each gesture is the browser's own. They don't check Firefox's quick find on `/`: headless Firefox has no quick find bar.
@@ -99,7 +103,8 @@ so each gesture is the browser's own. They don't check Firefox's quick find on `
 | `outline` | required | required | information | required |
 | `slash` | required | required | information | required |
 | `toolbar` | required | required | information | required |
-| `real-inspector`, `real-outline`, `real-slash` | not run | not run | not run | required |
+| `padding` | required | required | information | required |
+| `real-inspector`, `real-outline`, `real-slash`, `real-padding` | not run | not run | not run | required |
 
 `firefox` is Playwright's build, not the Firefox people run. A scenario's result there is information, not a gate, once
 `firefox-installed` has passed that scenario in full three runs in a row. `run` still exits non-zero when it fails.
@@ -132,8 +137,8 @@ The editor keeps a draft 5 s after an edit, and again as the page is left. When 
 is still out, the browser drops its reply, so the page sends a second keep and gets a 404. That retry protects the edit, so
 "no failed editor requests" doesn't count such a 404, in any engine, when all of these hold: the same draft had a keep
 before, the page was being left, no earlier keep of the draft had been answered when it began to leave, and the saved
-template's tree is the tree the page last read of the draft. It is printed as a `NOTE` each time. Any other 404 on a keep
-fails as before (`lib/drafts.mjs`).
+template's tree is the tree the page last read of the draft, in a read sent after its last write was answered, with no
+write still out. It is printed as a `NOTE` each time. Any other 404 on a keep fails as before (`lib/drafts.mjs`).
 
 A case that undoes reads what it compares first and then presses Undo as soon as it is on (`lib/undo.mjs`): the draft is kept
 5 s after an edit, and there is nothing to undo from then on. A case that finds it already kept fails at once and says how long

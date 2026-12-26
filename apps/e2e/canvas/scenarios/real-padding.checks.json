@@ -1,0 +1,19 @@
+{
+  "checks": [
+    "drag: a click in the canvas leaves focus in the frame",
+    "drag: the number follows over the frame, with focus out of it",
+    "drag: it is still on a second later",
+    "drag: the release writes the number shown, once",
+    "drag: focus is back in the frame",
+    "drag: / then opens the insert menu, in the new document",
+    "escape: it ends the drag, and the release sends nothing",
+    "escape: focus is back in the frame",
+    "escape: a press without movement sends nothing",
+    "outside: released outside the pane it writes the number shown",
+    "double: near the top middle of an unselected Text it opens the edit",
+    "double: in the middle of a selected one-line Text it opens the edit",
+    "double: no edit"
+  ],
+  "skip": {},
+  "known": {}
+}
