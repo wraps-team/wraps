@@ -999,9 +999,6 @@ function createSession(queryClient: QueryClient, initial: Options) {
     if (!edit) {
       return failed(BLOCK_CHANGED);
     }
-    if (!quiet) {
-      set({ opError: null });
-    }
     const sentTurn = turnId;
     const r = await callEditor(url("/ops"), {
       method: "POST",
@@ -1110,7 +1107,6 @@ function createSession(queryClient: QueryClient, initial: Options) {
     }
     trimSeqs(parsed.data.lastSeq);
     bundleHash = parsed.data.bundleHash;
-    set({ opError: null });
     outdateRenders();
     await refreshTree({ adoptHash: false, afterOp: true });
     scheduleRender();
@@ -1569,6 +1565,9 @@ function createSession(queryClient: QueryClient, initial: Options) {
         // Pending: no island yet, so nothing typed is dropped.
         endText();
       }
+      // Cleared as the person acts, not when a queued task starts: that would
+      // wipe the message of the task before it unseen.
+      set({ opError: null });
       const target: Target = { id: state.selectedId, dropped: false };
       pendingTargets.add(target);
       let applied = false;
@@ -1595,7 +1594,14 @@ function createSession(queryClient: QueryClient, initial: Options) {
       if (text) {
         endText();
       }
-      return structural > 0 ? Promise.resolve() : enqueueStructural(undoTask);
+      if (structural > 0) {
+        return Promise.resolve();
+      }
+      // As in `edit`. With nothing to undo, the message stays.
+      if (seqs.length > 0) {
+        set({ opError: null });
+      }
+      return enqueueStructural(undoTask);
     },
     keep,
     /**

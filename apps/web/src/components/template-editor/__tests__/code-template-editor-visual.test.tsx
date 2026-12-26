@@ -665,6 +665,37 @@ describe("CodeTemplateEditor: the Visual view", () => {
     }
   });
 
+  it("a switch made with a second edit queued behind a lost first one says why it stays on Visual", async () => {
+    let drop: () => void = () => undefined;
+    let sent = 0;
+    stubApi(editableTree, undefined, () => {
+      sent += 1;
+      return sent === 1
+        ? new Promise<Response>((_, reject) => {
+            drop = () => reject(new TypeError("Load failed"));
+          })
+        : Promise.resolve(json(200, { seq: 2, turnId: "t", bundleHash: "b2" }));
+    });
+    renderEditor();
+    const frame = (await screen.findByTitle(
+      "Template canvas"
+    )) as HTMLIFrameElement;
+    fromFrame(frame, { type: "wraps-canvas:select", id: "0.0#h" });
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Align center" })
+    );
+    await waitFor(() => expect(sent).toBe(1));
+    fireEvent.click(screen.getByRole("button", { name: "Align right" }));
+    fireEvent.click(screen.getByText("tab code"));
+    await waitFor(() => expect(saveStatus()).toBe("saving"));
+    await act(async () => drop());
+
+    await waitFor(() => expect(saveStatus()).toBe("error"));
+    expect(sent).toBe(2);
+    expect(currentView()).toBe("visual");
+    expect(screen.getByText("Couldn't apply the change")).toBeTruthy();
+  });
+
   it("Publish and Send test keep the canvas draft first, and stop when it didn't land", async () => {
     const publish = usePublishTemplate("acme", "t1").mutateAsync as ReturnType<
       typeof vi.fn

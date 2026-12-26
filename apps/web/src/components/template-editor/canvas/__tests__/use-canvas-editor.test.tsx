@@ -2348,6 +2348,85 @@ describe("useCanvasEditor, a first edit whose reply is lost", () => {
   });
 });
 
+describe("useCanvasEditor, a failure message with more queued behind it", () => {
+  const NOT_APPLIED = "Couldn't apply the change";
+
+  it.each<[string, Reply, string]>([
+    ["gets a 429", { status: 429, body: {} }, NOT_APPLIED],
+    [
+      "is refused",
+      {
+        status: 422,
+        body: { error: "invalid_op", message: "op 0: nope", opIndex: 0 },
+      },
+      "op 0: nope",
+    ],
+    ["fails", { status: 500, body: {} }, NOT_APPLIED],
+  ])(
+    "an edit queued behind one that %s lands, and the message stays until the next edit is made",
+    async (_, outcome, message) => {
+      const h = await mount();
+      await selectHeading(h);
+      const reply = holdNext(isOps);
+      await styleSelected(h, "padding", "8px");
+      const next = await queueEdit(h, (id) => ({
+        ...padding(id),
+        key: "margin",
+      }));
+      await act(async () => reply(outcome));
+      await tick();
+      await expect(next.applied).resolves.toBe(true);
+      expect(h.result.current.opError).toBe(message);
+
+      await styleSelected(h, "color", "red");
+      await tick();
+      expect(h.result.current.opError).toBeNull();
+    }
+  );
+
+  it("an edit queued behind a lost first one lands, and the message stays", async () => {
+    const store = draftApi();
+    const h = await mount();
+    await selectHeading(h);
+    store.loseNext(noAnswer);
+    await styleSelected(h, "padding", "8px");
+    await styleSelected(h, "margin", "16px");
+    await tick(EDITOR_TIMEOUT_MS);
+    expect(store.open().map(opKeys)).toEqual([["margin"]]);
+    expect(h.result.current.opError).toBe(NOT_APPLIED);
+  });
+
+  it("an undo queued behind a failed edit lands, and the message stays until the next undo", async () => {
+    const h = await mount();
+    await selectHeading(h);
+    await styleSelected(h, "textAlign", "center");
+    await styleSelected(h, "color", "red");
+    await tick();
+    const reply = holdNext(isOps);
+    await styleSelected(h, "padding", "8px");
+    await undoNow(h);
+    await act(async () => reply({ status: 429, body: {} }));
+    await tick();
+    expect(api.undos()).toHaveLength(1);
+    expect(h.result.current.opError).toBe(NOT_APPLIED);
+
+    await undoNow(h);
+    await tick();
+    expect(h.result.current.opError).toBeNull();
+  });
+
+  it("an undo with nothing to undo leaves the message", async () => {
+    const h = await mount();
+    await selectHeading(h);
+    api.s.override = (c) => (isOps(c) ? { status: 429, body: {} } : undefined);
+    await styleSelected(h, "padding", "8px");
+    await tick();
+    await undoNow(h);
+    await tick();
+    expect(h.result.current.opError).toBe(NOT_APPLIED);
+  });
+});
+
 describe("useCanvasEditor text edits", () => {
   const RUNS = [
     { type: "text" as const, text: "Hello ", marks: [] },

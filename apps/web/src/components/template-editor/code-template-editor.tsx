@@ -157,9 +157,10 @@ export function CodeTemplateEditor({
 
   /**
    * Keeps the Visual view's open draft, when it is mounted. False when the
-   * draft is still open (a 429, a failure, or a conflict that dropped it), or
-   * when a kept source still isn't loaded: the status shows the error and the
-   * canvas keeps its notice up.
+   * draft is still open (a 429, a failure, or a conflict that dropped it), when
+   * an edit it waited behind was dropped with its turn, or when a kept source
+   * still isn't loaded: the status shows the error and the canvas keeps its
+   * message up.
    */
   const keepCanvasDraft = useCallback(async () => {
     if (keptNotLoadedRef.current && !(await reloadKeptRef.current?.())) {
