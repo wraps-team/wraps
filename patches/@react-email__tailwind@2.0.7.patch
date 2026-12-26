@@ -1,182 +1,156 @@
 diff --git a/dist/index.cjs b/dist/index.cjs
-index b41612a4a762aeb861c84a35d7c76dd592854523..f0bef814bcf04452ec28b631899248380138a590 100644
+index b41612a4a762aeb861c84a35d7c76dd592854523..50cf4fcb050dc88e377ba8436a847e8efa803511 100644
 --- a/dist/index.cjs
 +++ b/dist/index.cjs
-@@ -19309,14 +19309,11 @@ function resolveAllCssVariables(node) {
- 	});
- 	for (const use of variableUses) {
- 		let hasReplaced = false;
-+		// wraps patch: the use's rule at any depth, so variables resolve in `sm:dark:`.
-+		const useRule = use.path.find((ancestor) => ancestor.type === "Rule");
- 		for (const definition of variableDefinitions) {
- 			if (use.variableName !== definition.variableName) continue;
--			if (use.path[0]?.type === "Block" && use.path[1]?.type === "Atrule" && use.path[2]?.type === "Block" && use.path[3]?.type === "Rule" && definition.path[0].type === "Block" && definition.path[1].type === "Rule" && doSelectorsIntersect(use.path[3].prelude, definition.path[1].prelude)) {
--				use.declaration.value = parse(generate(use.declaration.value).replaceAll(use.raw, definition.definition), { context: "value" });
--				hasReplaced = true;
--				break;
--			}
--			if (use.path[0]?.type === "Block" && use.path[1]?.type === "Rule" && definition.path[0]?.type === "Block" && definition.path[1]?.type === "Rule" && doSelectorsIntersect(use.path[1].prelude, definition.path[1].prelude)) {
-+			if (useRule && definition.path[0]?.type === "Block" && definition.path[1]?.type === "Rule" && doSelectorsIntersect(useRule.prelude, definition.path[1].prelude)) {
- 				use.declaration.value = parse(generate(use.declaration.value).replaceAll(use.raw, definition.definition), { context: "value" });
- 				hasReplaced = true;
- 				break;
-@@ -21643,6 +21640,47 @@ const css = `
- `;
- var utilities_default = css;
- 
-+//#endregion
-+//#region wraps patch
-+/* tailwindcss 4.3.3+ wraps a variant's at-rule around the class rule. The inliner below only looks
-+inside a rule, so it would inline the declarations unconditionally (resend/react-email#3662): put the
-+at-rule back inside. `width<X` becomes `max-width:X`, as upstream writes it: CSS with a `<` in it is
-+unsafe in <style>, and range syntax is not safe to rely on in mail clients. */
-+function renestAtRules(nodes) {
-+	const out = new List();
-+	const rules = /* @__PURE__ */ new Map();
-+	const push = (node) => {
-+		if (node.type !== "Rule") return out.appendData(node);
-+		const selector = generate(node.prelude);
-+		const first = rules.get(selector);
-+		if (first) node.block.children.forEach((child) => first.block.children.appendData(child));
-+		else {
-+			rules.set(selector, node);
-+			out.appendData(node);
-+		}
-+	};
-+	nodes.forEach((node) => {
-+		if (node.type === "Atrule" && node.name === "layer" && node.block) node.block.children = renestAtRules(node.block.children);
-+		if (node.type === "Atrule" && ["media", "supports", "container", "starting-style"].includes(node.name) && node.block) {
-+			const prelude = node.prelude && {
-+				type: "Raw",
-+				value: generate(node.prelude).replace(/width>=([^)]+)/g, "min-width:$1").replace(/width<([^=)]+)/g, "max-width:$1")
-+			};
-+			renestAtRules(node.block.children).forEach((rule) => {
-+				if (rule.type === "Rule") rule.block.children = new List().fromArray([{
-+					...node,
-+					prelude,
-+					block: {
-+						type: "Block",
-+						children: rule.block.children
-+					}
-+				}]);
-+				push(rule);
-+			});
-+		} else push(node);
-+	});
-+	return out;
-+}
- //#endregion
- //#region src/utils/tailwindcss/setup-tailwind.ts
- async function setupTailwind(config) {
-@@ -21692,7 +21730,9 @@ async function setupTailwind(config) {
- 			css$4 = compiler.build(candidates);
- 		},
- 		getStyleSheet: function getCss() {
--			return parse(css$4);
-+			const sheet = parse(css$4);
-+			sheet.children = renestAtRules(sheet.children);
-+			return sheet;
+@@ -19107,9 +19107,21 @@ function extractRulesPerClass(root, classes) {
+ 	const classSet = new Set(classes);
+ 	const inlinableRules = /* @__PURE__ */ new Map();
+ 	const nonInlinableRules = /* @__PURE__ */ new Map();
++	// wraps patch: tailwindcss 4.3.3+ writes a variant as an at-rule around the rule, so a rule inside one
++	// is never inlinable (resend/react-email#3662). It goes into <style> wrapped in the same at-rules.
++	const conditions = /* @__PURE__ */ new Map();
+ 	walk(root, {
+-		visit: "Rule",
+ 		enter(rule) {
++			if (rule.type === "Atrule" && !this.rule && ["media", "supports", "container", "starting-style"].includes(rule.name)) {
++				const query = rule.prelude ? generate(rule.prelude) : "";
++				// `hover:`'s guard. Its rules have a pseudo selector and are never inlined, and 2.0.7 has
++				// always written them without it: leave hover output as it was.
++				if (query === "(hover:hover)" && !find(rule, (node) => node.type === "Rule" && isRuleInlinable(node))) return;
++				// A `<` is refused in <style>: write range syntax as min-/max-width.
++				const value = query.replace(/width>=([^)]+)/g, "min-width:$1").replace(/width<([^=)]+)/g, "max-width:$1");
++				conditions.set(rule, { ...rule, prelude: rule.prelude && { type: "Raw", value } });
++			}
++			if (rule.type !== "Rule") return;
+ 			const selectorClasses = [];
+ 			walk(rule, {
+ 				visit: "ClassSelector",
+@@ -19117,7 +19129,11 @@ function extractRulesPerClass(root, classes) {
+ 					selectorClasses.push(decode$1(classSelector.name));
+ 				}
+ 			});
+-			if (isRuleInlinable(rule)) {
++			if (conditions.size > 0) {
++				const wrapped = [...conditions.values()].reduceRight((child, atrule) => ({ ...atrule, block: { type: "Block", children: new List().fromArray([child]) } }), rule);
++				const owner = selectorClasses.find((className) => classSet.has(className));
++				if (owner) nonInlinableRules.set(owner, [nonInlinableRules.get(owner) ?? [], wrapped].flat());
++			} else if (isRuleInlinable(rule)) {
+ 				for (const className of selectorClasses) if (classSet.has(className)) inlinableRules.set(className, rule);
+ 			} else {
+ 				const { inlinablePart, nonInlinablePart } = splitMixedRule(rule);
+@@ -19127,6 +19143,9 @@ function extractRulesPerClass(root, classes) {
+ 					if (nonInlinablePart) nonInlinableRules.set(className, nonInlinablePart);
+ 				}
+ 			}
++		},
++		leave(node) {
++			conditions.delete(node);
  		}
- 	};
- }
-@@ -21775,6 +21815,9 @@ function Tailwind({ children, config }) {
- 		children: new List().fromArray(Array.from(nonInlinableRules.values()))
+ 	});
+ 	return {
+@@ -19774,7 +19793,7 @@ function sanitizeNonInlinableRules(node) {
+ 	walk(node, {
+ 		visit: "Rule",
+ 		enter(rule) {
+-			if (!isRuleInlinable(rule)) {
++			if (this.atrule || !isRuleInlinable(rule)) {
+ 				walk(rule.prelude, (node$1) => {
+ 					if (node$1.type === "ClassSelector") node$1.name = sanitizeClassName(decode$1(node$1.name));
+ 				});
+@@ -21772,9 +21791,17 @@ function Tailwind({ children, config }) {
+ 	const customProperties = getCustomProperties(styleSheet);
+ 	const nonInlineStyles = {
+ 		type: "StyleSheet",
+-		children: new List().fromArray(Array.from(nonInlinableRules.values()))
++		children: new List().fromArray(Array.from(nonInlinableRules.values()).flat())
  	};
  	sanitizeNonInlinableRules(nonInlineStyles);
-+	// wraps patch: a rule with an at-rule gets the variable defaults an inlined one
-+	// gets, or `sm:border` keeps `var(--tw-border-style)`.
-+	for (const rule of nonInlinableRules.values()) if (find(rule, (node) => node.type === "Atrule")) makeInlineStylesFor([rule], customProperties);
++	// wraps patch: a rule under an at-rule gets the variable defaults an inlined one gets, or
++	// `sm:border` keeps `var(--tw-border-style)`.
++	walk(nonInlineStyles, {
++		visit: "Rule",
++		enter(rule) {
++			if (this.atrule) makeInlineStylesFor([rule], customProperties);
++		}
++	});
  	const hasNonInlineStylesToApply = nonInlinableRules.size > 0;
  	let appliedNonInlineStyles = false;
  	mappedChildren = mapReactTree(mappedChildren, (node) => {
 diff --git a/dist/index.mjs b/dist/index.mjs
-index b5d02b06394cefe95e7a138ea34948b637c0e4f0..6fd7d2eb20886ffed754e31758200118a671aeff 100644
+index b5d02b06394cefe95e7a138ea34948b637c0e4f0..4d8d76fd55c79a6e767d2eb925b4117743d3307d 100644
 --- a/dist/index.mjs
 +++ b/dist/index.mjs
-@@ -19286,14 +19286,11 @@ function resolveAllCssVariables(node) {
- 	});
- 	for (const use of variableUses) {
- 		let hasReplaced = false;
-+		// wraps patch: the use's rule at any depth, so variables resolve in `sm:dark:`.
-+		const useRule = use.path.find((ancestor) => ancestor.type === "Rule");
- 		for (const definition of variableDefinitions) {
- 			if (use.variableName !== definition.variableName) continue;
--			if (use.path[0]?.type === "Block" && use.path[1]?.type === "Atrule" && use.path[2]?.type === "Block" && use.path[3]?.type === "Rule" && definition.path[0].type === "Block" && definition.path[1].type === "Rule" && doSelectorsIntersect(use.path[3].prelude, definition.path[1].prelude)) {
--				use.declaration.value = parse(generate(use.declaration.value).replaceAll(use.raw, definition.definition), { context: "value" });
--				hasReplaced = true;
--				break;
--			}
--			if (use.path[0]?.type === "Block" && use.path[1]?.type === "Rule" && definition.path[0]?.type === "Block" && definition.path[1]?.type === "Rule" && doSelectorsIntersect(use.path[1].prelude, definition.path[1].prelude)) {
-+			if (useRule && definition.path[0]?.type === "Block" && definition.path[1]?.type === "Rule" && doSelectorsIntersect(useRule.prelude, definition.path[1].prelude)) {
- 				use.declaration.value = parse(generate(use.declaration.value).replaceAll(use.raw, definition.definition), { context: "value" });
- 				hasReplaced = true;
- 				break;
-@@ -21620,6 +21617,47 @@ const css = `
- `;
- var utilities_default = css;
- 
-+//#endregion
-+//#region wraps patch
-+/* tailwindcss 4.3.3+ wraps a variant's at-rule around the class rule. The inliner below only looks
-+inside a rule, so it would inline the declarations unconditionally (resend/react-email#3662): put the
-+at-rule back inside. `width<X` becomes `max-width:X`, as upstream writes it: CSS with a `<` in it is
-+unsafe in <style>, and range syntax is not safe to rely on in mail clients. */
-+function renestAtRules(nodes) {
-+	const out = new List();
-+	const rules = /* @__PURE__ */ new Map();
-+	const push = (node) => {
-+		if (node.type !== "Rule") return out.appendData(node);
-+		const selector = generate(node.prelude);
-+		const first = rules.get(selector);
-+		if (first) node.block.children.forEach((child) => first.block.children.appendData(child));
-+		else {
-+			rules.set(selector, node);
-+			out.appendData(node);
-+		}
-+	};
-+	nodes.forEach((node) => {
-+		if (node.type === "Atrule" && node.name === "layer" && node.block) node.block.children = renestAtRules(node.block.children);
-+		if (node.type === "Atrule" && ["media", "supports", "container", "starting-style"].includes(node.name) && node.block) {
-+			const prelude = node.prelude && {
-+				type: "Raw",
-+				value: generate(node.prelude).replace(/width>=([^)]+)/g, "min-width:$1").replace(/width<([^=)]+)/g, "max-width:$1")
-+			};
-+			renestAtRules(node.block.children).forEach((rule) => {
-+				if (rule.type === "Rule") rule.block.children = new List().fromArray([{
-+					...node,
-+					prelude,
-+					block: {
-+						type: "Block",
-+						children: rule.block.children
-+					}
-+				}]);
-+				push(rule);
-+			});
-+		} else push(node);
-+	});
-+	return out;
-+}
- //#endregion
- //#region src/utils/tailwindcss/setup-tailwind.ts
- async function setupTailwind(config) {
-@@ -21669,7 +21707,9 @@ async function setupTailwind(config) {
- 			css$4 = compiler.build(candidates);
- 		},
- 		getStyleSheet: function getCss() {
--			return parse(css$4);
-+			const sheet = parse(css$4);
-+			sheet.children = renestAtRules(sheet.children);
-+			return sheet;
+@@ -19084,9 +19084,21 @@ function extractRulesPerClass(root, classes) {
+ 	const classSet = new Set(classes);
+ 	const inlinableRules = /* @__PURE__ */ new Map();
+ 	const nonInlinableRules = /* @__PURE__ */ new Map();
++	// wraps patch: tailwindcss 4.3.3+ writes a variant as an at-rule around the rule, so a rule inside one
++	// is never inlinable (resend/react-email#3662). It goes into <style> wrapped in the same at-rules.
++	const conditions = /* @__PURE__ */ new Map();
+ 	walk(root, {
+-		visit: "Rule",
+ 		enter(rule) {
++			if (rule.type === "Atrule" && !this.rule && ["media", "supports", "container", "starting-style"].includes(rule.name)) {
++				const query = rule.prelude ? generate(rule.prelude) : "";
++				// `hover:`'s guard. Its rules have a pseudo selector and are never inlined, and 2.0.7 has
++				// always written them without it: leave hover output as it was.
++				if (query === "(hover:hover)" && !find(rule, (node) => node.type === "Rule" && isRuleInlinable(node))) return;
++				// A `<` is refused in <style>: write range syntax as min-/max-width.
++				const value = query.replace(/width>=([^)]+)/g, "min-width:$1").replace(/width<([^=)]+)/g, "max-width:$1");
++				conditions.set(rule, { ...rule, prelude: rule.prelude && { type: "Raw", value } });
++			}
++			if (rule.type !== "Rule") return;
+ 			const selectorClasses = [];
+ 			walk(rule, {
+ 				visit: "ClassSelector",
+@@ -19094,7 +19106,11 @@ function extractRulesPerClass(root, classes) {
+ 					selectorClasses.push(decode$1(classSelector.name));
+ 				}
+ 			});
+-			if (isRuleInlinable(rule)) {
++			if (conditions.size > 0) {
++				const wrapped = [...conditions.values()].reduceRight((child, atrule) => ({ ...atrule, block: { type: "Block", children: new List().fromArray([child]) } }), rule);
++				const owner = selectorClasses.find((className) => classSet.has(className));
++				if (owner) nonInlinableRules.set(owner, [nonInlinableRules.get(owner) ?? [], wrapped].flat());
++			} else if (isRuleInlinable(rule)) {
+ 				for (const className of selectorClasses) if (classSet.has(className)) inlinableRules.set(className, rule);
+ 			} else {
+ 				const { inlinablePart, nonInlinablePart } = splitMixedRule(rule);
+@@ -19104,6 +19120,9 @@ function extractRulesPerClass(root, classes) {
+ 					if (nonInlinablePart) nonInlinableRules.set(className, nonInlinablePart);
+ 				}
+ 			}
++		},
++		leave(node) {
++			conditions.delete(node);
  		}
- 	};
- }
-@@ -21752,6 +21792,9 @@ function Tailwind({ children, config }) {
- 		children: new List().fromArray(Array.from(nonInlinableRules.values()))
+ 	});
+ 	return {
+@@ -19751,7 +19770,7 @@ function sanitizeNonInlinableRules(node) {
+ 	walk(node, {
+ 		visit: "Rule",
+ 		enter(rule) {
+-			if (!isRuleInlinable(rule)) {
++			if (this.atrule || !isRuleInlinable(rule)) {
+ 				walk(rule.prelude, (node$1) => {
+ 					if (node$1.type === "ClassSelector") node$1.name = sanitizeClassName(decode$1(node$1.name));
+ 				});
+@@ -21749,9 +21768,17 @@ function Tailwind({ children, config }) {
+ 	const customProperties = getCustomProperties(styleSheet);
+ 	const nonInlineStyles = {
+ 		type: "StyleSheet",
+-		children: new List().fromArray(Array.from(nonInlinableRules.values()))
++		children: new List().fromArray(Array.from(nonInlinableRules.values()).flat())
  	};
  	sanitizeNonInlinableRules(nonInlineStyles);
-+	// wraps patch: a rule with an at-rule gets the variable defaults an inlined one
-+	// gets, or `sm:border` keeps `var(--tw-border-style)`.
-+	for (const rule of nonInlinableRules.values()) if (find(rule, (node) => node.type === "Atrule")) makeInlineStylesFor([rule], customProperties);
++	// wraps patch: a rule under an at-rule gets the variable defaults an inlined one gets, or
++	// `sm:border` keeps `var(--tw-border-style)`.
++	walk(nonInlineStyles, {
++		visit: "Rule",
++		enter(rule) {
++			if (this.atrule) makeInlineStylesFor([rule], customProperties);
++		}
++	});
  	const hasNonInlineStylesToApply = nonInlinableRules.size > 0;
  	let appliedNonInlineStyles = false;
  	mappedChildren = mapReactTree(mappedChildren, (node) => {

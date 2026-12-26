@@ -190,11 +190,12 @@ allowBuilds:
 # drizzle-kit bump must redo or drop this patch. Drop it once upstream fixes both.
 #
 # @react-email/tailwind 2.0.7 inlines every `sm:`, `max-sm:`, `dark:` and
-# `print:` class as if it had no condition under tailwindcss 4.3.3+, which wraps
-# the at-rule around the class rule (resend/react-email#3662). The patch puts it
-# back inside, resolves variables in those rules (`sm:dark:`, `sm:border`), and
-# writes `max-sm:` as `max-width`. The package is deprecated, so no 2.0.x will
-# fix it: drop the patch when we move off it to `react-email` 6.
+# `print:` class as if it had no condition under tailwindcss 4.3.3+, which writes
+# the at-rule around the class rule (resend/react-email#3662). The patch keeps a
+# rule under an at-rule out of the inline styles and writes it to <style> inside
+# that at-rule, never nested in the rule (Gmail drops a <style> with nesting).
+# The package is deprecated, so no 2.0.x will fix it: drop the patch when we move
+# off it to `react-email` 6.
 # packages/template-engine/test/tailwind-variants.test.ts pins the behavior.
 patchedDependencies:
   '@react-email/tailwind@2.0.7': patches/@react-email__tailwind@2.0.7.patch

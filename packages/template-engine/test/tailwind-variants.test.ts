@@ -50,78 +50,104 @@ async function outputs(classes: string) {
 /** Tailwind's `sm` breakpoint. */
 const SM = "@media (min-width:40rem)";
 const DARK = "@media (prefers-color-scheme:dark)";
+const BELOW_SM = "@media (max-width:40rem)";
+
+/** A block inside a style rule: Gmail drops the whole <style> for one. */
+const NESTED = /(^|[{}])[^@{}][^{}]*\{[^{}]*\{/;
 
 /** [classes, the Section's inline style, the whole <style>] */
 const cases: [string, string, string][] = [
   ["pt-4", "padding-top:1rem", ""],
-  ["sm:pt-2", "", `.sm_pt-2{${SM}{padding-top:0.5rem!important}}`],
+  ["sm:pt-2", "", `${SM}{.sm_pt-2{padding-top:0.5rem!important}}`],
   [
     "max-sm:pt-2",
     "",
-    ".max-sm_pt-2{@media (max-width:40rem){padding-top:0.5rem!important}}",
+    `${BELOW_SM}{.max-sm_pt-2{padding-top:0.5rem!important}}`,
   ],
-  ["dark:pt-2", "", `.dark_pt-2{${DARK}{padding-top:0.5rem!important}}`],
-  ["sm:hidden", "", `.sm_hidden{${SM}{display:none!important}}`],
+  ["dark:pt-2", "", `${DARK}{.dark_pt-2{padding-top:0.5rem!important}}`],
+  ["sm:hidden", "", `${SM}{.sm_hidden{display:none!important}}`],
   [
     "hidden sm:block",
     "display:none",
-    `.sm_block{${SM}{display:block!important}}`,
+    `${SM}{.sm_block{display:block!important}}`,
   ],
   [
     "pt-4 sm:pt-2",
     "padding-top:1rem",
-    `.sm_pt-2{${SM}{padding-top:0.5rem!important}}`,
+    `${SM}{.sm_pt-2{padding-top:0.5rem!important}}`,
   ],
+  // `md` has to come after `sm` to win, whatever order the classes are in.
   [
-    "sm:p-0 p-4 md:p-8",
+    "md:p-8 p-4 sm:p-0",
     "padding:1rem",
-    `.sm_p-0{${SM}{padding:0px!important}}.md_p-8{@media (min-width:48rem){padding:2rem!important}}`,
+    `${SM}{.sm_p-0{padding:0px!important}}@media (min-width:48rem){.md_p-8{padding:2rem!important}}`,
   ],
   // Both match at exactly 40rem, so `sm` has to come second to win there.
   [
     "sm:pt-4 max-sm:pt-2",
     "",
-    `.max-sm_pt-2{@media (max-width:40rem){padding-top:0.5rem!important}}.sm_pt-4{${SM}{padding-top:1rem!important}}`,
+    `${BELOW_SM}{.max-sm_pt-2{padding-top:0.5rem!important}}${SM}{.sm_pt-4{padding-top:1rem!important}}`,
   ],
-  // Tailwind emits `sm:container` as one query around several rules that share
-  // a selector: all of them have to survive.
+  // Tailwind writes `sm:container` as several rules that share a selector: all
+  // of them have to survive.
   [
     "sm:container",
     "",
-    `.sm_container{${SM}{width:100%!important;${SM}{max-width:40rem!important}@media (min-width:48rem){max-width:48rem!important}@media (min-width:64rem){max-width:64rem!important}@media (min-width:80rem){max-width:80rem!important}@media (min-width:96rem){max-width:96rem!important}}}`,
+    `${SM}{.sm_container{width:100%!important}}${[40, 48, 64, 80, 96]
+      .map(
+        (rem) =>
+          `${SM}{@media (min-width:${rem}rem){.sm_container{max-width:${rem}rem!important}}}`
+      )
+      .join("")}`,
   ],
   [
     "starting:pt-2",
     "",
-    ".starting_pt-2{@starting-style{padding-top:0.5rem!important}}",
+    "@starting-style{.starting_pt-2{padding-top:0.5rem!important}}",
   ],
-  // A second at-rule inside a query stays inside it.
   [
     "sm:starting:pt-2",
     "",
-    `.sm_starting_pt-2{${SM}{@starting-style{padding-top:0.5rem!important}}}`,
+    `${SM}{@starting-style{.sm_starting_pt-2{padding-top:0.5rem!important}}}`,
   ],
   // Stacked variants: the values have to resolve two queries deep too.
   [
     "sm:dark:pt-2",
     "",
-    `.sm_dark_pt-2{${SM}{${DARK}{padding-top:0.5rem!important}}}`,
+    `${SM}{${DARK}{.sm_dark_pt-2{padding-top:0.5rem!important}}}`,
   ],
   [
     "dark:hover:text-red-500",
     "",
-    `.dark_hover_text-red-500:hover{${DARK}{@media (hover:hover){color:rgb(251,44,54)!important}}}`,
+    `${DARK}{.dark_hover_text-red-500:hover{color:rgb(251,44,54)!important}}`,
   ],
   [
     "sm:hover:underline",
     "",
-    `.sm_hover_underline:hover{${SM}{@media (hover:hover){text-decoration-line:underline!important}}}`,
+    `${SM}{.sm_hover_underline:hover{text-decoration-line:underline!important}}`,
   ],
   // `border-style` comes from a variable that only has a default.
   [
     "border sm:border-2",
     "border-style:solid;border-width:1px",
-    `.sm_border-2{${SM}{border-style:solid!important;border-width:2px!important}}`,
+    `${SM}{.sm_border-2{border-style:solid!important;border-width:2px!important}}`,
+  ],
+  // `hover:` alone renders as unpatched 2.0.7 renders it: no query, and its
+  // variables left as they are.
+  [
+    "hover:underline",
+    "",
+    ".hover_underline:hover{text-decoration-line:underline!important}",
+  ],
+  [
+    "border hover:border-2",
+    "border-style:solid;border-width:1px",
+    ".hover_border-2:hover{border-style:var(--tw-border-style)!important;border-width:2px!important}",
+  ],
+  [
+    "hover:underline sm:pt-2",
+    "",
+    `.hover_underline:hover{text-decoration-line:underline!important}${SM}{.sm_pt-2{padding-top:0.5rem!important}}`,
   ],
 ];
 
@@ -129,6 +155,7 @@ describe("tailwind variants", () => {
   it.each(cases)("%s", async (classes, inline, css) => {
     for (const out of await outputs(classes)) {
       expect(out).toEqual({ issues: [], css, inline: inline || undefined });
+      expect(out.css).not.toMatch(NESTED);
     }
   });
 });
