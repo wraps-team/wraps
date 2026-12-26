@@ -1,14 +1,15 @@
 diff --git a/dist/index.cjs b/dist/index.cjs
-index b41612a4a762aeb861c84a35d7c76dd592854523..50cf4fcb050dc88e377ba8436a847e8efa803511 100644
+index b41612a4a762aeb861c84a35d7c76dd592854523..fdcd848093102f901e962bcfd0511e265ee94139 100644
 --- a/dist/index.cjs
 +++ b/dist/index.cjs
-@@ -19107,9 +19107,21 @@ function extractRulesPerClass(root, classes) {
+@@ -19107,9 +19107,22 @@ function extractRulesPerClass(root, classes) {
  	const classSet = new Set(classes);
  	const inlinableRules = /* @__PURE__ */ new Map();
  	const nonInlinableRules = /* @__PURE__ */ new Map();
 +	// wraps patch: tailwindcss 4.3.3+ writes a variant as an at-rule around the rule, so a rule inside one
 +	// is never inlinable (resend/react-email#3662). It goes into <style> wrapped in the same at-rules.
 +	const conditions = /* @__PURE__ */ new Map();
++	const conditional = [];
  	walk(root, {
 -		visit: "Rule",
  		enter(rule) {
@@ -18,27 +19,29 @@ index b41612a4a762aeb861c84a35d7c76dd592854523..50cf4fcb050dc88e377ba8436a847e8e
 +				// always written them without it: leave hover output as it was.
 +				if (query === "(hover:hover)" && !find(rule, (node) => node.type === "Rule" && isRuleInlinable(node))) return;
 +				// A `<` is refused in <style>: write range syntax as min-/max-width.
-+				const value = query.replace(/width>=([^)]+)/g, "min-width:$1").replace(/width<([^=)]+)/g, "max-width:$1");
++				const value = query.replace(/\(width>=([^()<>=]+(?:\([^)]*\))?)\)/g, "(min-width:$1)").replace(/\(width<([^()<>=]+(?:\([^)]*\))?)\)/g, "(max-width:$1)");
 +				conditions.set(rule, { ...rule, prelude: rule.prelude && { type: "Raw", value } });
 +			}
 +			if (rule.type !== "Rule") return;
  			const selectorClasses = [];
  			walk(rule, {
  				visit: "ClassSelector",
-@@ -19117,7 +19129,11 @@ function extractRulesPerClass(root, classes) {
+@@ -19117,7 +19130,13 @@ function extractRulesPerClass(root, classes) {
  					selectorClasses.push(decode$1(classSelector.name));
  				}
  			});
 -			if (isRuleInlinable(rule)) {
 +			if (conditions.size > 0) {
-+				const wrapped = [...conditions.values()].reduceRight((child, atrule) => ({ ...atrule, block: { type: "Block", children: new List().fromArray([child]) } }), rule);
-+				const owner = selectorClasses.find((className) => classSet.has(className));
-+				if (owner) nonInlinableRules.set(owner, [nonInlinableRules.get(owner) ?? [], wrapped].flat());
++				const used = selectorClasses.filter((className) => classSet.has(className));
++				if (used.length > 0) conditional.push([...conditions.values()].reduceRight((child, atrule) => ({ ...atrule, block: { type: "Block", children: new List().fromArray([child]) } }), rule));
++				// The selector is renamed in <style>, so every element carrying one of its classes must be too
++				// (`group/card`).
++				for (const className of used) if (!nonInlinableRules.has(className)) nonInlinableRules.set(className, null);
 +			} else if (isRuleInlinable(rule)) {
  				for (const className of selectorClasses) if (classSet.has(className)) inlinableRules.set(className, rule);
  			} else {
  				const { inlinablePart, nonInlinablePart } = splitMixedRule(rule);
-@@ -19127,6 +19143,9 @@ function extractRulesPerClass(root, classes) {
+@@ -19127,11 +19146,15 @@ function extractRulesPerClass(root, classes) {
  					if (nonInlinablePart) nonInlinableRules.set(className, nonInlinablePart);
  				}
  			}
@@ -48,7 +51,14 @@ index b41612a4a762aeb861c84a35d7c76dd592854523..50cf4fcb050dc88e377ba8436a847e8e
  		}
  	});
  	return {
-@@ -19774,7 +19793,7 @@ function sanitizeNonInlinableRules(node) {
+ 		inlinable: inlinableRules,
+-		nonInlinable: nonInlinableRules
++		nonInlinable: nonInlinableRules,
++		conditional
+ 	};
+ }
+ 
+@@ -19774,7 +19797,7 @@ function sanitizeNonInlinableRules(node) {
  	walk(node, {
  		visit: "Rule",
  		enter(rule) {
@@ -57,36 +67,51 @@ index b41612a4a762aeb861c84a35d7c76dd592854523..50cf4fcb050dc88e377ba8436a847e8e
  				walk(rule.prelude, (node$1) => {
  					if (node$1.type === "ClassSelector") node$1.name = sanitizeClassName(decode$1(node$1.name));
  				});
-@@ -21772,9 +21791,17 @@ function Tailwind({ children, config }) {
+@@ -21768,13 +21791,30 @@ function Tailwind({ children, config }) {
+ 	});
+ 	const styleSheet = tailwindSetup.getStyleSheet();
+ 	sanitizeStyleSheet(styleSheet);
+-	const { inlinable: inlinableRules, nonInlinable: nonInlinableRules } = extractRulesPerClass(styleSheet, classesUsed);
++	const { inlinable: inlinableRules, nonInlinable: nonInlinableRules, conditional } = extractRulesPerClass(styleSheet, classesUsed);
  	const customProperties = getCustomProperties(styleSheet);
  	const nonInlineStyles = {
  		type: "StyleSheet",
 -		children: new List().fromArray(Array.from(nonInlinableRules.values()))
-+		children: new List().fromArray(Array.from(nonInlinableRules.values()).flat())
++		children: new List().fromArray([...Array.from(nonInlinableRules.values()).filter(Boolean), ...conditional])
  	};
  	sanitizeNonInlinableRules(nonInlineStyles);
 +	// wraps patch: a rule under an at-rule gets the variable defaults an inlined one gets, or
-+	// `sm:border` keeps `var(--tw-border-style)`.
++	// `sm:border` keeps `var(--tw-border-style)`. A value that is nothing but such a default is not
++	// !important, so the element's own `border-dashed` still beats `sm:border-2`.
 +	walk(nonInlineStyles, {
 +		visit: "Rule",
 +		enter(rule) {
-+			if (this.atrule) makeInlineStylesFor([rule], customProperties);
++			if (!this.atrule) return;
++			walk(rule, {
++				visit: "Declaration",
++				enter(declaration) {
++					const variable = /^var\((--[\w-]+)\)$/.exec(generate(declaration.value))?.[1];
++					if (customProperties.get(variable)?.initialValue) declaration.important = false;
++				}
++			});
++			makeInlineStylesFor([rule], customProperties);
 +		}
 +	});
  	const hasNonInlineStylesToApply = nonInlinableRules.size > 0;
  	let appliedNonInlineStyles = false;
  	mappedChildren = mapReactTree(mappedChildren, (node) => {
 diff --git a/dist/index.mjs b/dist/index.mjs
-index b5d02b06394cefe95e7a138ea34948b637c0e4f0..4d8d76fd55c79a6e767d2eb925b4117743d3307d 100644
+index b5d02b06394cefe95e7a138ea34948b637c0e4f0..d1956bc871ef313deddad0f451bd88f25544ade4 100644
 --- a/dist/index.mjs
 +++ b/dist/index.mjs
-@@ -19084,9 +19084,21 @@ function extractRulesPerClass(root, classes) {
+@@ -19084,9 +19084,22 @@ function extractRulesPerClass(root, classes) {
  	const classSet = new Set(classes);
  	const inlinableRules = /* @__PURE__ */ new Map();
  	const nonInlinableRules = /* @__PURE__ */ new Map();
 +	// wraps patch: tailwindcss 4.3.3+ writes a variant as an at-rule around the rule, so a rule inside one
 +	// is never inlinable (resend/react-email#3662). It goes into <style> wrapped in the same at-rules.
 +	const conditions = /* @__PURE__ */ new Map();
++	const conditional = [];
  	walk(root, {
 -		visit: "Rule",
  		enter(rule) {
@@ -96,27 +121,29 @@ index b5d02b06394cefe95e7a138ea34948b637c0e4f0..4d8d76fd55c79a6e767d2eb925b41177
 +				// always written them without it: leave hover output as it was.
 +				if (query === "(hover:hover)" && !find(rule, (node) => node.type === "Rule" && isRuleInlinable(node))) return;
 +				// A `<` is refused in <style>: write range syntax as min-/max-width.
-+				const value = query.replace(/width>=([^)]+)/g, "min-width:$1").replace(/width<([^=)]+)/g, "max-width:$1");
++				const value = query.replace(/\(width>=([^()<>=]+(?:\([^)]*\))?)\)/g, "(min-width:$1)").replace(/\(width<([^()<>=]+(?:\([^)]*\))?)\)/g, "(max-width:$1)");
 +				conditions.set(rule, { ...rule, prelude: rule.prelude && { type: "Raw", value } });
 +			}
 +			if (rule.type !== "Rule") return;
  			const selectorClasses = [];
  			walk(rule, {
  				visit: "ClassSelector",
-@@ -19094,7 +19106,11 @@ function extractRulesPerClass(root, classes) {
+@@ -19094,7 +19107,13 @@ function extractRulesPerClass(root, classes) {
  					selectorClasses.push(decode$1(classSelector.name));
  				}
  			});
 -			if (isRuleInlinable(rule)) {
 +			if (conditions.size > 0) {
-+				const wrapped = [...conditions.values()].reduceRight((child, atrule) => ({ ...atrule, block: { type: "Block", children: new List().fromArray([child]) } }), rule);
-+				const owner = selectorClasses.find((className) => classSet.has(className));
-+				if (owner) nonInlinableRules.set(owner, [nonInlinableRules.get(owner) ?? [], wrapped].flat());
++				const used = selectorClasses.filter((className) => classSet.has(className));
++				if (used.length > 0) conditional.push([...conditions.values()].reduceRight((child, atrule) => ({ ...atrule, block: { type: "Block", children: new List().fromArray([child]) } }), rule));
++				// The selector is renamed in <style>, so every element carrying one of its classes must be too
++				// (`group/card`).
++				for (const className of used) if (!nonInlinableRules.has(className)) nonInlinableRules.set(className, null);
 +			} else if (isRuleInlinable(rule)) {
  				for (const className of selectorClasses) if (classSet.has(className)) inlinableRules.set(className, rule);
  			} else {
  				const { inlinablePart, nonInlinablePart } = splitMixedRule(rule);
-@@ -19104,6 +19120,9 @@ function extractRulesPerClass(root, classes) {
+@@ -19104,11 +19123,15 @@ function extractRulesPerClass(root, classes) {
  					if (nonInlinablePart) nonInlinableRules.set(className, nonInlinablePart);
  				}
  			}
@@ -126,7 +153,14 @@ index b5d02b06394cefe95e7a138ea34948b637c0e4f0..4d8d76fd55c79a6e767d2eb925b41177
  		}
  	});
  	return {
-@@ -19751,7 +19770,7 @@ function sanitizeNonInlinableRules(node) {
+ 		inlinable: inlinableRules,
+-		nonInlinable: nonInlinableRules
++		nonInlinable: nonInlinableRules,
++		conditional
+ 	};
+ }
+ 
+@@ -19751,7 +19774,7 @@ function sanitizeNonInlinableRules(node) {
  	walk(node, {
  		visit: "Rule",
  		enter(rule) {
@@ -135,20 +169,34 @@ index b5d02b06394cefe95e7a138ea34948b637c0e4f0..4d8d76fd55c79a6e767d2eb925b41177
  				walk(rule.prelude, (node$1) => {
  					if (node$1.type === "ClassSelector") node$1.name = sanitizeClassName(decode$1(node$1.name));
  				});
-@@ -21749,9 +21768,17 @@ function Tailwind({ children, config }) {
+@@ -21745,13 +21768,30 @@ function Tailwind({ children, config }) {
+ 	});
+ 	const styleSheet = tailwindSetup.getStyleSheet();
+ 	sanitizeStyleSheet(styleSheet);
+-	const { inlinable: inlinableRules, nonInlinable: nonInlinableRules } = extractRulesPerClass(styleSheet, classesUsed);
++	const { inlinable: inlinableRules, nonInlinable: nonInlinableRules, conditional } = extractRulesPerClass(styleSheet, classesUsed);
  	const customProperties = getCustomProperties(styleSheet);
  	const nonInlineStyles = {
  		type: "StyleSheet",
 -		children: new List().fromArray(Array.from(nonInlinableRules.values()))
-+		children: new List().fromArray(Array.from(nonInlinableRules.values()).flat())
++		children: new List().fromArray([...Array.from(nonInlinableRules.values()).filter(Boolean), ...conditional])
  	};
  	sanitizeNonInlinableRules(nonInlineStyles);
 +	// wraps patch: a rule under an at-rule gets the variable defaults an inlined one gets, or
-+	// `sm:border` keeps `var(--tw-border-style)`.
++	// `sm:border` keeps `var(--tw-border-style)`. A value that is nothing but such a default is not
++	// !important, so the element's own `border-dashed` still beats `sm:border-2`.
 +	walk(nonInlineStyles, {
 +		visit: "Rule",
 +		enter(rule) {
-+			if (this.atrule) makeInlineStylesFor([rule], customProperties);
++			if (!this.atrule) return;
++			walk(rule, {
++				visit: "Declaration",
++				enter(declaration) {
++					const variable = /^var\((--[\w-]+)\)$/.exec(generate(declaration.value))?.[1];
++					if (customProperties.get(variable)?.initialValue) declaration.important = false;
++				}
++			});
++			makeInlineStylesFor([rule], customProperties);
 +		}
 +	});
  	const hasNonInlineStylesToApply = nonInlinableRules.size > 0;

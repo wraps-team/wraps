@@ -4,45 +4,50 @@
  * inlined. `patches/@react-email__tailwind@2.0.7.patch` is what keeps this
  * true; a Tailwind upgrade that changes the shape of its CSS fails here.
  */
+import { createRequire } from "node:module";
 import { describe, expect, it } from "vitest";
 import { compile, render } from "../src/index";
 
-const source = (
-  classes: string
-) => `import { Body, Head, Html, Section, Tailwind, Text } from "@react-email/components";
+const moduleSetOf = (body: string, head: "inside" | "outside" = "inside") => ({
+  entry: "templates/t.tsx",
+  files: {
+    "templates/t.tsx": `import { Body, Head, Html, Section, Tailwind, Text } from "@react-email/components";
 export default function T() {
   return (
     <Html>
+      ${head === "outside" ? "<Head />" : ""}
       <Tailwind>
-        <Head />
-        <Body>
-          <Section className="${classes}">
-            <Text>a</Text>
-          </Section>
-        </Body>
+        ${head === "inside" ? "<Head />" : ""}
+        <Body>${body}</Body>
       </Tailwind>
     </Html>
   );
 }
-`;
+`,
+  },
+});
+
+/** The content of the one `<style>` element. */
+const STYLE = /<style>(.*?)<\/style>/s;
+const SECTION = /<table align="center"[^>]*>/;
+const INLINE = / style="([^"]*)"/;
 
 /** What `render` and `compile` each make of one `<Section className>`. */
 async function outputs(classes: string) {
-  const moduleSet = {
-    entry: "templates/t.tsx",
-    files: { "templates/t.tsx": source(classes) },
-  };
+  const moduleSet = moduleSetOf(
+    `<Section className="${classes}"><Text>a</Text></Section>`
+  );
   const rendered = await render(moduleSet);
   const compiled = await compile(moduleSet);
   return [
     { issues: rendered.issues, html: rendered.html },
     { issues: compiled.issues, html: compiled.compiledHtml },
   ].map(({ issues, html }) => {
-    const section = html.match(/<table align="center"[^>]*>/)?.[0] ?? "";
+    const section = html.match(SECTION)?.[0] ?? "";
     return {
       issues,
-      css: html.match(/<style>(.*?)<\/style>/s)?.[1],
-      inline: section.match(/ style="([^"]*)"/)?.[1],
+      css: html.match(STYLE)?.[1],
+      inline: section.match(INLINE)?.[1],
     };
   });
 }
@@ -126,11 +131,28 @@ const cases: [string, string, string][] = [
     "",
     `${SM}{.sm_hover_underline:hover{text-decoration-line:underline!important}}`,
   ],
-  // `border-style` comes from a variable that only has a default.
+  ["print:hidden", "", "@media print{.print_hidden{display:none!important}}"],
+  [
+    "not-sm:pt-2",
+    "",
+    "@media not (min-width:40rem){.not-sm_pt-2{padding-top:0.5rem!important}}",
+  ],
+  [
+    "supports-[display:grid]:pt-2",
+    "",
+    "@supports (display:grid){.supports-display_grid_pt-2{padding-top:0.5rem!important}}",
+  ],
+  // `border-style` comes from a variable that only has a default, so it is not
+  // `!important`: an element's own `border-dashed` has to keep winning.
   [
     "border sm:border-2",
     "border-style:solid;border-width:1px",
-    `${SM}{.sm_border-2{border-style:solid!important;border-width:2px!important}}`,
+    `${SM}{.sm_border-2{border-style:solid;border-width:2px!important}}`,
+  ],
+  [
+    "border border-dashed sm:border-2",
+    "border-style:dashed;border-width:1px",
+    `${SM}{.sm_border-2{border-style:solid;border-width:2px!important}}`,
   ],
   // `hover:` alone renders as unpatched 2.0.7 renders it: no query, and its
   // variables left as they are.
@@ -157,5 +179,78 @@ describe("tailwind variants", () => {
       expect(out).toEqual({ issues: [], css, inline: inline || undefined });
       expect(out.css).not.toMatch(NESTED);
     }
+  });
+
+  // The `<style>` order is Tailwind's, not the order the elements are in.
+  it("keeps `sm:` before `md:` across elements", async () => {
+    const out = await render(
+      moduleSetOf(
+        '<Section className="md:p-8" /><Section className="sm:p-0" />'
+      )
+    );
+
+    expect(out.html.match(STYLE)?.[1]).toBe(
+      `${SM}{.sm_p-0{padding:0px!important}}@media (min-width:48rem){.md_p-8{padding:2rem!important}}`
+    );
+  });
+
+  // The selector is renamed in <style>, so the parent's class has to be too.
+  it("renames a named group on the element that carries it", async () => {
+    const out = await render(
+      moduleSetOf(
+        '<Section className="group/card"><Text className="sm:group-hover/card:underline">a</Text></Section>'
+      )
+    );
+
+    expect(out.html).toContain('class="group_card"');
+    expect(out.html.match(STYLE)?.[1]).toBe(
+      `${SM}{.sm_group-hover_card_underline:is(:where(.group_card):hover *){text-decoration-line:underline!important}}`
+    );
+  });
+
+  // There is nowhere to put the query, so nothing is rendered rather than a
+  // message that hides or shows the wrong thing.
+  it("refuses a variant class when <Head /> is outside <Tailwind>", async () => {
+    const moduleSet = moduleSetOf(
+      '<Section className="sm:hidden" />',
+      "outside"
+    );
+    const rendered = await render(moduleSet);
+    const compiled = await compile(moduleSet);
+
+    expect([rendered.html, compiled.compiledHtml]).toEqual(["", ""]);
+    for (const { issues } of [rendered, compiled]) {
+      expect(issues).toHaveLength(1);
+      expect(issues[0]?.message).toContain(
+        "React render failed: You are trying to use the following Tailwind classes that cannot be inlined: sm:hidden."
+      );
+      expect(issues[0]?.message).toContain(
+        "Make sure that you have a <head> element at some point inside of the <Tailwind> component"
+      );
+    }
+  });
+
+  // The package ships a second build for `require`; the patch edits both.
+  it("applies the condition in the CommonJS build too", async () => {
+    const require = createRequire(import.meta.url);
+    const { createElement: h } = require("react");
+    const C = require("@react-email/components");
+
+    const html: string = await C.render(
+      h(
+        C.Html,
+        null,
+        h(
+          C.Tailwind,
+          null,
+          h(C.Head),
+          h(C.Body, null, h(C.Section, { className: "sm:pt-2" }))
+        )
+      )
+    );
+
+    expect(html.match(STYLE)?.[1]).toBe(
+      `${SM}{.sm_pt-2{padding-top:0.5rem!important}}`
+    );
   });
 });
