@@ -19,6 +19,7 @@ import {
 } from "../lib/outline-tree.mjs";
 import { openScenario } from "../lib/scenario.mjs";
 import { createTemplate } from "../lib/templates.mjs";
+import { undo } from "../lib/undo.mjs";
 import { watchWrites } from "../lib/writes.mjs";
 
 const scenario = await openScenario("toolbar", {
@@ -49,12 +50,12 @@ const writes = watchWrites(page, {
   onWrite(r) {
     if (r.url().includes("/editor/ops")) {
       requests++;
-      ops.push(...r.postDataJSON().ops);
+      ops.push(...scenario.postDataJSON(r).ops);
     } else undos++;
   },
-  onGivenUp(r) {
+  onGivenUp(r, reason) {
     failures.push(
-      `given up ${new URL(r.url()).pathname.split("/editor")[1]} ${r.failure()?.errorText}`
+      `given up ${new URL(r.url()).pathname.split("/editor")[1]} ${reason}`
     );
   },
 });
@@ -68,9 +69,11 @@ page.on("response", async (r) => {
     !(url.includes("/editor/render") && r.status() === 404) &&
     !(url.includes("/editor/ops") && scenario.section === "textEdit")
   ) {
-    failures.push(
-      `${r.status()} ${new URL(url).pathname.split("/editor")[1]} ${(await r.text().catch(() => "")).slice(0, 200)}`
-    );
+    scenario.drafts.failUnlessLateKeep(r, (body) => {
+      failures.push(
+        `${r.status()} ${new URL(url).pathname.split("/editor")[1]} ${body.slice(0, 200)}`
+      );
+    });
   }
 });
 page.on("console", (m) => {
@@ -186,10 +189,9 @@ async function focusedOn(name) {
  */
 async function undoByKey(name) {
   await focusedOn(name);
-  const t0 = Date.now();
-  while ((await canvasButton("Undo").isDisabled()) && Date.now() - t0 < 30_000)
-    await sleep(50);
-  await writing(() => page.keyboard.press("Control+z"));
+  await writing(() =>
+    undo(scenario, { press: () => page.keyboard.press("Control+z") })
+  );
 }
 
 /** The toolbar is above the selected block, left edges aligned unless that would run past the frame. */
@@ -232,8 +234,7 @@ async function once(name, row, action, { done, undone }) {
     requests === r + 1 && undos === u,
     `${requests - r} request(s), ${ops.slice(-1).map((o) => `${o.op} ${o.key ?? ""} ${o.value ?? o.index ?? ""}`)}`
   );
-  await done();
-  await writing(() => canvasButton("Undo").click());
+  await writing(() => undo(scenario, { read: done }));
   await undone();
   check(
     `${name}: one Undo, one request`,
@@ -456,7 +457,7 @@ const cases = {
       await route.continue();
     };
     await page.route("**/editor/inline*", hold);
-    await inCanvas(() => block("bravo").dblclick());
+    await inCanvas(() => scenario.openEditor(block("bravo")));
     await sleep(800);
     check(
       "text: no toolbar while the edit is pending",
@@ -499,7 +500,7 @@ const cases = {
         canvas.locator("[data-wraps-canvas-selected]").first().textContent()
       )) === "bravo more"
     );
-    await inCanvas(() => block("charlie").dblclick());
+    await inCanvas(() => scenario.openEditor(block("charlie")));
     await inCanvas(() => editable().waitFor({ timeout: 30_000 }));
     await sleep(500);
     check(
@@ -782,6 +783,7 @@ check(
   consoleErrors.length === 0,
   consoleErrors.slice(0, 3).join(" | ")
 );
+await scenario.drafts.judged();
 check(
   "no failed editor requests",
   failures.length === 0,

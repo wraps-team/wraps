@@ -20,12 +20,13 @@ const failures = [];
 const consoleErrors = [];
 const writes = watchWrites(page, {
   onWrite(r) {
-    if (r.url().includes("/editor/ops")) ops.push(...r.postDataJSON().ops);
+    if (r.url().includes("/editor/ops"))
+      ops.push(...scenario.postDataJSON(r).ops);
     else undos++;
   },
-  onGivenUp(r) {
+  onGivenUp(r, reason) {
     failures.push(
-      `given up ${new URL(r.url()).pathname.split("/editor")[1]} ${r.failure()?.errorText}`
+      `given up ${new URL(r.url()).pathname.split("/editor")[1]} ${reason}`
     );
   },
 });
@@ -37,13 +38,15 @@ page.on("response", async (r) => {
     r.status() >= 400 &&
     !(url.includes("/editor/render") && r.status() === 404)
   ) {
-    const sent = r.request().postData()?.slice(0, 80) ?? "";
+    const sent = scenario.postData(r.request())?.slice(0, 80) ?? "";
     console.log(
       `note failed request in ${scenario.section}: ${r.status()} ${new URL(url).pathname.split("/editor")[1]} sent ${sent}, page ${new URL(page.url()).pathname.split("/").pop()}`
     );
-    failures.push(
-      `${r.status()} ${new URL(url).pathname.split("/editor")[1]} ${(await r.text().catch(() => "")).slice(0, 200)}`
-    );
+    scenario.drafts.failUnlessLateKeep(r, (body) => {
+      failures.push(
+        `${r.status()} ${new URL(url).pathname.split("/editor")[1]} ${body.slice(0, 200)}`
+      );
+    });
   }
 });
 page.on("console", (m) => {
@@ -589,7 +592,7 @@ const cases = {
 
   async textEdit() {
     await fresh("text");
-    await inCanvas(() => block("bravo").dblclick());
+    await inCanvas(() => scenario.openEditor(block("bravo")));
     const editable = canvas.locator('[contenteditable="true"]').first();
     await inCanvas(() => editable.waitFor({ timeout: 30_000 }));
     await sleep(800);
@@ -688,6 +691,7 @@ check(
   consoleErrors.length === 0,
   consoleErrors.slice(0, 3).join(" | ")
 );
+await scenario.drafts.judged();
 check(
   "no failed editor requests",
   failures.length === 0,

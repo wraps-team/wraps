@@ -20,6 +20,7 @@ import {
 } from "../lib/outline-tree.mjs";
 import { openScenario } from "../lib/scenario.mjs";
 import { createTemplate, templateSource } from "../lib/templates.mjs";
+import { undo } from "../lib/undo.mjs";
 import { watchWrites } from "../lib/writes.mjs";
 
 const scenario = await openScenario("outline", {
@@ -41,12 +42,13 @@ let failures = [];
 const consoleErrors = [];
 const writes = watchWrites(page, {
   onWrite(r) {
-    if (r.url().includes("/editor/ops")) ops.push(...r.postDataJSON().ops);
+    if (r.url().includes("/editor/ops"))
+      ops.push(...scenario.postDataJSON(r).ops);
     else undos++;
   },
-  onGivenUp(r) {
+  onGivenUp(r, reason) {
     failures.push(
-      `given up ${new URL(r.url()).pathname.split("/editor")[1]} ${r.failure()?.errorText}`
+      `given up ${new URL(r.url()).pathname.split("/editor")[1]} ${reason}`
     );
   },
 });
@@ -58,9 +60,11 @@ page.on("response", async (r) => {
     r.status() >= 400 &&
     !(url.includes("/editor/render") && r.status() === 404)
   ) {
-    failures.push(
-      `${r.status()} ${new URL(url).pathname.split("/editor")[1]} ${(await r.text().catch(() => "")).slice(0, 200)}`
-    );
+    scenario.drafts.failUnlessLateKeep(r, (body) => {
+      failures.push(
+        `${r.status()} ${new URL(url).pathname.split("/editor")[1]} ${body.slice(0, 200)}`
+      );
+    });
   }
 });
 page.on("console", (m) => {
@@ -436,7 +440,7 @@ const cases = {
     await offered();
     await g.off();
     const keepsAtUndo = keeps;
-    await keys("Control+z");
+    await undo(scenario, { press: () => keys("Control+z") });
     await settled(3);
     page.off("request", count);
     check(
@@ -451,7 +455,7 @@ const cases = {
     await drag("Text alpha", "Text bravo");
     await settled(1);
     await lift("Text charlie", (await middle("Button delta")).bottom - 3);
-    await page.keyboard.press("Control+z");
+    await undo(scenario, { press: () => page.keyboard.press("Control+z") });
     await settled(2);
     await page.mouse.move(500, (await middle("Text bravo")).y, { steps: 4 });
     await page.mouse.up();
@@ -591,7 +595,7 @@ const cases = {
     await fresh("text-edit");
     const editable = canvas.locator('[contenteditable="true"]');
     await inCanvas(() =>
-      canvas.locator("p", { hasText: "bravo" }).first().dblclick()
+      scenario.openEditor(canvas.locator("p", { hasText: "bravo" }).first())
     );
     await inCanvas(() => editable.waitFor({ timeout: 30_000 }));
     await sleep(500);
@@ -791,7 +795,7 @@ const cases = {
   async slowReply() {
     await fresh("slow-reply");
     const late = async (route) => {
-      const response = await route.fetch();
+      const response = await scenario.routeFetch(route);
       await sleep(11_000);
       await route.fulfill({ response }).catch(() => {});
     };
@@ -981,6 +985,7 @@ check(
   consoleErrors.length === 0,
   consoleErrors.slice(0, 3).join(" | ")
 );
+await scenario.drafts.judged();
 check(
   "no failed editor requests",
   failures.length === 0,

@@ -1,0 +1,23 @@
+{
+  "checks": [
+    "pick-up: the rows show the step",
+    "click into the canvas while picked up: the row goes back",
+    "click into the canvas while picked up: the outline takes no focus back",
+    "click into the canvas while picked up: no op",
+    "dragging still works afterwards: one move",
+    "drag: the moved row is selected and focused",
+    "drag: the canvas highlights the moved block",
+    "drag: the Code view has the new order",
+    "window left while picked up: the window did blur, and the row stayed up",
+    "then a click straight into the canvas: the row goes back, no op",
+    "and dragging works after it: one move",
+    "keyboard steps, End and Home: the row stays up through each",
+    "keyboard steps, End and Home: Escape puts it back, no op",
+    "keyboard: pick up, move, drop sends one move",
+    "keyboard: the moved row is selected and focused",
+    "typing a name with a space: focus moves to it, nothing picked up",
+    "typing a name with a space: no op",
+    "held drag: one drag preview is on the page",
+    "Escape during a drag: rows back, no op, no preview"
+  ]
+}

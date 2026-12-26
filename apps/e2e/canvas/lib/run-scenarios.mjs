@@ -2,12 +2,14 @@
 import { execFileSync, spawn } from "node:child_process";
 import { readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { CLI } from "./args.mjs";
+import { CLI, GESTURES } from "./args.mjs";
+import { INSTALLED } from "./firefox.mjs";
 import { loadLogin } from "./login.mjs";
 import { ensureOut, outFile, ROOT, readJson, SCENARIO_DIR } from "./paths.mjs";
 import { probeEditor } from "./preflight.mjs";
 import { describe, judge } from "./report.mjs";
 import { serving } from "./servers.mjs";
+import { smokeInstalled } from "./smoke.mjs";
 import { ensureWebkit } from "./webkit.mjs";
 
 const scenarioProcess = (scenario, run) =>
@@ -23,20 +25,31 @@ const scenarioProcess = (scenario, run) =>
     child.on("close", (code) => resolve(code));
   });
 
+const git = (...args) =>
+  execFileSync("git", args, { cwd: ROOT, encoding: "utf8" }).trim();
+
+/**
+ * The commit under test, marked when the code a run loads differs from it. `.claude` is left out: in a worktree it is a
+ * link, which git reports as changed.
+ */
+function headLabel() {
+  const head = git("rev-parse", "--short=9", "HEAD");
+  const dirty = git("status", "--porcelain", "--", ":/apps", ":/packages");
+  return dirty ? `${head} + uncommitted changes` : head;
+}
+
 export async function runScenarios({ engines, scenarios, only, from }) {
   const { base } = await serving();
   const login = loadLogin();
   if (!login) throw new Error(`no saved login. Run: ${CLI} setup`);
   ensureOut();
-  const head = execFileSync("git", ["rev-parse", "--short=9", "HEAD"], {
-    cwd: ROOT,
-    encoding: "utf8",
-  }).trim();
+  const head = headLabel();
   const partial = only !== undefined || from !== undefined;
   const summary = [];
   const wsFor = async (engine) =>
     engine === "webkit" ? await ensureWebkit() : undefined;
 
+  if (engines.includes(INSTALLED)) await smokeInstalled();
   const editor = await probeEditor({
     base,
     slug: login.slug,
@@ -46,7 +59,7 @@ export async function runScenarios({ engines, scenarios, only, from }) {
   });
   if (editor.state === "reloading") {
     console.log(
-      `the dev server is in a reload loop: run \`${CLI} stop\`, then \`${CLI} serve\``
+      `the dev server is in a reload loop: run \`${CLI} stop\`, then \`${CLI} serve\`; if it still loops, delete apps/web/.next/dev between the two`
     );
     return 1;
   }
@@ -59,6 +72,7 @@ export async function runScenarios({ engines, scenarios, only, from }) {
 
   for (const engine of engines) {
     for (const scenario of scenarios) {
+      if (GESTURES.includes(scenario) && engine !== INSTALLED) continue;
       const file = `${engine}-${scenario}-results.json`;
       rmSync(outFile(file), { force: true });
       console.log(`\n#### ${scenario} in ${engine}`);

@@ -6,6 +6,7 @@ import { runCases } from "../lib/cases.mjs";
 import { check, note } from "../lib/checks.mjs";
 import { openScenario } from "../lib/scenario.mjs";
 import { createTemplate, templateSource } from "../lib/templates.mjs";
+import { undo } from "../lib/undo.mjs";
 import { watchWrites } from "../lib/writes.mjs";
 
 // A solid 100x60 PNG, served to the canvas in place of a remote image.
@@ -62,7 +63,7 @@ const consoleErrors = [];
 // Only ops are counted, so the wait after an Undo press lasts its full 30 s: a second undo request has that long to show.
 const writes = watchWrites(page, {
   undo: false,
-  onWrite: (r) => ops.push(r.postDataJSON()),
+  onWrite: (r) => ops.push(scenario.postDataJSON(r)),
 });
 page.on("response", async (r) => {
   const url = r.url();
@@ -71,10 +72,12 @@ page.on("response", async (r) => {
     return;
   }
   if (url.includes("/editor/") && r.status() >= 400) {
-    failures.push(
-      `${r.status()} ${new URL(url).pathname.split("/editor")[1]} ${(await r.text().catch(() => "")).slice(0, 300)}`
-    );
-    console.log("HTTP", failures.at(-1));
+    scenario.drafts.failUnlessLateKeep(r, (body) => {
+      failures.push(
+        `${r.status()} ${new URL(url).pathname.split("/editor")[1]} ${body.slice(0, 300)}`
+      );
+      console.log("HTTP", failures.at(-1));
+    });
   }
 });
 page.on("console", (m) => {
@@ -174,6 +177,7 @@ async function ready() {
     console.log(
       `RELOAD ${ENGINE}: the frame did not answer (attempt ${attempt + 1})`
     );
+    scenario.reloads.push(`${current} did not answer`);
     await page.reload({ timeout: 180_000 });
   }
   throw new Error("the canvas never answered");
@@ -207,7 +211,7 @@ async function ensureFrame() {
         () => true,
         () => false
       ),
-    new Promise((r) => setTimeout(() => r(false), 5000)),
+    new Promise((r) => setTimeout(() => r(false), scenario.frameReadMs)),
   ]);
   if (answered) return;
   lost++;
@@ -217,6 +221,7 @@ async function ensureFrame() {
     throw new Error("frame lost before the press (contentFrame)");
   }
   note("frame lost, page reloaded", `${alive}, template ${current}`);
+  scenario.reloads.push(`${current}: ${alive}`);
   await page.reload({ timeout: 180_000 });
   await ready();
   if (reselect) await reselect();
@@ -306,7 +311,7 @@ async function pressThenUndo(press) {
   await press();
   await answeredWrites(before);
   before = writes.sent;
-  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await undo(scenario);
   await answeredWrites(before);
   await sleepy(1500);
   return { ops: ops.slice(opsBefore), undos: undoPresses - undosBefore };
@@ -590,7 +595,7 @@ async function lockCase(kind) {
   await fresh(kind, "lock");
   await select(text(), "Text");
   const opsBefore = ops.length;
-  await text().dblclick();
+  await scenario.openEditor(text());
   await editable.waitFor({ timeout: 30_000 });
   await page.keyboard.press("Control+End");
   await page.keyboard.type(" typed");
@@ -841,7 +846,7 @@ async function lockStarting(kind, before, after) {
   await fresh("plain", `lock-${kind}`);
   await select(text(), "Text");
   await delayed(INLINE, 4000, async () => {
-    await text().dblclick();
+    await scenario.openEditor(text());
     await before();
     await editable.waitFor({ timeout: 30_000 }).catch(() => {});
     await after();
@@ -1106,6 +1111,7 @@ check(
   unexpected.length === 0,
   unexpected.slice(0, 3).join(" | ")
 );
+await scenario.drafts.judged();
 check(
   "no failed editor requests",
   failures.length === 0,
