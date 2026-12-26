@@ -32,6 +32,12 @@
     "without: a row of pixel widths has no column grip",
     "without: a row of five columns has no column grip",
     "without: no edit",
+    "hidden: a row whose first column is hidden has no column grip, desktop preview",
+    "hidden: a row whose first column is hidden has no column grip, mobile preview",
+    "hidden: a click near the left side of a block above that row still selects it",
+    "beside: with the Row selected, a click 6px inside a Column's left edge selects its text",
+    "beside: and a double-click there opens it",
+    "beside: no edit",
     "limit: a drag past the end stops at 5%",
     "limit: and at 5% from the other",
     "widths: in the mobile preview: one setColumns, and the number shown is the number written",
@@ -39,6 +45,7 @@
     "widths: the desktop email has them too",
     "widths: in the desktop preview: one setColumns, and the number shown is the number written",
     "widths: in the desktop preview: the edge lands where it was dropped, and the others stay",
+    "widths: a change of preview width ends a drag, and the release sends nothing",
     "padding: a drag of a selected Column's right grip sets padding",
     "padding: a drag above that grip sets widths",
     "padding: a drag below that grip sets widths",
@@ -67,6 +74,11 @@
     "no console errors",
     "no failed editor requests"
   ],
-  "skip": {},
+  "skip": {
+    "firefox-installed": {
+      "beside: and a double-click there opens it": "Playwright's driver for the installed Firefox fires no dblclick; real-columns double-clicks there",
+      "beside: no edit": "Playwright's driver for the installed Firefox fires no dblclick; real-columns double-clicks there"
+    }
+  },
   "known": {}
 }

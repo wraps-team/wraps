@@ -135,5 +135,30 @@ await g.runCases({
       `${after} -> ${back ?? (await shares())}, was ${before}`
     );
   },
+
+  async beside() {
+    await fresh("beside");
+    // The first Row, whose second Column has no padding: its text starts on the edge.
+    await g.clickRow("Row");
+    await grip();
+    const text = byText("p", "two b");
+    const cell = await g.canvasBox(`${text}?.closest("td")`);
+    const words = await g.canvasBox(text);
+    const near = { x: cell.x + 6, y: words.y + words.h / 2 };
+    await g.overCanvas(near);
+    await act([move(near.x, near.y, 0), down, up, down, up]);
+    const opened = await until(
+      "the text edit",
+      () => inFrame(`!!document.querySelector('[contenteditable="true"]')`),
+      15_000
+    ).catch(() => false);
+    check(
+      "beside: with the Row selected, a double-click 6px inside a Column's left edge opens its text",
+      !!opened && (await g.canvasText()) === "two b",
+      `${await g.canvasText()}`
+    );
+    await pause(500);
+    check("beside: no edit", (await sent()).length === 0);
+  },
 });
 await g.finish();

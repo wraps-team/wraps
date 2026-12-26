@@ -104,6 +104,17 @@ export default function Columns() {
                 <Text>beside</Text>
               </Column>
             </Row>
+            <Row>
+              <Column className="w-1/3 max-sm:hidden">
+                <Text>hidden a</Text>
+              </Column>
+              <Column className="w-1/3">
+                <Text>hidden b</Text>
+              </Column>
+              <Column className="w-1/3">
+                <Text>hidden c</Text>
+              </Column>
+            </Row>
           </Container>
         </Body>
       </Tailwind>

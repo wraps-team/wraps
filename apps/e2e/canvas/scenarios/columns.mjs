@@ -97,6 +97,7 @@ const ROWS = {
   five: 5,
   padded: 2,
   held: 2,
+  hidden: 3,
 };
 const NAMES = Object.keys(ROWS);
 /** The place of a Row's `i`th Column among all the Columns. */
@@ -249,8 +250,8 @@ async function moveEdge(name, edge, by, how) {
   return { widths: op?.widths ?? [], before, after };
 }
 
-/** One Undo, and the row's cells are as `before` had them. */
-async function undone(name, before) {
+/** One Undo, and the row's cells are as `before` had them. Undo drops the selection, so `reselect` makes it again. */
+async function undone(name, before, reselect) {
   let now;
   await writing(async () => {
     await undo(scenario, {
@@ -259,7 +260,7 @@ async function undone(name, before) {
       },
     });
   });
-  await sleep(500);
+  await reselect();
   const back = await cells();
   check(
     `${name}: one Undo takes both widths back`,
@@ -320,7 +321,7 @@ const cases = {
         (await widthField(2).inputValue()) === `${widths[1]}%`,
       `${await selected()}, ${await widthField(1).inputValue()} ${await widthField(2).inputValue()}`
     );
-    await undone("row", before);
+    await undone("row", before, () => selectRow("two"));
   },
 
   async column() {
@@ -332,7 +333,7 @@ const cases = {
       (await selected()) === "Column",
       await selected()
     );
-    await undone("column", before);
+    await undone("column", before, () => selectColumn("two", 1));
   },
 
   async thirds() {
@@ -397,7 +398,7 @@ const cases = {
       `${(g.x + g.width / 2 - rightOf(c[0])).toFixed(1)} off`
     );
     const { before } = await moveEdge("bare", 0, -12);
-    await undone("bare", before);
+    await undone("bare", before, () => selectRow("bare"));
   },
 
   async without() {
@@ -415,6 +416,70 @@ const cases = {
       );
     }
     check("without: no edit", requests === 0, `${requests}`);
+  },
+
+  async hidden() {
+    await fresh("hidden");
+    for (const width of ["Desktop", "Mobile"]) {
+      await button(width).click();
+      await sleep(1500);
+      await selectRow("hidden", padGrips());
+      const c = await cells();
+      check(
+        `hidden: a row whose first column is hidden has no column grip, ${width.toLowerCase()} preview`,
+        c[0].height === 0 &&
+          (await padGrips().count()) > 0 &&
+          (await grips().count()) === 0,
+        `first cell ${c[0].width.toFixed(0)}x${c[0].height.toFixed(0)}, ${await grips().count()} column, ${await padGrips().count()} padding`
+      );
+    }
+    // Where a grip for that hidden cell would run: down the frame's left side, past every block above.
+    const b = await inCanvas(() =>
+      canvas.getByText("intro", { exact: true }).boundingBox()
+    );
+    await page.mouse.click(b.x + 2, b.y + b.height / 2);
+    await sleep(800);
+    check(
+      "hidden: a click near the left side of a block above that row still selects it",
+      (await selected()) === "Text intro" && requests === 0,
+      `${await selected()}, ${requests} request(s)`
+    );
+  },
+
+  async beside() {
+    // A grip reaches 4px into the column after its edge: the text past that is still the email's.
+    await fresh("beside");
+    /** Selects the Row, and returns a place 6px inside its second Column, on the text. */
+    const textAt = async () => {
+      await selectRow("two");
+      const c = await cells();
+      const t = await inCanvas(() =>
+        canvas.getByText("two b", { exact: true }).boundingBox()
+      );
+      return { x: c[1].x + 6, y: t.y + t.height / 2 };
+    };
+    const once = await textAt();
+    const up1 = await grips().count();
+    await page.mouse.click(once.x, once.y);
+    await sleep(800);
+    check(
+      "beside: with the Row selected, a click 6px inside a Column's left edge selects its text",
+      up1 === 1 && (await selected()) === "Text two b",
+      `${up1} grip(s), then ${await selected()}`
+    );
+    // The installed Firefox's driver fires no `dblclick`: `real-columns` double-clicks there.
+    if (ENGINE === "firefox-installed") return;
+    const twice = await textAt();
+    await page.mouse.dblclick(twice.x, twice.y);
+    check(
+      "beside: and a double-click there opens it",
+      await shows(canvas.locator('[contenteditable="true"]').first(), 15_000),
+      `${await selected()}`
+    );
+    await sleep(500);
+    await page.keyboard.press("Escape");
+    await sleep(800);
+    check("beside: no edit", requests === 0, `${requests}`);
   },
 
   async limit() {
@@ -456,6 +521,21 @@ const cases = {
       fixed(desktop)
     );
     await moveEdge("widths: in the desktop preview", 1, -10);
+    await up();
+    const sent = requests;
+    await holding(0, 40);
+    const held = await shownValue();
+    // The keyboard is free while the pointer is held.
+    await button("Mobile").press("Enter");
+    await sleep(1000);
+    const gone = (await label().count()) === 0;
+    await page.mouse.up();
+    await sleep(1500);
+    check(
+      "widths: a change of preview width ends a drag, and the release sends nothing",
+      held !== null && gone && requests === sent,
+      `shown ${held}, label gone ${gone}, ${requests - sent} request(s)`
+    );
   },
 
   async padding() {
