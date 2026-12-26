@@ -24,10 +24,13 @@ import {
 import { CanvasFrame } from "./canvas-frame";
 import { CanvasInspector, type InspectorLock } from "./canvas-inspector";
 import { CanvasOutline } from "./canvas-outline";
+import { PaddingHandles } from "./padding-handles";
 import { SelectionToolbar } from "./selection-toolbar";
 import { SlashMenu, useSlashMenu } from "./slash-menu";
 import {
   type CanvasNotice,
+  type EditBuilder,
+  type EditOptions,
   type FlushResult,
   useCanvasEditor,
 } from "./use-canvas-editor";
@@ -84,6 +87,18 @@ export function CanvasView({
   const [device, setDevice] = useState<Device>("desktop");
   const slash = useSlashMenu(canvas);
   const { flush, rereadFailedTree } = canvas;
+
+  // Edits sent from here that haven't settled. Nothing in the hook's state says
+  // so until a render is due, and until then the frame measures the old values.
+  const [editsOut, setEditsOut] = useState(0);
+  const send = canvas.edit;
+  const edit = useCallback(
+    (build: EditBuilder, options?: EditOptions) => {
+      setEditsOut((n) => n + 1);
+      return send(build, options).finally(() => setEditsOut((n) => n - 1));
+    },
+    [send]
+  );
 
   useEffect(() => {
     if (hasSource) {
@@ -157,7 +172,7 @@ export function CanvasView({
         <ResizablePanelGroup direction="vertical">
           <ResizablePanel defaultSize={40} minSize={15}>
             <CanvasOutline
-              edit={canvas.edit}
+              edit={edit}
               layoutRev={canvas.layoutRev}
               locked={lock !== null}
               onSelect={canvas.select}
@@ -169,7 +184,7 @@ export function CanvasView({
           <ResizableHandle withHandle />
           <ResizablePanel defaultSize={60} minSize={20}>
             <CanvasInspector
-              edit={canvas.edit}
+              edit={edit}
               inlineRefusal={canvas.inlineRefusal}
               lock={lock}
               onEditText={editText}
@@ -270,17 +285,34 @@ export function CanvasView({
                 onSlash={slash.onSlash}
                 onSlashUnresolved={slash.onSlashUnresolved}
                 onUndo={canvas.undo}
-                overlay={(block, focusFrame) => (
-                  <SelectionToolbar
-                    block={block}
-                    edit={canvas.edit}
-                    focusFrame={focusFrame}
-                    hidden={canvas.textEdit !== null || !!slash.menu?.open}
-                    locked={canvas.structuralPending}
-                    picked={!!slash.menu?.picked && !slash.menu.open}
-                    selectedId={canvas.selectedId}
-                    tree={shownTree}
-                  />
+                overlay={(block, focusFrame, pad) => (
+                  <>
+                    {/* Before the toolbar, which is drawn over the grips. */}
+                    <PaddingHandles
+                      block={block}
+                      edit={edit}
+                      focusFrame={focusFrame}
+                      hidden={
+                        canvas.textEdit !== null ||
+                        !!slash.menu?.open ||
+                        canvas.structuralPending ||
+                        editsOut > 0
+                      }
+                      pad={pad}
+                      selectedId={canvas.selectedId}
+                      tree={shownTree}
+                    />
+                    <SelectionToolbar
+                      block={block}
+                      edit={edit}
+                      focusFrame={focusFrame}
+                      hidden={canvas.textEdit !== null || !!slash.menu?.open}
+                      locked={canvas.structuralPending}
+                      picked={!!slash.menu?.picked && !slash.menu.open}
+                      selectedId={canvas.selectedId}
+                      tree={shownTree}
+                    />
+                  </>
                 )}
                 resolveId={resolveId}
                 selectedId={canvas.selectedId}
@@ -292,7 +324,7 @@ export function CanvasView({
         </div>
       </ResizablePanel>
       <SlashMenu
-        edit={canvas.edit}
+        edit={edit}
         menu={slash.menu}
         onClose={slash.close}
         onPick={slash.pick}

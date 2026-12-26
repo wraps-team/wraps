@@ -25,6 +25,17 @@ const size = z.number().finite().min(0).max(100_000);
 const frameRect = z
   .object({ x: coord, y: coord, width: size, height: size })
   .strict();
+const padSide = z.number().int().min(0).max(2000);
+/** The padding box of the element that carries the block's padding, and its computed padding. */
+const framePad = z
+  .object({
+    rect: frameRect,
+    top: padSide,
+    right: padSide,
+    bottom: padSide,
+    left: padSide,
+  })
+  .strict();
 
 /** Every message the canvas script may send; anything else is dropped. */
 const frameMessageSchema = z.discriminatedUnion("type", [
@@ -51,6 +62,7 @@ const frameMessageSchema = z.discriminatedUnion("type", [
       type: z.literal("wraps-canvas:geometry"),
       id: nodeId.nullable(),
       rect: frameRect.nullable(),
+      pad: framePad.nullable(),
       nonce,
     })
     .strict(),
@@ -166,6 +178,9 @@ const clamp = (value: number, min: number, max: number) =>
 /** A block's place, from the frame's top left corner. */
 export type BlockRect = z.infer<typeof frameRect>;
 
+/** A block's padding as the frame measured it, from the same corner. */
+export type BlockPad = z.infer<typeof framePad>;
+
 /** `rect`, which the frame reports, kept inside the frame's box. */
 function clampToBox(
   box: { width: number; height: number },
@@ -187,6 +202,7 @@ function placeInFrame(box: DOMRect, rect: BlockRect): DOMRect {
 /** The selected block's place as last reported, and what it was reported for. */
 type Geometry = {
   rect: BlockRect;
+  pad: BlockPad | null;
   nonce: string;
   path: string;
   layoutRev: number;
@@ -237,9 +253,13 @@ type CanvasFrameProps = {
   treeStale?: boolean;
   /**
    * Drawn over the frame, and before it in the DOM, given the selected block's
-   * place while it is known.
+   * place while it is known, and its padding unless the frame is `behind`.
    */
-  overlay?: (block: BlockRect | null, focusFrame: () => void) => ReactNode;
+  overlay?: (
+    block: BlockRect | null,
+    focusFrame: () => void,
+    pad: BlockPad | null
+  ) => ReactNode;
 };
 
 /**
@@ -331,7 +351,8 @@ export function CanvasFrame({
         case "wraps-canvas:undo":
           cb.onUndo();
           return;
-        // Sets where the toolbar is drawn, and reaches no write.
+        // Sets where the toolbar and the grips are drawn, and reaches no write:
+        // the padding feeds one only on the person's own drag.
         case "wraps-canvas:geometry": {
           if (cb.behind) {
             return;
@@ -342,10 +363,11 @@ export function CanvasFrame({
           }
           const id = cb.resolveId(m.id);
           if (id !== null && id === cb.selectedId) {
-            const { rect, nonce: from } = m;
+            const { rect, pad, nonce: from } = m;
             const { layoutRev: rev } = cb;
             setGeometry({
               rect,
+              pad,
               nonce: from,
               path: pathOf(id),
               layoutRev: rev,
@@ -450,14 +472,21 @@ export function CanvasFrame({
     latest.current.edits?.onFrameLoad();
   };
 
-  const block =
+  const current =
     geometry !== null &&
     selectedId !== null &&
     !treeStale &&
     geometry.nonce === frame.nonce &&
     geometry.path === pathOf(selectedId) &&
     geometry.layoutRev === layoutRev
-      ? clampToBox({ width, height }, geometry.rect)
+      ? geometry
+      : null;
+  const box = { width, height };
+  const block = current && clampToBox(box, current.rect);
+  // Not while behind: a drag must not start from a value an edit has replaced.
+  const pad =
+    !behind && current?.pad
+      ? { ...current.pad, rect: clampToBox(box, current.pad.rect) }
       : null;
   // No scroll: focus may come here a while after the person has moved on.
   const focusFrame = useCallback(
@@ -475,7 +504,7 @@ export function CanvasFrame({
         } as CSSProperties
       }
     >
-      {overlay?.(block, focusFrame)}
+      {overlay?.(block, focusFrame, pad)}
       {/** biome-ignore lint/a11y/noNoninteractiveElementInteractions: `load` is the document finishing, not a person's interaction; there is nothing here for a keyboard user to miss */}
       <iframe
         className="block h-(--canvas-h) w-full border-0"

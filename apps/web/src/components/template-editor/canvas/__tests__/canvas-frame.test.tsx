@@ -929,6 +929,7 @@ describe("the selected block's place", () => {
         type: "wraps-canvas:geometry",
         id: "0.0#h",
         rect: PLACE,
+        pad: null,
         ...more,
       });
     return { ...view, show, given, report };
@@ -972,6 +973,7 @@ describe("the selected block's place", () => {
         type: "wraps-canvas:geometry",
         id: "0.0#h",
         rect: { ...PLACE, y: 200 },
+        pad: null,
         nonce: nonceOf(iframe),
         ...wrong,
       },
@@ -1032,5 +1034,241 @@ describe("the selected block's place", () => {
     ]);
     show({ layoutRev: 1 });
     expect(asked()).toBe(2);
+  });
+});
+
+describe("the selected block's padding", () => {
+  const PLACE = { x: 10, y: 20, width: 300, height: 40 };
+  const PAD = { rect: PLACE, top: 10, right: 20, bottom: 10, left: 20 };
+
+  function mountPadded() {
+    const view = mount("0.0#h");
+    const props = {
+      ...view.props,
+      overlay: (block: unknown, _focusFrame: unknown, pad: unknown) => (
+        <output>{JSON.stringify({ block, pad })}</output>
+      ),
+    };
+    const show = (more: Partial<ComponentProps<typeof CanvasFrame>> = {}) =>
+      view.rerender(<CanvasFrame {...props} {...more} />);
+    show();
+    const given = () =>
+      JSON.parse(view.container.querySelector("output")?.textContent ?? "");
+    const message = (more: Record<string, unknown> = {}) => ({
+      type: "wraps-canvas:geometry",
+      id: "0.0#h",
+      rect: PLACE,
+      pad: PAD,
+      ...more,
+    });
+    const report = (more: Record<string, unknown> = {}) =>
+      view.send(message(more));
+    return { ...view, show, given, message, report };
+  }
+
+  it("gives the overlay the padding beside the block's place", () => {
+    const { given, report } = mountPadded();
+    report();
+    expect(given()).toEqual({ block: PLACE, pad: PAD });
+  });
+
+  it("keeps the padding box inside the frame's box", () => {
+    const { given, report } = mountPadded();
+    report({
+      pad: { ...PAD, rect: { x: -5, y: 470, width: 9000, height: 40 } },
+    });
+    expect(given().pad.rect).toEqual({ x: 0, y: 470, width: 600, height: 10 });
+  });
+
+  it.each([
+    ["a missing key", { pad: { rect: PLACE, top: 1, right: 1, bottom: 1 } }],
+    ["an extra key", { pad: { ...PAD, extra: 1 } }],
+    ["a negative side", { pad: { ...PAD, top: -1 } }],
+    ["a fractional side", { pad: { ...PAD, left: 1.5 } }],
+    ["a side over 2000", { pad: { ...PAD, right: 2001 } }],
+    ["no padding key at all", { pad: undefined }],
+    ["a wrong nonce", { nonce: "guess" }],
+  ])("drops a message with %s", (_name, wrong) => {
+    const { given, report, message, iframe } = mountPadded();
+    report();
+    post(
+      {
+        ...message({ rect: { ...PLACE, y: 200 } }),
+        nonce: nonceOf(iframe),
+        ...wrong,
+      },
+      iframe.contentWindow
+    );
+    expect(given()).toEqual({ block: PLACE, pad: PAD });
+  });
+
+  it("gives no padding while the frame is behind, though the block stays", () => {
+    const { given, report, show } = mountPadded();
+    report();
+    show({ behind: true });
+    expect(given()).toEqual({ block: PLACE, pad: null });
+    show({ behind: false });
+    expect(given()).toEqual({ block: PLACE, pad: PAD });
+  });
+
+  it("forgets the padding with another selection, layout or render", () => {
+    const { given, report, show } = mountPadded();
+    report();
+    show({ layoutRev: 1 });
+    expect(given()).toEqual({ block: null, pad: null });
+    report();
+    show({ layoutRev: 1, html: '<p data-node-id="0.0#h">new</p>' });
+    expect(given()).toEqual({ block: null, pad: null });
+  });
+});
+
+describe("the canvas script's padding", () => {
+  const NONCE = "n-pad";
+  let stop: () => void = () => {};
+  afterEach(() => stop());
+
+  /** Runs the script on `body`; `measure` selects `id` and answers its `pad`. */
+  function runScript(body: string) {
+    document.head.innerHTML = "";
+    document.body.innerHTML = body;
+    const pads: unknown[] = [];
+    const onMessage = (e: MessageEvent) => {
+      if (e.data?.nonce === NONCE && e.data.type === "wraps-canvas:geometry") {
+        pads.push(e.data.pad);
+      }
+    };
+    window.addEventListener("message", onMessage);
+    const added: Parameters<typeof window.addEventListener>[] = [];
+    const add = window.addEventListener.bind(window);
+    const spy = vi
+      .spyOn(window, "addEventListener")
+      .mockImplementation((...args: Parameters<typeof add>) => {
+        added.push(args);
+        add(...args);
+      });
+    try {
+      new Function(canvasScriptSource(window.location.origin, NONCE))();
+    } finally {
+      spy.mockRestore();
+    }
+    stop = () => {
+      window.removeEventListener("message", onMessage);
+      for (const [type, listener, options] of added) {
+        window.removeEventListener(type, listener, options);
+      }
+    };
+    const measured = () =>
+      new Promise<void>((resolve) => {
+        requestAnimationFrame(() => setTimeout(resolve, 0));
+      });
+    return {
+      pads,
+      measured,
+      async measure(id: string) {
+        window.dispatchEvent(
+          new MessageEvent("message", {
+            data: { type: "wraps-canvas:highlight", id },
+            source: window,
+          })
+        );
+        await measured();
+        return pads.at(-1);
+      },
+    };
+  }
+
+  const placed = () =>
+    vi
+      .spyOn(Element.prototype, "getBoundingClientRect")
+      .mockReturnValue(new DOMRect(8, 60, 200, 30));
+
+  it("measures the padding box, less the borders, and the sides rounded", async () => {
+    const rects = placed();
+    const s = runScript(
+      '<div data-node-id="0#a" style="display:block;padding:10.4px 20.6px 30px 40px;border-style:solid;border-width:1px 2px 3px 4px">a</div>'
+    );
+    expect(await s.measure("0#a")).toEqual({
+      rect: { x: 12, y: 61, width: 194, height: 26 },
+      top: 10,
+      right: 21,
+      bottom: 30,
+      left: 40,
+    });
+    rects.mockRestore();
+  });
+
+  it("sends a padding change alone, reported by a resize", async () => {
+    const rects = placed();
+    const s = runScript(
+      '<div data-node-id="0#a" style="display:block;padding:10px">a</div>'
+    );
+    await s.measure("0#a");
+    window.dispatchEvent(new Event("resize"));
+    await s.measured();
+    expect(s.pads).toHaveLength(1);
+    (document.querySelector("div") as HTMLElement).style.padding = "12px";
+    window.dispatchEvent(new Event("resize"));
+    await s.measured();
+    expect(s.pads).toHaveLength(2);
+    expect(s.pads[1]).toMatchObject({ top: 12, left: 12 });
+    rects.mockRestore();
+  });
+
+  it.each([
+    "inline",
+    "contents",
+    "table-row",
+    "table-row-group",
+    "table-header-group",
+    "table-footer-group",
+  ])("sends null for display: %s, which draws no padding", async (display) => {
+    const rects = placed();
+    const s = runScript(
+      `<div data-node-id="0#a" style="display:${display};padding:10px">a</div>`
+    );
+    expect(await s.measure("0#a")).toBeNull();
+    rects.mockRestore();
+  });
+
+  it("sends null for a table with collapsed borders, and measures one without", async () => {
+    const rects = placed();
+    const cell = "<tbody><tr><td>a</td></tr></tbody>";
+    const s = runScript(
+      `<table data-node-id="0#a" style="display:table;border-collapse:collapse;padding:10px">${cell}</table><table data-node-id="1#b" style="display:table;border-collapse:separate;padding:10px">${cell}</table>`
+    );
+    expect(await s.measure("0#a")).toBeNull();
+    expect(await s.measure("1#b")).toMatchObject({ top: 10 });
+    rects.mockRestore();
+  });
+
+  it("sends null when a side is over 2000, and measures one at 2000", async () => {
+    const rects = placed();
+    const s = runScript(
+      '<div data-node-id="0#a" style="display:block;padding-top:2001px">a</div><div data-node-id="1#b" style="display:block;padding-top:2000px">b</div>'
+    );
+    expect(await s.measure("0#a")).toBeNull();
+    expect(await s.measure("1#b")).toMatchObject({ top: 2000 });
+    rects.mockRestore();
+  });
+
+  it("measures Body on its first cell with no id", async () => {
+    const rects = placed();
+    // As `<Body>` renders: the id on <body>, the style on a cell inside it.
+    document.body.setAttribute("data-node-id", "0#body");
+    const s = runScript(
+      '<table><tbody><tr><td style="display:table-cell;padding:24px 6px"><table><tbody><tr><td data-node-id="0.0#c" style="padding:1px">a</td></tr></tbody></table></td></tr></tbody></table>'
+    );
+    expect(await s.measure("0#body")).toMatchObject({ top: 24, left: 6 });
+    document.body.removeAttribute("data-node-id");
+    rects.mockRestore();
+  });
+
+  it("sends null for a Body with no cell of its own", async () => {
+    const rects = placed();
+    document.body.setAttribute("data-node-id", "0#body");
+    const s = runScript('<p data-node-id="0.0#p">a</p>');
+    expect(await s.measure("0#body")).toBeNull();
+    document.body.removeAttribute("data-node-id");
+    rects.mockRestore();
   });
 });

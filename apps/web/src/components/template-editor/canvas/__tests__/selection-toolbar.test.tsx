@@ -128,6 +128,7 @@ async function mount(ms: ModuleSet = template(BLOCKS)) {
       type: "wraps-canvas:geometry",
       id: blockId,
       rect: blockId === null ? null : rect,
+      pad: null,
     });
   /** Selects the outline row and has the frame place it: the toolbar is up. */
   const select = async (name: string, blockId: string) => {
