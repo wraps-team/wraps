@@ -6,6 +6,7 @@
 // only: the inspector's fields are the keyboard's way.
 
 import {
+  type ComponentProps,
   type CSSProperties,
   type PointerEvent,
   useEffect,
@@ -46,16 +47,27 @@ const acrossOf = (side: Side) => side === "Top" || side === "Bottom";
 
 type Box = BlockRect;
 
-/** A box's place in the frame's wrapper, for the classes that read it. */
-const boxStyle = ({ x, y, width, height }: Box) =>
-  ({
-    "--x": `${x}px`,
-    "--y": `${y}px`,
-    "--w": `${width}px`,
-    "--h": `${height}px`,
-  }) as CSSProperties;
-
-const PLACED = "absolute top-(--y) left-(--x) h-(--h) w-(--w)";
+/** A `div` at a box's place in the frame's wrapper. */
+function Placed({
+  box,
+  className,
+  ...props
+}: ComponentProps<"div"> & { box: Box }) {
+  return (
+    <div
+      {...props}
+      className={cn("absolute top-(--y) left-(--x) h-(--h) w-(--w)", className)}
+      style={
+        {
+          "--x": `${box.x}px`,
+          "--y": `${box.y}px`,
+          "--w": `${box.width}px`,
+          "--h": `${box.height}px`,
+        } as CSSProperties
+      }
+    />
+  );
+}
 
 /** A grip centred on the middle of the block's side, or null for a side too short for one. */
 function gripBox(side: Side, block: BlockRect): Box | null {
@@ -121,9 +133,9 @@ function Guides({ pad, drag }: { pad: BlockPad; drag: Drag | null }) {
   return (
     <div className="absolute inset-0 overflow-hidden">
       {bandsOf(pad, drag).map(([side, box]) => (
-        <div
+        <Placed
+          box={box}
           className={cn(
-            PLACED,
             "border-brand",
             drag?.side === side
               ? cn("bg-brand/30", EDGE_LINE[side])
@@ -132,7 +144,6 @@ function Guides({ pad, drag }: { pad: BlockPad; drag: Drag | null }) {
           data-side={KEYS[side]}
           data-slot="padding-band"
           key={side}
-          style={boxStyle(box)}
         />
       ))}
       {drag ? (
@@ -331,9 +342,9 @@ export function PaddingHandles({
     >
       {hovered || drag ? <Guides drag={drag} pad={pad} /> : null}
       {grips.map(({ side, box }) => (
-        <div
+        <Placed
+          box={box}
           className={cn(
-            PLACED,
             "flex touch-none select-none items-center justify-center",
             acrossOf(side) ? "cursor-ns-resize" : "cursor-ew-resize",
             (dragging || armed === place) && "pointer-events-auto"
@@ -375,7 +386,6 @@ export function PaddingHandles({
               end(holds(last));
             }
           }}
-          style={boxStyle(box)}
         >
           <span
             className={cn(
@@ -383,7 +393,7 @@ export function PaddingHandles({
               acrossOf(side) ? "h-1 w-full" : "h-full w-1"
             )}
           />
-        </div>
+        </Placed>
       ))}
     </div>
   );
