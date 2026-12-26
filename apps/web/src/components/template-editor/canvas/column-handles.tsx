@@ -106,7 +106,13 @@ export function ColumnHandles({
   const found = node && !hidden ? draggableColumns(tree, node) : null;
   // The frame says where the cells are: trusted only as the Row's Columns.
   const measured =
-    found && cells?.length === found.columns.length && drawnLeftToRight(cells)
+    found &&
+    cells?.length === found.columns.length &&
+    drawnLeftToRight(cells) &&
+    // A Column with content and no width holds what this width hides.
+    cells.every(
+      (cell, i) => cell.width > 0 || found.columns[i]?.childIds.length === 0
+    )
       ? cells
       : null;
   const widths = measured?.map((cell) => cell.width) ?? [];

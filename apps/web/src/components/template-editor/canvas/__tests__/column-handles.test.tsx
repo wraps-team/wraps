@@ -189,6 +189,15 @@ describe("ColumnHandles", () => {
       { cells: [HALF_CELLS[0], { ...HALF_CELLS[1], x: 299 }] as BlockRect[] },
     ],
     ["cells with no width", { cells: cellsOf(0, 0) }],
+    // As a Column whose content is all hidden at this width measures.
+    [
+      "no width on the first cell, its Column not empty",
+      { cells: cellsOf(0, 600) },
+    ],
+    [
+      "no width on the last cell, its Column not empty",
+      { cells: cellsOf(600, 0) },
+    ],
     // As a hidden Column's cell measures.
     ["a hidden first cell", { cells: [HIDDEN, cellsOf(600)[0] as BlockRect] }],
     [
@@ -211,7 +220,10 @@ describe("ColumnHandles", () => {
   });
 
   it("keeps the grip of an empty column, which has no width but its row's height", () => {
-    mount({ cells: cellsOf(0, 600) });
+    const tree = canvasTree(
+      template(`<Row><Column></Column>${column("", "b")}</Row>`)
+    );
+    mount({ tree, selectedId: byTag(tree, "Row").id, cells: cellsOf(0, 600) });
     expect(edges()).toEqual([0]);
   });
 
