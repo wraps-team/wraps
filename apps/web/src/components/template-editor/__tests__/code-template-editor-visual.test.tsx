@@ -844,6 +844,94 @@ describe("CodeTemplateEditor: the Visual view", () => {
     }
   });
 
+  /** `stubApi`, with an undo that takes back the draft's only change. */
+  function withUndo() {
+    const answered = globalThis.fetch;
+    vi.stubGlobal("fetch", async (url: string, init?: RequestInit) =>
+      url.endsWith("/undo")
+        ? json(200, { seq: 2, bundleHash: "bh-1", lastSeq: null })
+        : answered(url, init)
+    );
+  }
+
+  /** The canvas's next edit, undone, and the idle keep that drops its draft. */
+  async function editUndoAndIdle(sent: () => number) {
+    const before = sent();
+    fireEvent.click(screen.getByRole("button", { name: "Align right" }));
+    await waitFor(() => expect(sent()).toBe(before + 1));
+    const undo = screen.getByRole("button", { name: "Undo" });
+    await waitFor(() =>
+      expect((undo as HTMLButtonElement).disabled).toBe(false)
+    );
+    fireEvent.click(undo);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(IDLE_KEEP_MS);
+    });
+  }
+
+  it("the Save failed of a switch clears once every change after it is undone", async () => {
+    let drop: () => void = () => undefined;
+    let sent = 0;
+    const api = stubApi(editableTree, undefined, () => {
+      sent += 1;
+      return sent === 1
+        ? new Promise<Response>((_, reject) => {
+            drop = () => reject(new TypeError("Load failed"));
+          })
+        : Promise.resolve(json(200, { seq: 2, turnId: "t", bundleHash: "b2" }));
+    });
+    withUndo();
+    renderEditor();
+    await centreHeading(api);
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      fireEvent.click(screen.getByText("tab code"));
+      await waitFor(() => expect(saveStatus()).toBe("saving"));
+      await act(async () => drop());
+      await waitFor(() => expect(saveStatus()).toBe("error"));
+
+      await editUndoAndIdle(() => sent);
+      await waitFor(() => expect(saveStatus()).toBe("saved"));
+      expect(api.of((c) => c.method === "DELETE").length).toBeGreaterThan(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("another save's Save failed stays when the canvas drops an undone draft", async () => {
+    let sent = 0;
+    stubApi(
+      editableTree,
+      undefined,
+      () => {
+        sent += 1;
+        return Promise.resolve(
+          json(200, { seq: 2, turnId: "t", bundleHash: "b2" })
+        );
+      },
+      async () => json(500, { error: "nope" })
+    );
+    withUndo();
+    renderEditor();
+    expect(await screen.findByTitle("Template canvas")).toBeTruthy();
+    fireEvent.click(screen.getByText("tab design"));
+    fireEvent.click(await screen.findByText("apply proposal"));
+    await waitFor(() => expect(saveStatus()).toBe("error"));
+    fireEvent.click(screen.getByText("tab visual"));
+    const frame = (await screen.findByTitle(
+      "Template canvas"
+    )) as HTMLIFrameElement;
+    fromFrame(frame, { type: "wraps-canvas:select", id: "0.0#h" });
+    await screen.findByRole("button", { name: "Align right" });
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      await editUndoAndIdle(() => sent);
+      expect(saveStatus()).toBe("error");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("a switch made with a second edit queued behind a lost first one says why it stays on Visual", async () => {
     let drop: () => void = () => undefined;
     let sent = 0;

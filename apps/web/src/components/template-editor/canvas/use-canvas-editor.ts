@@ -291,6 +291,8 @@ type Options = {
    * (the editor couldn't reload the kept template) makes the flush fail.
    */
   onKept?: (result: KeepResult) => Promise<boolean> | boolean;
+  /** A keep found every change undone, and dropped the draft. */
+  onNothingToKeep?: () => void;
   /**
    * A text edit that was refused at least once has ended: saved or
    * discarded (Escape), or `lost` with its frame or document.
@@ -890,6 +892,7 @@ function createSession(queryClient: QueryClient, initial: Options) {
     if (seqs.length === 0) {
       // Every change was undone: there is nothing to keep.
       await discardTask(keepalive);
+      opts.onNothingToKeep?.();
       if (!(keepalive || disposed)) {
         await readAfterDraft();
       }

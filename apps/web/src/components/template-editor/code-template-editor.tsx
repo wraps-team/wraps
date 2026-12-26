@@ -182,6 +182,8 @@ export function CodeTemplateEditor({
   // Set while "Save failed" stands for a refused text edit the island still
   // holds (an exit stopped on it), and only then.
   const textHeldErrorRef = useRef(false);
+  // The "Save failed" showing is from a view switch or another exit's keep.
+  const keepFailedRef = useRef(false);
 
   /**
    * Keeps the Visual view's open draft, when it is mounted. False when the
@@ -204,6 +206,7 @@ export function CodeTemplateEditor({
     setSaveStatus("saving");
     const left = await flush();
     textHeldErrorRef.current = left === "text";
+    keepFailedRef.current = left !== "saved";
     if (left === "saved") {
       setSaveStatus((s) => (s === "saving" ? "saved" : s));
     } else {
@@ -219,6 +222,16 @@ export function CodeTemplateEditor({
     const held = textHeldErrorRef.current;
     textHeldErrorRef.current = false;
     if (held && !lost) {
+      setSaveStatus((s) => (s === "error" ? "saved" : s));
+    }
+  }, []);
+
+  // Every change since was undone, so that "Save failed" no longer stands for
+  // anything, unless a kept source still isn't loaded or a text edit is held.
+  const clearKeepFailure = useCallback(() => {
+    const failed = keepFailedRef.current;
+    keepFailedRef.current = false;
+    if (failed && !(textHeldErrorRef.current || keptNotLoadedRef.current)) {
       setSaveStatus((s) => (s === "error" ? "saved" : s));
     }
   }, []);
@@ -746,6 +759,7 @@ export function CodeTemplateEditor({
                 flushRef={canvasFlushRef}
                 hasSource={hasSource}
                 onKept={handleCanvasKept}
+                onNothingToKeep={clearKeepFailure}
                 onOpenCode={() => handleViewChange("code")}
                 onRefusedTextEnded={clearRefusedSaveStatus}
                 orgSlug={orgSlug}
