@@ -930,6 +930,7 @@ describe("the selected block's place", () => {
         id: "0.0#h",
         rect: PLACE,
         pad: null,
+        cells: null,
         ...more,
       });
     return { ...view, show, given, report };
@@ -974,6 +975,7 @@ describe("the selected block's place", () => {
         id: "0.0#h",
         rect: { ...PLACE, y: 200 },
         pad: null,
+        cells: null,
         nonce: nonceOf(iframe),
         ...wrong,
       },
@@ -1059,6 +1061,7 @@ describe("the selected block's padding", () => {
       id: "0.0#h",
       rect: PLACE,
       pad: PAD,
+      cells: null,
       ...more,
     });
     const report = (more: Record<string, unknown> = {}) =>
@@ -1132,9 +1135,11 @@ describe("the canvas script's padding", () => {
     document.head.innerHTML = "";
     document.body.innerHTML = body;
     const pads: unknown[] = [];
+    const cells: unknown[] = [];
     const onMessage = (e: MessageEvent) => {
       if (e.data?.nonce === NONCE && e.data.type === "wraps-canvas:geometry") {
         pads.push(e.data.pad);
+        cells.push(e.data.cells);
       }
     };
     window.addEventListener("message", onMessage);
@@ -1163,6 +1168,7 @@ describe("the canvas script's padding", () => {
       });
     return {
       pads,
+      cells,
       measured,
       async measure(id: string) {
         window.dispatchEvent(
@@ -1263,6 +1269,89 @@ describe("the canvas script's padding", () => {
     rects.mockRestore();
   });
 
+  /** Elements measure what their `data-box` says, `x y width height`. */
+  const boxed = () =>
+    vi
+      .spyOn(Element.prototype, "getBoundingClientRect")
+      .mockImplementation(function (this: Element) {
+        const [x, y, width, height] = (
+          this.getAttribute("data-box") ?? "0 0 300 40"
+        )
+          .split(" ")
+          .map(Number);
+        return new DOMRect(x, y, width, height);
+      });
+  const td = (box: string, inner = "a", attrs = "") =>
+    `<td data-box="${box}" ${attrs}>${inner}</td>`;
+  /** A `<Row>` as it renders: the id on the table, one row of cells. */
+  const rowOf = (cells: string, id = "0#row") =>
+    `<table data-node-id="${id}"><tbody><tr>${cells}</tr></tbody></table>`;
+  const cellsAt = async (body: string, id: string) => {
+    const rects = boxed();
+    const s = runScript(body);
+    await s.measure(id);
+    rects.mockRestore();
+    // Off the window: a test here may run the script twice.
+    stop();
+    return s.cells.at(-1);
+  };
+
+  it("sends a selected Row the cells of its first row, edges rounded so they still touch", async () => {
+    const cells = ["8", "202.67", "397.33"].map((x) =>
+      td(`${x} 60 194.67 30.5`)
+    );
+    expect(await cellsAt(rowOf(cells.join("")), "0#row")).toEqual([
+      { x: 8, y: 60, width: 195, height: 31 },
+      { x: 203, y: 60, width: 194, height: 31 },
+      { x: 397, y: 60, width: 195, height: 31 },
+    ]);
+  });
+
+  const TWO_COLUMNS = [
+    { x: 8, y: 60, width: 100, height: 30 },
+    { x: 108, y: 60, width: 200, height: 30 },
+  ];
+
+  it("sends a selected Column the cells of its own row, not those of a Row nested beside it", async () => {
+    const nested = rowOf(td("120 60 50 20") + td("170 60 50 20"), "0.1#in");
+    const body = rowOf(
+      td("8 60 100 30", "a", 'data-node-id="0.0#a"') +
+        td("108 60 200 30", nested)
+    );
+    expect(await cellsAt(body, "0.0#a")).toEqual(TWO_COLUMNS);
+    expect(await cellsAt(body, "0#row")).toEqual(TWO_COLUMNS);
+  });
+
+  it("sends four cells, and null past four", async () => {
+    const cells = (n: number) =>
+      rowOf(
+        Array.from({ length: n }, (_, i) => td(`${i * 10} 0 10 30`)).join("")
+      );
+    expect(await cellsAt(cells(4), "0#row")).toHaveLength(4);
+    expect(await cellsAt(cells(5), "0#row")).toBeNull();
+  });
+
+  it.each([
+    ["a block that is neither a cell nor a table", '<p data-node-id="0#p">a</p>'],
+    ["a table with no row", '<table data-node-id="0#p"></table>'],
+  ])("sends no cells for %s", async (_name, body) => {
+    expect(await cellsAt(body, "0#p")).toBeNull();
+  });
+
+  it("sends a change of the cells alone, reported by a resize", async () => {
+    const rects = boxed();
+    const s = runScript(rowOf(td("0 0 150 30") + td("150 0 150 30")));
+    await s.measure("0#row");
+    window.dispatchEvent(new Event("resize"));
+    await s.measured();
+    expect(s.cells).toHaveLength(1);
+    document.querySelector("td")?.setAttribute("data-box", "0 0 120 30");
+    window.dispatchEvent(new Event("resize"));
+    await s.measured();
+    expect(s.cells).toHaveLength(2);
+    rects.mockRestore();
+  });
+
   it("sends null for a Body with no cell of its own", async () => {
     const rects = placed();
     document.body.setAttribute("data-node-id", "0#body");
@@ -1270,5 +1359,90 @@ describe("the canvas script's padding", () => {
     expect(await s.measure("0#body")).toBeNull();
     document.body.removeAttribute("data-node-id");
     rects.mockRestore();
+  });
+});
+
+describe("the cells of the selected block's row", () => {
+  const PLACE = { x: 10, y: 20, width: 300, height: 40 };
+  const CELLS = [
+    { x: 10, y: 20, width: 150, height: 40 },
+    { x: 160, y: 20, width: 150, height: 40 },
+  ];
+
+  function mountRow() {
+    const view = mount("0.0#h");
+    const props = {
+      ...view.props,
+      overlay: (
+        block: unknown,
+        _focusFrame: unknown,
+        _pad: unknown,
+        cells: unknown,
+        box: unknown
+      ) => <output>{JSON.stringify({ block, cells, box })}</output>,
+    };
+    const show = (more: Partial<ComponentProps<typeof CanvasFrame>> = {}) =>
+      view.rerender(<CanvasFrame {...props} {...more} />);
+    show();
+    const given = () =>
+      JSON.parse(view.container.querySelector("output")?.textContent ?? "");
+    const message = (more: Record<string, unknown> = {}) => ({
+      type: "wraps-canvas:geometry",
+      id: "0.0#h",
+      rect: PLACE,
+      pad: null,
+      cells: CELLS,
+      ...more,
+    });
+    const report = (more: Record<string, unknown> = {}) =>
+      view.send(message(more));
+    return { ...view, show, given, message, report };
+  }
+
+  it("gives the overlay the cells as measured, past the frame's edge too, and the frame's size", () => {
+    const { given, report } = mountRow();
+    const wide = [
+      { x: -8, y: 20, width: 260, height: 40 },
+      { x: 252, y: 20, width: 900, height: 40 },
+    ];
+    report({ cells: wide });
+    expect(given()).toEqual({
+      block: PLACE,
+      cells: wide,
+      box: { width: 600, height: 480 },
+    });
+  });
+
+  it.each([
+    ["a cell with a missing key", { cells: [{ x: 1, y: 1, width: 1 }] }],
+    ["a cell with an extra key", { cells: [{ ...CELLS[0], extra: 1 }] }],
+    ["a negative width", { cells: [{ ...CELLS[0], width: -1 }] }],
+    ["a cell out of range", { cells: [{ ...CELLS[0], x: 100_001 }] }],
+    ["five cells", { cells: Array.from({ length: 5 }, () => CELLS[0]) }],
+    ["cells that aren't a list", { cells: CELLS[0] }],
+    ["no cells key at all", { cells: undefined }],
+  ])("drops a message with %s", (_name, wrong) => {
+    const { given, report, message, iframe } = mountRow();
+    report();
+    post(
+      {
+        ...message({ rect: { ...PLACE, y: 200 } }),
+        nonce: nonceOf(iframe),
+        ...wrong,
+      },
+      iframe.contentWindow
+    );
+    expect(given()).toMatchObject({ block: PLACE, cells: CELLS });
+  });
+
+  it("gives no cells while the frame is behind, or for another layout", () => {
+    const { given, report, show } = mountRow();
+    report();
+    show({ behind: true });
+    expect(given()).toMatchObject({ block: PLACE, cells: null });
+    show({ behind: false });
+    expect(given()).toMatchObject({ cells: CELLS });
+    show({ layoutRev: 1 });
+    expect(given()).toMatchObject({ block: null, cells: null });
   });
 });

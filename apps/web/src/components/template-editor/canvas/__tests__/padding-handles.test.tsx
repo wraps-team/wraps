@@ -516,6 +516,7 @@ describe("the grips in the Visual view", () => {
         id: id("Section"),
         rect: RECT,
         pad: { rect: RECT, top, right: 20, bottom: 10, left: 20 },
+        cells: null,
       });
     fireEvent.click(row("Section"));
     await flush();

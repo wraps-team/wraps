@@ -63,6 +63,7 @@ const frameMessageSchema = z.discriminatedUnion("type", [
       id: nodeId.nullable(),
       rect: frameRect.nullable(),
       pad: framePad.nullable(),
+      cells: z.array(frameRect).max(4).nullable(),
       nonce,
     })
     .strict(),
@@ -203,6 +204,7 @@ function placeInFrame(box: DOMRect, rect: BlockRect): DOMRect {
 type Geometry = {
   rect: BlockRect;
   pad: BlockPad | null;
+  cells: BlockRect[] | null;
   nonce: string;
   path: string;
   layoutRev: number;
@@ -253,12 +255,15 @@ type CanvasFrameProps = {
   treeStale?: boolean;
   /**
    * Drawn over the frame, and before it in the DOM, given the selected block's
-   * place while it is known, and its padding unless the frame is `behind`.
+   * place while it is known, and, unless the frame is `behind`, its padding and
+   * the cells of its row. `box` is the frame's size.
    */
   overlay?: (
     block: BlockRect | null,
     focusFrame: () => void,
-    pad: BlockPad | null
+    pad: BlockPad | null,
+    cells: BlockRect[] | null,
+    box: { width: number; height: number }
   ) => ReactNode;
 };
 
@@ -352,7 +357,8 @@ export function CanvasFrame({
           cb.onUndo();
           return;
         // Sets where the toolbar and the grips are drawn, and reaches no write:
-        // the padding feeds one only on the person's own drag.
+        // the padding and the cells' widths feed one only on the person's own
+        // drag.
         case "wraps-canvas:geometry": {
           if (cb.behind) {
             return;
@@ -363,11 +369,12 @@ export function CanvasFrame({
           }
           const id = cb.resolveId(m.id);
           if (id !== null && id === cb.selectedId) {
-            const { rect, pad, nonce: from } = m;
+            const { rect, pad, cells, nonce: from } = m;
             const { layoutRev: rev } = cb;
             setGeometry({
               rect,
               pad,
+              cells,
               nonce: from,
               path: pathOf(id),
               layoutRev: rev,
@@ -488,6 +495,8 @@ export function CanvasFrame({
     !behind && current?.pad
       ? { ...current.pad, rect: clampToBox(box, current.pad.rect) }
       : null;
+  // As measured, not clamped: their widths are what a column drag starts from.
+  const cells = behind ? null : (current?.cells ?? null);
   // No scroll: focus may come here a while after the person has moved on.
   const focusFrame = useCallback(
     () => frameRef.current?.focus({ preventScroll: true }),
@@ -504,7 +513,7 @@ export function CanvasFrame({
         } as CSSProperties
       }
     >
-      {overlay?.(block, focusFrame, pad)}
+      {overlay?.(block, focusFrame, pad, cells, box)}
       {/** biome-ignore lint/a11y/noNoninteractiveElementInteractions: `load` is the document finishing, not a person's interaction; there is nothing here for a keyboard user to miss */}
       <iframe
         className="block h-(--canvas-h) w-full border-0"

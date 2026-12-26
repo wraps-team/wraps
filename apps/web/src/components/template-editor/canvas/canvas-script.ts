@@ -22,8 +22,9 @@ import { ISLAND_GLOBAL } from "./island/global";
  *   when the parent sends `wraps-canvas:slash-request` with this document's
  *   nonce (neither while a block is being edited);
  * - posts `wraps-canvas:geometry` with the selected block's place, or null for
- *   none, and its padding: in answer to every highlight, and when a resize, a
- *   scroll or a late load has changed either;
+ *   none, its padding, and the places of the cells in its row: in answer to
+ *   every highlight, and when a resize, a scroll or a late load has changed any
+ *   of them;
  * - accepts `wraps-canvas:highlight` from the parent;
  * - stops link navigation and form submission inside the frame, also while
  *   a block is being edited: every click's default is prevented (the caret
@@ -72,7 +73,7 @@ const script = (parentOrigin: string, nonce: string) => `(function () {
   var queued = null;
   var at = null;
   // The geometry the parent last heard, and the animation frame the next one waits for.
-  var heard = JSON.stringify([null, null, null]);
+  var heard = JSON.stringify([null, null, null, null]);
   var measuring = 0;
   function post(message) {
     var out = Object.assign({}, message);
@@ -151,6 +152,26 @@ const script = (parentOrigin: string, nonce: string) => `(function () {
     };
     return sides;
   }
+  // The cells of the row the block is in (a Column) or starts with (a Row's
+  // table), for the edges the parent lets be dragged; null for anything else,
+  // and past 4. Edges are rounded, not widths, so cells that touch still touch.
+  function cellsOf(el) {
+    var tag = tagOf.call(el);
+    var tr = tag === "TD" ? closest.call(el, "tr") : tag === "TABLE" ? within.call(el, "tr")[0] : null;
+    if (!tr) return null;
+    var all = within.call(tr, "td");
+    var cells = [];
+    for (var i = 0; i < all.length; i++) {
+      // A Row inside one of these has cells of its own.
+      if (closest.call(all[i], "tr") !== tr) continue;
+      if (cells.length === 4) return null;
+      var r = rectOf.call(all[i]);
+      var x = Math.round(r.x);
+      var y = Math.round(r.y);
+      cells.push({ x: x, y: y, width: Math.round(r.x + r.width) - x, height: Math.round(r.y + r.height) - y });
+    }
+    return cells;
+  }
   // Where the selected block is, for the toolbar and grips the parent draws over
   // it: of a block rendered several times, the first that has a size.
   function geometry() {
@@ -158,6 +179,7 @@ const script = (parentOrigin: string, nonce: string) => `(function () {
     var id = null;
     var rect = null;
     var pad = null;
+    var cells = null;
     var all = selected === null ? [] : qsa.call(document, "[" + NODE + "]");
     for (var i = 0; i < all.length && rect === null; i++) {
       if (getAttr.call(all[i], NODE) !== selected) continue;
@@ -166,12 +188,13 @@ const script = (parentOrigin: string, nonce: string) => `(function () {
         id = selected;
         rect = { x: Math.round(r.x), y: Math.round(r.y), width: Math.round(r.width), height: Math.round(r.height) };
         pad = padding(all[i]);
+        cells = cellsOf(all[i]);
       }
     }
-    var now = JSON.stringify([id, rect, pad]);
+    var now = JSON.stringify([id, rect, pad, cells]);
     if (now === heard) return;
     heard = now;
-    post({ type: "wraps-canvas:geometry", id: id, rect: rect, pad: pad });
+    post({ type: "wraps-canvas:geometry", id: id, rect: rect, pad: pad, cells: cells });
   }
   function measure() {
     if (!measuring) measuring = requestAnimationFrame(geometry);
