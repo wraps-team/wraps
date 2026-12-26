@@ -748,6 +748,52 @@ describe("CanvasInspector", () => {
     ]);
   });
 
+  const splitToggle = (box: "padding" | "margin") =>
+    screen.getByRole("button", { name: `Split sides: ${box}` });
+
+  it.each(["padding", "margin"] as const)(
+    "a %s side set from elsewhere splits the box and shows it",
+    (box) => {
+      const title = box === "padding" ? "Padding" : "Margin";
+      const { update } = mountWith(inline([box, "8px"]));
+      expect(screen.queryByLabelText(`${title} top`)).toBeNull();
+      update(inline([box, "8px"], [`${box}Top`, "24px"]));
+      expect(screen.queryByLabelText(title)).toBeNull();
+      expect(field(`${title} top`).value).toBe("24px");
+      for (const side of ["right", "bottom", "left"]) {
+        expect(field(`${title} ${side}`).placeholder).toBe("8px");
+      }
+    }
+  );
+
+  it("with focus in the one field, a side set from elsewhere leaves it, also once it blurs", () => {
+    const { update } = mountWith(inline(["padding", "8px"]));
+    const input = field("Padding");
+    act(() => input.focus());
+    const next = inline(["padding", "8px"], ["paddingTop", "24px"]);
+    update(next);
+    expect(field("Padding")).toBe(input);
+    expect(document.activeElement).toBe(input);
+    expect(screen.queryByLabelText("Padding top")).toBeNull();
+    act(() => input.blur());
+    update(next);
+    expect(screen.queryByLabelText("Padding top")).toBeNull();
+  });
+
+  it("split turned off by hand stays off after another edit of the same side", () => {
+    const { update } = mountWith(inline(["padding", "8px"]));
+    update(inline(["padding", "8px"], ["paddingTop", "24px"]));
+    fireEvent.click(splitToggle("padding"));
+    expect(field("Padding").value).toBe("8px");
+    update(inline(["padding", "8px"], ["paddingTop", "30px"]));
+    expect(screen.queryByLabelText("Padding top")).toBeNull();
+    // A side that wasn't set before splits it again.
+    update(
+      inline(["padding", "8px"], ["paddingTop", "30px"], ["paddingLeft", "2px"])
+    );
+    expect(field("Padding left").value).toBe("2px");
+  });
+
   it.each([
     ["Regular", "400"],
     ["Medium", "500"],

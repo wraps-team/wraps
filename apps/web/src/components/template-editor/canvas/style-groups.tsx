@@ -14,7 +14,13 @@ import {
   ToggleGroupItem,
 } from "@wraps/ui/components/ui/toggle-group";
 import { AlignCenter, AlignLeft, AlignRight } from "lucide-react";
-import { type ReactNode, useId, useState } from "react";
+import {
+  type ReactNode,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { type AlignValue, alignEdit, alignHint, alignRead } from "./alignment";
 import { SIDES, styleOp } from "./block-edits";
 import {
@@ -240,11 +246,23 @@ function SpacingFields({
   write: (key: string) => CommitHandler;
 }) {
   const props = node.props ?? [];
-  // Read once: a side set while the person types in the one field must not
-  // take that field away.
-  const [split, setSplit] = useState(() =>
-    SIDES.some((side) => readStyle(props, `${box}${side}`).kind !== "unset")
-  );
+  const set = SIDES.filter(
+    (side) => readStyle(props, `${box}${side}`).kind !== "unset"
+  ).join(" ");
+  const [split, setSplit] = useState(() => set !== "");
+  const before = useRef(set);
+  const one = useRef<HTMLDivElement>(null);
+  // A side newly set from elsewhere, such as a drag on the canvas, splits the
+  // box so it shows. Not while the person is in the one field, which must not
+  // be taken away as they type.
+  useLayoutEffect(() => {
+    const was = before.current.split(" ");
+    before.current = set;
+    const added = set.split(" ").some((side) => side && !was.includes(side));
+    if (added && !one.current?.contains(document.activeElement)) {
+      setSplit(true);
+    }
+  }, [set]);
   const title = box === "padding" ? "Padding" : "Margin";
   const shorthand = readStyle(props, box);
   return (
@@ -262,7 +280,9 @@ function SpacingFields({
           ))}
         </div>
       ) : (
-        <LengthField label={title} onCommit={write(box)} read={shorthand} />
+        <div ref={one}>
+          <LengthField label={title} onCommit={write(box)} read={shorthand} />
+        </div>
       )}
       <Toggle
         aria-label={`Split sides: ${box}`}
