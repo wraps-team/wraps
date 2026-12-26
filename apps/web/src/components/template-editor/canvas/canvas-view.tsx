@@ -297,13 +297,15 @@ export function CanvasView({
                 overlay={(block, focusFrame, pad, cells, box) => (
                   <>
                     {/* In the order they are drawn: the padding grips win over
-                        the column grips, and the toolbar over both. */}
+                        the column grips, and the toolbar over both. A change of
+                        preview width starts the grips again, ending a drag. */}
                     <ColumnHandles
                       box={box}
                       cells={cells}
                       edit={edit}
                       focusFrame={focusFrame}
                       hidden={gripsAway || paddingDrag}
+                      key={`columns-${device}`}
                       onDragging={setColumnDrag}
                       selectedId={canvas.selectedId}
                       tree={shownTree}
@@ -313,6 +315,7 @@ export function CanvasView({
                       edit={edit}
                       focusFrame={focusFrame}
                       hidden={gripsAway || columnDrag}
+                      key={`padding-${device}`}
                       onDragging={setPaddingDrag}
                       pad={pad}
                       selectedId={canvas.selectedId}

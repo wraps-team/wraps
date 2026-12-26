@@ -14,7 +14,7 @@ import {
   columnsEdit,
   dragEdge,
   draggableColumns,
-  leftToRight,
+  drawnLeftToRight,
   type PressedRow,
   startWidths,
 } from "./column-drag";
@@ -106,7 +106,7 @@ export function ColumnHandles({
   const found = node && !hidden ? draggableColumns(tree, node) : null;
   // The frame says where the cells are: trusted only as the Row's Columns.
   const measured =
-    found && cells?.length === found.columns.length && leftToRight(cells)
+    found && cells?.length === found.columns.length && drawnLeftToRight(cells)
       ? cells
       : null;
   const widths = measured?.map((cell) => cell.width) ?? [];

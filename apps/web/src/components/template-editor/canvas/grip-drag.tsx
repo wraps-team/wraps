@@ -41,8 +41,9 @@ export function Placed({
 }
 
 /**
- * A number beside the pointer at `at`, from the frame's corner, held at its top
- * left. `className` holds its other two edges, by the number's own width.
+ * A number beside the pointer at `at`, from the frame's corner. Kept inside the
+ * frame's top and bottom here; `className` keeps it inside the left and right,
+ * by the number's own width.
  */
 export function PointerLabel({
   at,

@@ -59,6 +59,7 @@ const cellsOf = (...widths: number[]): BlockRect[] =>
     height: 60,
   }));
 const HALF_CELLS = cellsOf(300, 300);
+const HIDDEN: BlockRect = { x: 0, y: 0, width: 0, height: 0 };
 
 const grips = () => [
   ...document.querySelectorAll<HTMLElement>('[data-slot="column-grip"]'),
@@ -173,6 +174,8 @@ describe("ColumnHandles", () => {
   });
 
   const fixed = canvasTree(template(FIXED));
+  const thirds = canvasTree(template(THIRDS));
+  const THREE = { tree: thirds, selectedId: byTag(thirds, "Row").id };
   it.each<[string, Partial<ComponentProps<typeof ColumnHandles>>]>([
     ["no cells", { cells: null }],
     ["fewer cells than Columns", { cells: cellsOf(600) }],
@@ -186,6 +189,12 @@ describe("ColumnHandles", () => {
       { cells: [HALF_CELLS[0], { ...HALF_CELLS[1], x: 299 }] as BlockRect[] },
     ],
     ["cells with no width", { cells: cellsOf(0, 0) }],
+    // As a hidden Column's cell measures.
+    ["a hidden first cell", { cells: [HIDDEN, cellsOf(600)[0] as BlockRect] }],
+    [
+      "a hidden first cell of three",
+      { ...THREE, cells: [HIDDEN, ...cellsOf(300, 300)] },
+    ],
     ["nothing selected", { selectedId: null }],
     [
       "a block inside a Column selected",
@@ -199,6 +208,11 @@ describe("ColumnHandles", () => {
   ])("has no grip with %s", (_name, props) => {
     mount(props);
     expect(edges()).toEqual([]);
+  });
+
+  it("keeps the grip of an empty column, which has no width but its row's height", () => {
+    mount({ cells: cellsOf(0, 600) });
+    expect(edges()).toEqual([0]);
   });
 
   it.each([
@@ -511,15 +525,17 @@ describe("the column grips in the Visual view", () => {
       });
     loadFrame();
     const id = (tag: string) => byTag(canvasTree(api.ms()), tag).id;
-    /** The frame's report of the Row, its cells as wide as they are now. */
-    const report = (left = 300) =>
+    /** The frame's report of the Row and the cells it measured. */
+    const reportCells = (cells: BlockRect[]) =>
       frameSays({
         type: "wraps-canvas:geometry",
         id: id("Row"),
         rect: RECT,
         pad: { rect: RECT, top: 0, right: 0, bottom: 0, left: 0 },
-        cells: cellsOf(left, 600 - left),
+        cells,
       });
+    /** The same, for two cells as wide as they are now. */
+    const report = (left = 300) => reportCells(cellsOf(left, 600 - left));
     fireEvent.click(outlineRow("Row"));
     await flush();
     report();
@@ -527,6 +543,7 @@ describe("the column grips in the Visual view", () => {
       ...api,
       id,
       report,
+      reportCells,
       /** The next render to arrive, loaded. */
       async rendered(before: string) {
         await waitFor(() => expect(srcdoc()).not.toBe(before));
@@ -624,7 +641,91 @@ describe("the column grips in the Visual view", () => {
     expect(edges()).toEqual([]);
   });
 
-  it("sends nothing after a render lands mid-drag", async () => {
+  it.each([0, 1, 2])(
+    "has no grip while the cell at %i of three is hidden",
+    async (hidden) => {
+      const view = await mount(template(THIRDS));
+      view.reportCells(cellsOf(200, 200, 200));
+      expect(edges()).toEqual([0, 1]);
+      const shown = cellsOf(300, 300);
+      shown.splice(hidden, 0, HIDDEN);
+      view.reportCells(shown);
+      expect(edges()).toEqual([]);
+    }
+  );
+
+  it("sends no edit for anything the frame reports", async () => {
+    const view = await mount();
+    for (const left of [200, 0, 450, 300]) {
+      view.report(left);
+      await flush();
+    }
+    view.reportCells([HIDDEN, ...cellsOf(600)]);
+    await flush();
+    expect(view.sent()).toEqual([]);
+  });
+
+  it("keeps the widths of the press when the frame reports other cells mid-drag", async () => {
+    const view = await mount();
+    const el = grip();
+    press(el);
+    move(el, 360);
+    view.report(200);
+    expect(grip()).toBe(el);
+    move(el, 360);
+    expect(value()).toBe("60% / 40%");
+    expect(view.sent()).toEqual([]);
+    release(el, 360);
+    await waitFor(() => expect(view.sent()).toHaveLength(1));
+    expect(view.sent()[0]).toMatchObject({ widths: [60, 40] });
+  });
+
+  // Rightwards, so that the left side's padding grows.
+  it.each<[string, () => HTMLElement]>([
+    ["column", () => grip()],
+    [
+      "padding",
+      () =>
+        paddingGrips().find((g) => g.dataset.side === "left") as HTMLElement,
+    ],
+  ])(
+    "ends a %s drag without a write when the preview width changes",
+    async (kind, pick) => {
+      const view = await mount();
+      const el = pick();
+      press(el);
+      move(el, 360);
+      const shown = () => document.querySelector(`[data-slot="${kind}-value"]`);
+      expect(shown()).not.toBeNull();
+      fireEvent.click(screen.getByRole("button", { name: "Mobile" }));
+      expect(shown()).toBeNull();
+      release(el, 360);
+      await flush();
+      expect(view.sent()).toEqual([]);
+      // Both kinds are back.
+      expect(edges()).toEqual([0]);
+      expect(paddingGrips()).toHaveLength(4);
+    }
+  );
+
+  it("draws the toolbar over both kinds of grip", async () => {
+    await mount();
+    const toolbar = screen.getByRole("toolbar", { name: "Block actions" })
+      .parentElement as HTMLElement;
+    expect(toolbar.classList.contains("z-10")).toBe(true);
+    for (const kind of ["column", "padding"]) {
+      const layer = document.querySelector(
+        `[data-slot="${kind}-handles"]`
+      ) as HTMLElement;
+      expect(layer.classList.contains("z-5")).toBe(true);
+      expect(
+        layer.compareDocumentPosition(toolbar) &
+          Node.DOCUMENT_POSITION_FOLLOWING
+      ).toBeTruthy();
+    }
+  });
+
+  it("sends nothing once another edit goes out mid-drag", async () => {
     const view = await mount();
     const before = srcdoc();
     // An edit on its way from elsewhere: the drag is over when it starts.

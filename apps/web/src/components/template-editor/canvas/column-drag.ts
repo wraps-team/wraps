@@ -191,12 +191,17 @@ export function draggableColumns(
 }
 
 /**
- * Whether cells run left to right without overlap, which a Row's don't when it
- * runs right to left.
+ * Whether every cell is drawn and they run left to right without overlap, which
+ * a Row's don't when it runs right to left. A hidden cell measures nothing at
+ * all; an empty one still has its row's height.
  */
-export const leftToRight = (cells: { x: number; width: number }[]) =>
+export const drawnLeftToRight = (
+  cells: { x: number; width: number; height: number }[]
+) =>
   cells.every(
-    (cell, i) => i === 0 || cell.x >= cells[i - 1].x + cells[i - 1].width
+    (cell, i) =>
+      cell.height > 0 &&
+      (i === 0 || cell.x >= cells[i - 1].x + cells[i - 1].width)
   );
 
 const total = (widths: number[]) => widths.reduce((sum, w) => sum + w, 0);
