@@ -119,7 +119,9 @@ describe("PaddingHandles", () => {
     /** The ops of the nth edit, built as the queue would build them. */
     const ops = (n = 0) =>
       (
-        all.edit.mock.calls[n] as unknown as [(ctx: object) => { ops: unknown }]
+        vi.mocked(all.edit).mock.calls[n] as unknown as [
+          (ctx: object) => { ops: unknown },
+        ]
       )[0]({ targetId: section, tree }).ops;
     return { ...all, ...view, show, ops };
   }

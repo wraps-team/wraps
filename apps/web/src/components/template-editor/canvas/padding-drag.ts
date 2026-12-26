@@ -107,9 +107,9 @@ const isUnknown = (e: Entry) =>
 function shows(entries: Entry[], side: Side): boolean {
   const key = `padding${side}`;
   const inline = entries.findIndex((e) => e.from === "inline" && e.key === key);
-  const token = entries.findLastIndex(
-    (e) => e.from === "class" && e.own && e.key === key
-  );
+  const token = entries
+    .map((e) => e.from === "class" && e.own === true && e.key === key)
+    .lastIndexOf(true);
   let write = entries.length;
   if (inline !== -1) {
     write = inline;
