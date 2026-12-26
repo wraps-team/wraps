@@ -5,18 +5,11 @@
 // press here; the frame only says what the block measures. A pointer's gesture
 // only: the inspector's fields are the keyboard's way.
 
-import {
-  type ComponentProps,
-  type CSSProperties,
-  type PointerEvent,
-  useEffect,
-  useLayoutEffect,
-  useRef,
-  useState,
-} from "react";
+import { type PointerEvent, useLayoutEffect, useRef, useState } from "react";
 import { cn } from "@/lib/utils";
 import { type CanvasTree, pathOf } from "./canvas-api";
 import type { BlockPad, BlockRect } from "./canvas-frame";
+import { Placed, PointerLabel, useArmed, useGripDrag } from "./grip-drag";
 import { nodeById } from "./insert-items";
 import {
   draggableSides,
@@ -27,8 +20,6 @@ import {
 } from "./padding-drag";
 import type { EditBuilder } from "./use-canvas-editor";
 
-/** Grips take no pointer this long after they appear or move, so a double-click on the block gets through. */
-const GUARD_MS = 300;
 /** A grip's hit area, across the edge it sits on and along it at most. */
 const DEPTH = 8;
 const LENGTH = 32;
@@ -46,28 +37,6 @@ const KEYS = {
 const acrossOf = (side: Side) => side === "Top" || side === "Bottom";
 
 type Box = BlockRect;
-
-/** A `div` at a box's place in the frame's wrapper. */
-function Placed({
-  box,
-  className,
-  ...props
-}: ComponentProps<"div"> & { box: Box }) {
-  return (
-    <div
-      {...props}
-      className={cn("absolute top-(--y) left-(--x) h-(--h) w-(--w)", className)}
-      style={
-        {
-          "--x": `${box.x}px`,
-          "--y": `${box.y}px`,
-          "--w": `${box.width}px`,
-          "--h": `${box.height}px`,
-        } as CSSProperties
-      }
-    />
-  );
-}
 
 /** A grip centred on the middle of the block's side, or null for a side too short for one. */
 function gripBox(side: Side, block: BlockRect): Box | null {
@@ -90,17 +59,11 @@ type Drag = {
   side: Side;
   /** The block's path: the drag is for that block alone. */
   path: string;
-  pointerId: number;
-  /** Where the press was, in the page. */
-  x: number;
-  y: number;
   /** The side's padding at the press, and what a release now would write. */
   start: number;
   px: number;
   /** Where the pointer is, from the frame's corner. */
   at: { x: number; y: number };
-  /** The frame had focus at the press. */
-  fromFrame: boolean;
 };
 
 /**
@@ -147,18 +110,13 @@ function Guides({ pad, drag }: { pad: BlockPad; drag: Drag | null }) {
         />
       ))}
       {drag ? (
-        <div
-          className="absolute top-[max(0px,min(var(--y),calc(100%-1.5rem)))] left-[max(0px,min(var(--x),calc(100%-3.5rem)))] rounded bg-foreground px-1.5 py-0.5 font-mono text-background text-xs"
+        <PointerLabel
+          at={drag.at}
+          className="left-[max(0px,min(var(--x),calc(100%-3.5rem)))]"
           data-slot="padding-value"
-          style={
-            {
-              "--x": `${drag.at.x + 12}px`,
-              "--y": `${drag.at.y + 12}px`,
-            } as CSSProperties
-          }
         >
           {drag.px}px
-        </div>
+        </PointerLabel>
       ) : null}
     </div>
   );
@@ -175,13 +133,10 @@ type PaddingHandlesProps = {
   /** A text edit, the insert menu, a structural edit or an edit still out has the block. */
   hidden: boolean;
   focusFrame: () => void;
+  onDragging?: (dragging: boolean) => void;
 };
 
-/**
- * One drag is one write, on release. It ends without one on Escape, a cancelled
- * or lost pointer, the window losing focus, or anything that would have taken
- * the grips away.
- */
+/** One drag is one write, on release. `useGripDrag` ends one without a write. */
 export function PaddingHandles({
   block,
   pad,
@@ -190,11 +145,9 @@ export function PaddingHandles({
   edit,
   hidden,
   focusFrame,
+  onDragging,
 }: PaddingHandlesProps) {
   const layer = useRef<HTMLDivElement>(null);
-  const [drag, setDrag] = useState<Drag | null>(null);
-  /** The drag as the last event left it: events come faster than renders. */
-  const current = useRef<Drag | null>(null);
   const [hovered, setHovered] = useState(false);
 
   const node = nodeById(tree, selectedId);
@@ -212,125 +165,52 @@ export function PaddingHandles({
     grips
       .map(({ side, box }) => `${side} ${box.x} ${box.y} ${box.width}`)
       .join() || null;
-  const [armed, setArmed] = useState<string | null>(null);
+  const armed = useArmed(place);
   useLayoutEffect(() => {
-    setArmed(null);
     if (place === null) {
       setHovered(false);
-      return;
     }
-    const timer = window.setTimeout(() => setArmed(place), GUARD_MS);
-    return () => window.clearTimeout(timer);
   }, [place]);
 
-  const update = (next: Drag | null) => {
-    current.current = next;
-    setDrag(next);
-  };
-
-  /** Whether the dragged side of the dragged block still has its grip. */
-  const holds = (of: Drag) =>
-    of.path === path && grips.some((grip) => grip.side === of.side);
-  const held = drag !== null && holds(drag);
-
-  const end = (write: boolean) => {
-    const last = current.current;
-    if (!last) {
-      return;
-    }
-    update(null);
-    if (write && last.px !== last.start) {
-      edit(sideEdit(last.side, last.px));
-    }
-    if (last.fromFrame) {
-      // Deferred: Firefox ignores `focus()` on a frame while a key is being handled.
-      window.setTimeout(() => {
-        const now = document.activeElement;
-        if (!now || now === document.body) {
-          focusFrame();
-        }
-      });
-    }
-  };
-  const latestEnd = useRef(end);
-  latestEnd.current = end;
-
-  useLayoutEffect(() => {
-    if (drag && !held) {
-      latestEnd.current(false);
-    }
-  }, [drag, held]);
-
-  const dragging = drag !== null;
-  useEffect(() => {
-    if (!dragging) {
-      return;
-    }
-    // Ahead of everything else: Escape here only ends the drag.
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.preventDefault();
-        e.stopPropagation();
-        latestEnd.current(false);
+  const { drag, gripProps } = useGripDrag<Drag>({
+    /** Whether the dragged side of the dragged block still has its grip. */
+    holds: (of) =>
+      of.path === path && grips.some((grip) => grip.side === of.side),
+    moved: (last, e: PointerEvent) => {
+      const frame = layer.current?.getBoundingClientRect();
+      return {
+        ...last,
+        px: draggedPadding(
+          last.side,
+          last.start,
+          e.clientX - last.x,
+          e.clientY - last.y
+        ),
+        at: {
+          x: e.clientX - (frame?.x ?? 0),
+          y: e.clientY - (frame?.y ?? 0),
+        },
+      };
+    },
+    release: (last) => {
+      if (last.px !== last.start) {
+        edit(sideEdit(last.side, last.px));
       }
-    };
-    const onBlur = () => latestEnd.current(false);
-    // The press keeps its default, so a travel would select the page's text.
-    // WebKit then drags that selection at the next press, and hears no Escape.
-    const refuse = (e: Event) => e.preventDefault();
-    window.addEventListener("keydown", onKeyDown, true);
-    window.addEventListener("blur", onBlur);
-    window.addEventListener("selectstart", refuse, true);
-    window.addEventListener("dragstart", refuse, true);
-    return () => {
-      window.removeEventListener("keydown", onKeyDown, true);
-      window.removeEventListener("blur", onBlur);
-      window.removeEventListener("selectstart", refuse, true);
-      window.removeEventListener("dragstart", refuse, true);
-    };
-  }, [dragging]);
+    },
+    focusFrame,
+    onDragging,
+  });
 
   if (grips.length === 0 || !pad) {
     return null;
   }
 
-  /** The drag as this event leaves it. */
-  const moved = (last: Drag, e: PointerEvent): Drag => {
-    const frame = layer.current?.getBoundingClientRect();
-    return {
-      ...last,
-      px: draggedPadding(
-        last.side,
-        last.start,
-        e.clientX - last.x,
-        e.clientY - last.y
-      ),
-      at: {
-        x: e.clientX - (frame?.x ?? 0),
-        y: e.clientY - (frame?.y ?? 0),
-      },
-    };
-  };
-  const ours = (e: PointerEvent) =>
-    current.current?.pointerId === e.pointerId ? current.current : null;
-
-  // No `preventDefault` on the press: a field being typed in has to blur, and commit.
-  const press = (side: Side) => (e: PointerEvent<HTMLDivElement>) => {
-    // Control makes a primary press open the context menu on a Mac.
-    if (e.button !== 0 || e.ctrlKey || current.current || path === null) {
-      return;
-    }
-    e.currentTarget.setPointerCapture(e.pointerId);
-    // Out of the frame, so that Escape and the window's blur are heard here.
-    const active = document.activeElement;
-    const fromFrame = active instanceof HTMLIFrameElement;
-    if (fromFrame) {
-      active.blur();
+  const from = (side: Side) => () => {
+    if (path === null) {
+      return null;
     }
     const start = pad[KEYS[side]];
-    const { clientX: x, clientY: y, pointerId } = e;
-    const last = { side, path, pointerId, x, y, start, fromFrame };
-    update(moved({ ...last, px: start, at: { x: 0, y: 0 } }, e));
+    return { side, path, start, px: start, at: { x: 0, y: 0 } };
   };
 
   return (
@@ -343,49 +223,18 @@ export function PaddingHandles({
       {hovered || drag ? <Guides drag={drag} pad={pad} /> : null}
       {grips.map(({ side, box }) => (
         <Placed
+          {...gripProps(from(side))}
           box={box}
           className={cn(
             "flex touch-none select-none items-center justify-center",
             acrossOf(side) ? "cursor-ns-resize" : "cursor-ew-resize",
-            (dragging || armed === place) && "pointer-events-auto"
+            (drag || armed) && "pointer-events-auto"
           )}
           data-side={KEYS[side]}
           data-slot="padding-grip"
           key={side}
-          onLostPointerCapture={(e) => {
-            // Also after every release, by when the drag is over.
-            if (ours(e)) {
-              end(false);
-            }
-          }}
-          onPointerCancel={(e) => {
-            if (ours(e)) {
-              end(false);
-            }
-          }}
-          onPointerDown={press(side)}
           onPointerEnter={() => setHovered(true)}
           onPointerLeave={() => setHovered(false)}
-          onPointerMove={(e) => {
-            const last = ours(e);
-            if (!last) {
-              return;
-            }
-            // The primary button is up and no release came.
-            // biome-ignore lint/suspicious/noBitwiseOperators: `buttons` is a bit field
-            if ((e.buttons & 1) === 0) {
-              end(false);
-              return;
-            }
-            update(moved(last, e));
-          }}
-          onPointerUp={(e) => {
-            const last = ours(e);
-            if (last) {
-              current.current = moved(last, e);
-              end(holds(last));
-            }
-          }}
         >
           <span
             className={cn(
