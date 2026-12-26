@@ -24,6 +24,7 @@ import {
 import { CanvasFrame } from "./canvas-frame";
 import { CanvasInspector, type InspectorLock } from "./canvas-inspector";
 import { CanvasOutline } from "./canvas-outline";
+import { ColumnHandles } from "./column-handles";
 import { PaddingHandles } from "./padding-handles";
 import { SelectionToolbar } from "./selection-toolbar";
 import { SlashMenu, useSlashMenu } from "./slash-menu";
@@ -85,6 +86,9 @@ export function CanvasView({
     onRefusedTextEnded,
   });
   const [device, setDevice] = useState<Device>("desktop");
+  // Which kind of grip is being dragged: the other kind is away meanwhile.
+  const [paddingDrag, setPaddingDrag] = useState(false);
+  const [columnDrag, setColumnDrag] = useState(false);
   const slash = useSlashMenu(canvas);
   const { flush, rereadFailedTree } = canvas;
 
@@ -161,6 +165,11 @@ export function CanvasView({
 
   const lock = lockOf(canvas.textEdit?.phase, canvas.structuralPending);
   const shownTree = canvas.tree;
+  const gripsAway =
+    canvas.textEdit !== null ||
+    !!slash.menu?.open ||
+    canvas.structuralPending ||
+    editsOut > 0;
 
   return (
     <ResizablePanelGroup
@@ -285,19 +294,29 @@ export function CanvasView({
                 onSlash={slash.onSlash}
                 onSlashUnresolved={slash.onSlashUnresolved}
                 onUndo={canvas.undo}
-                overlay={(block, focusFrame, pad) => (
+                overlay={(block, focusFrame, pad, cells, box) => (
                   <>
-                    {/* Before the toolbar, which is drawn over the grips. */}
+                    {/* In the order they are drawn: the padding grips win over
+                        the column grips, and the toolbar over both. A change of
+                        preview width starts the grips again, ending a drag. */}
+                    <ColumnHandles
+                      box={box}
+                      cells={cells}
+                      edit={edit}
+                      focusFrame={focusFrame}
+                      hidden={gripsAway || paddingDrag}
+                      key={`columns-${device}`}
+                      onDragging={setColumnDrag}
+                      selectedId={canvas.selectedId}
+                      tree={shownTree}
+                    />
                     <PaddingHandles
                       block={block}
                       edit={edit}
                       focusFrame={focusFrame}
-                      hidden={
-                        canvas.textEdit !== null ||
-                        !!slash.menu?.open ||
-                        canvas.structuralPending ||
-                        editsOut > 0
-                      }
+                      hidden={gripsAway || columnDrag}
+                      key={`padding-${device}`}
+                      onDragging={setPaddingDrag}
                       pad={pad}
                       selectedId={canvas.selectedId}
                       tree={shownTree}

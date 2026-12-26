@@ -129,6 +129,7 @@ async function mount(ms: ModuleSet = template(BLOCKS)) {
       id: blockId,
       rect: blockId === null ? null : rect,
       pad: null,
+      cells: null,
     });
   /** Selects the outline row and has the frame place it: the toolbar is up. */
   const select = async (name: string, blockId: string) => {
