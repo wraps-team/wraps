@@ -97,7 +97,9 @@
     "looks: light, four bands and the number while dragging",
     "looks: dark, four bands and the number while dragging",
     "no console errors",
-    "no failed editor requests"
+    "no failed editor requests",
+    "body: the grips are on its edges",
+    "inspector: a value typed there is sent when a grip is pressed, and nothing else"
   ],
   "skip": {
     "firefox-installed": {

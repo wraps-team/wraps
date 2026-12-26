@@ -206,6 +206,9 @@ async function eachSide(label, row, nth, sides) {
     (await shownSides()) === sides.join(),
     await shownSides()
   );
+  // Body's bands come from the cell inside it: its grips still sit on the block.
+  if (label === "body")
+    await onEdges("body: the grips are on its edges", sides);
   for (const side of sides) {
     await select(row, nth);
     const start = await rendered();
@@ -496,6 +499,22 @@ const cases = {
       "inspector: it shows the new side",
       (await shows(left)) && (await left.inputValue()) === "34px",
       (await left.count()) ? await left.inputValue() : "no field"
+    );
+    // Typed and not yet committed: the press on a grip is what commits it.
+    await up();
+    const top = page.getByLabel("Padding top");
+    await top.fill("30px");
+    const before = requests;
+    await writing(async () => {
+      await holding("top", 0, 14);
+      await page.mouse.up();
+    });
+    await sleep(1500);
+    const sent = ops.slice(-1).map((o) => `${o.key} ${o.value}`);
+    check(
+      "inspector: a value typed there is sent when a grip is pressed, and nothing else",
+      requests === before + 1 && sent.join() === "paddingTop 30px",
+      `${requests - before} request(s), ${sent.join()}`
     );
   },
 

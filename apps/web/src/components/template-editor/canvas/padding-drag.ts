@@ -11,7 +11,7 @@ export type Side = (typeof SIDES)[number];
 /** A drag stops at 0 and here; a side that already measures more has no grip. */
 export const MAX_DRAG_PX = 400;
 /** Less pointer travel than this leaves the value as it was. */
-export const DEAD_ZONE_PX = 3;
+const DEAD_ZONE_PX = 3;
 
 /** One key of the style the render builds, and what sets it. */
 type Entry = {
