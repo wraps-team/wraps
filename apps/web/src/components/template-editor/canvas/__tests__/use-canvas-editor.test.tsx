@@ -2572,6 +2572,35 @@ describe("useCanvasEditor, a failure message with more queued behind it", () => 
   });
 });
 
+// A queued read that ran after the editor had gone joined the query the next
+// editor would share, and revived a retry that leaving had cancelled.
+describe("useCanvasEditor, a read still queued when the editor goes", () => {
+  const treeReads = () => api.s.calls.filter(isTreeRead);
+
+  it("the first read isn't made", async () => {
+    const client = new QueryClient();
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    );
+    // Not awaited: the read is queued and hasn't started.
+    const hook = renderHook(
+      () => useCanvasEditor({ orgSlug: "acme", templateId: "tpl_1" }),
+      { wrapper }
+    );
+    hook.unmount();
+    await tick();
+    expect(treeReads()).toHaveLength(0);
+  });
+
+  it("a tab-return read isn't made", async () => {
+    const h = await mount();
+    act(() => setVisibility("visible"));
+    h.unmount();
+    await tick();
+    expect(treeReads()).toHaveLength(1);
+  });
+});
+
 describe("useCanvasEditor text edits", () => {
   const RUNS = [
     { type: "text" as const, text: "Hello ", marks: [] },

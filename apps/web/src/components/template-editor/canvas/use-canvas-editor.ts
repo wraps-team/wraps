@@ -1523,6 +1523,9 @@ function createSession(queryClient: QueryClient, initial: Options) {
       return Promise.resolve();
     }
     return enqueue(async () => {
+      if (disposed) {
+        return;
+      }
       const before = state.tree?.bundleHash;
       const tree = await refreshTree({ adoptHash: true });
       if (tree && tree.bundleHash !== before) {
@@ -1533,6 +1536,11 @@ function createSession(queryClient: QueryClient, initial: Options) {
 
   function load(): Promise<void> {
     return enqueue(async () => {
+      // Queued, so the editor may have gone. Its read would join the query the
+      // next editor shares, and revive a retry that leaving had cancelled.
+      if (disposed) {
+        return;
+      }
       const tree = await refreshTree({ adoptHash: true });
       if (tree && tree.rootId !== null && !tree.codeOnly) {
         scheduleRender(0);
