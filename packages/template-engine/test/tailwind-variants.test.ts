@@ -131,5 +131,4 @@ describe("tailwind variants", () => {
       expect(out).toEqual({ issues: [], css, inline: inline || undefined });
     }
   });
-
 });
