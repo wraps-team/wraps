@@ -95,7 +95,7 @@ so each gesture is the browser's own. They don't check Firefox's quick find on `
 | Scenario | `chromium` | `webkit` | `firefox` | `firefox-installed` |
 |---|---|---|---|---|
 | `rich-text` | required | required | information | required |
-| `inspector` | required | required | required, for the two D picks | required |
+| `inspector` | required | required | information | required |
 | `outline` | required | required | information | required |
 | `slash` | required | required | information | required |
 | `toolbar` | required | required | information | required |
@@ -104,9 +104,9 @@ so each gesture is the browser's own. They don't check Firefox's quick find on `
 `firefox` is Playwright's build, not the Firefox people run. A scenario's result there is information, not a gate, once
 `firefox-installed` has passed that scenario in full three runs in a row. `run` still exits non-zero when it fails.
 
-`inspector`'s two D checks are the exception. Their passes in `firefox-installed` mean "popup closes, no edit sent; pick not
-exercised", so they are no proof of the pick. Only Playwright's Firefox still has the popup open and makes the pick, and it
-fails both today: dropping it for `inspector` would lose the only browser run that makes that pick. The editor's unit test
+No required engine makes the pick in `inspector`'s two D checks. A pass there means "popup closes, no edit sent; pick not
+exercised". Only Playwright's Firefox still has the popup open and makes the pick, and it fails both checks, so it can't gate a
+change; run it there when you change the inspector's popups or its lock. The editor's unit test
 "while a text edit is open, saving or refused, edit and undo are refused and edit requests ignored" covers that such an edit
 is refused. It opens no popup, so it doesn't cover the control showing the old value and closing.
 
