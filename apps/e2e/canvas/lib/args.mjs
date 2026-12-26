@@ -4,13 +4,19 @@ import { ENGINES } from "./engines.mjs";
 import { INSTALLED } from "./firefox.mjs";
 
 /** Real gestures over WebDriver BiDi: these run in firefox-installed alone. */
-export const GESTURES = ["real-inspector", "real-outline", "real-slash"];
+export const GESTURES = [
+  "real-inspector",
+  "real-outline",
+  "real-slash",
+  "real-padding",
+];
 export const SCENARIOS = [
   "rich-text",
   "inspector",
   "outline",
   "slash",
   "toolbar",
+  "padding",
   ...GESTURES,
 ];
 const COMMANDS = ["serve", "setup", "run", "stop"];
