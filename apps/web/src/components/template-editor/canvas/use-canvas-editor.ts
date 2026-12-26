@@ -422,7 +422,12 @@ function createSession(queryClient: QueryClient, initial: Options) {
   let opts = initial;
   let state = INITIAL;
   const listeners = new Set<() => void>();
+  // Counts the failure messages shown, for `undo`.
+  let opFailures = 0;
   const set = (patch: Partial<CanvasState>) => {
+    if (patch.opError) {
+      opFailures += 1;
+    }
     state = { ...state, ...patch };
     for (const l of listeners) {
       l();
@@ -538,7 +543,7 @@ function createSession(queryClient: QueryClient, initial: Options) {
     if (disposed || text) {
       return;
     }
-    // What just landed gets its own 5 s of Undo, not what is left of a 429's wait.
+    // What was just applied gets its own 5 s of Undo, not what is left of a 429's wait.
     clearTimeout(keepRetryTimer);
     idleTimer = setTimeout(() => {
       // A keep queued behind an edit or undo would save it as soon as it
@@ -1112,10 +1117,15 @@ function createSession(queryClient: QueryClient, initial: Options) {
     set({ canUndo: seqs.length > 0 });
   }
 
-  async function afterUndo(r: ApiResult) {
+  async function afterUndo(r: ApiResult, seen: number) {
     const parsed = undoResponseSchema.safeParse(r.body);
     if (!parsed.success) {
       return;
+    }
+    // What showed at the click is done with. A newer failure, from an edit
+    // queued ahead of this Undo, stays.
+    if (opFailures === seen) {
+      set({ opError: null });
     }
     trimSeqs(parsed.data.lastSeq);
     bundleHash = parsed.data.bundleHash;
@@ -1125,7 +1135,7 @@ function createSession(queryClient: QueryClient, initial: Options) {
     armIdleKeep();
   }
 
-  async function undoTask() {
+  async function undoTask(seen: number) {
     const top = seqs.at(-1);
     if (!open || top === undefined) {
       return;
@@ -1135,7 +1145,7 @@ function createSession(queryClient: QueryClient, initial: Options) {
       { method: "POST", body: { seq: top } }
     );
     if (r.status === 200) {
-      await afterUndo(r);
+      await afterUndo(r, seen);
       return;
     }
     if (r.status === 409) {
@@ -1609,11 +1619,10 @@ function createSession(queryClient: QueryClient, initial: Options) {
       if (structural > 0) {
         return Promise.resolve();
       }
-      // As in `edit`. With nothing to undo, the message stays.
-      if (seqs.length > 0) {
-        set({ opError: null });
-      }
-      return enqueueStructural(undoTask);
+      // Unlike `edit`, the message isn't cleared here: an Undo can come back
+      // having done nothing, and it is cleared once one lands.
+      const seen = opFailures;
+      return enqueueStructural(() => undoTask(seen));
     },
     keep,
     /**

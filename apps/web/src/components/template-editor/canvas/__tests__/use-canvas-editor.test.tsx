@@ -2515,6 +2515,61 @@ describe("useCanvasEditor, a failure message with more queued behind it", () => 
     await tick();
     expect(h.result.current.opError).toBe(NOT_APPLIED);
   });
+
+  /** One edit landed and one staged whose reply was lost: Undo gets `not_last`. */
+  async function lostSecondEdit() {
+    const store = draftApi();
+    const h = await mount();
+    await selectHeading(h);
+    await styleSelected(h, "textAlign", "center");
+    await tick();
+    store.loseNext(LOST_REPLIES["a dropped connection"] as LostReply);
+    await styleSelected(h, "padding", "8px");
+    await tick();
+    return { h, store };
+  }
+
+  it("an Undo that takes nothing back leaves the message up", async () => {
+    const { h, store } = await lostSecondEdit();
+    await undoNow(h);
+    await tick();
+    expect(api.undos()).toHaveLength(1);
+    expect(store.open().map(opKeys)).toEqual([["textAlign", "padding"]]);
+    expect(h.result.current.opError).toBe(NOT_APPLIED);
+  });
+
+  it("an Undo that lands takes the earlier message down", async () => {
+    draftApi();
+    const h = await mount();
+    await selectHeading(h);
+    await styleSelected(h, "textAlign", "center");
+    await tick();
+    const reply = holdNext(isOps);
+    await styleSelected(h, "padding", "8px");
+    await act(async () => reply({ status: 429, body: {} }));
+    await tick();
+    expect(h.result.current.opError).toBe(NOT_APPLIED);
+
+    await undoNow(h);
+    await tick();
+    expect(h.result.current.canUndo).toBe(false);
+    expect(h.result.current.opError).toBeNull();
+  });
+
+  it("an Undo queued behind an edit that fails lands, and the message stays", async () => {
+    draftApi();
+    const h = await mount();
+    await selectHeading(h);
+    await styleSelected(h, "textAlign", "center");
+    await tick();
+    const reply = holdNext(isOps);
+    await styleSelected(h, "padding", "8px");
+    await undoNow(h);
+    await act(async () => reply({ status: 429, body: {} }));
+    await tick();
+    expect(h.result.current.canUndo).toBe(false);
+    expect(h.result.current.opError).toBe(NOT_APPLIED);
+  });
 });
 
 describe("useCanvasEditor text edits", () => {
