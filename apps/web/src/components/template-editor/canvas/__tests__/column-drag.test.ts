@@ -65,7 +65,10 @@ describe("a Column's declared width", () => {
     ["w-[12rem]", cls("w-[12rem]")],
     ["w-[calc()]", cls("w-[calc(100%-1px)]")],
     ["a size class", cls("size-10")],
-    ["a size class beside an inline width", `${cls("size-10")} ${width("50%")}`],
+    [
+      "a size class beside an inline width",
+      `${cls("size-10")} ${width("50%")}`,
+    ],
     ["a px width prop", `width="300"`],
     ["a number width prop", "width={40}"],
     ["a width prop that isn't a literal", "width={x}"],
@@ -110,21 +113,26 @@ describe("draggableColumns", () => {
     expect(found?.columns).toHaveLength(2);
   });
 
-  it.each(["Row", "Column"])("offers none for a %s of another origin", (tag) => {
-    const { tree } = edgesOf(row([col(), col()]));
-    const other: CanvasTree = {
-      ...tree,
-      nodes: tree.nodes.map((n) =>
-        n.tag === tag ? { ...n, origin: "local" } : n
-      ),
-    };
-    expect(draggableColumns(other, byTag(other, "Row"))).toBeNull();
-  });
+  it.each(["Row", "Column"])(
+    "offers none for a %s of another origin",
+    (tag) => {
+      const { tree } = edgesOf(row([col(), col()]));
+      const other: CanvasTree = {
+        ...tree,
+        nodes: tree.nodes.map((n) =>
+          n.tag === tag ? { ...n, origin: "local" } : n
+        ),
+      };
+      expect(draggableColumns(other, byTag(other, "Row"))).toBeNull();
+    }
+  );
 
   it("finds the Row of a selected Column, and none from a block inside one", () => {
     const { tree } = edgesOf(row([col(), col()]));
     const rowId = byTag(tree, "Row").id;
-    expect(draggableColumns(tree, byTag(tree, "Column", 1))?.row.id).toBe(rowId);
+    expect(draggableColumns(tree, byTag(tree, "Column", 1))?.row.id).toBe(
+      rowId
+    );
     expect(draggableColumns(tree, byTag(tree, "Text"))).toBeNull();
   });
 
@@ -171,6 +179,8 @@ describe("startWidths", () => {
       (100 * 50) / 130,
     ]);
     expect(startWidths([20, 30], [40, 60])).toEqual([40, 60]);
+    // Within a point only once scaled.
+    expect(startWidths([20, 30], [200, 303])).toEqual([40, 60]);
   });
 
   it("takes the screen when the declared add to nothing", () => {
@@ -238,6 +248,8 @@ describe("dragEdge", () => {
       writes: false,
     });
     expect(dragEdge(start, 0, -60, ACROSS).widths).toEqual([88, 12]);
+    // The same on the other side of the edge.
+    expect(dragEdge([2, 98], 0, -60, ACROSS).widths).toEqual([2, 98]);
   });
 
   it("writes nothing under 3px of travel, wherever that would round to", () => {
@@ -279,10 +291,7 @@ describe("columnsEdit", () => {
     const tree = canvasTree(template(then));
     const node = byTag(tree, tag, nth);
     return {
-      edit: columnsEdit(
-        pressed(BEFORE),
-        [30, 70]
-      )({ targetId: node.id, tree }),
+      edit: columnsEdit(pressed(BEFORE), [30, 70])({ targetId: node.id, tree }),
       row: byTag(tree, "Row").id,
       path: pathOf(node.id),
     };
@@ -308,12 +317,22 @@ describe("columnsEdit", () => {
 
   it.each([
     ["another width", row([col(width("40%")), col()])],
-    ["a width where there was none", row([col(width("50%")), col(width("5%"))])],
+    [
+      "a width where there was none",
+      row([col(width("50%")), col(width("5%"))]),
+    ],
     ["one Column more", row([col(width("50%")), col(), col()])],
     ["a width that is now fixed", row([col(width("50%")), col("width={40}")])],
     ["the Row somewhere else", `<Text>new</Text>${BEFORE}`],
   ])("is dropped after %s", (_name, then) => {
     expect(built(then).edit).toBeNull();
+  });
+
+  it("is dropped after one Column less", () => {
+    const three = row([col(), col(), col()]);
+    const tree = canvasTree(template(row([col(), col()])));
+    const edit = columnsEdit(pressed(three), [30, 40, 30]);
+    expect(edit({ targetId: byTag(tree, "Row").id, tree })).toBeNull();
   });
 
   it("is dropped with no block selected any more", () => {

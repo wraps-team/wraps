@@ -285,7 +285,10 @@ export function dragEdge(
 export type PressedRow = { path: string; declared: DeclaredWidth[] };
 
 /** The write of every Column's width in the selected block's Row, which stays selected. */
-export function columnsEdit(pressed: PressedRow, widths: number[]): EditBuilder {
+export function columnsEdit(
+  pressed: PressedRow,
+  widths: number[]
+): EditBuilder {
   return selectedEdit((node, tree) => {
     const now = draggableColumns(tree, node);
     const same =

@@ -1332,7 +1332,10 @@ describe("the canvas script's padding", () => {
   });
 
   it.each([
-    ["a block that is neither a cell nor a table", '<p data-node-id="0#p">a</p>'],
+    [
+      "a block that is neither a cell nor a table",
+      '<p data-node-id="0#p">a</p>',
+    ],
     ["a table with no row", '<table data-node-id="0#p"></table>'],
   ])("sends no cells for %s", async (_name, body) => {
     expect(await cellsAt(body, "0#p")).toBeNull();
