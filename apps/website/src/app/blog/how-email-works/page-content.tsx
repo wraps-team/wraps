@@ -1335,7 +1335,7 @@ const DEEP_CUTS = [
   {
     title: "The 10-Lookup SPF Limit",
     content:
-      'SPF records are checked via DNS, and each "include:" statement triggers a lookup. RFC 7208 limits this to 10 DNS lookups total. Exceed it and SPF returns PermError — effectively a fail. This is the most common SPF misconfiguration. Add Google Workspace (2 lookups), Salesforce (2), HubSpot (1), Zendesk (1), and SES (1) and you\'re at 7 before adding anything else. Solutions: SPF flattening (inline the IP ranges) or use subdomains for different services.',
+      'SPF records are checked via DNS, and each "include:" statement triggers a lookup. RFC 7208 limits this to 10 DNS lookups total. Exceed it and SPF returns PermError — effectively a fail. This is the most common SPF misconfiguration. Add Google Workspace (1 lookup), Salesforce (2), HubSpot (1), Zendesk (1), and SES (1) and you\'re at 6 before adding anything else. Solutions: SPF flattening (inline the IP ranges) or use subdomains for different services.',
   },
   {
     title: "Email Forwarding Breaks SPF",

@@ -50,7 +50,7 @@ export const DEFAULT_SPF_QUALIFIER: SpfQualifier = "~all";
 const ASSUMED_CUSTOM_INCLUDE_LOOKUPS = 2;
 
 // Provider data with verified SPF mechanisms and lookup counts
-// All mechanisms verified via DNS lookup on 2026-01-16
+// All mechanisms and counts verified via DNS lookup on 2026-12-28
 export const SPF_PROVIDERS: Record<string, SpfProvider> = {
   // Email providers - verified
   google: {
@@ -130,7 +130,7 @@ export const SPF_PROVIDERS: Record<string, SpfProvider> = {
   convertkit: {
     name: "ConvertKit",
     mechanism: "include:convertkit.com",
-    lookups: 3, // Includes _spf.google.com + hubspotemail.net
+    lookups: 3, // Includes _spf.google.com + a hubspotemail.net subdomain
     logo: "convertkit.png",
   },
   customerio: {
@@ -179,7 +179,7 @@ export const SPF_PROVIDERS: Record<string, SpfProvider> = {
   zoho: {
     name: "Zoho",
     mechanism: "include:zoho.com",
-    lookups: 4, // Includes spf.zoho.com + zcsend.net + spf.zohomail.com (all IPs)
+    lookups: 6, // Includes spf.zoho.com, zcsend.net, spf.zohomail.com, popspf.zohomail.com, spf2.zoho.com
     logo: "zoho.png",
   },
   stripe: {
