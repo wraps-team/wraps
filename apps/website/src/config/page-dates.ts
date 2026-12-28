@@ -6,7 +6,7 @@
 // <lastmod>, which cannot be derived at build time: see the script header.
 
 export const PAGE_DATES: Record<string, string> = {
-  "/": "2026-12-21T22:20:06-07:00",
+  "/": "2026-12-21T23:25:36-07:00",
   "/about": "2026-12-16T08:41:43-07:00",
   "/agents": "2026-12-16T08:41:43-07:00",
   "/alternatives": "2026-12-16T08:41:43-07:00",
@@ -30,7 +30,7 @@ export const PAGE_DATES: Record<string, string> = {
   "/blog/email-templates-react-workflows-typescript":
     "2026-11-25T11:15:34-07:00",
   "/blog/email-vendor-lock-in": "2026-12-16T08:41:43-07:00",
-  "/blog/how-email-works": "2026-11-25T11:15:34-07:00",
+  "/blog/how-email-works": "2026-12-28T09:36:09-07:00",
   "/blog/inbound-email-guide": "2026-11-25T11:15:34-07:00",
   "/blog/lovable-send-email": "2026-12-16T08:41:43-07:00",
   "/blog/nextjs-vercel-ses-guide": "2026-11-25T11:15:34-07:00",
@@ -43,7 +43,7 @@ export const PAGE_DATES: Record<string, string> = {
   "/blog/ses-production-architecture": "2026-12-16T08:41:43-07:00",
   "/blog/ses-sandbox-guide": "2026-12-16T08:41:43-07:00",
   "/blog/signed-reply-threading": "2026-11-25T11:15:34-07:00",
-  "/blog/spf-guide": "2026-12-16T08:41:43-07:00",
+  "/blog/spf-guide": "2026-12-28T09:36:09-07:00",
   "/blog/supabase-email-guide": "2026-12-16T08:41:43-07:00",
   "/blog/vibe-coding-email": "2026-12-16T08:41:43-07:00",
   "/blog/why-email-providers-cost-more-than-ses": "2026-12-16T08:41:43-07:00",
@@ -125,7 +125,7 @@ export const PAGE_DATES: Record<string, string> = {
   "/docs/reference": "2026-12-16T08:41:43-07:00",
   "/docs/reference/api": "2026-12-16T08:41:43-07:00",
   "/docs/reference/environment-variables": "2026-12-16T08:41:43-07:00",
-  "/docs/reference/errors": "2026-12-22T16:54:53-07:00",
+  "/docs/reference/errors": "2026-12-22T18:39:32-07:00",
   "/docs/reference/json-output": "2026-12-16T08:41:43-07:00",
   "/docs/reference/rate-limits": "2026-12-16T08:41:43-07:00",
   "/docs/reference/versioning": "2026-12-16T08:41:43-07:00",
@@ -212,7 +212,7 @@ export const PAGE_DATES: Record<string, string> = {
   "/tools/mx-lookup": "2026-11-25T11:15:34-07:00",
   "/tools/ses-calculator": "2026-12-21T22:18:29-07:00",
   "/tools/ses-production-access": "2026-12-16T08:41:43-07:00",
-  "/tools/spf-builder": "2026-12-05T13:43:22-07:00",
+  "/tools/spf-builder": "2026-12-28T09:36:09-07:00",
   "/versus": "2026-11-25T11:15:34-07:00",
   "/versus/agentmail-vs-mailslurp": "2026-09-16T16:18:25-06:00",
   "/versus/agentmail-vs-nylas": "2026-09-16T16:18:25-06:00",
