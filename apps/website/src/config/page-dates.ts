@@ -48,7 +48,7 @@ export const PAGE_DATES: Record<string, string> = {
   "/blog/vibe-coding-email": "2026-12-16T08:41:43-07:00",
   "/blog/why-email-providers-cost-more-than-ses": "2026-12-16T08:41:43-07:00",
   "/blog/yc-w26-email-security-audit": "2026-11-25T11:15:34-07:00",
-  "/blog/your-dmarc-policy-is-useless": "2026-12-16T08:41:43-07:00",
+  "/blog/your-dmarc-policy-is-useless": "2026-12-28T09:38:24-07:00",
   "/byoc": "2026-12-16T09:47:35-07:00",
   "/changelog": "2026-12-02T23:54:23-07:00",
   "/cli": "2026-12-16T08:41:43-07:00",
