@@ -660,7 +660,7 @@ export default function Page() {
                 statement in your SPF record triggers a DNS lookup. Exceed 10,
                 and SPF returns a PermError—authentication fails completely. Add
                 enough third-party services (Google Workspace, Salesforce,
-                HubSpot, Zendesk) and you'll hit it without realizing.
+                Mailgun, Freshdesk) and you'll hit it without realizing.
               </p>
 
               <p className="text-foreground/80 text-xl leading-relaxed">
