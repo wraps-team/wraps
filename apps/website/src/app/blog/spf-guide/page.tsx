@@ -18,6 +18,7 @@ import { LandingNavbar } from "@/app/landing/components/navbar";
 import { CodeBlock, Collapsible } from "@/components/blog/interactive";
 import { JsonLd } from "@/components/json-ld";
 import { pageMetadata } from "@/lib/page-metadata";
+import { SPF_PROVIDERS } from "@/lib/spf-record";
 
 const articleSchema = {
   "@context": "https://schema.org",
@@ -27,7 +28,7 @@ const articleSchema = {
     "SPF looks simple until you hit the 10-lookup limit. Learn how lookups are counted, which providers cost the most, and how to stay under the limit.",
   image: "https://wraps.dev/og-image.png",
   datePublished: "2026-01-12T00:00:00.000Z",
-  dateModified: "2026-01-12T00:00:00.000Z",
+  dateModified: "2026-12-28T00:00:00.000Z",
   author: {
     "@type": "Organization",
     name: "Wraps",
@@ -102,39 +103,27 @@ const InfoCard = ({
   );
 };
 
-// Provider lookup costs table - verified via DNS lookup 2026-01-16
-// Sorted by lookups, then alphabetically
-// Note: HubSpot requires a custom ID (e.g., include:[ID].spf03.hubspotemail.net)
+// Shares the SPF builder's data so the guide and the tool can't disagree.
 const PROVIDER_LOOKUPS = [
-  { name: "ActiveCampaign", mechanism: "include:emsd1.com", lookups: 1 },
-  { name: "AWS SES", mechanism: "include:amazonses.com", lookups: 1 },
-  {
-    name: "Constant Contact",
-    mechanism: "include:spf.constantcontact.com",
-    lookups: 1,
-  },
-  {
-    name: "Google Workspace",
-    mechanism: "include:_spf.google.com",
-    lookups: 1,
-  },
-  {
-    name: "Microsoft 365",
-    mechanism: "include:spf.protection.outlook.com",
-    lookups: 1,
-  },
-  { name: "Postmark", mechanism: "include:spf.mtasv.net", lookups: 1 },
-  { name: "Zendesk", mechanism: "include:mail.zendesk.com", lookups: 1 },
-  { name: "Salesforce", mechanism: "include:_spf.salesforce.com", lookups: 2 },
-  { name: "SendGrid", mechanism: "include:sendgrid.net", lookups: 2 },
-  { name: "ConvertKit", mechanism: "include:convertkit.com", lookups: 3 },
-  { name: "Customer.io", mechanism: "include:customeriomail.com", lookups: 3 },
-  { name: "Klaviyo", mechanism: "include:send.klaviyo.com", lookups: 3 },
-  { name: "Stripe", mechanism: "include:spf1.stripe.com", lookups: 4 },
-  { name: "Zoho", mechanism: "include:zoho.com", lookups: 4 },
-  { name: "Mailgun", mechanism: "include:mailgun.org", lookups: 5 },
-  { name: "Freshdesk", mechanism: "include:email.freshdesk.com", lookups: 7 },
-];
+  "activecampaign",
+  "ses",
+  "constantcontact",
+  "google",
+  "microsoft",
+  "postmark",
+  "zendesk",
+  "salesforce",
+  "sendgrid",
+  "convertkit",
+  "customerio",
+  "klaviyo",
+  "stripe",
+  "zoho",
+  "mailgun",
+  "freshdesk",
+]
+  .map((key) => SPF_PROVIDERS[key])
+  .sort((a, b) => a.lookups - b.lookups || a.name.localeCompare(b.name));
 
 export default function Page() {
   return (
@@ -402,20 +391,25 @@ export default function Page() {
             <p className="mb-4 text-muted-foreground">
               Here's what catches people off guard:{" "}
               <code className="rounded bg-muted px-1">include:</code> mechanisms
-              are recursive. When you include Google's SPF record, you're not
+              are recursive. When you include Mailgun's SPF record, you're not
               just adding 1 lookup—you're adding however many lookups are in
-              Google's record too.
+              Mailgun's record too.
             </p>
-            <CodeBlock label="Google's SPF Record (Simplified)">
-              {`v=spf1 include:_netblocks.google.com include:_netblocks2.google.com
-       include:_netblocks3.google.com ~all`}
+            <CodeBlock label="Mailgun's SPF Records">
+              {`mailgun.org       v=spf1 include:_spf.mailgun.org
+                         include:_spf.eu.mailgun.org -all
+_spf.mailgun.org  v=spf1 include:_spf1.mailgun.org
+                         include:_spf2.mailgun.org ~all`}
             </CodeBlock>
             <p className="text-muted-foreground text-sm">
               That's why{" "}
+              <code className="rounded bg-muted px-1">include:mailgun.org</code>{" "}
+              costs 5 lookups, not 1. Google used to work this way too, but its
+              record now lists IP ranges directly, so{" "}
               <code className="rounded bg-muted px-1">
                 include:_spf.google.com
               </code>{" "}
-              costs 4 lookups, not 1.
+              costs 1.
             </p>
           </section>
 
@@ -428,8 +422,9 @@ export default function Page() {
               <h2 className="font-bold text-2xl">Provider Lookup Costs</h2>
             </div>
             <p className="mb-6 text-lg text-muted-foreground">
-              Here's how many lookups popular email providers cost. Plan your
-              SPF record accordingly.
+              Here's how many lookups popular email providers cost, checked
+              against live DNS on December 28, 2026. Providers change their
+              records, so confirm yours with a live check.
             </p>
 
             <div className="overflow-hidden rounded-lg border">
@@ -480,8 +475,8 @@ export default function Page() {
               title="Common Scenario"
               type="warning"
             >
-              Google Workspace (4) + Microsoft 365 (2) + SendGrid (3) + HubSpot
-              (2) = 11 lookups. You're already over the limit with just four
+              Google Workspace (1) + Freshdesk (7) + Salesforce (2) + AWS SES
+              (1) = 11 lookups. You're already over the limit with just four
               providers.
             </InfoCard>
           </section>
@@ -504,7 +499,7 @@ export default function Page() {
             <div className="mb-6 grid gap-4 md:grid-cols-2">
               <div>
                 <h4 className="mb-2 font-medium">Before Flattening</h4>
-                <CodeBlock label="9 lookups">{`v=spf1 include:_spf.google.com
+                <CodeBlock label="4 lookups">{`v=spf1 include:_spf.google.com
        include:sendgrid.net
        include:amazonses.com ~all`}</CodeBlock>
               </div>
