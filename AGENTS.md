@@ -17,6 +17,9 @@ you are working in.
    `wraps-inbound-rules` deactivates the customer's set; do that only with their explicit
    consent (invariant 5).
 2. **Namespaced**: prefix every resource `wraps-{service}-` (e.g. `wraps-email-`, `wraps-sms-`).
+   One exception: an SES tenant keeps the exact name the platform gives it, because platforms
+   use that name in their own code and IAM policies. Tag every tenant Wraps creates or adopts
+   `ManagedBy: wraps`, and delete only tenants that carry that tag.
 3. **IaC parity**: `packages/cdk` and `packages/pulumi` deploy the same infrastructure and
    share types from `packages/core`. Change a default in one, change it in both.
 4. **Org-scoped**: scope every DB query by `organizationId` from `authContext`, including lookups by ID.
