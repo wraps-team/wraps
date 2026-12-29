@@ -165,6 +165,9 @@ vi.mock("@aws-sdk/client-sesv2", () => ({
   GetConfigurationSetEventDestinationsCommand: class {
     constructor(public input: unknown) {}
   },
+  ListResourceTenantsCommand: class {
+    constructor(public input: unknown) {}
+  },
 }));
 vi.mock("@aws-sdk/client-eventbridge", () => ({
   EventBridgeClient: class {
@@ -385,6 +388,42 @@ describe("emailDoctor", () => {
         input: { TopicArn: "arn:aws:sns:us-east-1:123:wraps-email-bounce" },
       })
     );
+  });
+
+  it("stops --cleanup before listing or deleting anything when an SES tenant uses a configuration set", async () => {
+    const scan: AWSResourceScan = {
+      identities: [],
+      configurationSets: [
+        { name: "wraps-email-config-set", eventDestinations: [] },
+      ],
+      snsTopics: [],
+      dynamoTables: [{ name: "wraps-email-history", status: "ACTIVE" }],
+      lambdaFunctions: [],
+      iamRoles: [],
+    };
+    mockScanFn.mockResolvedValue(scan);
+    mockFilterFn.mockReturnValue(scan);
+    vi.mocked(prompts.confirm).mockResolvedValue(true as never);
+    mockSesv2Send.mockImplementation(
+      async ({ input }: { input: { ResourceArn?: string } }) =>
+        input.ResourceArn ===
+        "arn:aws:ses:us-east-1:123456789012:configuration-set/wraps-email-config-set"
+          ? { ResourceTenants: [{ TenantName: "acme" }] }
+          : {}
+    );
+
+    const { emailDoctor } = await import("../email/doctor.js");
+    await expect(emailDoctor({ cleanup: true })).rejects.toMatchObject({
+      code: "TENANTS_ATTACHED",
+      message: expect.stringContaining(
+        "configuration set wraps-email-config-set is used by acme"
+      ),
+    });
+
+    expect(consoleLogSpy.mock.calls.join("\n")).not.toContain("Will delete");
+    expect(prompts.confirm).not.toHaveBeenCalled();
+    expect(mockSesSend).not.toHaveBeenCalled();
+    expect(mockDynamoSend).not.toHaveBeenCalled();
   });
 
   it("should detach managed policies before deleting IAM roles during cleanup", async () => {

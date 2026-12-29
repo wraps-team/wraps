@@ -103,6 +103,37 @@ afterEach(() => {
   vi.unstubAllEnvs();
 });
 
+// Answers ListResourceTenants apart from every other SES call, so the tests
+// that script `SESv2Client.prototype.send` don't see the tenant lookups.
+const tenantLookup = vi.fn<(arn: string) => Promise<Record<string, unknown>>>();
+
+/** `resource` is the end of the ARN, such as `identity/example.com`. */
+function attachTenant(resource: string, tenant = "acme") {
+  tenantLookup.mockImplementation(async (arn) => ({
+    ResourceTenants: arn.endsWith(`:${resource}`)
+      ? [{ TenantName: tenant }]
+      : [],
+  }));
+}
+
+beforeEach(() => {
+  tenantLookup.mockReset().mockResolvedValue({ ResourceTenants: [] });
+  vi.mocked(sesv2.ListResourceTenantsCommand).mockImplementation(function (
+    this: { input: unknown },
+    input: unknown
+  ) {
+    this.input = input;
+  } as never);
+  vi.mocked(sesv2.SESv2Client).mockImplementation(function (this: {
+    send: unknown;
+  }) {
+    this.send = (command: { input: { ResourceArn: string } }) =>
+      command instanceof sesv2.ListResourceTenantsCommand
+        ? tenantLookup(command.input.ResourceArn as string)
+        : sesv2.SESv2Client.prototype.send(command as never);
+  } as never);
+});
+
 describe("email destroy command", () => {
   let mockSpinner: {
     start: ReturnType<typeof vi.fn>;
@@ -791,6 +822,259 @@ describe("email destroy command", () => {
       expect(guard).toBeLessThan(firstDelete);
       // The DNS prompt ran too (two confirms), so the guard follows both.
       expect(vi.mocked(prompts.confirm).mock.calls.length).toBe(2);
+    });
+  });
+
+  describe("SES tenants", () => {
+    // Every delete the command can make is switched on.
+    function deployment(domain: string | undefined = "example.com") {
+      return {
+        version: "1.0.0",
+        accountId: "123456789012",
+        region: "us-east-1",
+        provider: "vercel",
+        timestamp: new Date().toISOString(),
+        services: {
+          email: {
+            preset: "production",
+            config: {
+              ...(domain ? { domain } : {}),
+              tracking: { enabled: true },
+              inbound: {
+                enabled: true,
+                subdomain: "inbound",
+                receivingDomain: "inbound.example.com",
+                trigger: "ses-lambda-action",
+              },
+              additionalDomains: [
+                {
+                  domain: "two.example.com",
+                  configSetName: "wraps-email-two-example-com",
+                },
+              ],
+            },
+            pulumiStackName: "wraps-email-123456789012-us-east-1",
+            deployedAt: new Date().toISOString(),
+          },
+        },
+      } as never;
+    }
+
+    let consoleLogSpy: ReturnType<typeof vi.spyOn>;
+    let consoleErrorSpy: ReturnType<typeof vi.spyOn>;
+
+    beforeEach(() => {
+      vi.mocked(metadata.loadConnectionMetadata).mockResolvedValue(
+        deployment()
+      );
+      vi.mocked(route53.findHostedZone).mockResolvedValue({
+        id: "Z123456789",
+        name: "example.com",
+      });
+      vi.mocked(sesv2.SESv2Client.prototype.send).mockResolvedValue({
+        DkimAttributes: { Tokens: ["tok1"] },
+      } as never);
+      consoleLogSpy = vi.spyOn(console, "log").mockImplementation(() => {});
+      consoleErrorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    });
+
+    afterEach(() => {
+      setJsonMode(false);
+      consoleLogSpy.mockRestore();
+      consoleErrorSpy.mockRestore();
+    });
+
+    const accessDenied = () =>
+      Object.assign(new Error("not authorized"), {
+        name: "AccessDeniedException",
+      });
+
+    async function expectStopped(
+      options: Parameters<typeof emailDestroy>[0],
+      code: string
+    ) {
+      const stack = await setupPulumiMock();
+
+      const error = await emailDestroy(options).catch((e) => e);
+
+      expect(error).toMatchObject({
+        code,
+        message: expect.stringContaining("Nothing was deleted"),
+      });
+      expect(prompts.confirm).not.toHaveBeenCalled();
+      expect(receiptRules.deleteReceiptRule).not.toHaveBeenCalled();
+      expect(receiptRules.deleteReceiptRuleSet).not.toHaveBeenCalled();
+      expect(route53.deleteDNSRecords).not.toHaveBeenCalled();
+      expect(stack.refresh).not.toHaveBeenCalled();
+      expect(stack.destroy).not.toHaveBeenCalled();
+      expect(sqs.SQSClient).not.toHaveBeenCalled();
+      expect(sesv2.DeleteConfigurationSetCommand).not.toHaveBeenCalled();
+      expect(metadata.deleteConnectionMetadata).not.toHaveBeenCalled();
+      return error as WrapsError;
+    }
+
+    it.each([
+      ["interactively", {}, false],
+      ["with --force", { force: true }, false],
+      ["with --json --force", { force: true, json: true }, true],
+    ])(
+      "stops before any prompt or delete when a tenant uses the domain, %s",
+      async (_name, options, json) => {
+        setJsonMode(json);
+        attachTenant("identity/example.com");
+
+        const error = await expectStopped(options, "TENANTS_ATTACHED");
+
+        expect(error.message).toBe(
+          "SES tenants still use this email setup: domain example.com is used by acme. Nothing was deleted."
+        );
+        // The envelope is handleCLIError's to print; nothing may come before it.
+        expect(consoleLogSpy).not.toHaveBeenCalled();
+      }
+    );
+
+    it.each([
+      ["the domain's own", "wraps-email-example-com"],
+      ["the default, next to a domain", "wraps-email-tracking"],
+      ["an additional domain's", "wraps-email-two-example-com"],
+    ])(
+      "stops when a tenant uses only this configuration set: %s",
+      async (_name, set) => {
+        attachTenant(`configuration-set/${set}`);
+
+        const error = await expectStopped({ force: true }, "TENANTS_ATTACHED");
+
+        expect(error.message).toContain(
+          `configuration set ${set} is used by acme`
+        );
+      }
+    );
+
+    it("stops without a domain when a tenant uses the default configuration set", async () => {
+      vi.mocked(metadata.loadConnectionMetadata).mockResolvedValue(
+        deployment("")
+      );
+      attachTenant("configuration-set/wraps-email-tracking");
+
+      await expectStopped({ force: true }, "TENANTS_ATTACHED");
+    });
+
+    it("stops when SES throttles the check", async () => {
+      tenantLookup.mockRejectedValue(
+        Object.assign(new Error("slow down"), {
+          name: "TooManyRequestsException",
+        })
+      );
+
+      await expectStopped({ force: true }, "TENANT_CHECK_FAILED");
+    });
+
+    it("stops with --force when SES can't be reached", async () => {
+      tenantLookup.mockRejectedValue(
+        Object.assign(new Error("getaddrinfo EAI_AGAIN"), { code: "EAI_AGAIN" })
+      );
+
+      await expectStopped({ force: true }, "TENANT_CHECK_FAILED");
+    });
+
+    describe("without saved settings", () => {
+      beforeEach(() => {
+        vi.mocked(metadata.loadConnectionMetadata).mockResolvedValue(null);
+      });
+
+      it("warns once that only the default configuration set was checked", async () => {
+        await setupPulumiMock();
+
+        await emailDestroy({ force: true });
+
+        expect(prompts.log.warn).toHaveBeenCalledExactlyOnceWith(
+          "No saved settings for this email deployment, so only the configuration set wraps-email-tracking was checked for SES tenants. If tenants use this deployment's domain, their mail will stop."
+        );
+      });
+
+      it("--json reports the destroy as unchecked", async () => {
+        await setupPulumiMock();
+        setJsonMode(true);
+
+        await emailDestroy({ force: true, json: true });
+
+        expect(consoleLogSpy).toHaveBeenCalledOnce();
+        expect(
+          JSON.parse(String(consoleLogSpy.mock.calls[0][0])).data
+        ).toMatchObject({ tenants_unchecked: true });
+      });
+
+      it("gives only the permission warning when the lookup is denied", async () => {
+        await setupPulumiMock();
+        tenantLookup.mockRejectedValue(accessDenied());
+
+        await emailDestroy({ force: true });
+
+        expect(prompts.log.warn).toHaveBeenCalledExactlyOnceWith(
+          expect.stringContaining("ses:ListResourceTenants")
+        );
+      });
+
+      it("still stops when a tenant uses the default configuration set", async () => {
+        attachTenant("configuration-set/wraps-email-tracking");
+
+        await expectStopped({ force: true }, "TENANTS_ATTACHED");
+      });
+    });
+
+    it("--preview says that the destroy will stop, and finishes", async () => {
+      await setupPulumiMock();
+      attachTenant("identity/example.com");
+
+      await emailDestroy({ preview: true });
+
+      expect(prompts.log.warn).toHaveBeenCalledWith(
+        "`wraps email destroy` will stop: domain example.com is used by acme."
+      );
+      expect(prompts.outro).toHaveBeenCalledWith(
+        expect.stringContaining("Preview complete")
+      );
+    });
+
+    it("warns before the confirmation when the check is not allowed", async () => {
+      await setupPulumiMock();
+      tenantLookup.mockRejectedValue(accessDenied());
+
+      await emailDestroy({});
+
+      const warnings = vi.mocked(prompts.log.warn).mock;
+      const warnedAt = warnings.calls.findIndex(([message]) =>
+        message.includes("ses:ListResourceTenants")
+      );
+      expect(warnedAt).toBeGreaterThanOrEqual(0);
+      expect(warnings.invocationCallOrder[warnedAt]).toBeLessThan(
+        vi.mocked(prompts.confirm).mock.invocationCallOrder[0]
+      );
+    });
+
+    it("--json reports an unchecked destroy in the envelope, with nothing else on stdout", async () => {
+      await setupPulumiMock();
+      setJsonMode(true);
+      tenantLookup.mockRejectedValue(accessDenied());
+
+      await emailDestroy({ force: true, json: true });
+
+      expect(consoleLogSpy).toHaveBeenCalledOnce();
+      expect(
+        JSON.parse(String(consoleLogSpy.mock.calls[0][0])).data
+      ).toMatchObject({ destroyed: true, tenants_unchecked: true });
+      expect(prompts.log.warn).not.toHaveBeenCalled();
+    });
+
+    it("--json leaves the field out when the check ran", async () => {
+      await setupPulumiMock();
+      setJsonMode(true);
+
+      await emailDestroy({ force: true, json: true });
+
+      expect(
+        JSON.parse(String(consoleLogSpy.mock.calls[0][0])).data
+      ).not.toHaveProperty("tenants_unchecked");
     });
   });
 

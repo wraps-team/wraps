@@ -16,6 +16,10 @@ import {
   RULE_NAME,
   RULE_SET_NAME,
 } from "../../utils/email/receipt-rules.js";
+import {
+  assertNoTenantAssociations,
+  emailStackTenantResources,
+} from "../../utils/email/tenant-associations.js";
 import { deleteDNSRecords, findHostedZone } from "../../utils/route53.js";
 import { createAgentApiClient } from "../../utils/shared/agent-api.js";
 import {
@@ -231,6 +235,16 @@ export async function emailDestroy(options: DestroyOptions): Promise<void> {
   const storedStackName = emailService?.pulumiStackName;
   const agentsToDestroy = selectAgentsToDestroy(emailConfig);
   const inboundEnabled = emailConfig?.inbound?.enabled === true;
+
+  // 3b. Stop here if SES tenants use the domain or a configuration set. --force
+  // doesn't skip this: SES would refuse those deletes after the rest is gone.
+  const { unchecked: tenantsUnchecked } = await assertNoTenantAssociations({
+    region,
+    identity,
+    ...emailStackTenantResources(emailConfig),
+    previewOf: options.preview ? "wraps email destroy" : undefined,
+    settingsMissing: !emailService,
+  });
 
   // 4. Confirm destruction (skip if --force or --preview)
   if (!(options.force || options.preview)) {
@@ -643,6 +657,7 @@ export async function emailDestroy(options: DestroyOptions): Promise<void> {
         name: a.name,
         emailAddress: a.emailAddress,
       })),
+      ...(tenantsUnchecked ? { tenants_unchecked: true } : {}),
     });
     trackServiceRemoved("email", {
       reason: "user_initiated",

@@ -27,6 +27,7 @@ import {
   getDNSProviderDisplayName,
 } from "../../utils/dns/index.js";
 import { domainToConfigSetName } from "../../utils/email/config-set-slug.js";
+import { assertNoTenantAssociations } from "../../utils/email/tenant-associations.js";
 import {
   defaultTrackingDomain,
   HTTP_TRACKING_CONSEQUENCE,
@@ -1535,8 +1536,11 @@ export async function removeDomain(options: {
 
     // Check metadata to see if this is the primary domain
     let metadata: Awaited<ReturnType<typeof loadConnectionMetadata>> = null;
+    let awsIdentity:
+      | Awaited<ReturnType<typeof validateAWSCredentials>>
+      | undefined;
     try {
-      const awsIdentity = await validateAWSCredentials();
+      awsIdentity = await validateAWSCredentials();
       metadata = await loadConnectionMetadata(awsIdentity.accountId, region);
       // baseline:allow-next-line no-swallowed-errors — metadata unavailable is non-fatal, proceed without guard
     } catch {}
@@ -1560,6 +1564,15 @@ export async function removeDomain(options: {
         return;
       }
     }
+
+    // Before the first change: SES refuses to delete a domain a tenant uses, so
+    // --force doesn't skip this.
+    await assertNoTenantAssociations({
+      region,
+      identity: awsIdentity,
+      identities: [options.domain],
+      configurationSets: [],
+    });
 
     const trackingDistributionId =
       domainInfo?.entry?.trackingHttps?.distributionId;

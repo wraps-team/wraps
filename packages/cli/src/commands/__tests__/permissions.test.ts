@@ -32,6 +32,18 @@ afterEach(() => {
   setJsonMode(false);
 });
 
+describe("permissions: SES tenants", () => {
+  it.each(["starter", "production", "enterprise"] as const)(
+    "%s lets the teardown commands look for tenants",
+    async (preset) => {
+      const stmt = (await policyFor(preset)).find(
+        (s) => s.Sid === "SESManagement"
+      );
+      expect(stmt?.Action).toContain("ses:ListResourceTenants");
+    }
+  );
+});
+
 describe("permissions: inbound statements (plan 041)", () => {
   it.each(["production", "enterprise"] as const)(
     "%s includes the four inbound statements",

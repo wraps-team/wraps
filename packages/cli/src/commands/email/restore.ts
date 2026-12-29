@@ -4,6 +4,10 @@ import pc from "picocolors";
 import { trackError, trackServiceRemoved } from "../../telemetry/events.js";
 import type { EmailRestoreOptions } from "../../types/index.js";
 import { domainToConfigSetName } from "../../utils/email/config-set-slug.js";
+import {
+  assertNoTenantAssociations,
+  emailStackTenantResources,
+} from "../../utils/email/tenant-associations.js";
 import { validateAWSCredentials } from "../../utils/shared/aws.js";
 import { WrapsError } from "../../utils/shared/errors.js";
 import { getPulumiWorkDir } from "../../utils/shared/fs.js";
@@ -105,6 +109,15 @@ export async function restore(options: EmailRestoreOptions): Promise<void> {
   }
 
   progress.info(`Found connection created: ${metadata.timestamp}`);
+
+  // 3b. Stop here if SES tenants use the domain or a configuration set, also
+  // with --force: SES would refuse those deletes after the rest is gone.
+  await assertNoTenantAssociations({
+    region,
+    identity,
+    ...emailStackTenantResources(metadata.services.email?.config),
+    previewOf: options.preview ? "wraps email restore" : undefined,
+  });
 
   // 4. Display what will be removed
   console.log(
