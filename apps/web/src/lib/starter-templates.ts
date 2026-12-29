@@ -32,8 +32,8 @@ export const emailType = "marketing";
 export default function Email() {
   return (
     <Html>
-      <Head />
       <Tailwind>
+        <Head />
         <Body className="bg-white font-sans">
           <Container className="mx-auto max-w-[560px] px-4 py-8">
             <Heading className="text-2xl font-bold text-gray-900">
@@ -81,9 +81,9 @@ export const previewText = "We're excited to have you on board";
 export default function WelcomeEmail({ companyName, firstName, ctaUrl }) {
   return (
     <Html>
-      <Head />
-      <Preview>{previewText}</Preview>
       <Tailwind>
+        <Head />
+        <Preview>{previewText}</Preview>
         <Body className="bg-white font-sans">
           <Container className="mx-auto max-w-[560px] px-4 py-8">
             <Heading className="text-2xl font-bold text-gray-900">
@@ -148,9 +148,9 @@ export const previewText = "This week's highlights and updates";
 export default function Newsletter({ companyName }) {
   return (
     <Html>
-      <Head />
-      <Preview>{previewText}</Preview>
       <Tailwind>
+        <Head />
+        <Preview>{previewText}</Preview>
         <Body className="bg-white font-sans">
           <Container className="mx-auto max-w-[560px] px-4 py-8">
             <Text className="text-sm font-semibold uppercase tracking-wider text-indigo-600">
@@ -228,9 +228,9 @@ export const previewText = "Don't miss our limited-time deal";
 export default function Promotional({ firstName, companyName }) {
   return (
     <Html>
-      <Head />
-      <Preview>{previewText}</Preview>
       <Tailwind>
+        <Head />
+        <Preview>{previewText}</Preview>
         <Body className="bg-white font-sans">
           <Container className="mx-auto max-w-[560px] px-4 py-8">
             <Section className="rounded-lg bg-indigo-50 p-8 text-center">
@@ -294,9 +294,9 @@ export const previewText = "You requested a password reset";
 export default function PasswordReset({ resetUrl, companyName }) {
   return (
     <Html>
-      <Head />
-      <Preview>{previewText}</Preview>
       <Tailwind>
+        <Head />
+        <Preview>{previewText}</Preview>
         <Body className="bg-white font-sans">
           <Container className="mx-auto max-w-[560px] px-4 py-8">
             <Heading className="text-2xl font-bold text-gray-900">
@@ -362,9 +362,9 @@ export default function OrderConfirmation({
 }) {
   return (
     <Html>
-      <Head />
-      <Preview>{previewText}</Preview>
       <Tailwind>
+        <Head />
+        <Preview>{previewText}</Preview>
         <Body className="bg-white font-sans">
           <Container className="mx-auto max-w-[560px] px-4 py-8">
             <Heading className="text-2xl font-bold text-gray-900">
@@ -431,9 +431,9 @@ export const previewText = "Check out our latest features and improvements";
 export default function ProductUpdate({ companyName }) {
   return (
     <Html>
-      <Head />
-      <Preview>{previewText}</Preview>
       <Tailwind>
+        <Head />
+        <Preview>{previewText}</Preview>
         <Body className="bg-white font-sans">
           <Container className="mx-auto max-w-[560px] px-4 py-8">
             <Text className="text-sm font-semibold uppercase tracking-wider text-indigo-600">

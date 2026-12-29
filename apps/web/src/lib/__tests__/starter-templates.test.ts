@@ -39,6 +39,20 @@ describe("gallery template sources", () => {
     expect(compiled.emailType).toBe("marketing");
   });
 
+  // A variant class goes to <style>, which needs <Head /> inside <Tailwind>.
+  it.each(gallerySources)(
+    "$id compiles with a variant class added",
+    async ({ source }) => {
+      const { compiledHtml } = await compileTemplate(
+        source.replace('className="', 'className="sm:hidden ')
+      );
+
+      expect(compiledHtml).toContain(
+        "@media (min-width:40rem){.sm_hidden{display:none!important}}"
+      );
+    }
+  );
+
   // Preview text doesn't show on the canvas, so a placeholder there could be
   // sent unnoticed. Without the element the inbox shows the headline.
   it("the blank email has no Preview element", () => {

@@ -1,0 +1,204 @@
+diff --git a/dist/index.cjs b/dist/index.cjs
+index b41612a4a762aeb861c84a35d7c76dd592854523..ca595b3e85ff92161f556c2d47696e3a690ca804 100644
+--- a/dist/index.cjs
++++ b/dist/index.cjs
+@@ -19107,9 +19107,21 @@ function extractRulesPerClass(root, classes) {
+ 	const classSet = new Set(classes);
+ 	const inlinableRules = /* @__PURE__ */ new Map();
+ 	const nonInlinableRules = /* @__PURE__ */ new Map();
++	// wraps patch: tailwindcss 4.3.3+ writes a variant as an at-rule around the rule, so a rule inside one
++	// is never inlinable (resend/react-email#3662). It goes into <style> wrapped in the same at-rules.
++	const conditions = /* @__PURE__ */ new Map();
+ 	walk(root, {
+-		visit: "Rule",
+ 		enter(rule) {
++			if (rule.type === "Atrule" && !this.rule && ["media", "supports", "container", "starting-style"].includes(rule.name)) {
++				const query = rule.prelude ? generate(rule.prelude) : "";
++				// `hover:`'s guard. Its rules have a pseudo selector and are never inlined, and 2.0.7 has
++				// always written them without it: leave hover output as it was.
++				if (query === "(hover:hover)" && !find(rule, (node) => node.type === "Rule" && isRuleInlinable(node))) return;
++				// A `<` is refused in <style>: write range syntax as min-/max-width.
++				const value = query.replace(/\(width>=([^()<>=]+(?:\([^)]*\))?)\)/g, "(min-width:$1)").replace(/\(width<([^()<>=]+(?:\([^)]*\))?)\)/g, "(max-width:$1)");
++				conditions.set(rule, { ...rule, prelude: rule.prelude && { type: "Raw", value } });
++			}
++			if (rule.type !== "Rule") return;
+ 			const selectorClasses = [];
+ 			walk(rule, {
+ 				visit: "ClassSelector",
+@@ -19117,7 +19129,17 @@ function extractRulesPerClass(root, classes) {
+ 					selectorClasses.push(decode$1(classSelector.name));
+ 				}
+ 			});
+-			if (isRuleInlinable(rule)) {
++			if (conditions.size > 0) {
++				const used = selectorClasses.filter((className) => classSet.has(className));
++				if (used.length === 0) return;
++				// Keyed by itself: the Map's order is the stylesheet's, which `<style>` has to keep (`rtl:`
++				// follows `sm:`).
++				const wrapped = [...conditions.values()].reduceRight((child, atrule) => ({ ...atrule, block: { type: "Block", children: new List().fromArray([child]) } }), rule);
++				nonInlinableRules.set(wrapped, wrapped);
++				// The selector is renamed in <style>, so every element carrying one of its classes must be too
++				// (`group/card`).
++				for (const className of used) if (!nonInlinableRules.has(className)) nonInlinableRules.set(className, null);
++			} else if (isRuleInlinable(rule)) {
+ 				for (const className of selectorClasses) if (classSet.has(className)) inlinableRules.set(className, rule);
+ 			} else {
+ 				const { inlinablePart, nonInlinablePart } = splitMixedRule(rule);
+@@ -19127,6 +19149,9 @@ function extractRulesPerClass(root, classes) {
+ 					if (nonInlinablePart) nonInlinableRules.set(className, nonInlinablePart);
+ 				}
+ 			}
++		},
++		leave(node) {
++			conditions.delete(node);
+ 		}
+ 	});
+ 	return {
+@@ -19774,7 +19799,7 @@ function sanitizeNonInlinableRules(node) {
+ 	walk(node, {
+ 		visit: "Rule",
+ 		enter(rule) {
+-			if (!isRuleInlinable(rule)) {
++			if (this.atrule || !isRuleInlinable(rule)) {
+ 				walk(rule.prelude, (node$1) => {
+ 					if (node$1.type === "ClassSelector") node$1.name = sanitizeClassName(decode$1(node$1.name));
+ 				});
+@@ -21772,9 +21797,26 @@ function Tailwind({ children, config }) {
+ 	const customProperties = getCustomProperties(styleSheet);
+ 	const nonInlineStyles = {
+ 		type: "StyleSheet",
+-		children: new List().fromArray(Array.from(nonInlinableRules.values()))
++		children: new List().fromArray(Array.from(nonInlinableRules.values()).filter(Boolean))
+ 	};
+ 	sanitizeNonInlinableRules(nonInlineStyles);
++	// wraps patch: a rule under an at-rule gets the variable defaults an inlined one gets, or
++	// `sm:border` keeps `var(--tw-border-style)`. A value that is nothing but such a default is not
++	// !important, so the element's own `border-dashed` still beats `sm:border-2`.
++	walk(nonInlineStyles, {
++		visit: "Rule",
++		enter(rule) {
++			if (!this.atrule) return;
++			walk(rule, {
++				visit: "Declaration",
++				enter(declaration) {
++					const variable = /^var\((--[\w-]+)\)$/.exec(generate(declaration.value))?.[1];
++					if (customProperties.get(variable)?.initialValue) declaration.important = false;
++				}
++			});
++			makeInlineStylesFor([rule], customProperties);
++		}
++	});
+ 	const hasNonInlineStylesToApply = nonInlinableRules.size > 0;
+ 	let appliedNonInlineStyles = false;
+ 	mappedChildren = mapReactTree(mappedChildren, (node) => {
+@@ -21789,7 +21831,7 @@ function Tailwind({ children, config }) {
+ 		}
+ 		return node;
+ 	});
+-	if (hasNonInlineStylesToApply && !appliedNonInlineStyles) throw new Error(`You are trying to use the following Tailwind classes that cannot be inlined: ${Array.from(nonInlinableRules.keys()).join(" ")}.
++	if (hasNonInlineStylesToApply && !appliedNonInlineStyles) throw new Error(`You are trying to use the following Tailwind classes that cannot be inlined: ${Array.from(nonInlinableRules.keys()).filter((key) => typeof key === "string").join(" ")}.
+ For the media queries to work properly on rendering, they need to be added into a <style> tag inside of a <head> tag,
+ the Tailwind component tried finding a <head> element but just wasn't able to find it.
+ 
+diff --git a/dist/index.mjs b/dist/index.mjs
+index b5d02b06394cefe95e7a138ea34948b637c0e4f0..cbf68aad331746394eb42b05aeaa9e5dee7462aa 100644
+--- a/dist/index.mjs
++++ b/dist/index.mjs
+@@ -19084,9 +19084,21 @@ function extractRulesPerClass(root, classes) {
+ 	const classSet = new Set(classes);
+ 	const inlinableRules = /* @__PURE__ */ new Map();
+ 	const nonInlinableRules = /* @__PURE__ */ new Map();
++	// wraps patch: tailwindcss 4.3.3+ writes a variant as an at-rule around the rule, so a rule inside one
++	// is never inlinable (resend/react-email#3662). It goes into <style> wrapped in the same at-rules.
++	const conditions = /* @__PURE__ */ new Map();
+ 	walk(root, {
+-		visit: "Rule",
+ 		enter(rule) {
++			if (rule.type === "Atrule" && !this.rule && ["media", "supports", "container", "starting-style"].includes(rule.name)) {
++				const query = rule.prelude ? generate(rule.prelude) : "";
++				// `hover:`'s guard. Its rules have a pseudo selector and are never inlined, and 2.0.7 has
++				// always written them without it: leave hover output as it was.
++				if (query === "(hover:hover)" && !find(rule, (node) => node.type === "Rule" && isRuleInlinable(node))) return;
++				// A `<` is refused in <style>: write range syntax as min-/max-width.
++				const value = query.replace(/\(width>=([^()<>=]+(?:\([^)]*\))?)\)/g, "(min-width:$1)").replace(/\(width<([^()<>=]+(?:\([^)]*\))?)\)/g, "(max-width:$1)");
++				conditions.set(rule, { ...rule, prelude: rule.prelude && { type: "Raw", value } });
++			}
++			if (rule.type !== "Rule") return;
+ 			const selectorClasses = [];
+ 			walk(rule, {
+ 				visit: "ClassSelector",
+@@ -19094,7 +19106,17 @@ function extractRulesPerClass(root, classes) {
+ 					selectorClasses.push(decode$1(classSelector.name));
+ 				}
+ 			});
+-			if (isRuleInlinable(rule)) {
++			if (conditions.size > 0) {
++				const used = selectorClasses.filter((className) => classSet.has(className));
++				if (used.length === 0) return;
++				// Keyed by itself: the Map's order is the stylesheet's, which `<style>` has to keep (`rtl:`
++				// follows `sm:`).
++				const wrapped = [...conditions.values()].reduceRight((child, atrule) => ({ ...atrule, block: { type: "Block", children: new List().fromArray([child]) } }), rule);
++				nonInlinableRules.set(wrapped, wrapped);
++				// The selector is renamed in <style>, so every element carrying one of its classes must be too
++				// (`group/card`).
++				for (const className of used) if (!nonInlinableRules.has(className)) nonInlinableRules.set(className, null);
++			} else if (isRuleInlinable(rule)) {
+ 				for (const className of selectorClasses) if (classSet.has(className)) inlinableRules.set(className, rule);
+ 			} else {
+ 				const { inlinablePart, nonInlinablePart } = splitMixedRule(rule);
+@@ -19104,6 +19126,9 @@ function extractRulesPerClass(root, classes) {
+ 					if (nonInlinablePart) nonInlinableRules.set(className, nonInlinablePart);
+ 				}
+ 			}
++		},
++		leave(node) {
++			conditions.delete(node);
+ 		}
+ 	});
+ 	return {
+@@ -19751,7 +19776,7 @@ function sanitizeNonInlinableRules(node) {
+ 	walk(node, {
+ 		visit: "Rule",
+ 		enter(rule) {
+-			if (!isRuleInlinable(rule)) {
++			if (this.atrule || !isRuleInlinable(rule)) {
+ 				walk(rule.prelude, (node$1) => {
+ 					if (node$1.type === "ClassSelector") node$1.name = sanitizeClassName(decode$1(node$1.name));
+ 				});
+@@ -21749,9 +21774,26 @@ function Tailwind({ children, config }) {
+ 	const customProperties = getCustomProperties(styleSheet);
+ 	const nonInlineStyles = {
+ 		type: "StyleSheet",
+-		children: new List().fromArray(Array.from(nonInlinableRules.values()))
++		children: new List().fromArray(Array.from(nonInlinableRules.values()).filter(Boolean))
+ 	};
+ 	sanitizeNonInlinableRules(nonInlineStyles);
++	// wraps patch: a rule under an at-rule gets the variable defaults an inlined one gets, or
++	// `sm:border` keeps `var(--tw-border-style)`. A value that is nothing but such a default is not
++	// !important, so the element's own `border-dashed` still beats `sm:border-2`.
++	walk(nonInlineStyles, {
++		visit: "Rule",
++		enter(rule) {
++			if (!this.atrule) return;
++			walk(rule, {
++				visit: "Declaration",
++				enter(declaration) {
++					const variable = /^var\((--[\w-]+)\)$/.exec(generate(declaration.value))?.[1];
++					if (customProperties.get(variable)?.initialValue) declaration.important = false;
++				}
++			});
++			makeInlineStylesFor([rule], customProperties);
++		}
++	});
+ 	const hasNonInlineStylesToApply = nonInlinableRules.size > 0;
+ 	let appliedNonInlineStyles = false;
+ 	mappedChildren = mapReactTree(mappedChildren, (node) => {
+@@ -21766,7 +21808,7 @@ function Tailwind({ children, config }) {
+ 		}
+ 		return node;
+ 	});
+-	if (hasNonInlineStylesToApply && !appliedNonInlineStyles) throw new Error(`You are trying to use the following Tailwind classes that cannot be inlined: ${Array.from(nonInlinableRules.keys()).join(" ")}.
++	if (hasNonInlineStylesToApply && !appliedNonInlineStyles) throw new Error(`You are trying to use the following Tailwind classes that cannot be inlined: ${Array.from(nonInlinableRules.keys()).filter((key) => typeof key === "string").join(" ")}.
+ For the media queries to work properly on rendering, they need to be added into a <style> tag inside of a <head> tag,
+ the Tailwind component tried finding a <head> element but just wasn't able to find it.
+ 
