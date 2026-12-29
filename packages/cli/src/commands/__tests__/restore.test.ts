@@ -1,3 +1,5 @@
+import { ListResourceTenantsCommand, SESv2Client } from "@aws-sdk/client-sesv2";
+import { mockClient } from "aws-sdk-client-mock";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 // Mock all external dependencies
@@ -33,6 +35,8 @@ import * as fsUtils from "../../utils/shared/fs.js";
 import * as metadata from "../../utils/shared/metadata.js";
 import { restore } from "../email/restore.js";
 
+const sesMock = mockClient(SESv2Client);
+
 describe("restore command", () => {
   let mockSpinner: {
     start: ReturnType<typeof vi.fn>;
@@ -42,6 +46,8 @@ describe("restore command", () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    sesMock.reset();
+    sesMock.on(ListResourceTenantsCommand).resolves({ ResourceTenants: [] });
 
     // Mock spinner
     mockSpinner = {
@@ -226,6 +232,57 @@ describe("restore command", () => {
       expect(metadata.deleteConnectionMetadata).toHaveBeenCalledWith(
         "123456789012",
         "us-east-1"
+      );
+    });
+  });
+
+  describe("SES tenants", () => {
+    // This file's deployment has no domain, so its stack owns the default set.
+    const attachTenant = () =>
+      sesMock
+        .on(ListResourceTenantsCommand, {
+          ResourceArn:
+            "arn:aws:ses:us-east-1:123456789012:configuration-set/wraps-email-tracking",
+        })
+        .resolves({ ResourceTenants: [{ TenantName: "acme" }] });
+
+    it.each([
+      ["interactively", {}],
+      ["with --force", { force: true }],
+    ])(
+      "stops before the confirmation and the stack when a tenant uses it, %s",
+      async (_name, options) => {
+        const pulumi = await import("@pulumi/pulumi");
+        const stack = await setupPulumiMock();
+        attachTenant();
+
+        await expect(restore(options)).rejects.toMatchObject({
+          code: "TENANTS_ATTACHED",
+          message: expect.stringContaining(
+            "SES tenants still use this email setup: configuration set wraps-email-tracking is used by acme"
+          ),
+        });
+
+        expect(prompts.confirm).not.toHaveBeenCalled();
+        expect(
+          pulumi.automation.LocalWorkspace.selectStack
+        ).not.toHaveBeenCalled();
+        expect(stack.destroy).not.toHaveBeenCalled();
+        expect(metadata.deleteConnectionMetadata).not.toHaveBeenCalled();
+      }
+    );
+
+    it("--preview says that the restore will stop, and finishes", async () => {
+      await setupPulumiMock();
+      attachTenant();
+
+      await restore({ preview: true });
+
+      expect(prompts.log.warn).toHaveBeenCalledWith(
+        "`wraps email restore` will stop: configuration set wraps-email-tracking is used by acme."
+      );
+      expect(prompts.outro).toHaveBeenCalledWith(
+        expect.stringContaining("Preview complete")
       );
     });
   });

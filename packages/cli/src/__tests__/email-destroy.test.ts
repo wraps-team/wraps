@@ -155,13 +155,16 @@ vi.mock("../utils/shared/metadata.js", () => ({
 
 // Mock SES v2 client (for getEmailIdentityInfo)
 vi.mock("@aws-sdk/client-sesv2", () => ({
-  SESv2Client: vi.fn().mockImplementation(() => ({
-    send: vi.fn().mockResolvedValue({
-      DkimAttributes: { Tokens: [] },
-      MailFromAttributes: {},
-    }),
-  })),
+  SESv2Client: vi.fn().mockImplementation(function () {
+    return {
+      send: vi.fn().mockResolvedValue({
+        DkimAttributes: { Tokens: [] },
+        MailFromAttributes: {},
+      }),
+    };
+  }),
   GetEmailIdentityCommand: vi.fn(),
+  ListResourceTenantsCommand: vi.fn(),
 }));
 
 /**

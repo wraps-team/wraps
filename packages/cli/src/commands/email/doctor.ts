@@ -21,6 +21,7 @@ import {
   checkEventPipeline,
   type PipelineCheck,
 } from "../../utils/email/event-pipeline-check.js";
+import { assertNoTenantAssociations } from "../../utils/email/tenant-associations.js";
 import {
   getAWSRegion,
   validateAWSCredentials,
@@ -776,6 +777,13 @@ export async function emailDoctor(options: EmailDoctorOptions): Promise<void> {
           toDelete.iamRoles.length;
 
         if (orphanCount > 0) {
+          await assertNoTenantAssociations({
+            region,
+            identity,
+            identities: [],
+            configurationSets: toDelete.configurationSets.map((r) => r.name),
+          });
+
           console.log(`\n  ${pc.bold("Will delete:")}`);
           for (const cs of toDelete.configurationSets) {
             console.log(`    ${pc.dim("SES config set:")}   ${cs.name}`);

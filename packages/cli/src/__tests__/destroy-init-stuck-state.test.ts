@@ -208,6 +208,7 @@ vi.mock("@aws-sdk/client-sesv2", () => {
       send = mockSend;
     },
     GetEmailIdentityCommand: class {},
+    ListResourceTenantsCommand: class {},
     SendEmailCommand: class {},
   };
 });

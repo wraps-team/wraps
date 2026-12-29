@@ -492,6 +492,20 @@ const CLI_ERROR_SECTIONS: ErrorSection[] = [
         solution:
           "Pass valid email addresses, comma-separated, via --contact (max 4)",
       },
+      {
+        code: "TENANTS_ATTACHED",
+        message:
+          "SES tenants still use this email setup (or: what this command deletes): <resource> is used by <tenants>. Nothing was deleted.",
+        solution:
+          "Delete these tenants first, or remove the association in the SES console, then run the command again. Nothing was deleted, and --force doesn't skip this check.",
+      },
+      {
+        code: "TENANT_CHECK_FAILED",
+        message:
+          "Could not check for SES tenants. Nothing was deleted. Run the command again.",
+        solution:
+          "SES couldn't be reached, throttled the check, failed or timed out. Run the command again.",
+      },
     ],
   },
   {

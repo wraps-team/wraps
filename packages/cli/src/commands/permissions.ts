@@ -118,6 +118,7 @@ function getSESStatements(): IAMStatement[] {
         "ses:TagResource",
         "ses:UntagResource",
         "ses:ListTagsForResource",
+        "ses:ListResourceTenants",
       ],
       Resource: "*",
     },

@@ -7,6 +7,7 @@ import {
   GetConfigurationSetEventDestinationsCommand,
   GetEmailIdentityCommand,
   ListEmailIdentitiesCommand,
+  ListResourceTenantsCommand,
   PutConfigurationSetTrackingOptionsCommand,
   PutEmailIdentityConfigurationSetAttributesCommand,
   PutEmailIdentityMailFromAttributesCommand,
@@ -131,6 +132,7 @@ vi.mock("../../utils/email/tracking-https", () => ({
     cnameTarget: "r.us-east-1.awstrack.me",
     dnsRecordsToShow: [],
   }),
+  disableDistribution: vi.fn().mockResolvedValue(undefined),
   describeTrackingHttpsError: vi.fn(
     (error: unknown) => (error as Error)?.message ?? "Unknown AWS error"
   ),
@@ -145,6 +147,9 @@ describe("Domain Management Commands", () => {
 
   beforeEach(async () => {
     sesClientMock.reset();
+    sesClientMock
+      .on(ListResourceTenantsCommand)
+      .resolves({ ResourceTenants: [] });
     vi.clearAllMocks();
     mockExit.mockClear();
     mockConsoleLog.mockClear();
@@ -1054,6 +1059,75 @@ describe("Domain Management Commands", () => {
       await addDomain({ domain: "test.com", yes: true });
 
       expect(mockExit).toHaveBeenCalledWith(1);
+    });
+  });
+
+  describe("removeDomain - SES tenants", () => {
+    beforeEach(async () => {
+      sesClientMock.on(GetEmailIdentityCommand).resolves({
+        VerifiedForSendingStatus: true,
+      });
+      sesClientMock.on(DeleteEmailIdentityCommand).resolves({});
+      const clack = await import("@clack/prompts");
+      vi.mocked(clack.confirm).mockResolvedValue(true as never);
+    });
+
+    it.each([
+      ["interactively", {}],
+      ["with --force", { force: true }],
+    ])(
+      "changes nothing when a tenant uses the domain, %s",
+      async (_name, options) => {
+        sesClientMock
+          .on(ListResourceTenantsCommand, {
+            ResourceArn: "arn:aws:ses:us-east-1:123456789012:identity/test.com",
+          })
+          .resolves({ ResourceTenants: [{ TenantName: "acme" }] });
+        const clack = await import("@clack/prompts");
+        // A tracking distribution, so the first change is the CloudFront one.
+        const metadata = await import("../../utils/shared/metadata");
+        vi.mocked(metadata.getDomainFromMetadata).mockReturnValueOnce({
+          isPrimary: false,
+          entry: {
+            domain: "test.com",
+            trackingHttps: { distributionId: "E123" },
+          },
+        } as never);
+        const { disableDistribution } = await import(
+          "../../utils/email/tracking-https"
+        );
+
+        await expect(
+          removeDomain({ domain: "test.com", ...options })
+        ).rejects.toMatchObject({
+          code: "TENANTS_ATTACHED",
+          message: expect.stringContaining("domain test.com is used by acme"),
+        });
+
+        expect(disableDistribution).not.toHaveBeenCalled();
+        expect(clack.confirm).not.toHaveBeenCalled();
+        expect(
+          sesClientMock.commandCalls(DeleteEmailIdentityCommand)
+        ).toHaveLength(0);
+        expect(metadata.saveConnectionMetadata).not.toHaveBeenCalled();
+      }
+    );
+
+    it("warns and carries on when the account is unknown", async () => {
+      const aws = await import("../../utils/shared/aws");
+      vi.mocked(aws.validateAWSCredentials).mockRejectedValueOnce(
+        new Error("no credentials")
+      );
+      const clack = await import("@clack/prompts");
+
+      await removeDomain({ domain: "test.com", force: true });
+
+      expect(clack.log.warn).toHaveBeenCalledExactlyOnceWith(
+        expect.stringContaining("ses:ListResourceTenants")
+      );
+      expect(
+        sesClientMock.commandCalls(DeleteEmailIdentityCommand)
+      ).toHaveLength(1);
     });
   });
 
