@@ -31,36 +31,19 @@ const mockContact = {
   emailStatus: "active",
 };
 
-vi.mock("@wraps/db", () => {
-  return {
-    db: {
-      select: vi.fn(() => ({
-        from: vi.fn(() => ({
-          where: vi.fn(() => ({
-            limit: vi.fn(() => [mockContact]),
-          })),
-          innerJoin: vi.fn(() => ({
-            where: vi.fn(() => []),
-          })),
-        })),
-      })),
-      update: vi.fn(() => ({
-        set: vi.fn(() => ({
-          // The global contact write is guarded and reads back the row it
-          // changed (.returning()); the topic write awaits .where() directly.
-          where: vi.fn(() => ({
-            returning: vi.fn(() => [{ id: "contact-123" }]),
-          })),
-        })),
-      })),
-    },
-    contact: "contact",
-    contactTopic: "contact_topic",
-    topic: "topic",
-    eq: vi.fn(),
-    and: vi.fn(),
-  };
-});
+vi.mock("@wraps/db", () => ({
+  db: {
+    update: vi.fn(() => ({
+      set: vi.fn(() => ({ where: vi.fn() })),
+    })),
+  },
+  findContactWithTenant: vi.fn(async () => mockContact),
+  listContactTopics: vi.fn(async () => []),
+  unsubscribeContactFromEmail: vi.fn(async () => true),
+  contactTopic: "contact_topic",
+  topic: "topic",
+  eq: vi.fn(),
+}));
 
 vi.mock("drizzle-orm", () => ({
   and: vi.fn(),

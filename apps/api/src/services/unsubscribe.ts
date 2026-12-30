@@ -8,7 +8,16 @@
  * wrappers.
  */
 
-import { contact, contactTopic, db, eq, topic } from "@wraps/db";
+import {
+  contactTopic,
+  db,
+  eq,
+  findContactWithTenant,
+  listContactTopics,
+  type TenantScope,
+  topic,
+  unsubscribeContactFromEmail,
+} from "@wraps/db";
 import { and, sql } from "drizzle-orm";
 import { log } from "../lib/logger";
 import { emitContactsUpdated, emitTopicUnsubscribed } from "./workflow-events";
@@ -37,58 +46,30 @@ export async function unsubscribeContactGlobally(
   organizationId: string,
   contactId: string
 ): Promise<GlobalUnsubscribeResult> {
-  const [existingContact] = await db
-    .select({ id: contact.id })
-    .from(contact)
-    .where(
-      and(eq(contact.id, contactId), eq(contact.organizationId, organizationId))
-    )
-    .limit(1);
+  const existingContact = await findContactWithTenant(
+    contactId,
+    organizationId
+  );
 
   if (!existingContact) {
     return { found: false, changed: false, topicCount: 0 };
   }
 
+  const scope: TenantScope = {
+    organizationId,
+    tenantId: existingContact.tenantId,
+  };
   const now = new Date();
 
   // Get all subscribed topics before unsubscribing (for event emission)
-  const subscribedTopics = await db
-    .select({
-      topicId: contactTopic.topicId,
-      topicName: topic.name,
-    })
-    .from(contactTopic)
-    .innerJoin(
-      topic,
-      and(
-        eq(topic.id, contactTopic.topicId),
-        eq(topic.organizationId, organizationId)
-      )
-    )
-    .where(
-      and(
-        eq(contactTopic.contactId, contactId),
-        eq(contactTopic.status, "subscribed")
-      )
-    );
+  const subscribedTopics = await listContactTopics(contactId, scope, {
+    status: "subscribed",
+  });
 
   // Guarded so only a real change writes and emits: two concurrent
   // one-click POSTs emit once, and a repeat keeps the first
   // emailUnsubscribedAt. The topic writes below stay unconditional.
-  const changed = await db
-    .update(contact)
-    .set({
-      emailStatus: "unsubscribed",
-      emailUnsubscribedAt: now,
-    })
-    .where(
-      and(
-        eq(contact.id, contactId),
-        eq(contact.organizationId, organizationId),
-        sql`${contact.emailStatus} IS DISTINCT FROM 'unsubscribed'`
-      )
-    )
-    .returning({ id: contact.id });
+  const changed = await unsubscribeContactFromEmail(contactId, scope, now);
 
   // Also unsubscribe from all of the org's topics. contact_topic has no org
   // column, so the write carries the org through the topic it points at, on
@@ -125,7 +106,7 @@ export async function unsubscribeContactGlobally(
 
   // After the contact write. A failed emit is logged: a committed
   // unsubscribe never becomes a 500.
-  if (changed.length > 0) {
+  if (changed) {
     await emitContactsUpdated(organizationId, [
       {
         contactId,
@@ -146,7 +127,7 @@ export async function unsubscribeContactGlobally(
 
   return {
     found: true,
-    changed: changed.length > 0,
+    changed,
     topicCount: subscribedTopics.length,
   };
 }

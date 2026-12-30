@@ -10,28 +10,8 @@ type SelectResult = Record<string, unknown>[];
 const selectQueue: SelectResult[] = [];
 
 vi.mock("@wraps/db", () => ({
-  db: {
-    select: vi.fn(() => ({
-      from: vi.fn(() => ({
-        where: vi.fn(() => ({
-          limit: vi.fn(() => selectQueue.shift() ?? []),
-        })),
-        innerJoin: vi.fn(() => ({
-          where: vi.fn(() => []),
-        })),
-      })),
-    })),
-    update: vi.fn(() => ({
-      set: vi.fn(() => ({
-        where: vi.fn(),
-      })),
-    })),
-  },
-  contact: "contact",
-  contactTopic: "contact_topic",
-  topic: "topic",
-  eq: vi.fn(),
-  and: vi.fn(),
+  findContactWithTenant: vi.fn(async () => selectQueue.shift()?.[0] ?? null),
+  findTopic: vi.fn(async () => selectQueue.shift()?.[0] ?? null),
 }));
 
 vi.mock("drizzle-orm", () => ({
