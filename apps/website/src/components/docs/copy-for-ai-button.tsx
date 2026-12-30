@@ -8,7 +8,7 @@ import {
   DropdownMenuTrigger,
 } from "@wraps/ui/components/ui/dropdown-menu";
 import { Check, ChevronDown, ChevronUp, Copy, Terminal } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 type CopyForAIButtonProps = {
   markdown: string;
@@ -22,19 +22,43 @@ export function CopyForAIButton({
   const [copied, setCopied] = useState<"markdown" | "slash" | null>(null);
   const [open, setOpen] = useState(false);
 
+  const timers = useRef<ReturnType<typeof setTimeout>[]>([]);
+  const mounted = useRef(true);
+
+  const clearTimers = () => {
+    for (const id of timers.current) {
+      clearTimeout(id);
+    }
+    timers.current = [];
+  };
+
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      clearTimers();
+    };
+  }, []);
+
   const handleCopy = async (type: "markdown" | "slash") => {
     const content = type === "markdown" ? markdown : slashCommand;
 
     try {
       await navigator.clipboard.writeText(content);
+      if (!mounted.current) {
+        return;
+      }
       setCopied(type);
       // Close menu after showing the copied state
-      setTimeout(() => {
-        setOpen(false);
-      }, 450);
-      setTimeout(() => {
-        setCopied(null);
-      }, 550);
+      clearTimers();
+      timers.current = [
+        setTimeout(() => {
+          setOpen(false);
+        }, 450),
+        setTimeout(() => {
+          setCopied(null);
+        }, 550),
+      ];
     } catch (err) {
       console.error("Failed to copy:", err);
     }

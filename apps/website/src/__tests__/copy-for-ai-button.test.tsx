@@ -6,7 +6,7 @@
  */
 
 import "@testing-library/jest-dom/vitest";
-import { cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { CopyForAIButton } from "@/components/docs/copy-for-ai-button";
@@ -74,5 +74,33 @@ describe("CopyForAIButton", () => {
 
     expect(writeText).toHaveBeenCalledWith("/page");
     expect(screen.getByRole("menu")).toBeVisible();
+  });
+});
+
+describe("CopyForAIButton timers", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("leaves no timer running after unmount", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const writeText = stubClipboard();
+    const { unmount } = render(
+      <CopyForAIButton markdown="# Page" slashCommand="/page" />
+    );
+    await user.click(screen.getByRole("button", { name: /Copy page/ }));
+    await screen.findByRole("menu");
+    await user.click(screen.getByRole("menuitem", { name: /Copy as Skill/ }));
+    expect(writeText).toHaveBeenCalledWith("/page");
+
+    unmount();
+    // The menu library schedules its own zero-delay cleanup on unmount: let it
+    // run, so only timers the button left behind (450 and 550 ms) remain.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+
+    expect(vi.getTimerCount()).toBe(0);
   });
 });
