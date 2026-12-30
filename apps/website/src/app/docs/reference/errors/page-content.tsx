@@ -641,7 +641,7 @@ const CLI_ERROR_SECTIONS: ErrorSection[] = [
         message:
           "A reply-threading secret exists in SSM, but the email stack doesn't manage it",
         solution:
-          "The deploy stopped to protect a signing key that may be in use. The error prints the commands: save the value to a file, delete the parameter, deploy again, then put the value back.",
+          "The deploy stopped to protect a signing key that may be in use. The error prints the commands: save the value to a file (one per domain), delete the parameter, deploy again, then put every saved value back.",
       },
       {
         code: "REPLY_DOMAIN_NAME_CLASH",

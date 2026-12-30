@@ -1189,17 +1189,23 @@ describe("parsePulumiError", () => {
         const steps = [
           "wraps email reply status",
           "(umask 077; aws ssm get-parameter",
+          // One file per domain: a second save can't overwrite the first key.
+          "> reply-secret-<domain>.json)",
           // One line: the delete can't run when the save failed.
-          `grep -q '"current"' reply-secret.json && aws ssm delete-parameter`,
+          `grep -q '"current"' reply-secret-<domain>.json && aws ssm delete-parameter`,
           "Run your deploy again",
+          "keep the files you have",
           "aws ssm put-parameter",
-          "delete reply-secret.json",
+          "file://reply-secret-<domain>.json",
+          "delete the reply-secret-<domain>.json files",
         ].map((step) => error.suggestion.indexOf(step));
 
         expect(error.code).toBe("PULUMI_REPLY_SECRET_UNMANAGED");
         expect(steps).not.toContain(-1);
         expect(steps).toEqual([...steps].sort((a, b) => a - b));
         expect(error.suggestion).not.toContain("doctor --cleanup");
+        // Pasted as a whole, an apostrophe opens a quote that swallows commands.
+        expect(error.suggestion.replace(`'"current"'`, "")).not.toContain("'");
       } finally {
         log.mockRestore();
         setJsonMode(false);
