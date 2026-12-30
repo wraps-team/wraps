@@ -61,7 +61,13 @@ const mockSegments: Array<{
   name: string;
 }> = [];
 
-vi.mock("@wraps/db", () => ({
+vi.mock("@wraps/db", async () => ({
+  // The real helpers, so the code under test builds a real scope.
+  ownScope: (await vi.importActual<typeof import("@wraps/db")>("@wraps/db"))
+    .ownScope,
+  ownScopeForNow: (
+    await vi.importActual<typeof import("@wraps/db")>("@wraps/db")
+  ).ownScopeForNow,
   db: {
     insert: vi.fn().mockImplementation(() => ({
       values: vi.fn().mockImplementation(() => Promise.resolve()),

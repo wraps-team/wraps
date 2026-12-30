@@ -48,6 +48,12 @@ const {
 }));
 
 vi.mock("@wraps/db", async () => ({
+  // The real helpers, so the code under test builds a real scope.
+  ownScope: (await vi.importActual<typeof import("@wraps/db")>("@wraps/db"))
+    .ownScope,
+  ownScopeForNow: (
+    await vi.importActual<typeof import("@wraps/db")>("@wraps/db")
+  ).ownScopeForNow,
   // Pulled from the real module, never re-listed: the route derives its
   // emailStatus validators from this constant, and a hand-written copy here
   // would be the drift the constant exists to stop.
@@ -173,10 +179,10 @@ describe("Contacts IDOR Prevention", () => {
     );
 
     expect(response.status).toBe(404);
-    expect(mockFindContact).toHaveBeenCalledWith(
-      "contact-other-org",
-      "org-123"
-    );
+    expect(mockFindContact).toHaveBeenCalledWith("contact-other-org", {
+      organizationId: "org-123",
+      tenantId: null,
+    });
   });
 
   // 2. Happy GET /:id control — returns 200 with the contact
@@ -232,7 +238,7 @@ describe("Contacts IDOR Prevention", () => {
     expect(response.status).toBe(200);
     expect(mockUpdateContactFields).toHaveBeenCalledWith(
       "contact-1",
-      "org-123",
+      { organizationId: "org-123", tenantId: null },
       expect.anything()
     );
   });
@@ -266,7 +272,10 @@ describe("Contacts IDOR Prevention", () => {
     expect(response.status).toBe(200);
     const body = await response.json();
     expect(body.success).toBe(true);
-    expect(mockDeleteContact).toHaveBeenCalledWith("contact-1", "org-123");
+    expect(mockDeleteContact).toHaveBeenCalledWith("contact-1", {
+      organizationId: "org-123",
+      tenantId: null,
+    });
   });
 
   // 7. Bulk delete — bulkDeleteContacts receives the org-123 scope
@@ -284,7 +293,10 @@ describe("Contacts IDOR Prevention", () => {
     );
 
     expect(response.status).toBe(200);
-    expect(mockBulkDeleteContacts).toHaveBeenCalledWith(ids, "org-123");
+    expect(mockBulkDeleteContacts).toHaveBeenCalledWith(ids, {
+      organizationId: "org-123",
+      tenantId: null,
+    });
   });
 
   // 8. Topic resolution is org-scoped (POST)
@@ -312,11 +324,14 @@ describe("Contacts IDOR Prevention", () => {
     );
 
     expect(response.status).toBe(201);
-    expect(mockResolveTopicSlugs).toHaveBeenCalledWith(["news"], "org-123");
-    expect(mockFetchTopicsForSubscription).toHaveBeenCalledWith(
-      ["topic-1"],
-      "org-123"
-    );
+    expect(mockResolveTopicSlugs).toHaveBeenCalledWith(["news"], {
+      organizationId: "org-123",
+      tenantId: null,
+    });
+    expect(mockFetchTopicsForSubscription).toHaveBeenCalledWith(["topic-1"], {
+      organizationId: "org-123",
+      tenantId: null,
+    });
   });
 
   // 9. List is org-scoped
@@ -330,7 +345,7 @@ describe("Contacts IDOR Prevention", () => {
 
     expect(response.status).toBe(200);
     expect(mockListContacts).toHaveBeenCalledWith(
-      "org-123",
+      { organizationId: "org-123", tenantId: null },
       expect.anything(),
       expect.anything()
     );

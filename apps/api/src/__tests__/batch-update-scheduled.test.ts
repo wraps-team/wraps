@@ -35,7 +35,13 @@ const {
   mockMarkBroadcastNotScheduled: vi.fn(async (..._args: unknown[]) => {}),
 }));
 
-vi.mock("@wraps/db", () => ({
+vi.mock("@wraps/db", async () => ({
+  // The real helpers, so the code under test builds a real scope.
+  ownScope: (await vi.importActual<typeof import("@wraps/db")>("@wraps/db"))
+    .ownScope,
+  ownScopeForNow: (
+    await vi.importActual<typeof import("@wraps/db")>("@wraps/db")
+  ).ownScopeForNow,
   findBroadcast: mockFindBroadcast,
   findBroadcastStatus: mockFindBroadcastStatus,
   findAwsAccountForOrg: mockFindAwsAccountForOrg,
@@ -167,7 +173,7 @@ describe("PATCH /v1/batch/:id (edit scheduled)", () => {
     expect(response.status).toBe(200);
     expect(mockUpdateScheduledBroadcast).toHaveBeenCalledWith(
       row.id,
-      "org-123",
+      { organizationId: "org-123", tenantId: null },
       expect.objectContaining({
         from: "new@example.com",
         // Omitted fields keep their stored values.
@@ -190,7 +196,7 @@ describe("PATCH /v1/batch/:id (edit scheduled)", () => {
 
     expect(mockUpdateScheduledBroadcast).toHaveBeenCalledWith(
       row.id,
-      "org-123",
+      { organizationId: "org-123", tenantId: null },
       expect.objectContaining({ previewText: null, fromName: null })
     );
   });
@@ -317,7 +323,7 @@ describe("PATCH /v1/batch/:id (edit scheduled)", () => {
     expect(response.status).toBeGreaterThanOrEqual(500);
     expect(mockMarkBroadcastNotScheduled).toHaveBeenCalledWith(
       row.id,
-      "org-123",
+      { organizationId: "org-123", tenantId: null },
       expect.stringContaining("could not be moved")
     );
   });
@@ -337,7 +343,7 @@ describe("PATCH /v1/batch/:id (edit scheduled)", () => {
     expect(mockCreateBroadcastSchedule).toHaveBeenCalledTimes(1);
     expect(mockUpdateScheduledBroadcast).toHaveBeenLastCalledWith(
       row.id,
-      "org-123",
+      { organizationId: "org-123", tenantId: null },
       { errorMessage: null }
     );
   });

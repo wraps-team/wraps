@@ -51,7 +51,7 @@ vi.mock("@/lib/plan-limits", () => ({
   checkFeatureAccess: vi.fn(async () => ({ allowed: true })),
 }));
 
-vi.mock("@wraps/db", () => {
+vi.mock("@wraps/db", async () => {
   // A chainable select: every builder method returns the chain, and awaiting
   // it resolves the next queued result (or an empty list).
   const chain = () => {
@@ -66,6 +66,12 @@ vi.mock("@wraps/db", () => {
     return builder;
   };
   return {
+    // The real helpers, so the code under test builds a real scope.
+    ownScope: (await vi.importActual<typeof import("@wraps/db")>("@wraps/db"))
+      .ownScope,
+    ownScopeForNow: (
+      await vi.importActual<typeof import("@wraps/db")>("@wraps/db")
+    ).ownScopeForNow,
     db: {
       select: () => chain(),
       query: { awsAccount: { findFirst: mocks.awsAccountFindFirst } },

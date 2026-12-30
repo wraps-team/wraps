@@ -95,11 +95,13 @@ beforeAll(async () => {
   ids = fixture.ids;
   const a = await insertSegment({
     organizationId: ids.org,
+    tenantId: null,
     name: "Matches the contact",
     condition: matches,
   });
   const b = await insertSegment({
     organizationId: ids.org,
+    tenantId: null,
     name: "Never matches",
     condition: neverMatches,
   });

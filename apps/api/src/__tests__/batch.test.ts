@@ -34,7 +34,13 @@ const {
   mockMarkBroadcastNotScheduled: vi.fn(async () => {}),
 }));
 
-vi.mock("@wraps/db", () => ({
+vi.mock("@wraps/db", async () => ({
+  // The real helpers, so the code under test builds a real scope.
+  ownScope: (await vi.importActual<typeof import("@wraps/db")>("@wraps/db"))
+    .ownScope,
+  ownScopeForNow: (
+    await vi.importActual<typeof import("@wraps/db")>("@wraps/db")
+  ).ownScopeForNow,
   findAwsAccountForOrg: mockFindAwsAccountForOrg,
   findUnresolvedReference: vi.fn(async () => null),
   countBroadcastRecipients: mockCountBroadcastRecipients,
@@ -185,7 +191,7 @@ describe("POST /v1/batch", () => {
 
     expect(mockCountBroadcastRecipients).toHaveBeenCalledTimes(1);
     expect(mockCountBroadcastRecipients).toHaveBeenCalledWith(
-      "org-123",
+      { organizationId: "org-123", tenantId: null },
       "email",
       expect.objectContaining({ audienceType: undefined })
     );

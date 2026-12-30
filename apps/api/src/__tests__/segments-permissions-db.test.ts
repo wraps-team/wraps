@@ -107,6 +107,7 @@ const basicCondition = {
 async function seedSegment(name: string) {
   const row = await insertSegment({
     organizationId: ids.org,
+    tenantId: null,
     name,
     condition: basicCondition,
   });

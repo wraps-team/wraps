@@ -44,7 +44,10 @@ describe("getSegmentsByIds — organization scoping", () => {
   it("returns an empty map when no segments match", async () => {
     const { db } = createMockDb([]);
 
-    const result = await getSegmentsByIds(db, ["seg-1"], "org-a");
+    const result = await getSegmentsByIds(db, ["seg-1"], {
+      organizationId: "org-a",
+      tenantId: null,
+    });
 
     expect(result.size).toBe(0);
   });
@@ -63,7 +66,10 @@ describe("getSegmentsByIds — organization scoping", () => {
 
     const { db } = createMockDb([orgASegment]);
 
-    const result = await getSegmentsByIds(db, ["seg-1", "seg-2"], "org-a");
+    const result = await getSegmentsByIds(db, ["seg-1", "seg-2"], {
+      organizationId: "org-a",
+      tenantId: null,
+    });
 
     expect(result.size).toBe(1);
     expect(result.get("seg-1")).toEqual(orgASegment);
@@ -73,7 +79,10 @@ describe("getSegmentsByIds — organization scoping", () => {
   it("returns an empty map for an empty segment ID list, without querying the DB", async () => {
     const { db, mockDbSelect } = createMockDb([]);
 
-    const result = await getSegmentsByIds(db, [], "org-a");
+    const result = await getSegmentsByIds(db, [], {
+      organizationId: "org-a",
+      tenantId: null,
+    });
 
     expect(result.size).toBe(0);
     expect(mockDbSelect).not.toHaveBeenCalled();
@@ -82,7 +91,10 @@ describe("getSegmentsByIds — organization scoping", () => {
   it("calls the DB with a WHERE clause (org filter applied)", async () => {
     const { db, mockWhere } = createMockDb([]);
 
-    await getSegmentsByIds(db, ["seg-1"], "org-a");
+    await getSegmentsByIds(db, ["seg-1"], {
+      organizationId: "org-a",
+      tenantId: null,
+    });
 
     expect(mockWhere).toHaveBeenCalledTimes(1);
     const whereArg = mockWhere.mock.calls[0][0];
@@ -94,7 +106,10 @@ describe("getSegmentsByIds — organization scoping", () => {
     // (because the segments belong to org-a and the WHERE clause filters by org-b)
     const { db } = createMockDb([]);
 
-    const result = await getSegmentsByIds(db, ["seg-from-org-a"], "org-b");
+    const result = await getSegmentsByIds(db, ["seg-from-org-a"], {
+      organizationId: "org-b",
+      tenantId: null,
+    });
 
     expect(result.size).toBe(0);
   });
@@ -125,7 +140,10 @@ describe("getSegmentsByIds — organization scoping", () => {
 
     const { db } = createMockDb(rows);
 
-    const result = await getSegmentsByIds(db, ["seg-1", "seg-2"], "org-a");
+    const result = await getSegmentsByIds(db, ["seg-1", "seg-2"], {
+      organizationId: "org-a",
+      tenantId: null,
+    });
 
     expect(result.size).toBe(2);
     expect(result.get("seg-1")?.name).toBe("Seg 1");

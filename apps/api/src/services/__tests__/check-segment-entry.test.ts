@@ -15,7 +15,7 @@ vi.mock("../../lib/org-features", () => ({
   orgHasFeature: vi.fn(async () => true),
 }));
 
-vi.mock("@wraps/db", () => {
+vi.mock("@wraps/db", async () => {
   const mockDbLimit = vi.fn();
   const mockWhere = (...args: unknown[]) => {
     const result = mockDbWhere(...args);
@@ -27,6 +27,12 @@ vi.mock("@wraps/db", () => {
   const mockDbSelect = vi.fn(() => ({ from: mockDbFrom }));
 
   return {
+    // The real helpers, so the code under test builds a real scope.
+    ownScope: (await vi.importActual<typeof import("@wraps/db")>("@wraps/db"))
+      .ownScope,
+    ownScopeForNow: (
+      await vi.importActual<typeof import("@wraps/db")>("@wraps/db")
+    ).ownScopeForNow,
     db: { select: mockDbSelect },
     eq: vi.fn(),
     contactMatchesCondition: vi.fn(),
@@ -152,12 +158,12 @@ describe("checkSegmentEntry", () => {
     expect(mockGetSegments).toHaveBeenCalledWith(
       expect.anything(), // db
       ["seg-1"],
-      "org-1"
+      { organizationId: "org-1", tenantId: null }
     );
     expect(mockContactMatches).toHaveBeenCalledWith(
       expect.anything(), // db
       "contact-1",
-      "org-1",
+      { organizationId: "org-1", tenantId: null },
       expect.objectContaining({ logic: "AND" })
     );
   });

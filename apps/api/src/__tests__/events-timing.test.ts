@@ -43,7 +43,13 @@ vi.mock("../middleware/event-limit", () => ({
   incrementEventUsage: vi.fn().mockResolvedValue(1),
 }));
 
-vi.mock("@wraps/db", () => ({
+vi.mock("@wraps/db", async () => ({
+  // The real helpers, so the code under test builds a real scope.
+  ownScope: (await vi.importActual<typeof import("@wraps/db")>("@wraps/db"))
+    .ownScope,
+  ownScopeForNow: (
+    await vi.importActual<typeof import("@wraps/db")>("@wraps/db")
+  ).ownScopeForNow,
   findContactById: vi.fn().mockResolvedValue(undefined),
   findContactByEmailInOrg: vi.fn().mockResolvedValue(contactRow),
   findContactByEmailHash: vi.fn().mockResolvedValue(undefined),

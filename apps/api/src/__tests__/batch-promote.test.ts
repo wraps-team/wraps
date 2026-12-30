@@ -35,7 +35,13 @@ const {
   mockDeleteBroadcastSchedule: vi.fn(async (_args: unknown) => {}),
 }));
 
-vi.mock("@wraps/db", () => ({
+vi.mock("@wraps/db", async () => ({
+  // The real helpers, so the code under test builds a real scope.
+  ownScope: (await vi.importActual<typeof import("@wraps/db")>("@wraps/db"))
+    .ownScope,
+  ownScopeForNow: (
+    await vi.importActual<typeof import("@wraps/db")>("@wraps/db")
+  ).ownScopeForNow,
   findBroadcast: mockFindBroadcast,
   findAwsAccountForOrg: mockFindAwsAccountForOrg,
   findUnresolvedReference: vi.fn(async () => null),
@@ -165,7 +171,7 @@ describe("POST /v1/batch/:id/send (promote draft)", () => {
     expect(mockPromoteBroadcast).toHaveBeenCalledTimes(1);
     expect(mockPromoteBroadcast).toHaveBeenCalledWith(
       draftRow.id,
-      "org-123",
+      { organizationId: "org-123", tenantId: null },
       expect.objectContaining({ status: "queued" })
     );
 
@@ -316,7 +322,7 @@ describe("POST /v1/batch/:id/send (promote draft)", () => {
     expect(mockPromoteBroadcast).toHaveBeenCalledTimes(1);
     expect(mockPromoteBroadcast).toHaveBeenCalledWith(
       draftRow.id,
-      "org-123",
+      { organizationId: "org-123", tenantId: null },
       expect.objectContaining({ status: "queued" })
     );
 
@@ -440,7 +446,7 @@ describe("POST /v1/batch/:id/send (promote draft)", () => {
     // Persisted too, so the detail page says it days later, not just the toast.
     expect(mockMarkBroadcastNotScheduled).toHaveBeenCalledWith(
       draftRow.id,
-      "org-123",
+      { organizationId: "org-123", tenantId: null },
       expect.stringMatching(/will not send automatically/i)
     );
   });

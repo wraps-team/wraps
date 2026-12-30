@@ -12,6 +12,12 @@ import { FULL_ACCESS_PERMISSIONS } from "../services/api-keys";
 
 // Mocks must be declared before any imports that use them
 vi.mock("@wraps/db", async () => ({
+  // The real helpers, so the code under test builds a real scope.
+  ownScope: (await vi.importActual<typeof import("@wraps/db")>("@wraps/db"))
+    .ownScope,
+  ownScopeForNow: (
+    await vi.importActual<typeof import("@wraps/db")>("@wraps/db")
+  ).ownScopeForNow,
   // Real constant, not a copy: routes/contacts.ts builds its emailStatus
   // validators from it.
   EMAIL_STATUSES: (

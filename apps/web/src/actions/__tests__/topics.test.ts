@@ -832,7 +832,7 @@ describe("topic counts equal what a broadcast to the topic would send", () => {
     const topicId = await seedTopicAudience();
 
     const sendCount = await countBroadcastRecipients(
-      testOrganization.id,
+      { organizationId: testOrganization.id, tenantId: null },
       "email",
       { audienceType: "topic", topicId }
     );
@@ -860,7 +860,7 @@ describe("topic counts equal what a broadcast to the topic would send", () => {
 
     const listed = await listTopics(testOrganization.id);
     const sendCount = await countBroadcastRecipients(
-      testOrganization.id,
+      { organizationId: testOrganization.id, tenantId: null },
       "email",
       { audienceType: "topic", topicId }
     );

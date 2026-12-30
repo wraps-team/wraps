@@ -60,25 +60,33 @@ describe("Repository: segments — org scoping", () => {
     it("never returns another organization's segments", async () => {
       const a = await insertSegment({
         organizationId: orgA,
+        tenantId: null,
         name: "Org A Segment",
         condition,
       });
       const b = await insertSegment({
         organizationId: orgB,
+        tenantId: null,
         name: "Org B Segment",
         condition,
       });
 
-      const resultA = await listSegmentsForOrg(orgA);
+      const resultA = await listSegmentsForOrg({
+        organizationId: orgA,
+        tenantId: null,
+      });
       expect(resultA.segments.map((s) => s.id)).toContain(a.id);
       expect(resultA.segments.map((s) => s.id)).not.toContain(b.id);
 
-      const resultB = await listSegmentsForOrg(orgB);
+      const resultB = await listSegmentsForOrg({
+        organizationId: orgB,
+        tenantId: null,
+      });
       expect(resultB.segments.map((s) => s.id)).toContain(b.id);
       expect(resultB.segments.map((s) => s.id)).not.toContain(a.id);
 
-      await deleteSegmentRow(a.id, orgA);
-      await deleteSegmentRow(b.id, orgB);
+      await deleteSegmentRow(a.id, { organizationId: orgA, tenantId: null });
+      await deleteSegmentRow(b.id, { organizationId: orgB, tenantId: null });
     });
   });
 
@@ -86,14 +94,27 @@ describe("Repository: segments — org scoping", () => {
     it("does not find another organization's segment", async () => {
       const created = await insertSegment({
         organizationId: orgA,
+        tenantId: null,
         name: "Find Me Only In Org A",
         condition,
       });
 
-      expect(await findSegment(created.id, orgB)).toBeNull();
-      expect((await findSegment(created.id, orgA))?.id).toBe(created.id);
+      expect(
+        await findSegment(created.id, { organizationId: orgB, tenantId: null })
+      ).toBeNull();
+      expect(
+        (
+          await findSegment(created.id, {
+            organizationId: orgA,
+            tenantId: null,
+          })
+        )?.id
+      ).toBe(created.id);
 
-      await deleteSegmentRow(created.id, orgA);
+      await deleteSegmentRow(created.id, {
+        organizationId: orgA,
+        tenantId: null,
+      });
     });
   });
 
@@ -101,14 +122,20 @@ describe("Repository: segments — org scoping", () => {
     it("scopes the new row to the organization it was created for", async () => {
       const created = await insertSegment({
         organizationId: orgA,
+        tenantId: null,
         name: "Scoped On Insert",
         condition,
       });
 
       expect(created.organizationId).toBe(orgA);
-      expect(await findSegment(created.id, orgB)).toBeNull();
+      expect(
+        await findSegment(created.id, { organizationId: orgB, tenantId: null })
+      ).toBeNull();
 
-      await deleteSegmentRow(created.id, orgA);
+      await deleteSegmentRow(created.id, {
+        organizationId: orgA,
+        tenantId: null,
+      });
     });
   });
 
@@ -116,34 +143,53 @@ describe("Repository: segments — org scoping", () => {
     it("does not update another organization's segment", async () => {
       const created = await insertSegment({
         organizationId: orgA,
+        tenantId: null,
         name: "Original Name",
         condition,
       });
 
-      const result = await updateSegmentFields(created.id, orgB, {
-        name: "Hijacked",
-      });
+      const result = await updateSegmentFields(
+        created.id,
+        { organizationId: orgB, tenantId: null },
+        {
+          name: "Hijacked",
+        }
+      );
       expect(result).toBeNull();
 
-      const unchanged = await findSegment(created.id, orgA);
+      const unchanged = await findSegment(created.id, {
+        organizationId: orgA,
+        tenantId: null,
+      });
       expect(unchanged?.name).toBe("Original Name");
 
-      await deleteSegmentRow(created.id, orgA);
+      await deleteSegmentRow(created.id, {
+        organizationId: orgA,
+        tenantId: null,
+      });
     });
 
     it("updates the row when scoped to the owning organization", async () => {
       const created = await insertSegment({
         organizationId: orgA,
+        tenantId: null,
         name: "Before Update",
         condition,
       });
 
-      const result = await updateSegmentFields(created.id, orgA, {
-        name: "After Update",
-      });
+      const result = await updateSegmentFields(
+        created.id,
+        { organizationId: orgA, tenantId: null },
+        {
+          name: "After Update",
+        }
+      );
       expect(result?.name).toBe("After Update");
 
-      await deleteSegmentRow(created.id, orgA);
+      await deleteSegmentRow(created.id, {
+        organizationId: orgA,
+        tenantId: null,
+      });
     });
   });
 
@@ -151,28 +197,43 @@ describe("Repository: segments — org scoping", () => {
     it("does not delete another organization's segment", async () => {
       const created = await insertSegment({
         organizationId: orgA,
+        tenantId: null,
         name: "Do Not Delete Me",
         condition,
       });
 
-      const deleted = await deleteSegmentRow(created.id, orgB);
+      const deleted = await deleteSegmentRow(created.id, {
+        organizationId: orgB,
+        tenantId: null,
+      });
       expect(deleted).toBe(false);
 
-      expect(await findSegment(created.id, orgA)).not.toBeNull();
+      expect(
+        await findSegment(created.id, { organizationId: orgA, tenantId: null })
+      ).not.toBeNull();
 
-      await deleteSegmentRow(created.id, orgA);
+      await deleteSegmentRow(created.id, {
+        organizationId: orgA,
+        tenantId: null,
+      });
     });
 
     it("deletes the row when scoped to the owning organization", async () => {
       const created = await insertSegment({
         organizationId: orgA,
+        tenantId: null,
         name: "Delete Me",
         condition,
       });
 
-      const deleted = await deleteSegmentRow(created.id, orgA);
+      const deleted = await deleteSegmentRow(created.id, {
+        organizationId: orgA,
+        tenantId: null,
+      });
       expect(deleted).toBe(true);
-      expect(await findSegment(created.id, orgA)).toBeNull();
+      expect(
+        await findSegment(created.id, { organizationId: orgA, tenantId: null })
+      ).toBeNull();
     });
   });
 
@@ -191,11 +252,17 @@ describe("Repository: segments — org scoping", () => {
         },
       ]);
 
-      const keysA = await listContactPropertyKeys(orgA);
+      const keysA = await listContactPropertyKeys({
+        organizationId: orgA,
+        tenantId: null,
+      });
       expect(keysA).toContain("onlyInOrgA");
       expect(keysA).not.toContain("onlyInOrgB");
 
-      const keysB = await listContactPropertyKeys(orgB);
+      const keysB = await listContactPropertyKeys({
+        organizationId: orgB,
+        tenantId: null,
+      });
       expect(keysB).toContain("onlyInOrgB");
       expect(keysB).not.toContain("onlyInOrgA");
     });
