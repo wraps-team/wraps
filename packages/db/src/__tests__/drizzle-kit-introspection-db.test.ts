@@ -6,8 +6,9 @@ import { db } from "../index";
 
 // drizzle-kit push reads the live database back with the queries in its
 // bin.cjs and diffs the result against the schema. patches/drizzle-kit@*.patch
-// fixes three of them, and the test database is what shows whether they still
-// read main's schema as unchanged. This runs the installed queries against it.
+// fixes four of them; this file runs the two that read a foreign key's index
+// and columns against the test database, which is what shows whether they
+// still read main's schema as unchanged.
 // A drizzle-kit bump that drops the patch (or a patch that stops applying) fails
 // here, not as a red "Push the schema to the per-run branch" in every CI job.
 const BIN = path.resolve(
@@ -30,6 +31,9 @@ const INDEX_FROM_CONSTRAINT =
   /`(SELECT\s+idx\.indexrelname(?:::text)? AS index_name[^`]*?group by [^`]*?;)`/g;
 const FOREIGN_KEYS =
   /`(SELECT\s+con\.contype(?:::text)? AS constraint_type[^`]*?con\.contype IN \('f'\)[^`]*?;)`/g;
+
+const KEY_ORDER =
+  /ORDER BY con\.conname, array_position\(con\.conkey, att\.attnum\)/;
 
 async function run<T>(query: string): Promise<T[]> {
   const result = await db.execute(sql.raw(query));
@@ -61,6 +65,8 @@ describe("drizzle-kit introspection reads the schema back unchanged", () => {
 
   it("reads a composite foreign key's columns in key order", async () => {
     for (const query of queries(FOREIGN_KEYS, "contact")) {
+      // Without it the rows can still come back in key order by chance.
+      expect(query).toMatch(KEY_ORDER);
       const rows = await run<{
         constraint_name: string;
         column_name: string;
