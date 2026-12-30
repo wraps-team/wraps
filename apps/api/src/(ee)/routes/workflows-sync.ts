@@ -13,9 +13,14 @@ import {
   awsAccount,
   db,
   eq,
+  findWorkflowBySlugAllTenants,
+  insertWorkflow,
+  listPushedWorkflows,
   organizationExtension,
+  ownScope,
   type TriggerConfig,
   template,
+  updateWorkflowFields,
   type WorkflowStep,
   type WorkflowTransition,
   type WorkflowTriggerType,
@@ -274,11 +279,20 @@ export const workflowsSyncRoutes = createAuthenticatedRoutes("/v1/workflows")
         body.steps as WorkflowStep[]
       );
 
-      const result = await upsertWorkflowFromCli(db, authContext, {
-        ...body,
-        steps: resolvedSteps,
-        transitions: body.transitions as WorkflowTransition[],
-      });
+      let result: UpsertResult;
+      try {
+        result = await upsertWorkflowFromCli(db, authContext, {
+          ...body,
+          steps: resolvedSteps,
+          transitions: body.transitions as WorkflowTransition[],
+        });
+      } catch (error) {
+        if (!(error instanceof WorkflowSlugTakenError)) {
+          throw error;
+        }
+        ctx.set.status = 422;
+        return { error: "slug_taken", message: error.message };
+      }
 
       if (result.conflict) {
         ctx.set.status = 409;
@@ -429,37 +443,46 @@ export const workflowsSyncRoutes = createAuthenticatedRoutes("/v1/workflows")
         return { error: "plan_required", message: triggerCheck.message };
       }
 
-      const written = await db.transaction(async (tx) => {
-        const settled = await Promise.allSettled(
-          body.workflows.map(async (wf) => {
-            const resolvedSteps = await resolveTemplateReferences(
-              tx,
-              authContext.organizationId,
-              wf.steps as WorkflowStep[]
-            );
-            return upsertWorkflowFromCli(tx, authContext, {
-              ...wf,
-              steps: resolvedSteps,
-              transitions: wf.transitions as WorkflowTransition[],
-            });
-          })
-        );
+      let written: UpsertResult[];
+      try {
+        written = await db.transaction(async (tx) => {
+          const settled = await Promise.allSettled(
+            body.workflows.map(async (wf) => {
+              const resolvedSteps = await resolveTemplateReferences(
+                tx,
+                authContext.organizationId,
+                wf.steps as WorkflowStep[]
+              );
+              return upsertWorkflowFromCli(tx, authContext, {
+                ...wf,
+                steps: resolvedSteps,
+                transitions: wf.transitions as WorkflowTransition[],
+              });
+            })
+          );
 
-        // If any rejected with unexpected errors, throw to rollback
-        const errors = settled.filter(
-          (s): s is PromiseRejectedResult => s.status === "rejected"
-        );
-        if (errors.length > 0) {
-          throw errors[0].reason;
+          // If any rejected with unexpected errors, throw to rollback
+          const errors = settled.filter(
+            (s): s is PromiseRejectedResult => s.status === "rejected"
+          );
+          if (errors.length > 0) {
+            throw errors[0].reason;
+          }
+
+          return settled
+            .filter(
+              (s): s is PromiseFulfilledResult<UpsertResult> =>
+                s.status === "fulfilled"
+            )
+            .map((s) => s.value);
+        });
+      } catch (error) {
+        if (!(error instanceof WorkflowSlugTakenError)) {
+          throw error;
         }
-
-        return settled
-          .filter(
-            (s): s is PromiseFulfilledResult<UpsertResult> =>
-              s.status === "fulfilled"
-          )
-          .map((s) => s.value);
-      });
+        ctx.set.status = 422;
+        return { error: "slug_taken", message: error.message };
+      }
 
       // EventBridge calls happen only after the transaction has committed.
       const results = await Promise.all(
@@ -585,29 +608,9 @@ export const workflowsSyncRoutes = createAuthenticatedRoutes("/v1/workflows")
       }
       const authContext = getAuth(ctx);
 
-      const workflows = await db
-        .select({
-          id: workflow.id,
-          slug: workflow.slug,
-          name: workflow.name,
-          description: workflow.description,
-          sourceTs: workflow.sourceTs,
-          sourceHash: workflow.sourceHash,
-          status: workflow.status,
-          triggerType: workflow.triggerType,
-          triggerConfig: workflow.triggerConfig,
-          steps: workflow.steps,
-          transitions: workflow.transitions,
-          updatedAt: workflow.updatedAt,
-          lastEditedFrom: workflow.lastEditedFrom,
-        })
-        .from(workflow)
-        .where(
-          and(
-            eq(workflow.organizationId, authContext.organizationId),
-            eq(workflow.pushedFromCli, true)
-          )
-        );
+      const workflows = await listPushedWorkflows(
+        ownScope(authContext.organizationId)
+      );
 
       return {
         workflows: workflows
@@ -759,15 +762,10 @@ export async function applyPushedSchedule(
     }
   }
 
-  await db
-    .update(workflow)
-    .set({ status: "draft", updatedAt: new Date() })
-    .where(
-      and(
-        eq(workflow.id, result.id),
-        eq(workflow.organizationId, authContext.organizationId)
-      )
-    );
+  await updateWorkflowFields(result.id, ownScope(authContext.organizationId), {
+    status: "draft",
+    updatedAt: new Date(),
+  });
   return { ...result, status: "draft", scheduleError };
 }
 
@@ -872,6 +870,19 @@ async function resolvePushAwsAccountId(
   return oldest?.id ?? null;
 }
 
+/**
+ * The slug belongs to a tenant's workflow. Both push routes answer 422, not 409:
+ * the CLI reads a 409 as a workflow edited on the dashboard and suggests --force.
+ */
+export class WorkflowSlugTakenError extends Error {
+  constructor(slug: string) {
+    super(
+      `A tenant's workflow already uses the slug "${slug}". Rename this workflow's file and push again.`
+    );
+    this.name = "WorkflowSlugTakenError";
+  }
+}
+
 export async function upsertWorkflowFromCli(
   tx: DbOrTx,
   authContext: AuthContext,
@@ -880,24 +891,17 @@ export async function upsertWorkflowFromCli(
   const now = new Date();
 
   // Check for existing workflow by (organizationId, slug)
-  const [existing] = await tx
-    .select({
-      id: workflow.id,
-      lastEditedFrom: workflow.lastEditedFrom,
-      updatedAt: workflow.updatedAt,
-      status: workflow.status,
-      awsAccountId: workflow.awsAccountId,
-      triggerType: workflow.triggerType,
-      triggerConfig: workflow.triggerConfig,
-    })
-    .from(workflow)
-    .where(
-      and(
-        eq(workflow.organizationId, authContext.organizationId),
-        eq(workflow.slug, body.slug)
-      )
-    )
-    .limit(1);
+  const existing = await findWorkflowBySlugAllTenants(
+    authContext.organizationId,
+    body.slug,
+    tx
+  );
+
+  // The CLI can't name a tenant, so a push never writes to a tenant's workflow,
+  // `force` or not.
+  if (existing?.tenantId) {
+    throw new WorkflowSlugTakenError(body.slug);
+  }
 
   if (existing) {
     // A workflow paused in the dashboard stays paused: resuming it is a
@@ -923,9 +927,10 @@ export async function upsertWorkflowFromCli(
     }
 
     // Update existing workflow (bump version since steps/transitions change)
-    await tx
-      .update(workflow)
-      .set({
+    await updateWorkflowFields(
+      existing.id,
+      ownScope(authContext.organizationId),
+      {
         name: body.name,
         description: body.description,
         sourceTs: body.sourceTs,
@@ -952,13 +957,9 @@ export async function upsertWorkflowFromCli(
         cliProjectPath: body.cliProjectPath,
         lastEditedFrom: "cli",
         updatedAt: now,
-      })
-      .where(
-        and(
-          eq(workflow.id, existing.id),
-          eq(workflow.organizationId, authContext.organizationId)
-        )
-      );
+      },
+      tx
+    );
 
     return {
       id: existing.id,
@@ -980,34 +981,41 @@ export async function upsertWorkflowFromCli(
   // Insert new workflow
   const targetStatus = body.draft ? "draft" : "enabled";
   const id = crypto.randomUUID();
-  await tx.insert(workflow).values({
-    id,
-    organizationId: authContext.organizationId,
-    awsAccountId: await resolvePushAwsAccountId(tx, authContext.organizationId),
-    name: body.name,
-    slug: body.slug,
-    description: body.description,
-    sourceTs: body.sourceTs,
-    sourceHash: body.sourceHash,
-    steps: body.steps,
-    transitions: body.transitions,
-    triggerType: body.triggerType as WorkflowTriggerType,
-    triggerConfig: body.triggerConfig ?? {},
-    allowReentry: body.settings?.allowReentry ?? false,
-    reentryDelaySeconds: body.settings?.reentryDelaySeconds,
-    maxConcurrentExecutions: body.settings?.maxConcurrentExecutions ?? 1000,
-    contactCooldownSeconds: body.settings?.contactCooldownSeconds,
-    defaultFrom: body.defaults?.from,
-    defaultFromName: body.defaults?.fromName,
-    defaultReplyTo: body.defaults?.replyTo,
-    defaultSenderId: body.defaults?.senderId,
-    status: targetStatus,
-    pushedFromCli: true,
-    lastPushedAt: now,
-    cliProjectPath: body.cliProjectPath,
-    lastEditedFrom: "cli",
-    createdBy: authContext.userId ?? undefined,
-  });
+  await insertWorkflow(
+    {
+      id,
+      organizationId: authContext.organizationId,
+      tenantId: null,
+      awsAccountId: await resolvePushAwsAccountId(
+        tx,
+        authContext.organizationId
+      ),
+      name: body.name,
+      slug: body.slug,
+      description: body.description,
+      sourceTs: body.sourceTs,
+      sourceHash: body.sourceHash,
+      steps: body.steps,
+      transitions: body.transitions,
+      triggerType: body.triggerType as WorkflowTriggerType,
+      triggerConfig: body.triggerConfig ?? {},
+      allowReentry: body.settings?.allowReentry ?? false,
+      reentryDelaySeconds: body.settings?.reentryDelaySeconds,
+      maxConcurrentExecutions: body.settings?.maxConcurrentExecutions ?? 1000,
+      contactCooldownSeconds: body.settings?.contactCooldownSeconds,
+      defaultFrom: body.defaults?.from,
+      defaultFromName: body.defaults?.fromName,
+      defaultReplyTo: body.defaults?.replyTo,
+      defaultSenderId: body.defaults?.senderId,
+      status: targetStatus,
+      pushedFromCli: true,
+      lastPushedAt: now,
+      cliProjectPath: body.cliProjectPath,
+      lastEditedFrom: "cli",
+      createdBy: authContext.userId ?? undefined,
+    },
+    tx
+  );
 
   return {
     id,

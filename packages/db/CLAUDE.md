@@ -63,14 +63,19 @@ its WHERE, which adds both conditions. `contact_event` and `workflow_execution` 
 `tenant_id`: keep their own `organization_id` condition and add `contactInScope(...)`, or
 `inScope(contact, scope)` in a join on `contact`. Use `contactInScope` in `db.select()`
 queries, not in a `db.query` where: Drizzle rewrites every column there to the queried table.
+A list of one workflow's executions instead joins the contact by id alone, checks its scope in
+the selected columns, and adds `exists (select 1 from workflow where id = $workflowId and
+<inScope(workflow, scope)>)`, which names no column of the outer query, so Postgres evaluates
+it once and not once per execution.
 
 `ownScopeForNow` is temporary: it marks a caller that doesn't know the row's tenant yet.
 Don't add a use.
 
-`tenant-scope-db.test.ts` lists every exported function of the ten modules it reads
+`tenant-scope-db.test.ts` lists every exported function of the twelve modules it reads
 (`contacts`, `contact-topics`, `topics`, `broadcasts`, `segments`, `events`,
-`template-delete-blockers`, `change-markers`, `references`, `segment-evaluator`). A new one
-fails there until you give it a case, or a reason why it takes no scope.
+`template-delete-blockers`, `change-markers`, `references`, `segment-evaluator`,
+`workflows`, `workflow-executions`). A new one fails there until you give it a case, or a
+reason why it takes no scope.
 
 ### 4. User FKs: set null for Authorship, cascade for Identity
 

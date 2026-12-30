@@ -466,6 +466,7 @@ export async function reconcileScheduleChains(): Promise<{
     );
   }
 
+  // All tenants: it repairs the schedules of every organization.
   // biome-ignore lint/plugin: privileged system Lambda; reconciles EventBridge schedules for all orgs' scheduled workflows by design.
   const workflows = await db
     .select({

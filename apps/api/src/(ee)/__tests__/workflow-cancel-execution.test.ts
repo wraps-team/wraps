@@ -174,7 +174,7 @@ describe("cancelWorkflowExecution", () => {
 
     const result = await cancelWorkflowExecution({
       executionId: exec.id,
-      organizationId: testOrg.id,
+      scope: { organizationId: testOrg.id, tenantId: null },
     });
 
     expect(result.success).toBe(false);
@@ -199,7 +199,7 @@ describe("cancelWorkflowExecution", () => {
 
     const result = await cancelWorkflowExecution({
       executionId: exec.id,
-      organizationId: testOrg.id,
+      scope: { organizationId: testOrg.id, tenantId: null },
     });
 
     expect(result.success).toBe(false);
@@ -222,7 +222,7 @@ describe("cancelWorkflowExecution", () => {
 
     const result = await cancelWorkflowExecution({
       executionId: exec.id,
-      organizationId: testOrg.id,
+      scope: { organizationId: testOrg.id, tenantId: null },
     });
 
     expect(result.success).toBe(false);
@@ -232,7 +232,7 @@ describe("cancelWorkflowExecution", () => {
   it("should return error for non-existent execution", async () => {
     const result = await cancelWorkflowExecution({
       executionId: "nonexistent-id",
-      organizationId: testOrg.id,
+      scope: { organizationId: testOrg.id, tenantId: null },
     });
 
     expect(result.success).toBe(false);
@@ -254,7 +254,7 @@ describe("cancelWorkflowExecution", () => {
 
     const result = await cancelWorkflowExecution({
       executionId: exec.id,
-      organizationId: "different-org-id",
+      scope: { organizationId: "different-org-id", tenantId: null },
     });
 
     expect(result.success).toBe(false);
@@ -283,7 +283,7 @@ describe("cancelWorkflowExecution", () => {
 
     const result = await cancelWorkflowExecution({
       executionId: exec.id,
-      organizationId: testOrg.id,
+      scope: { organizationId: testOrg.id, tenantId: null },
     });
 
     expect(result.success).toBe(true);
@@ -329,7 +329,7 @@ describe("cancelWorkflowExecution", () => {
 
     const result = await cancelWorkflowExecution({
       executionId: exec.id,
-      organizationId: testOrg.id,
+      scope: { organizationId: testOrg.id, tenantId: null },
     });
 
     expect(result.success).toBe(true);
@@ -359,7 +359,7 @@ describe("cancelWorkflowExecution", () => {
 
     const result = await cancelWorkflowExecution({
       executionId: exec.id,
-      organizationId: testOrg.id,
+      scope: { organizationId: testOrg.id, tenantId: null },
     });
 
     expect(result.success).toBe(true);
@@ -386,7 +386,7 @@ describe("cancelWorkflowExecution", () => {
 
     const result = await cancelWorkflowExecution({
       executionId: exec.id,
-      organizationId: testOrg.id,
+      scope: { organizationId: testOrg.id, tenantId: null },
     });
 
     expect(result.success).toBe(true);
@@ -421,11 +421,11 @@ describe("cancelWorkflowExecution", () => {
     const [r1, r2] = await Promise.all([
       cancelWorkflowExecution({
         executionId: exec.id,
-        organizationId: testOrg.id,
+        scope: { organizationId: testOrg.id, tenantId: null },
       }),
       cancelWorkflowExecution({
         executionId: exec.id,
-        organizationId: testOrg.id,
+        scope: { organizationId: testOrg.id, tenantId: null },
       }),
     ]);
 
