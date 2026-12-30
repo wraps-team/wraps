@@ -188,6 +188,15 @@ export function parsePulumiError(error: Error): {
     return { code: "IAM_PERMISSION_DENIED" };
   }
 
+  // The reply-threading secret exists in SSM but not in the stack's state. The
+  // create refuses to replace it (`infrastructure/resources/reply-secret.ts`).
+  if (
+    message.includes("ParameterAlreadyExists") &&
+    message.includes("/wraps/email/reply-secret/")
+  ) {
+    return { code: "REPLY_SECRET_UNMANAGED" };
+  }
+
   // Check for resource conflict (already exists)
   if (
     message.includes("AlreadyExists") ||
@@ -688,6 +697,8 @@ function pulumiErrorToWrapsError(
   originalMessage?: string
 ): WrapsError {
   switch (code) {
+    case "REPLY_SECRET_UNMANAGED":
+      return errors.replySecretUnmanaged();
     case "RESOURCE_CONFLICT":
       return errors.resourceConflict(
         resourceName || "unknown resource",
@@ -1475,6 +1486,14 @@ export const errors = {
       "RESOURCE_CONFLICT",
       "Existing Wraps resources were found in your AWS account.\n\nTo diagnose and clean up:\n  wraps email doctor --cleanup\n\nThen retry your deployment.",
       "https://wraps.dev/docs/guides/aws-setup/troubleshooting"
+    ),
+
+  replySecretUnmanaged: () =>
+    new WrapsError(
+      "A reply-threading secret exists in SSM, but the email stack doesn't manage it",
+      "REPLY_SECRET_UNMANAGED",
+      "The deploy stopped instead of replacing a signing key that may be in use. Find the parameter name with:\n  wraps email reply status --region <region>\n\nSave its value in a file only you can read:\n  (umask 077; aws ssm get-parameter --name <name> --region <region> --with-decryption --query Parameter.Value --output text > reply-secret.json)\n\nCheck that reply-secret.json holds the secret. Without it, signed reply addresses stop verifying. Then delete the parameter:\n  aws ssm delete-parameter --name <name> --region <region>\n\nRun your deploy again, then put the value back:\n  aws ssm put-parameter --name <name> --region <region> --type SecureString --overwrite --value file://reply-secret.json\n\nThen delete reply-secret.json.",
+      "https://wraps.dev/docs/guides/reply-threading"
     ),
 
   // Templates-as-code errors

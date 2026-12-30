@@ -1113,6 +1113,58 @@ describe("parsePulumiError", () => {
     expect(result.code).toBe("PULUMI_ERROR");
   });
 
+  describe("reply-threading secret that the stack doesn't manage", () => {
+    // Real text from the AWS provider (7.39.0), with a placeholder RequestID.
+    const providerError = (parameter: string) =>
+      `error:   sdk-v2/provider2.go:571: sdk.helper_schema: creating SSM Parameter (${parameter}): operation error SSM: PutParameter, https response error StatusCode: 400, RequestID: 00000000-0000-0000-0000-000000000000, ParameterAlreadyExists: The parameter already exists. To overwrite this value, set the overwrite option in the request to true.: provider=aws@7.39.0`;
+
+    it("gets its own code instead of RESOURCE_CONFLICT", () => {
+      const result = parsePulumiError(
+        new Error(providerError("/wraps/email/reply-secret/example.com"))
+      );
+      expect(result).toEqual({ code: "REPLY_SECRET_UNMANAGED" });
+    });
+
+    it("leaves any other existing parameter as RESOURCE_CONFLICT", () => {
+      const result = parsePulumiError(
+        new Error(providerError("/wraps/other/example.com"))
+      );
+      expect(result.code).toBe("RESOURCE_CONFLICT");
+    });
+
+    it("tells the user to save the secret, owner-readable only, before deleting it", () => {
+      setJsonMode(true);
+      const log = vi.spyOn(console, "log").mockImplementation(() => {});
+      try {
+        // `email config` and `email upgrade` rethrow with this prefix.
+        handleCLIError(
+          new Error(
+            `Pulumi update failed: ${providerError("/wraps/email/reply-secret/example.com")}`
+          ),
+          "email:config"
+        );
+        const { error } = JSON.parse(log.mock.calls[0][0] as string);
+        const steps = [
+          "wraps email reply status",
+          "(umask 077; aws ssm get-parameter",
+          "aws ssm delete-parameter",
+          "Run your deploy again",
+          "aws ssm put-parameter",
+          "delete reply-secret.json",
+        ].map((step) => error.suggestion.indexOf(step));
+
+        expect(error.code).toBe("PULUMI_REPLY_SECRET_UNMANAGED");
+        expect(steps).not.toContain(-1);
+        expect(steps).toEqual([...steps].sort((a, b) => a - b));
+        expect(error.suggestion).not.toContain("doctor --cleanup");
+      } finally {
+        log.mockRestore();
+        setJsonMode(false);
+        process.exitCode = undefined;
+      }
+    });
+  });
+
   it("should detect RESOURCE_CONFLICT when message contains AlreadyExists", () => {
     const error = new Error(
       "error creating 'wraps-email-config-set' (aws:ses/configurationSet:ConfigurationSet): EntityAlreadyExists: Configuration set wraps-email-config-set already exists"
