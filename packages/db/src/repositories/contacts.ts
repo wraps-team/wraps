@@ -646,8 +646,7 @@ function resolveContactOrderBy(sort?: ContactSort) {
 }
 
 /**
- * Leaves out a contact's link to a topic of another scope: no constraint on
- * `contact_topic` keeps the two in one scope.
+ * Leaves out a contact's link to a topic of another scope.
  */
 function topicInScope(topicIdColumn: AnyColumn, scope: TenantScope): SQL {
   return exists(
