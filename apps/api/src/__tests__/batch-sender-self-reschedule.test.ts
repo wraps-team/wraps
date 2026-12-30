@@ -10,6 +10,7 @@
 
 import type { SQSEvent } from "aws-lambda";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { withBroadcastQueries } from "./__helpers__/broadcast-queries";
 import {
   makeMockContext,
   makeSqsRecordAttributes,
@@ -103,6 +104,7 @@ let batchResultFactory: () => unknown[] = () => [
   {
     id: "batch-1",
     organizationId: "org-1",
+    tenantId: null,
     status: "processing",
     audienceType: "all",
     topicId: null,
@@ -149,7 +151,7 @@ vi.mock("@wraps/db", async () => {
     };
   }
 
-  return {
+  return withBroadcastQueries({
     ...actual,
     db: {
       select: vi.fn().mockImplementation(() => ({
@@ -202,7 +204,7 @@ vi.mock("@wraps/db", async () => {
       }),
     },
     sql: (...args: unknown[]) => args,
-  };
+  });
 });
 
 process.env.BATCH_QUEUE_URL = "https://sqs.us-east-1.amazonaws.com/queue";
@@ -255,6 +257,7 @@ describe("batch-sender self-reschedule", () => {
       {
         id: "batch-1",
         organizationId: "org-1",
+        tenantId: null,
         status: "processing",
         audienceType: "all",
         topicId: null,
@@ -359,6 +362,7 @@ describe("batch-sender self-reschedule", () => {
       {
         id: "batch-1",
         organizationId: "org-1",
+        tenantId: null,
         status: "cancelled",
         audienceType: "all",
         topicId: null,

@@ -7,6 +7,7 @@
 
 import type { FilterCondition } from "@wraps/db";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { withBroadcastQueries } from "./__helpers__/broadcast-queries";
 
 // Track calls for assertions
 let segmentQueryResult: unknown[] = [];
@@ -17,30 +18,19 @@ let contactQueried = false;
 vi.mock("@wraps/db", async () => {
   const actual = await vi.importActual("@wraps/db");
 
-  return {
+  return withBroadcastQueries({
     ...actual,
     db: {
-      select: vi.fn().mockReturnValue({
-        from: vi.fn().mockImplementation((table: unknown) => {
-          const tableName =
-            table &&
-            typeof table === "object" &&
-            Symbol.for("drizzle:Name") in table
-              ? (table as Record<symbol, string>)[Symbol.for("drizzle:Name")]
-              : typeof table === "object" && table !== null && "_" in table
-                ? (table as { _: { name: string } })._.name
-                : "unknown";
-
-          if (tableName === "segment") {
+      query: {
+        segment: {
+          findFirst: vi.fn().mockImplementation(() => {
             segmentQueried = true;
-            // Segment query: .select().from(segment).where() — returns array directly
-            return {
-              where: vi
-                .fn()
-                .mockImplementation(() => Promise.resolve(segmentQueryResult)),
-            };
-          }
-
+            return Promise.resolve(segmentQueryResult[0]);
+          }),
+        },
+      },
+      select: vi.fn().mockReturnValue({
+        from: vi.fn().mockImplementation(() => {
           contactQueried = true;
           // Contact query: .select().from(contact).where().orderBy().limit()
           return {
@@ -65,7 +55,7 @@ vi.mock("@wraps/db", async () => {
         values: vi.fn().mockReturnThis(),
       }),
     },
-  };
+  });
 });
 
 vi.mock("../lib/unsubscribe-token", () => ({
@@ -127,10 +117,15 @@ describe("getContactsChunk - segment filtering", () => {
       },
     ];
 
-    const result = await getContactsChunk("org-123", "email", 100, {
-      audienceType: "segment",
-      segmentId: "seg-1",
-    });
+    const result = await getContactsChunk(
+      { organizationId: "org-123", tenantId: null },
+      "email",
+      100,
+      {
+        audienceType: "segment",
+        segmentId: "seg-1",
+      }
+    );
 
     // Should have queried the segment table
     expect(segmentQueried).toBe(true);
@@ -144,10 +139,15 @@ describe("getContactsChunk - segment filtering", () => {
   it("returns empty array when segment not found", async () => {
     segmentQueryResult = [];
 
-    const result = await getContactsChunk("org-123", "email", 100, {
-      audienceType: "segment",
-      segmentId: "seg-missing",
-    });
+    const result = await getContactsChunk(
+      { organizationId: "org-123", tenantId: null },
+      "email",
+      100,
+      {
+        audienceType: "segment",
+        segmentId: "seg-missing",
+      }
+    );
 
     // Should have queried the segment table
     expect(segmentQueried).toBe(true);
@@ -182,10 +182,15 @@ describe("getContactsChunk - segment filtering", () => {
       },
     ];
 
-    const result = await getContactsChunk("org-123", "email", 100, {
-      audienceType: "segment",
-      segmentId: "seg-unknown",
-    });
+    const result = await getContactsChunk(
+      { organizationId: "org-123", tenantId: null },
+      "email",
+      100,
+      {
+        audienceType: "segment",
+        segmentId: "seg-unknown",
+      }
+    );
 
     expect(segmentQueried).toBe(true);
     expect(contactQueried).toBe(false);
@@ -214,10 +219,15 @@ describe("getContactsChunk - segment filtering", () => {
       },
     ];
 
-    const result = await getContactsChunk("org-123", "email", 100, {
-      audienceType: "segment",
-      segmentId: "seg-bad-bucket",
-    });
+    const result = await getContactsChunk(
+      { organizationId: "org-123", tenantId: null },
+      "email",
+      100,
+      {
+        audienceType: "segment",
+        segmentId: "seg-bad-bucket",
+      }
+    );
 
     expect(contactQueried).toBe(false);
     expect(result).toEqual([]);
@@ -237,9 +247,14 @@ describe("getContactsChunk - segment filtering", () => {
       },
     ];
 
-    const result = await getContactsChunk("org-123", "email", 100, {
-      audienceType: "all",
-    });
+    const result = await getContactsChunk(
+      { organizationId: "org-123", tenantId: null },
+      "email",
+      100,
+      {
+        audienceType: "all",
+      }
+    );
 
     expect(segmentQueried).toBe(false);
     expect(result).toHaveLength(1);

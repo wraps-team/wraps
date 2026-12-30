@@ -354,7 +354,7 @@ describe("getContactsChunk bound by createdBefore", () => {
     );
 
     const result = await getContactsChunk(
-      orgId,
+      { organizationId: orgId, tenantId: null },
       "email",
       50,
       { audienceType: "all", createdBefore: snapshot },
@@ -381,7 +381,7 @@ describe("getContactsChunk bound by createdBefore", () => {
     // "Chunk 0": snapshot the audience now, fetch a small page (limit 1).
     const snapshot = new Date();
     const chunk0 = await getContactsChunk(
-      orgId,
+      { organizationId: orgId, tenantId: null },
       "email",
       1,
       { audienceType: "all", createdBefore: snapshot },
@@ -397,7 +397,7 @@ describe("getContactsChunk bound by createdBefore", () => {
 
     // "Next chunk": same snapshot, paginate from the cursor.
     const chunk1 = await getContactsChunk(
-      orgId,
+      { organizationId: orgId, tenantId: null },
       "email",
       50,
       { audienceType: "all", createdBefore: snapshot },

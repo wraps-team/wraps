@@ -63,6 +63,8 @@ its WHERE, which adds both conditions. `contact_event` and `workflow_execution` 
 `tenant_id`: keep their own `organization_id` condition and add `contactInScope(...)`, or
 `inScope(contact, scope)` in a join on `contact`. Use `contactInScope` in `db.select()`
 queries, not in a `db.query` where: Drizzle rewrites every column there to the queried table.
+A queue job names a broadcast but no tenant: load the row with `findBroadcastWithTenant` and
+build the scope from it.
 
 `ownScopeForNow` is temporary: it marks a caller that doesn't know the row's tenant yet.
 Don't add a use.

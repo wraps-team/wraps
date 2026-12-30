@@ -45,7 +45,12 @@ import {
   withMonitor,
   wrapHandler,
 } from "@sentry/aws-serverless";
-import { batchSend, closeDbConnection, db } from "@wraps/db";
+import {
+  batchSend,
+  closeDbConnection,
+  db,
+  recordBroadcastReap,
+} from "@wraps/db";
 import type { Handler } from "aws-lambda";
 import { and, eq, isNotNull, isNull, lt, or, sql } from "drizzle-orm";
 import { awsDefaults } from "../lib/aws-defaults";
@@ -119,12 +124,14 @@ export async function runBroadcastReaper(
   // double-enqueueing one is worse than waiting for its next cycle to stamp
   // the heartbeat.
   //
+  // All tenants: a stalled broadcast is revived whoever owns it.
   // baseline:allow-unscoped — privileged system Lambda; sweeps all orgs by design
   // biome-ignore lint/plugin: privileged system Lambda; sweeps all orgs by design (see baseline:allow-unscoped above)
   const candidates = await dbClient
     .select({
       id: batchSend.id,
       organizationId: batchSend.organizationId,
+      tenantId: batchSend.tenantId,
       awsAccountId: batchSend.awsAccountId,
       channel: batchSend.channel,
       lastChunkIndex: batchSend.lastChunkIndex,
@@ -214,23 +221,15 @@ export async function runBroadcastReaper(
       // Audit trail lands BEFORE the enqueue. If the enqueue then fails we have
       // a record of the attempt and the next sweep retries; if we wrote it
       // after, a crash in between would revive the chain with no trace of why.
-      await dbClient
-        .update(batchSend)
-        .set({
-          errorDetails: {
-            ...existingDetails,
-            chunksReaped: [...existingReaped, entry],
-          },
-        })
-        .where(
-          and(
-            eq(batchSend.id, batch.id),
-            eq(batchSend.organizationId, batch.organizationId),
-            // Lost race with a late delivery or an operator resume: the batch
-            // moved on and no longer needs reviving.
-            eq(batchSend.status, "processing")
-          )
-        );
+      await recordBroadcastReap(
+        batch.id,
+        { organizationId: batch.organizationId, tenantId: batch.tenantId },
+        {
+          ...existingDetails,
+          chunksReaped: [...existingReaped, entry],
+        },
+        dbClient
+      );
 
       await deps.enqueue({
         batchId: batch.id,

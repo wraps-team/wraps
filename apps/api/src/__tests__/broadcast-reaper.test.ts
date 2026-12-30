@@ -47,6 +47,7 @@ const {
 type Row = {
   id: string;
   organizationId: string;
+  tenantId: string | null;
   awsAccountId: string | null;
   channel: string;
   lastChunkIndex: number | null;
@@ -61,6 +62,7 @@ function makeRow(overrides: Partial<Row> = {}): Row {
   return {
     id: "batch-1",
     organizationId: "org-1",
+    tenantId: null,
     awsAccountId: "aws-1",
     channel: "email",
     lastChunkIndex: 15,

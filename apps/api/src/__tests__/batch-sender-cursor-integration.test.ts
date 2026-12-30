@@ -6,6 +6,7 @@
  */
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { withBroadcastQueries } from "./__helpers__/broadcast-queries";
 import { makeMockContext } from "./__helpers__/lambda-context";
 
 // Capture SQS SendMessageCommand calls
@@ -93,7 +94,7 @@ const countBroadcastRecipientsMock = vi.fn().mockResolvedValue(100);
 vi.mock("@wraps/db", async () => {
   const actual = await vi.importActual("@wraps/db");
 
-  return {
+  return withBroadcastQueries({
     ...actual,
     countBroadcastRecipients: countBroadcastRecipientsMock,
     db: {
@@ -116,6 +117,7 @@ vi.mock("@wraps/db", async () => {
               {
                 id: "batch-1",
                 organizationId: "org-1",
+                tenantId: null,
                 status: "pending",
                 audienceType: "all",
                 topicId: null,
@@ -219,7 +221,7 @@ vi.mock("@wraps/db", async () => {
       }),
     },
     sql: (...args: unknown[]) => args,
-  };
+  });
 });
 
 vi.mock("../services/credentials", () => ({
@@ -333,6 +335,7 @@ describe("processJob cursor passing", () => {
                 {
                   id: "batch-1",
                   organizationId: "org-1",
+                  tenantId: null,
                   status: "processing",
                   audienceType: "all",
                   topicId: null,
@@ -450,6 +453,7 @@ describe("processJob cursor passing", () => {
                 {
                   id: "batch-1",
                   organizationId: "org-1",
+                  tenantId: null,
                   status: "processing",
                   audienceType: "all",
                   topicId: null,
@@ -518,6 +522,7 @@ describe("processJob cursor passing", () => {
                 {
                   id: "batch-1",
                   organizationId: "org-1",
+                  tenantId: null,
                   status: "pending",
                   audienceType: "all",
                   topicId: null,

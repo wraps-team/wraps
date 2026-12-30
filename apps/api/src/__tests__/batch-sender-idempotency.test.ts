@@ -12,6 +12,7 @@
  */
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { withBroadcastQueries } from "./__helpers__/broadcast-queries";
 import {
   makeMockContext,
   makeSqsRecordAttributes,
@@ -157,7 +158,7 @@ vi.mock("@wraps/db", async () => {
     return obj;
   }
 
-  return {
+  return withBroadcastQueries({
     ...actual,
     db: {
       select: vi.fn().mockImplementation(() => {
@@ -212,7 +213,7 @@ vi.mock("@wraps/db", async () => {
     get inArray() {
       return actual.inArray;
     },
-  };
+  });
 });
 
 process.env.BATCH_QUEUE_URL =
@@ -231,6 +232,7 @@ function makeBatch(overrides: Record<string, unknown> = {}) {
   return {
     id: "batch-1",
     organizationId: "org-1",
+    tenantId: null,
     status: "queued",
     audienceType: "all",
     topicId: null,

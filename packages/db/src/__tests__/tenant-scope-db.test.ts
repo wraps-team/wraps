@@ -96,6 +96,7 @@ function rowsFor(label: string, eventCount: number) {
     segmentId: crypto.randomUUID(),
     draftId: crypto.randomUUID(),
     scheduledId: crypto.randomUUID(),
+    processingId: crypto.randomUUID(),
     messageId: crypto.randomUUID(),
     workflowId: crypto.randomUUID(),
     executionId: crypto.randomUUID(),
@@ -164,6 +165,7 @@ async function insertRows({ scope, rows }: Owner): Promise<void> {
       status: "scheduled",
       segmentId: rows.segmentId,
     },
+    { ...scope, id: rows.processingId, name: rows.name, status: "processing" },
   ]);
   await db.insert(messageSend).values({
     id: rows.messageId,
@@ -241,7 +243,8 @@ type PerValue = {
 const ids = (rows: { id: string }[]) => rows.map((row) => row.id).sort();
 const idOf = (row: { id: string } | null | undefined) => row?.id ?? null;
 const bothContacts = (own: Rows) => [own.contactId, own.suppressedId].sort();
-const bothBroadcasts = (own: Rows) => [own.draftId, own.scheduledId].sort();
+const allBroadcasts = (own: Rows) =>
+  [own.draftId, own.scheduledId, own.processingId].sort();
 const toSegment = (row: Rows) => ({
   audienceType: "segment" as const,
   segmentId: row.segmentId,
@@ -412,6 +415,13 @@ const scoped: Record<string, PerScope | PerValue> = {
     finds: (row) => row.contactId,
     misses: null,
   },
+  recordEmailSentToContacts: {
+    call: (row, scope, client) =>
+      contacts.recordEmailSentToContacts([row.contactId], scope, client),
+    finds: () => undefined,
+    misses: undefined,
+    changes: (row) => row.contactId,
+  },
 
   // contact-topics
   listContactTopics: {
@@ -536,7 +546,7 @@ const scoped: Record<string, PerScope | PerValue> = {
       const result = await broadcasts.listBroadcasts(scope, {});
       return { ids: ids(result.batches), total: result.total };
     },
-    returns: (own) => ({ ids: bothBroadcasts(own), total: 2 }),
+    returns: (own) => ({ ids: allBroadcasts(own), total: 3 }),
   },
   promoteBroadcast: {
     call: async (row, scope, client) =>
@@ -696,6 +706,78 @@ const scoped: Record<string, PerScope | PerValue> = {
   listSegmentsForBroadcast: {
     read: (scope) => broadcasts.listSegmentsForBroadcast(scope),
     returns: (own) => [{ id: own.segmentId, name: own.name, memberCount: 1 }],
+  },
+  findBroadcastSummary: {
+    call: async (row, scope) =>
+      (await broadcasts.findBroadcastSummary(row.draftId, scope))?.name ?? null,
+    finds: (row) => row.name,
+    misses: null,
+  },
+  setBroadcastStatus: {
+    call: (row, scope, client) =>
+      broadcasts.setBroadcastStatus(
+        row.scheduledId,
+        scope,
+        { status: "processing" },
+        client
+      ),
+    finds: () => undefined,
+    misses: undefined,
+    changes: (row) => row.scheduledId,
+  },
+  updateBroadcastProgress: {
+    call: (row, scope, client) =>
+      broadcasts.updateBroadcastProgress(
+        row.scheduledId,
+        scope,
+        { lastChunkIndex: 1 },
+        client
+      ),
+    finds: () => undefined,
+    misses: undefined,
+    changes: (row) => row.scheduledId,
+  },
+  recordBroadcastReap: {
+    call: (row, scope, client) =>
+      broadcasts.recordBroadcastReap(
+        row.processingId,
+        scope,
+        { chunksReaped: [] },
+        client
+      ),
+    finds: () => undefined,
+    misses: undefined,
+    changes: (row) => row.processingId,
+  },
+  listAudienceChunk: {
+    // A chunk is a list: keep only the contact of the row it was called with.
+    call: async (row, scope) => {
+      const chunks = await Promise.all(
+        [
+          { filter: { audienceType: "all" as const } },
+          {
+            filter: { audienceType: "topic" as const, topicId: row.topicId },
+          },
+          { filter: toSegment(row) },
+          { filter: { audienceType: "all" as const }, cursor: { id: "0" } },
+        ].map((options) =>
+          broadcasts.listAudienceChunk(scope, "email", {
+            limit: 50,
+            ...options,
+          })
+        )
+      );
+      return chunks.map((chunk) =>
+        ids(chunk).filter((id) => id === row.contactId)
+      );
+    },
+    finds: (row) => [
+      [row.contactId],
+      [row.contactId],
+      [row.contactId],
+      [row.contactId],
+    ],
+    misses: [[], [], [], []],
   },
 
   // segments
@@ -911,6 +993,8 @@ const TEMPLATE_IN_USE =
 const OTHER_TABLE = "reads `aws_account` or `template`, not a tenant's table";
 const SCOPED_IDS = "takes ids the caller got from a scoped lookup";
 const SCOPED_CONTACT = "the row names a contact the caller found in its scope";
+const RETURNS_TENANT =
+  "returns the row's tenant, so the caller can build the scope";
 const NO_QUERY = "runs no query";
 
 const exempt: Record<string, string> = {
@@ -921,8 +1005,8 @@ const exempt: Record<string, string> = {
   insertDraftBroadcast: REQUIRED_FIELD,
   insertSegment: REQUIRED_FIELD,
 
-  findContactWithTenant:
-    "returns the row's tenant, so the caller can build the scope",
+  findContactWithTenant: RETURNS_TENANT,
+  findBroadcastWithTenant: RETURNS_TENANT,
   sumInFlightBroadcastRecipients: "SES's sending limit is per AWS account",
   findBlockingBroadcasts: TEMPLATE_IN_USE,
   findBlockingWorkflows: TEMPLATE_IN_USE,
