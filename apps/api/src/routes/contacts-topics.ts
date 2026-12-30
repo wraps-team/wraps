@@ -5,17 +5,16 @@
  */
 
 import {
-  contact,
   contactTopic,
   db,
   eq,
   fetchTopicsForSubscription,
+  findContactById,
+  listContactTopics,
   ownScope,
   resolveTopicSlugs,
-  topic,
 } from "@wraps/db";
 import { sendTopicConfirmationEmail } from "@wraps/email";
-import { and } from "drizzle-orm";
 import { t } from "elysia";
 
 import { log } from "../lib/logger";
@@ -46,17 +45,10 @@ export const contactsTopicsRoutes = createAuthenticatedRoutes("/v1/contacts")
       const { params, body } = ctx;
       const authContext = getAuth(ctx);
 
+      const scope = ownScope(authContext.organizationId);
+
       // Check contact exists
-      const [existing] = await db
-        .select({ id: contact.id })
-        .from(contact)
-        .where(
-          and(
-            eq(contact.id, params.id),
-            eq(contact.organizationId, authContext.organizationId)
-          )
-        )
-        .limit(1);
+      const existing = await findContactById(params.id, scope);
 
       if (!existing) {
         ctx.set.status = 404;
@@ -78,10 +70,7 @@ export const contactsTopicsRoutes = createAuthenticatedRoutes("/v1/contacts")
       // Resolve topic slugs to IDs if provided
       let topicIds = body.topicIds || [];
       if (body.topicSlugs && body.topicSlugs.length > 0) {
-        const resolvedIds = await resolveTopicSlugs(
-          body.topicSlugs,
-          ownScope(authContext.organizationId)
-        );
+        const resolvedIds = await resolveTopicSlugs(body.topicSlugs, scope);
         topicIds = [...topicIds, ...resolvedIds];
       }
       // contact_topic is keyed by (contactId, topicId), and the narrowing below
@@ -94,22 +83,7 @@ export const contactsTopicsRoutes = createAuthenticatedRoutes("/v1/contacts")
       topicIds = [...new Set(topicIds)];
 
       // Get existing subscriptions to preserve confirmation dates and for event emission
-      const existingSubscriptions = await db
-        .select({
-          topicId: contactTopic.topicId,
-          topicName: topic.name,
-          status: contactTopic.status,
-          confirmedAt: contactTopic.confirmedAt,
-        })
-        .from(contactTopic)
-        .innerJoin(
-          topic,
-          and(
-            eq(topic.id, contactTopic.topicId),
-            eq(topic.organizationId, authContext.organizationId)
-          )
-        )
-        .where(eq(contactTopic.contactId, params.id));
+      const existingSubscriptions = await listContactTopics(params.id, scope);
 
       const existingTopicIds = new Set(
         existingSubscriptions.map((s) => s.topicId)
@@ -128,22 +102,11 @@ export const contactsTopicsRoutes = createAuthenticatedRoutes("/v1/contacts")
       const pendingTopics: string[] = [];
       if (topicIds.length > 0) {
         // Get topic info to check for double opt-in (org-scoped helper)
-        const topicInfos = await fetchTopicsForSubscription(
-          topicIds,
-          ownScope(authContext.organizationId)
-        );
+        const topicInfos = await fetchTopicsForSubscription(topicIds, scope);
 
         const topicMap = new Map(topicInfos.map((t) => [t.id, t]));
         const ownedTopicIds = topicIds.filter((id) => topicMap.has(id));
         const now = new Date();
-
-        // Get contact email for confirmation emails
-        // biome-ignore lint/plugin: params.id was already verified to belong to authContext.organizationId by the "Check contact exists" lookup above.
-        const [contactData] = await db
-          .select({ email: contact.email })
-          .from(contact)
-          .where(eq(contact.id, params.id))
-          .limit(1);
 
         const rows = ownedTopicIds.map((topicId) => {
           const topicInfo = topicMap.get(topicId)!;
@@ -185,7 +148,8 @@ export const contactsTopicsRoutes = createAuthenticatedRoutes("/v1/contacts")
         });
 
         // Send confirmation emails for newly pending topics
-        if (pendingTopics.length > 0 && contactData?.email) {
+        const contactEmail = existing.email;
+        if (pendingTopics.length > 0 && contactEmail) {
           await Promise.all(
             pendingTopics.map(async (topicId) => {
               const topicInfo = topicMap.get(topicId);
@@ -193,7 +157,7 @@ export const contactsTopicsRoutes = createAuthenticatedRoutes("/v1/contacts")
                 try {
                   await sendTopicConfirmationEmail({
                     contactId: params.id,
-                    contactEmail: contactData.email!,
+                    contactEmail,
                     topicId,
                     topicName: topicInfo.name,
                     topicDescription: topicInfo.description,
@@ -286,26 +250,13 @@ export const contactsTopicsRoutes = createAuthenticatedRoutes("/v1/contacts")
       }
 
       // Get updated topics to return
-      const updatedTopics = await db
-        .select({
-          topicId: contactTopic.topicId,
-          topicName: topic.name,
-          status: contactTopic.status,
-          subscribedAt: contactTopic.subscribedAt,
-        })
-        .from(contactTopic)
-        .innerJoin(
-          topic,
-          and(
-            eq(topic.id, contactTopic.topicId),
-            eq(topic.organizationId, authContext.organizationId)
-          )
-        )
-        .where(eq(contactTopic.contactId, params.id));
+      const updatedTopics = await listContactTopics(params.id, scope);
 
       return {
         topics: updatedTopics.map((t) => ({
-          ...t,
+          topicId: t.topicId,
+          topicName: t.topicName,
+          status: t.status,
           subscribedAt: t.subscribedAt?.toISOString() ?? null,
         })),
         pendingTopics: pendingTopics.length > 0 ? pendingTopics : undefined,
