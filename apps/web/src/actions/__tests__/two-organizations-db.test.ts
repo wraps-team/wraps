@@ -424,8 +424,8 @@ type Row = {
    * A's own account. Every other rule holds.
    */
   forwards?: true;
-  /** With a field it doesn't take, the action may refuse: the row says why. */
-  refusesFields?: true;
+  /** The fields it doesn't take that it refuses: the row says why. */
+  refusesFields?: readonly ("organizationId" | "id")[];
   /** The control is signed in as the person A invited: A's owner is a member. */
   asInvitee?: true;
   /** The one value of B's that the answer shows, on purpose. */
@@ -800,7 +800,7 @@ const ACTION_ROWS: Record<string, Row | Row[]> = {
     names: true,
     needsAws: true,
     forwards: true,
-    refusesFields: true,
+    refusesFields: ["organizationId"],
     args: (_own, other, org) => [
       null,
       formOf({
@@ -1483,9 +1483,6 @@ const ACTION_ROWS: Record<string, Row | Row[]> = {
     },
   ],
 
-  // A condition stores a topic id as sent, on purpose: it is only ever read
-  // inside the organization's own contacts, which the preview row checks. So
-  // these two send a condition without one.
   "actions/search#universalSearch": {
     id: "query",
     needs: ["contact"],
@@ -1502,6 +1499,9 @@ const ACTION_ROWS: Record<string, Row | Row[]> = {
     found: async ({ segment }) =>
       (segment as Sized).memberCount === (await reachable()),
   },
+  // A condition stores a topic id as sent, on purpose: it is only ever read
+  // inside the organization's own contacts, which the preview row checks. So
+  // these two send a condition without one.
   "actions/segments#createSegment": {
     needs: [],
     writes: "segment",
@@ -1768,9 +1768,13 @@ const ACTION_ROWS: Record<string, Row | Row[]> = {
     },
   ],
   "app/(public)/preferences/[token]/actions#updatePreferences": [
-    // Each field is a topic's id, and the API checks those.
+    // An added field's name is read as a topic's id, which the API checks.
     ...byToken(["contact"], {}, "email").map(
-      (row): Row => ({ ...row, refusesFields: true })
+      (row): Row => ({
+        ...row,
+        refused: refusal("Invalid token"),
+        refusesFields: ["organizationId", "id"],
+      })
     ),
     {
       // The API checks the topic.
@@ -1987,6 +1991,9 @@ const LISTS: Record<string, List> = {
     shows: ({ defaults }) =>
       (defaults as { defaultFromName: string }).defaultFromName === OWN_TEXT,
   },
+  // Every text of B's holds the prefix; of A's, only ids and addresses do. The
+  // row above by address covers the contacts.
+  "actions/search#universalSearch": list("contact", PREFIX),
   "actions/segments#listSegments": list(showsSegments),
   "actions/segments#getPropertyKeys": list(({ keys }) => same(keys, ["note"])),
   "actions/ses-onboarding#getOwnEmailVerificationStatus": {
@@ -2094,7 +2101,7 @@ const OTHER_NO_ACCESS: Record<string, unknown> = {
   "actions/organizations#getSenderDefaultsAction": ORG_NOT_FOUND,
   "actions/organizations#updateOrganizationAction": ORG_NOT_FOUND,
   "actions/organizations#updateSenderDefaultsAction": ORG_NOT_FOUND,
-  // It answers with a token or nothing.
+  // It answers with a token or nothing, and B's provider has one.
   "actions/sso#getExistingVerificationToken": null,
   // These take a token instead of a session, and it names one organization.
   "app/(public)/preferences/[token]/actions#updatePreferences": BAD_TOKEN,
@@ -2573,7 +2580,11 @@ describe("a field of organization B's that the action doesn't take", () => {
           user: row.asInvitee ? own.invitee : OWNER,
           answers: row.answers,
         });
-        if (!row.refusesFields) expectControl(row, result);
+        if (row.refusesFields?.includes(field)) {
+          expect(isRefusal(result.answer), result.says).toBe(true);
+        } else {
+          expectControl(row, result);
+        }
       }
       const { before, after } = await orgs.rereadTheirs();
       expect(after).toEqual(before);
