@@ -1,6 +1,6 @@
 import { db, ssoProvider } from "@wraps/db";
 import { organization } from "@wraps/db/schema/auth";
-import { eq } from "drizzle-orm";
+import { eq, inArray } from "drizzle-orm";
 import {
   afterAll,
   afterEach,
@@ -77,9 +77,14 @@ afterEach(() => {
 async function initiate(params: {
   requestHost?: string;
   targetLinkUri?: string;
+  issuer?: string;
+  loginHint?: string;
 }): Promise<Response> {
   const { GET } = await import("../sso/initiate/route");
-  const search = new URLSearchParams({ iss: TEST_ISSUER });
+  const search = new URLSearchParams({ iss: params.issuer ?? TEST_ISSUER });
+  if (params.loginHint) {
+    search.set("login_hint", params.loginHint);
+  }
   if (params.targetLinkUri) {
     search.set("target_link_uri", params.targetLinkUri);
   }
@@ -352,4 +357,146 @@ describe("GET /api/sso/initiate", () => {
       })
     );
   });
+});
+
+describe("GET /api/sso/initiate provider choice", () => {
+  const run = `test-sso-choice-${crypto.randomUUID().slice(0, 8)}`;
+  const orgA = `${run}-a`;
+  const orgB = `${run}-b`;
+  const single = `https://${run}-single.example.com`;
+  const shared = `https://${run}-shared.example.com`;
+  const nested = `https://${run}-nested.example.com`;
+  const mixed = `https://${run}-mixed.example.com`;
+
+  const provider = (
+    name: string,
+    fields: { issuer: string; domain: string; organizationId: string }
+  ) => ({
+    id: `${run}-${name}`,
+    providerId: `${run}-${name}`,
+    domainVerified: true,
+    ...fields,
+  });
+
+  beforeAll(async () => {
+    await db.insert(organization).values(
+      [orgA, orgB].map((id) => ({
+        id,
+        name: id,
+        slug: id,
+        createdAt: new Date(),
+      }))
+    );
+    await db.insert(ssoProvider).values([
+      provider("single", {
+        issuer: single,
+        domain: "acme.test",
+        organizationId: orgA,
+      }),
+      provider("shared-acme", {
+        issuer: shared,
+        domain: "acme.test",
+        organizationId: orgA,
+      }),
+      provider("shared-globex", {
+        issuer: shared,
+        domain: "globex.test",
+        organizationId: orgB,
+      }),
+      provider("nested-acme", {
+        issuer: nested,
+        domain: "acme.test",
+        organizationId: orgA,
+      }),
+      provider("nested-eu-acme", {
+        issuer: nested,
+        domain: "eu.acme.test",
+        organizationId: orgB,
+      }),
+      {
+        ...provider("mixed-unverified", {
+          issuer: mixed,
+          domain: "acme.test",
+          organizationId: orgA,
+        }),
+        domainVerified: false,
+      },
+      provider("mixed-verified", {
+        issuer: mixed,
+        domain: "globex.test",
+        organizationId: orgB,
+      }),
+    ]);
+  });
+
+  afterAll(async () => {
+    // Providers go with their organization.
+    await db.delete(organization).where(inArray(organization.id, [orgA, orgB]));
+  });
+
+  it.each([
+    ["there is no login_hint", undefined],
+    ["the login_hint is on another domain", "wile@contractor.test"],
+    ["the login_hint is not an email address", "wile"],
+  ])("uses the only verified provider when %s", async (_case, loginHint) => {
+    const response = await initiate({ issuer: single, loginHint });
+
+    expect(response.headers.get("location")).toBe(OKTA_AUTH_URL);
+    expect(mockSignInSSO).toHaveBeenCalledWith({
+      body: {
+        providerId: `${run}-single`,
+        callbackURL: "/",
+        ...(loginHint ? { loginHint } : {}),
+      },
+    });
+  });
+
+  it.each([
+    ["wile@acme.test", "shared-acme"],
+    ["hank@globex.test", "shared-globex"],
+    ["wile@eu.acme.test", "shared-acme"],
+    ["hank@eu.globex.test", "shared-globex"],
+  ])(
+    "uses the provider whose domain covers %s when several share the issuer",
+    async (loginHint, name) => {
+      const response = await initiate({ issuer: shared, loginHint });
+
+      expect(response.headers.get("location")).toBe(OKTA_AUTH_URL);
+      expect(mockSignInSSO).toHaveBeenCalledWith({
+        body: { providerId: `${run}-${name}`, callbackURL: "/", loginHint },
+      });
+    }
+  );
+
+  it.each([
+    ["there is no login_hint", shared, undefined],
+    ["the login_hint is not an email address", shared, "wile"],
+    ["the login_hint has no name before the domain", shared, "@acme.test"],
+    ["no provider covers the login_hint", shared, "wile@contractor.test"],
+    ["two providers cover the login_hint", nested, "wile@eu.acme.test"],
+  ])(
+    "redirects to /sign-in when several share the issuer and %s",
+    async (_case, issuer, loginHint) => {
+      const response = await initiate({ issuer, loginHint });
+
+      expect(response.headers.get("location")).toBe("http://localhost/sign-in");
+      expect(mockSignInSSO).not.toHaveBeenCalled();
+    }
+  );
+
+  it.each([undefined, "wile@acme.test"])(
+    "uses the only verified provider next to an unverified one (login_hint %s)",
+    async (loginHint) => {
+      const response = await initiate({ issuer: mixed, loginHint });
+
+      expect(response.headers.get("location")).toBe(OKTA_AUTH_URL);
+      expect(mockSignInSSO).toHaveBeenCalledWith(
+        expect.objectContaining({
+          body: expect.objectContaining({
+            providerId: `${run}-mixed-verified`,
+          }),
+        })
+      );
+    }
+  );
 });
