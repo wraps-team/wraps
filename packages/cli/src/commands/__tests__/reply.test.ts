@@ -18,6 +18,7 @@ import {
   replyDecode,
   replyDestroy,
   replyInit,
+  replyRotate,
 } from "../email/reply.js";
 
 const ssmMock = mockClient(SSMClient);
@@ -638,6 +639,7 @@ describe("replyInit", () => {
       expect(entryOf("support.foo.com")).toMatchObject(rotated);
       expect(entryOf("support.foo.com")).not.toHaveProperty("initialSecret");
     });
+
   });
 
   it("noops with a friendly message when --all and everything is already enabled", async () => {
@@ -1095,6 +1097,83 @@ describe("replyInit", () => {
       );
     });
   });
+});
+
+describe("replyRotate", () => {
+  const DOMAIN = "support.foo.com";
+  let consoleLogSpy: ReturnType<typeof vi.spyOn>;
+
+  beforeEach(() => {
+    ssmMock.reset();
+    vi.clearAllMocks();
+    ssmMock.on(PutParameterCommand).resolves({ Version: 2 });
+    consoleLogSpy = vi.spyOn(console, "log").mockImplementation(() => {});
+  });
+
+  afterEach(() => {
+    setJsonMode(false);
+    consoleLogSpy.mockRestore();
+  });
+
+  async function withEntry(entry: Record<string, unknown>) {
+    const { loadConnectionMetadata } = await import(
+      "../../utils/shared/metadata.js"
+    );
+    vi.mocked(loadConnectionMetadata).mockResolvedValue(
+      cloneMetadata((m) => {
+        // biome-ignore lint/suspicious/noExplicitAny: test setup
+        (m.services.email.config as any).replyThreading = {
+          enabled: true,
+          domains: [{ domain: DOMAIN, ...entry }],
+        };
+      })
+    );
+  }
+
+  it.each([
+    { name: "the same number", metadata: 1, stored: 1, kid: 2, previous: 1 },
+    {
+      name: "the stored key ahead",
+      metadata: 1,
+      stored: 2,
+      kid: 3,
+      previous: 2,
+    },
+    { name: "the metadata ahead", metadata: 3, stored: 1, kid: 4, previous: 1 },
+  ])(
+    "$name: writes, saves and reports kid $kid with previous kid $previous",
+    async ({ metadata, stored, kid, previous }) => {
+      const { saveConnectionMetadata } = await import(
+        "../../utils/shared/metadata.js"
+      );
+      await withEntry({ currentKid: metadata });
+      ssmMock.on(GetParameterCommand).resolves({
+        Parameter: { Value: JSON.stringify({ kid: stored, current: "AAAA" }) },
+      });
+
+      setJsonMode(true);
+      await replyRotate({ domain: DOMAIN });
+
+      const written = JSON.parse(
+        ssmMock.commandCalls(PutParameterCommand)[0].args[0].input
+          .Value as string
+      );
+      expect(written).toMatchObject({
+        kid,
+        previous: "AAAA",
+        previousKid: previous,
+      });
+      const numbers = { currentKid: kid, previousKid: previous };
+      expect(
+        vi.mocked(saveConnectionMetadata).mock.calls[0][0].services.email
+          ?.config.replyThreading?.domains[0]
+      ).toMatchObject(numbers);
+      expect(
+        JSON.parse(consoleLogSpy.mock.calls[0][0] as string).data
+      ).toMatchObject(numbers);
+    }
+  );
+
 });
 
 describe("replyDestroy", () => {

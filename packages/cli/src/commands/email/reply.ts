@@ -731,13 +731,12 @@ export async function replyRotate(
 
   const parameterName = entry.parameterName || ssmParameterName(options.domain);
   const currentKid = entry.currentKid ?? 1;
-  const newKid = currentKid + 1;
 
   // Generate new secret.
   const newSecret = randomBytes(32).toString("base64");
 
   // Fetch the current parameter value to carry forward "current" → "previous".
-  await progress.execute("Reading current secret", async () => {
+  const written = await progress.execute("Reading current secret", async () => {
     const ssm = new SSMClient({ region });
     let currentValue = "";
     try {
@@ -784,6 +783,9 @@ export async function replyRotate(
       previousKid = undefined;
     }
 
+    // The stored key can be ahead of the metadata (a value put back by hand).
+    // Two keys with one kid would make the Lambda reject the new one.
+    const newKid = Math.max(currentKid, previousKid ?? 0) + 1;
     const newValue = JSON.stringify({
       kid: newKid,
       current: newSecret,
@@ -799,14 +801,14 @@ export async function replyRotate(
         Overwrite: true,
       })
     );
+    return { currentKid: newKid, previousKid: previousKid ?? currentKid };
   });
 
   // Update metadata.
   const now = new Date().toISOString();
   const updated: ReplyDomainEntry = {
     ...entry,
-    previousKid: currentKid,
-    currentKid: newKid,
+    ...written,
     rotatedAt: now,
   };
   metadata.services.email.config.replyThreading = {
@@ -819,8 +821,7 @@ export async function replyRotate(
   if (isJsonMode()) {
     jsonSuccess("email.reply.rotate", {
       domain: options.domain,
-      currentKid: newKid,
-      previousKid: currentKid,
+      ...written,
       rotatedAt: now,
     });
     return;
