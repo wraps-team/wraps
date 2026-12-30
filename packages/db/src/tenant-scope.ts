@@ -1,4 +1,4 @@
-import { type AnyColumn, and, eq, isNull, type SQL, sql } from "drizzle-orm";
+import { type AnyColumn, and, eq, type SQL, sql } from "drizzle-orm";
 import { contact } from "./schema/contacts";
 
 /**
@@ -26,8 +26,13 @@ export function ownScopeForNow(organizationId: string): TenantScope {
 /**
  * The condition that keeps a query inside one scope.
  *
- * Uses `IS NULL` or `=`, never `IS NOT DISTINCT FROM`, which can't use the
- * partial indexes on `tenant_id`.
+ * A tenant's rows use `=`. The organization's own rows use `case when
+ * tenant_id is null then true else false end`, which has the same result as
+ * `IS NULL`. Without statistics for `tenant_id`, Postgres guesses that `IS NULL`
+ * keeps almost no rows and picks a plan that takes minutes on a large table;
+ * the `case` makes it guess a half, which keeps the plans the queries had
+ * before tenants. Don't simplify it back to `IS NULL`, and don't use
+ * `IS NOT DISTINCT FROM`.
  */
 export function inScope(
   table: { organizationId: AnyColumn; tenantId: AnyColumn },
@@ -44,15 +49,20 @@ export function inScope(
   }
   return and(
     eq(table.organizationId, organizationId),
-    tenantId === null ? isNull(table.tenantId) : eq(table.tenantId, tenantId)
+    tenantId === null
+      ? sql`case when ${table.tenantId} is null then true else false end`
+      : eq(table.tenantId, tenantId)
   ) as SQL;
 }
 
 /**
  * The scope of a `contact_event` or `workflow_execution` row, which has no
  * `tenant_id` of its own: the scope of its contact. The query keeps its own
- * `organization_id` condition as well. A query that already joins `contact`
- * puts `inScope(contact, scope)` in the join instead.
+ * `organization_id` condition as well.
+ *
+ * A query that already joins `contact` can put `inScope(contact, scope)` in the
+ * join instead. `listWorkflowExecutions` does neither: it scopes its rows with
+ * one condition on the workflow, and the selected contact with a column.
  */
 export function contactInScope(
   contactIdColumn: AnyColumn,

@@ -1,5 +1,5 @@
 /**
- * Every exported function of the ten modules below is either called in four
+ * Every exported function of the twelve modules below is either called in four
  * scopes here, or listed as exempt with a reason.
  */
 import { and, eq, inArray, sql } from "drizzle-orm";
@@ -15,6 +15,8 @@ import * as references from "../repositories/references";
 import * as segments from "../repositories/segments";
 import * as templateDeleteBlockers from "../repositories/template-delete-blockers";
 import * as topics from "../repositories/topics";
+import * as workflowExecutions from "../repositories/workflow-executions";
+import * as workflows from "../repositories/workflows";
 import {
   batchSend,
   contact,
@@ -48,6 +50,8 @@ const MODULES = [
   changeMarkers,
   references,
   segmentEvaluator,
+  workflows,
+  workflowExecutions,
 ];
 
 const suffix = crypto.randomUUID().slice(0, 8);
@@ -60,6 +64,7 @@ const EVENT = "order.placed";
 const EVENT_DAY = "2026-01-15";
 const SINCE = "2026-01-01";
 const PAGE = { page: 1, pageSize: 50 };
+const STEP = "send-email";
 
 const oneFilter = (
   filter: FilterCondition["groups"][number]["filters"][number]
@@ -100,6 +105,8 @@ function rowsFor(label: string, eventCount: number) {
     messageId: crypto.randomUUID(),
     workflowId: crypto.randomUUID(),
     executionId: crypto.randomUUID(),
+    failedExecutionId: crypto.randomUUID(),
+    activeExecutionId: crypto.randomUUID(),
     // A different number per scope, so a count can't pass with another's rows.
     eventIds: Array.from({ length: eventCount }, () => crypto.randomUUID()),
     eventName: `signup.${name}`,
@@ -183,15 +190,35 @@ async function insertRows({ scope, rows }: Owner): Promise<void> {
     status: "enabled",
     triggerType: "event",
     triggerConfig: { eventName: EVENT },
+    pushedFromCli: true,
   });
-  await db.insert(workflowExecution).values({
-    id: rows.executionId,
-    organizationId,
-    workflowId: rows.workflowId,
-    contactId: rows.contactId,
-    status: "waiting",
-    waitingForEvent: EVENT,
-  });
+  const execution = { organizationId, workflowId: rows.workflowId };
+  await db.insert(workflowExecution).values([
+    {
+      ...execution,
+      id: rows.executionId,
+      contactId: rows.contactId,
+      status: "waiting",
+      waitingForEvent: EVENT,
+    },
+    {
+      ...execution,
+      id: rows.failedExecutionId,
+      contactId: rows.suppressedId,
+      // The contact also has the active execution below, and a retry makes this
+      // one active too.
+      allowReentry: true,
+      status: "failed",
+      errorStepId: STEP,
+    },
+    {
+      ...execution,
+      id: rows.activeExecutionId,
+      contactId: rows.suppressedId,
+      status: "active",
+      currentStepId: STEP,
+    },
+  ]);
   const createdAt = new Date(`${EVENT_DAY}T12:00:00Z`);
   await db.insert(contactEvent).values(
     rows.eventIds.map((id, index) => ({
@@ -238,11 +265,18 @@ type PerValue = {
   misses: unknown;
   /** Set for a write: the one row a matching call changes. */
   changes?: (row: Rows) => string;
+  /**
+   * Set for a write to `workflow_execution`, so its rows are read back too. Not
+   * for every write: deleting a contact deletes its executions as well.
+   */
+  changesExecution?: true;
 };
 
 const ids = (rows: { id: string }[]) => rows.map((row) => row.id).sort();
 const idOf = (row: { id: string } | null | undefined) => row?.id ?? null;
 const bothContacts = (own: Rows) => [own.contactId, own.suppressedId].sort();
+const allExecutions = (own: Rows) =>
+  [own.executionId, own.failedExecutionId, own.activeExecutionId].sort();
 const allBroadcasts = (own: Rows) =>
   [own.draftId, own.scheduledId, own.processingId].sort();
 const toSegment = (row: Rows) => ({
@@ -982,6 +1016,135 @@ const scoped: Record<string, PerScope | PerValue> = {
     finds: () => [null, null],
     misses: ["Topic not found", "Segment not found"],
   },
+
+  // workflows
+  listWorkflowsWithCreator: {
+    read: async (scope) => {
+      const result = await workflows.listWorkflowsWithCreator(scope, PAGE);
+      return { ids: ids(result.workflows), total: result.total };
+    },
+    returns: (own) => ({ ids: [own.workflowId], total: 1 }),
+  },
+  findWorkflowWithCreator: {
+    call: async (row, scope) =>
+      idOf(await workflows.findWorkflowWithCreator(row.workflowId, scope)),
+    finds: (row) => row.workflowId,
+    misses: null,
+  },
+  findWorkflow: {
+    call: async (row, scope) =>
+      idOf(await workflows.findWorkflow(row.workflowId, scope)),
+    finds: (row) => row.workflowId,
+    misses: null,
+  },
+  workflowExists: {
+    call: (row, scope) => workflows.workflowExists(row.workflowId, scope),
+    finds: () => true,
+    misses: false,
+  },
+  listPushedWorkflows: {
+    read: async (scope) => ids(await workflows.listPushedWorkflows(scope)),
+    returns: (own) => [own.workflowId],
+  },
+  updateWorkflowFields: {
+    call: (row, scope, client) =>
+      workflows.updateWorkflowFields(
+        row.workflowId,
+        scope,
+        { name: "Changed" },
+        client
+      ),
+    finds: () => undefined,
+    misses: undefined,
+    changes: (row) => row.workflowId,
+  },
+
+  // workflow-executions
+  findWorkflowExecution: {
+    call: async (row, scope) =>
+      idOf(
+        await workflowExecutions.findWorkflowExecution(row.executionId, scope)
+      ),
+    finds: (row) => row.executionId,
+    misses: null,
+  },
+  findWorkflowExecutionWithSteps: {
+    call: async (row, scope) => {
+      const found = await workflowExecutions.findWorkflowExecutionWithSteps(
+        row.executionId,
+        scope
+      );
+      return found && [found.id, found.contact.id, found.workflow.name];
+    },
+    finds: (row) => [row.executionId, row.contactId, row.name],
+    misses: null,
+  },
+  listWorkflowExecutions: {
+    call: async (row, scope) => {
+      const result = await workflowExecutions.listWorkflowExecutions(
+        row.workflowId,
+        scope,
+        PAGE
+      );
+      return { ids: ids(result.executions), total: result.total };
+    },
+    finds: (row) => ({ ids: allExecutions(row), total: 3 }),
+    misses: { ids: [], total: 0 },
+  },
+  // Each guarded update is also called on rows whose status or step it refuses.
+  claimFailedExecutionForRetry: {
+    call: async (row, scope, client) => {
+      const claim = (id: string) =>
+        workflowExecutions.claimFailedExecutionForRetry(
+          id,
+          scope,
+          STEP,
+          client
+        );
+      return [
+        await claim(row.activeExecutionId),
+        await claim(row.failedExecutionId),
+      ];
+    },
+    finds: () => [false, true],
+    misses: [false, false],
+    changes: (row) => row.failedExecutionId,
+    changesExecution: true,
+  },
+  rollBackExecutionRetry: {
+    call: async (row, scope, client) => {
+      const rollBack = (id: string, stepId: string) =>
+        workflowExecutions.rollBackExecutionRetry(
+          id,
+          scope,
+          { stepId, error: "Not queued" },
+          client
+        );
+      return [
+        await rollBack(row.failedExecutionId, STEP),
+        await rollBack(row.activeExecutionId, "another-step"),
+        await rollBack(row.activeExecutionId, STEP),
+      ];
+    },
+    finds: () => [false, false, true],
+    misses: [false, false, false],
+    changes: (row) => row.activeExecutionId,
+    changesExecution: true,
+  },
+  cancelUnfinishedExecution: {
+    call: async (row, scope, client) => {
+      const cancel = (id: string) =>
+        workflowExecutions.cancelUnfinishedExecution(id, scope, client);
+      return [
+        await cancel(row.failedExecutionId),
+        await cancel(row.activeExecutionId),
+      ];
+    },
+    finds: () => [false, true],
+    misses: [false, false],
+    changes: (row) => row.activeExecutionId,
+    changesExecution: true,
+  },
 };
 
 const REQUIRED_FIELD =
@@ -1004,9 +1167,12 @@ const exempt: Record<string, string> = {
   createBroadcast: REQUIRED_FIELD,
   insertDraftBroadcast: REQUIRED_FIELD,
   insertSegment: REQUIRED_FIELD,
+  insertWorkflow: REQUIRED_FIELD,
 
   findContactWithTenant: RETURNS_TENANT,
   findBroadcastWithTenant: RETURNS_TENANT,
+  findWorkflowBySlugAllTenants:
+    "a slug is unique in the organization, so the caller has to see a tenant's row",
   sumInFlightBroadcastRecipients: "SES's sending limit is per AWS account",
   findBlockingBroadcasts: TEMPLATE_IN_USE,
   findBlockingWorkflows: TEMPLATE_IN_USE,
@@ -1040,9 +1206,13 @@ const exempt: Record<string, string> = {
   referencedTemplateIds: NO_QUERY,
 };
 
-/** Every row of the five tables in both organizations: id to content hash. */
-async function readAllRows(client: DbOrTx): Promise<Map<string, string>> {
-  const tables = ["contact", "topic", "segment", "batch_send", "workflow"];
+const TENANT_TABLES = ["contact", "topic", "segment", "batch_send", "workflow"];
+
+/** Every row of the tables in both organizations: id to content hash. */
+async function readAllRows(
+  client: DbOrTx,
+  tables: string[]
+): Promise<Map<string, string>> {
   const result = await client.execute<{ id: string; hash: string }>(
     sql.join(
       tables.map(
@@ -1067,6 +1237,7 @@ class Rollback extends Error {}
 
 /** Runs one write, reads every row back, and undoes it. */
 async function runWrite(
+  tables: string[],
   before: Map<string, string>,
   write: (client: DbOrTx) => Promise<unknown>
 ) {
@@ -1074,7 +1245,8 @@ async function runWrite(
   try {
     await db.transaction(async (tx) => {
       const result = await write(tx);
-      outcome = { result, changed: changedRows(before, await readAllRows(tx)) };
+      const after = await readAllRows(tx, tables);
+      outcome = { result, changed: changedRows(before, after) };
       throw new Rollback();
     });
   } catch (error) {
@@ -1144,8 +1316,11 @@ describe("exported functions", () => {
         return;
       }
 
-      const { call, finds, misses, changes } = test;
-      const before = changes ? await readAllRows(db) : null;
+      const { call, finds, misses, changes, changesExecution } = test;
+      const tables = changesExecution
+        ? [...TENANT_TABLES, "workflow_execution"]
+        : TENANT_TABLES;
+      const before = changes ? await readAllRows(db, tables) : null;
       for (const caller of OWNERS) {
         for (const owner of OWNERS) {
           const key = `${owner.label}'s row in scope ${caller.label}`;
@@ -1154,7 +1329,7 @@ describe("exported functions", () => {
             call(owner.rows, caller.scope, client);
           const result = matches ? finds(owner.rows, owner.scope) : misses;
           if (before && changes) {
-            actual[key] = await runWrite(before, run);
+            actual[key] = await runWrite(tables, before, run);
             const changed = matches ? [changes(owner.rows)] : [];
             expected[key] = { result, changed };
           } else {
@@ -1387,13 +1562,74 @@ describe("a contact linked to another scope's topic", () => {
   );
 });
 
+describe("an execution whose contact is in another scope", () => {
+  it("is listed with its workflow, without the contact, and not found by id", async () => {
+    const strays = OWNERS.map(({ scope }, index) => ({
+      id: crypto.randomUUID(),
+      organizationId: scope.organizationId,
+      workflowId: OWNERS[index]?.rows.workflowId ?? "",
+      contactId: OWNERS[(index + 1) % OWNERS.length]?.rows.contactId ?? "",
+      status: "completed" as const,
+      context: { order: index },
+      triggerData: { source: "test" },
+    }));
+    await db.insert(workflowExecution).values(strays);
+
+    const actual: Record<string, unknown> = {};
+    const expected: Record<string, unknown> = {};
+    for (const [index, { label, scope, rows }] of OWNERS.entries()) {
+      const stray = strays[index];
+      const list = await workflowExecutions.listWorkflowExecutions(
+        rows.workflowId,
+        scope,
+        { ...PAGE, status: "completed" }
+      );
+      actual[label] = {
+        listed: list.executions.map((e) => [
+          e.id,
+          e.contact,
+          e.contactId,
+          e.context,
+          e.triggerData,
+        ]),
+        total: list.total,
+        byId: await workflowExecutions.findWorkflowExecution(
+          stray?.id ?? "",
+          scope
+        ),
+      };
+      expected[label] = {
+        listed: [
+          [
+            stray?.id,
+            null,
+            stray?.contactId,
+            stray?.context,
+            stray?.triggerData,
+          ],
+        ],
+        total: 1,
+        byId: null,
+      };
+    }
+    await db.delete(workflowExecution).where(
+      inArray(
+        workflowExecution.id,
+        strays.map((stray) => stray.id)
+      )
+    );
+
+    expect(actual).toEqual(expected);
+  });
+});
+
 describe("tenant scope", () => {
   const toQuery = (scope: TenantScope) =>
     new PgDialect().sqlToQuery(inScope(contact, scope));
 
-  it("matches NULL for the organization's own rows", () => {
+  it("keeps the organization's own rows with a case, not IS NULL", () => {
     expect(toQuery({ organizationId: "o", tenantId: null })).toMatchObject({
-      sql: '("contact"."organization_id" = $1 and "contact"."tenant_id" is null)',
+      sql: '("contact"."organization_id" = $1 and case when "contact"."tenant_id" is null then true else false end)',
       params: ["o"],
     });
   });

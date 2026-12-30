@@ -58,6 +58,8 @@ export async function checkWorkflowPushLimit(
   }
 
   const slugs = [...new Set(params.slugs)];
+  // All tenants: a slug is unique in the whole organization, so one that a
+  // tenant's workflow uses is not a new workflow.
   const existing = slugs.length
     ? await database
         .select({ slug: workflow.slug })
@@ -71,6 +73,7 @@ export async function checkWorkflowPushLimit(
     : [];
   const newCount = slugs.length - existing.length;
 
+  // All tenants: the plan limit counts every workflow of the organization.
   const [row] = await database
     .select({ count: count() })
     .from(workflow)

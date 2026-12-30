@@ -38,10 +38,9 @@ vi.mock("@wraps/db", () => ({
   db: {
     select: vi.fn(() => ({
       from: vi.fn((table: any) => {
-        // Create a promise-like result that also has .limit() for workflow queries
+        // Create a promise-like result that also has .limit()
         const createWhereResult = () => {
           const promise = Promise.resolve(mockTemplates);
-          // Add limit method for workflow queries
           const limit = vi.fn(() => {
             if (
               table?.defaultAwsAccountId ===
@@ -55,9 +54,6 @@ vi.mock("@wraps/db", () => ({
             if (table?.id === "awsAccount.id") {
               return mockOrgAccounts.slice(0, 1);
             }
-            if (mockExistingWorkflow) {
-              return [mockExistingWorkflow];
-            }
             return [];
           });
           (promise as any).limit = limit;
@@ -70,26 +66,22 @@ vi.mock("@wraps/db", () => ({
         };
       }),
     })),
-    update: vi.fn(() => ({
-      set: vi.fn((values: Record<string, unknown>) => {
-        lastUpdateSet = values;
-        return {
-          where: vi.fn(() => Promise.resolve()),
-        };
-      }),
-    })),
-    insert: vi.fn(() => ({
-      values: vi.fn((values: Record<string, unknown>) => {
-        lastInsertValues = values;
-        return Promise.resolve();
-      }),
-    })),
     query: {
       template: {
         findMany: vi.fn(() => Promise.resolve(mockTemplates)),
       },
     },
   },
+  findWorkflowBySlugAllTenants: vi.fn(async () => mockExistingWorkflow),
+  updateWorkflowFields: vi.fn(
+    async (_id: string, _scope: unknown, fields: Record<string, unknown>) => {
+      lastUpdateSet = fields;
+    }
+  ),
+  insertWorkflow: vi.fn(async (values: Record<string, unknown>) => {
+    lastInsertValues = values;
+  }),
+  ownScope: (organizationId: string) => ({ organizationId, tenantId: null }),
   awsAccount: {
     id: "awsAccount.id",
     organizationId: "awsAccount.organizationId",
@@ -175,6 +167,7 @@ describe("upsertWorkflowFromCli - Push Conflict Detection", () => {
   it("should return conflict when lastEditedFrom=dashboard and force=false", async () => {
     mockExistingWorkflow = {
       id: "wf-1",
+      tenantId: null,
       status: "enabled",
       awsAccountId: null,
       lastEditedFrom: "dashboard",
@@ -201,6 +194,7 @@ describe("upsertWorkflowFromCli - Push Conflict Detection", () => {
   it("should return conflict when lastEditedFrom=dashboard and force not provided", async () => {
     mockExistingWorkflow = {
       id: "wf-1",
+      tenantId: null,
       status: "enabled",
       awsAccountId: null,
       lastEditedFrom: "dashboard",
@@ -225,6 +219,7 @@ describe("upsertWorkflowFromCli - Push Conflict Detection", () => {
   it("should succeed with force=true even when lastEditedFrom=dashboard", async () => {
     mockExistingWorkflow = {
       id: "wf-1",
+      tenantId: null,
       status: "enabled",
       awsAccountId: null,
       lastEditedFrom: "dashboard",
@@ -252,6 +247,7 @@ describe("upsertWorkflowFromCli - Push Conflict Detection", () => {
   it("should succeed when lastEditedFrom=cli", async () => {
     mockExistingWorkflow = {
       id: "wf-1",
+      tenantId: null,
       status: "enabled",
       awsAccountId: null,
       lastEditedFrom: "cli",
@@ -278,6 +274,7 @@ describe("upsertWorkflowFromCli - Push Conflict Detection", () => {
   it("should succeed when lastEditedFrom is null", async () => {
     mockExistingWorkflow = {
       id: "wf-1",
+      tenantId: null,
       status: "enabled",
       awsAccountId: null,
       lastEditedFrom: null,
@@ -359,6 +356,7 @@ describe("upsertWorkflowFromCli - Update Existing Workflow", () => {
   it("should set pushedFromCli=true on update", async () => {
     mockExistingWorkflow = {
       id: "wf-1",
+      tenantId: null,
       status: "enabled",
       awsAccountId: null,
       lastEditedFrom: "cli",
@@ -378,6 +376,7 @@ describe("upsertWorkflowFromCli - Update Existing Workflow", () => {
   it("should update steps and transitions", async () => {
     mockExistingWorkflow = {
       id: "wf-1",
+      tenantId: null,
       status: "enabled",
       awsAccountId: null,
       lastEditedFrom: "cli",
@@ -398,6 +397,7 @@ describe("upsertWorkflowFromCli - Update Existing Workflow", () => {
   it("should update trigger config", async () => {
     mockExistingWorkflow = {
       id: "wf-1",
+      tenantId: null,
       status: "enabled",
       awsAccountId: null,
       lastEditedFrom: "cli",
@@ -655,6 +655,7 @@ describe("upsertWorkflowFromCli - Draft Push", () => {
   it("should default to status=enabled when draft not provided (update)", async () => {
     mockExistingWorkflow = {
       id: "wf-1",
+      tenantId: null,
       status: "enabled",
       awsAccountId: null,
       lastEditedFrom: "cli",
@@ -674,6 +675,7 @@ describe("upsertWorkflowFromCli - Draft Push", () => {
   it("should update existing workflow with status=draft when draft=true", async () => {
     mockExistingWorkflow = {
       id: "wf-1",
+      tenantId: null,
       status: "enabled",
       awsAccountId: null,
       lastEditedFrom: "cli",
@@ -730,6 +732,7 @@ describe("upsertWorkflowFromCli - Draft Push", () => {
   it("should return status=enabled in result when draft not provided (update)", async () => {
     mockExistingWorkflow = {
       id: "wf-1",
+      tenantId: null,
       status: "enabled",
       awsAccountId: null,
       lastEditedFrom: "cli",
@@ -753,6 +756,7 @@ describe("upsertWorkflowFromCli - Draft Push", () => {
   it("should return status=draft in result when draft=true (update)", async () => {
     mockExistingWorkflow = {
       id: "wf-1",
+      tenantId: null,
       status: "enabled",
       awsAccountId: null,
       lastEditedFrom: "cli",
@@ -788,6 +792,7 @@ describe("upsertWorkflowFromCli - status and account preservation", () => {
   function existing(over: Record<string, unknown>) {
     mockExistingWorkflow = {
       id: "wf-1",
+      tenantId: null,
       status: "enabled",
       awsAccountId: "aws-acc-1",
       lastEditedFrom: "cli",

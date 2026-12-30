@@ -1,27 +1,29 @@
 /**
  * Read-only workflow queries for the public API.
  *
- * Lifted from `apps/web/src/actions/(ee)/workflows.ts` (listWorkflows,
- * getWorkflow, listWorkflowExecutions, getWorkflowExecution). The dashboard
- * action keeps its own copy: it is `"use server"` with `headers()` and
- * `revalidatePath`, and this node does not edit it. Keep the two in step when
- * either changes.
+ * The queries are in `packages/db/src/repositories/workflows.ts` and
+ * `workflow-executions.ts`, and match the dashboard action's own copy in
+ * `apps/web/src/actions/(ee)/workflows.ts` (listWorkflows, getWorkflow,
+ * listWorkflowExecutions, getWorkflowExecution). The action keeps its own: it
+ * is `"use server"` with `headers()` and `revalidatePath`. Keep the two in step
+ * when either changes.
  *
- * Every query is scoped by `organizationId` (including by-id lookups). Nothing
- * here reads the request or the session; callers pass the org from `authContext`.
+ * Every query on workflows, executions and contacts takes the caller's tenant
+ * scope (including by-id lookups). Nothing here reads the request or the session;
+ * callers build the scope from `authContext`.
  */
 
 import {
-  contact,
   db,
-  escapeIlike,
+  findWorkflowExecutionWithSteps,
+  findWorkflowWithCreator,
+  listWorkflowExecutions,
+  listWorkflowsWithCreator,
   messageSend,
+  type TenantScope,
   type WorkflowExecutionStatus,
-  workflow,
-  workflowExecution,
-  workflowStepExecution,
 } from "@wraps/db";
-import { and, asc, count, desc, eq, ilike } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 
 export type WorkflowListStatus = "draft" | "enabled" | "paused" | "archived";
 
@@ -47,70 +49,15 @@ export type ListWorkflowsInput = {
   status?: WorkflowListStatus;
 };
 
-export async function listWorkflowsForOrg(
-  organizationId: string,
+export function listWorkflowsForOrg(
+  scope: TenantScope,
   input: ListWorkflowsInput
 ) {
-  const { page, pageSize, search, status } = input;
-  const where = and(
-    eq(workflow.organizationId, organizationId),
-    search ? ilike(workflow.name, `%${escapeIlike(search)}%`) : undefined,
-    status ? eq(workflow.status, status) : undefined
-  );
-
-  // biome-ignore lint/plugin: the org predicate is the first term of `where`, built above; the plugin cannot trace it through `and(...)`.
-  const [totalResult] = await db
-    .select({ count: count() })
-    .from(workflow)
-    .where(where);
-
-  // biome-ignore lint/plugin: the first term of `where`, built above, is eq(workflow.organizationId, organizationId).
-  const rows = await db.query.workflow.findMany({
-    where,
-    with: {
-      createdByUser: {
-        columns: { id: true, name: true, email: true },
-      },
-    },
-    orderBy: [desc(workflow.updatedAt)],
-    limit: pageSize,
-    offset: (page - 1) * pageSize,
-  });
-
-  return { workflows: rows, total: totalResult?.count ?? 0 };
+  return listWorkflowsWithCreator(scope, input);
 }
 
-export function getWorkflowForOrg(organizationId: string, id: string) {
-  return db.query.workflow.findFirst({
-    where: and(
-      eq(workflow.id, id),
-      eq(workflow.organizationId, organizationId)
-    ),
-    with: {
-      createdByUser: {
-        columns: { id: true, name: true, email: true },
-      },
-    },
-  });
-}
-
-/**
- * Org-scoped existence check. The action does not do this (it returns an
- * empty list for an unknown workflow id); the API returns 404 instead, so a
- * foreign or missing id is not indistinguishable from a workflow with no runs.
- */
-export async function workflowExistsForOrg(
-  organizationId: string,
-  id: string
-): Promise<boolean> {
-  const [row] = await db
-    .select({ id: workflow.id })
-    .from(workflow)
-    .where(
-      and(eq(workflow.id, id), eq(workflow.organizationId, organizationId))
-    )
-    .limit(1);
-  return row !== undefined;
+export function getWorkflowForOrg(scope: TenantScope, id: string) {
+  return findWorkflowWithCreator(id, scope);
 }
 
 export type ListExecutionsInput = {
@@ -119,73 +66,23 @@ export type ListExecutionsInput = {
   status?: WorkflowExecutionStatus;
 };
 
-export async function listExecutionsForWorkflow(
-  organizationId: string,
+export function listExecutionsForWorkflow(
+  scope: TenantScope,
   workflowId: string,
   input: ListExecutionsInput
 ) {
-  const { page, pageSize, status } = input;
-  const where = and(
-    eq(workflowExecution.workflowId, workflowId),
-    eq(workflowExecution.organizationId, organizationId),
-    status ? eq(workflowExecution.status, status) : undefined
-  );
-
-  // biome-ignore lint/plugin: the org predicate is the first term of `where`, built above; the plugin cannot trace it through `and(...)`.
-  const [totalResult] = await db
-    .select({ count: count() })
-    .from(workflowExecution)
-    .where(where);
-
-  // biome-ignore lint/plugin: `where`, built above, always has eq(workflowExecution.organizationId, organizationId).
-  const rows = await db
-    .select({
-      execution: workflowExecution,
-      contact: {
-        id: contact.id,
-        email: contact.email,
-        firstName: contact.firstName,
-        lastName: contact.lastName,
-      },
-    })
-    .from(workflowExecution)
-    .leftJoin(contact, eq(workflowExecution.contactId, contact.id))
-    .where(where)
-    .orderBy(desc(workflowExecution.startedAt))
-    .limit(pageSize)
-    .offset((page - 1) * pageSize);
-
-  return {
-    executions: rows.map((row) => ({ ...row.execution, contact: row.contact })),
-    total: totalResult?.count ?? 0,
-  };
+  return listWorkflowExecutions(workflowId, scope, input);
 }
 
 /**
  * One execution with its step trace, contact, workflow name and per-step
- * engagement. Returns null when the execution is not in `organizationId`.
+ * engagement. Returns null when the execution is not in `scope`.
  */
 export async function getExecutionForOrg(
-  organizationId: string,
+  scope: TenantScope,
   executionId: string
 ) {
-  const exec = await db.query.workflowExecution.findFirst({
-    where: and(
-      eq(workflowExecution.id, executionId),
-      eq(workflowExecution.organizationId, organizationId)
-    ),
-    with: {
-      contact: {
-        columns: { id: true, email: true, firstName: true, lastName: true },
-      },
-      workflow: {
-        columns: { name: true },
-      },
-      stepExecutions: {
-        orderBy: [asc(workflowStepExecution.startedAt)],
-      },
-    },
-  });
+  const exec = await findWorkflowExecutionWithSteps(executionId, scope);
 
   if (!exec) {
     return null;
@@ -214,7 +111,7 @@ export async function getExecutionForOrg(
           .where(
             and(
               eq(messageSend.workflowExecutionId, executionId),
-              eq(messageSend.organizationId, organizationId)
+              eq(messageSend.organizationId, scope.organizationId)
             )
           )
           .limit(100)

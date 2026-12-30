@@ -338,6 +338,7 @@ export async function trackFirstResourceCreated(
 ) {
   try {
     const table = resource === "template" ? template : workflow;
+    // All tenants: it asks whether this is the organization's first one.
     const [r] = await db
       .select({ count: count() })
       .from(table)
