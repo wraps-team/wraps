@@ -633,8 +633,10 @@ const CLI_ERROR_SECTIONS: ErrorSection[] = [
     rows: [
       {
         code: "REPLY_SECRET_PARAMETER_MISSING",
-        message: "SSM parameter for <domain> was not created",
-        solution: "Run wraps email reply status to diagnose, or retry the init",
+        message:
+          "SSM parameter for <domain> was not created, or SSM parameter <name> not found",
+        solution:
+          "The signing secret isn't in SSM. Run the command the error prints: wraps email config creates a new secret, and wraps email reply init --domain <domain> finishes a setup that stopped partway. Reply addresses signed with a deleted secret stop verifying.",
       },
       {
         code: "REPLY_SECRET_UNMANAGED",

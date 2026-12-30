@@ -640,6 +640,26 @@ describe("replyInit", () => {
       expect(entryOf("support.foo.com")).not.toHaveProperty("initialSecret");
     });
 
+    it("the deploy succeeds but the secret isn't in SSM: says to run email config, then the init again", async () => {
+      const entryOf = await metadataOnDisk([], ["support.foo.com"]);
+      ssmMock
+        .on(GetParameterCommand)
+        .rejects(
+          Object.assign(new Error("gone"), { name: "ParameterNotFound" })
+        );
+
+      const error = await replyInit({
+        domain: "support.foo.com",
+        yes: true,
+      }).catch((e) => e);
+
+      expect(error.code).toBe("REPLY_SECRET_PARAMETER_MISSING");
+      expect(error.suggestion).toMatch(
+        /wraps email config --region us-east-1[\s\S]*wraps email reply init --domain support\.foo\.com --region us-east-1/
+      );
+      // Still unfinished, so the second init isn't refused.
+      expect(entryOf("support.foo.com")?.initialSecret).toBeDefined();
+    });
   });
 
   it("noops with a friendly message when --all and everything is already enabled", async () => {
@@ -1174,6 +1194,32 @@ describe("replyRotate", () => {
     }
   );
 
+  it.each([
+    {
+      name: "finished domain: email config, because reply init refuses it",
+      entry: { currentKid: 1 },
+      run: "wraps email config --region us-east-1",
+      notRun: "reply init",
+    },
+    {
+      name: "unfinished init: reply init",
+      entry: { currentKid: 1, initialSecret: "AAAA" },
+      run: `wraps email reply init --domain ${DOMAIN} --region us-east-1`,
+      notRun: "email config",
+    },
+  ])("secret missing in SSM, $name", async ({ entry, run, notRun }) => {
+    await withEntry(entry);
+    ssmMock
+      .on(GetParameterCommand)
+      .rejects(Object.assign(new Error("gone"), { name: "ParameterNotFound" }));
+
+    const error = await replyRotate({ domain: DOMAIN }).catch((e) => e);
+
+    expect(error.code).toBe("REPLY_SECRET_PARAMETER_MISSING");
+    expect(error.suggestion).toContain(run);
+    expect(error.suggestion).not.toContain(notRun);
+    expect(ssmMock.commandCalls(PutParameterCommand)).toHaveLength(0);
+  });
 });
 
 describe("replyDestroy", () => {

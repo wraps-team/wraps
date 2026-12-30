@@ -242,7 +242,9 @@ async function replyInitForSingleDomain(params: {
     throw new WrapsError(
       `SSM parameter for ${domain} was not created`,
       "REPLY_SECRET_PARAMETER_MISSING",
-      `The Pulumi deploy completed but the SSM parameter ${ssmParameterName(domain)} was not found. Run:\n  wraps email reply status\nto diagnose, or retry the init.`,
+      // The stack's state still lists the parameter, so another init changes
+      // nothing. `email config` refreshes the state first.
+      `The deploy completed, but ${ssmParameterName(domain)} is not in SSM. It may have been deleted outside Wraps. Create it again:\n  wraps email config --region ${region}\n\nThen finish the setup:\n  wraps email reply init --domain ${domain} --region ${region}`,
       "https://wraps.dev/docs/guides/reply-threading"
     );
   }
@@ -755,7 +757,9 @@ export async function replyRotate(
         throw new WrapsError(
           `SSM parameter ${parameterName} not found`,
           "REPLY_SECRET_PARAMETER_MISSING",
-          `The signing secret for ${options.domain} has not been created yet. Run:\n  wraps email reply init --domain ${options.domain}`,
+          entry.initialSecret
+            ? `Reply threading for ${options.domain} is not set up completely. Finish it:\n  wraps email reply init --domain ${options.domain} --region ${region}`
+            : `The signing secret for ${options.domain} is gone. Create a new one:\n  wraps email config --region ${region}\n\nReply addresses signed with the old secret stop verifying. The new secret is ready to use, so you don't need to rotate it.`,
           "https://wraps.dev/docs/guides/reply-threading"
         );
       }
