@@ -189,13 +189,15 @@ async function insertRows({ scope, rows }: Owner): Promise<void> {
     }))
   );
 
-  // Rows that name this contact under the other organization. No query may
+  // Rows that name this scope's contacts under the other organization. No query may
   // return them: the organization of the row and of the contact must both match.
   const otherOrganizationId = organizationId === org1 ? org2 : org1;
   await db.insert(contactEvent).values({
     id: rows.strayEventId,
     organizationId: otherOrganizationId,
-    contactId: rows.contactId,
+    // In the own scope this contact has no other event, so the count of active
+    // contacts sees the stray one too.
+    contactId: rows.suppressedId,
     eventName: `stray.${rows.name}`,
     createdAt,
   });
