@@ -294,7 +294,7 @@ export const contact = pgTable(
     uniqueTenantExternalId: uniqueIndex("contact_unique_tenant_external_id_idx")
       .on(table.organizationId, table.tenantId, table.externalId)
       .where(sql`tenant_id IS NOT NULL AND external_id IS NOT NULL`),
-    // Not partial: the broadcast sender pages with it for own contacts too.
+    // A tenant's contacts, and the composite foreign key to tenant.
     orgTenantIdIdx: index("contact_org_tenant_id_idx").on(
       table.organizationId,
       table.tenantId,

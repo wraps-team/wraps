@@ -482,4 +482,26 @@ describe("retrying an execution", () => {
       failedExecutions: 0,
     });
   });
+
+  it("puts the execution back when the retry can't be enqueued", async () => {
+    mocks.enqueueWorkflowStep.mockRejectedValueOnce(new Error("queue down"));
+
+    const { body } = await call(
+      "POST",
+      `/v1/workflows/executions/${OWN_FAILED}/retry`
+    );
+
+    expect(body.success).toBe(false);
+    expect(mocks.enqueueWorkflowStep).toHaveBeenCalledTimes(1);
+    const { workflows, executions } = await readState();
+    expect(executions.find((e) => e.id === OWN_FAILED)).toMatchObject({
+      status: "failed",
+      errorStepId: STEP,
+      retryCount: 0,
+    });
+    expect(workflows.find((w) => w.id === OWN_WORKFLOW)).toMatchObject({
+      activeExecutions: 0,
+      failedExecutions: 1,
+    });
+  });
 });

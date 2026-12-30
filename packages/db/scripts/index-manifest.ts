@@ -176,7 +176,7 @@ export const CONCURRENT_INDEXES: ConcurrentIndex[] = [
   {
     name: "contact_org_tenant_id_idx",
     purpose:
-      "Broadcast chunking by tenant: pages with `organization_id = ? AND tenant_id IS NULL AND id > ? ORDER BY id` for the organization's own contacts, or `tenant_id = ?` for a tenant's, and serves the composite foreign key to tenant. Not partial, because the sender pages with it for the organization's own contacts too.",
+      "A tenant's contacts: `organization_id = ? AND tenant_id = ? AND id > ? ORDER BY id`, and the composite foreign key to tenant.",
     ddl: 'CREATE INDEX CONCURRENTLY IF NOT EXISTS "contact_org_tenant_id_idx" ON "contact" ("organization_id", "tenant_id", "id")',
   },
   {
