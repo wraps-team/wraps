@@ -14,20 +14,28 @@
  * File suffix `-db.test.ts` = real Neon test branch (no `@wraps/db` mocks).
  */
 
-import { createHash, randomBytes } from "node:crypto";
-import path from "node:path";
+import { randomBytes } from "node:crypto";
 import * as schema from "@wraps/db";
-import { type Doc, type DocNode, parse } from "@wraps/template-engine";
-import { applyTemplateOps, loadTemplateModuleSet } from "@wraps/template-store";
-import { and, eq, getTableColumns, sql } from "drizzle-orm";
-import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
+import { and, eq } from "drizzle-orm";
 import { Elysia } from "elysia";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import {
-  baseOrgIds,
-  cleanupBaseOrg,
-  seedBaseOrg,
-} from "../(ee)/__tests__/fixtures/real-db";
+  casesOf,
+  contactEmailOf,
+  EXPORT_FILTER,
+  emailOf,
+  externalIdOf,
+  HAS_EMAIL,
+  type Ids,
+  inTopic,
+  libraryPathOf,
+  OWN_TEXT,
+  type RowType,
+  sesIdOf,
+  slugOf,
+  turnOf,
+  twoOrganizations,
+} from "./fixtures/two-organizations";
 import {
   call,
   collectRoutes,
@@ -103,8 +111,8 @@ vi.mock("../services/credentials", () => {
 });
 
 const PREFIX = `iso-${crypto.randomUUID().slice(0, 8)}`;
-const base = baseOrgIds(PREFIX);
-const B_USER = `${PREFIX}-b-user`;
+const orgs = twoOrganizations(PREFIX);
+const { base } = orgs;
 const SESSION_TOKEN = `${PREFIX}-token-${randomBytes(8).toString("hex")}`;
 const MISSING = `${PREFIX}-missing`;
 
@@ -119,602 +127,6 @@ process.env.REALTIME_TICKET_SECRET = randomBytes(32).toString("hex");
 process.env.REALTIME_URL = "wss://realtime.invalid";
 
 const routes = await collectRoutes();
-
-// ── The rows of one organization ───────────────────────────────────────────
-
-const ROW_TYPES = [
-  "account",
-  "contact",
-  "topic",
-  "subscription",
-  "segment",
-  "template",
-  "draft",
-  "batch",
-  "scheduledBatch",
-  "failedBatch",
-  "brandKit",
-  "defaultBrandKit",
-  "workflow",
-  "failedExecution",
-  "waitingExecution",
-  "agent",
-  "approval",
-  "apiKey",
-  "event",
-  "message",
-  "libraryFile",
-  "auditLog",
-] as const;
-type RowType = (typeof ROW_TYPES)[number];
-
-/** Row types whose rows point at rows of another type. */
-const PARENTS: Partial<Record<RowType, RowType[]>> = {
-  subscription: ["contact", "topic"],
-  draft: ["template"],
-  failedExecution: ["workflow", "contact"],
-  waitingExecution: ["workflow", "contact"],
-  approval: ["agent"],
-  event: ["contact"],
-  message: ["contact", "batch", "template"],
-};
-
-type Owner = {
-  org: string;
-  user: string;
-  accountId: string;
-  /** The 12-digit AWS account number. */
-  accountNumber: string;
-  /** A value for a free-text column: unique in each of B's columns. */
-  text: () => string;
-  /** When its rows were created. B's are the newest, so first in any list. */
-  createdAt: Date;
-};
-
-/** The ids a request can name: one set of rows, and what its owner shares. */
-type Ids = Record<RowType, string> & {
-  set: string;
-  user: string;
-  accountNumber: string;
-  /** Node ids and the bundle hash of the set's template source. */
-  textNode: string;
-  blockNode: string;
-  bundleHash: string;
-};
-
-const emailOf = (id: string) => `${id}@example.com`;
-const contactEmailOf = (ids: Ids) => emailOf(`${ids.set}-contact`);
-const externalIdOf = (ids: Ids) => `${ids.set}-external`;
-/** Contact routes read an id that isn't a UUID as an external id. */
-const uuidOf = (id: string) =>
-  createHash("sha256")
-    .update(id)
-    .digest("hex")
-    .replace(/^(.{8})(.{4})(.{4})(.{4})(.{12}).*$/, "$1-$2-$3-$4-$5");
-const slugOf = (id: string) => `${id}-slug`;
-const libraryPathOf = (id: string) => `templates/_components/${id}.tsx`;
-const sesIdOf = (message: string) => `${message}-ses`;
-const turnOf = (draft: string) => `${draft}-turn`;
-/** One path for every template, so a draft can be copied between templates. */
-const ENTRY = "templates/entry.tsx";
-
-const templateSource = (text: string) =>
-  `import { Html, Text } from "@react-email/components";
-export default function T() {
-  return (
-    <Html>
-      <Text>${text}</Text>
-    </Html>
-  );
-}
-`;
-
-function nodesOf(source: string) {
-  const doc: Doc = parse({ entry: ENTRY, files: { [ENTRY]: source } });
-  const nodes: DocNode[] = [...doc.nodes.values()];
-  const textNode = nodes.find((n) => n.kind === "text")?.id;
-  const blockNode = nodes.find(
-    (n) => n.kind === "element" && n.tag === "Text"
-  )?.id;
-  if (!(textNode && blockNode)) {
-    throw new Error("the template source has no text node");
-  }
-  return { textNode, blockNode };
-}
-
-const WORKFLOW_STEPS = [
-  {
-    id: "step-1",
-    type: "exit",
-    name: "Step",
-    position: { x: 0, y: 0 },
-    config: {},
-  },
-];
-
-type Insert = readonly [PgTable, Record<string, unknown>];
-
-/** The rows of each type, in the order `PARENTS` needs. */
-function rowsOf(type: RowType, ids: Ids, owner: Owner): Insert[] {
-  const id = ids[type];
-  const { org, text } = owner;
-  const { createdAt } = owner;
-  const own = { id, organizationId: org, createdAt, updatedAt: createdAt };
-  const batch = {
-    ...own,
-    awsAccountId: owner.accountId,
-    channel: "email",
-    name: text(),
-    subject: text(),
-    previewText: text(),
-    from: "sender@example.com",
-    fromName: text(),
-    htmlContent: `<p>${text()}</p>`,
-    body: text(),
-    totalRecipients: 1,
-  };
-  const execution = {
-    ...own,
-    workflowId: ids.workflow,
-    contactId: ids.contact,
-    allowReentry: true,
-    currentStepId: "step-1",
-    definitionSnapshot: {
-      steps: WORKFLOW_STEPS,
-      transitions: [],
-      workflowVersion: 1,
-    },
-    triggerData: { note: text() },
-  };
-  switch (type) {
-    case "account":
-      // B's is the base fixture's; A's is a second one, for the route that
-      // deletes it.
-      return id === owner.accountId
-        ? []
-        : [
-            [
-              schema.awsAccount,
-              {
-                ...own,
-                name: text(),
-                accountId: "000000000001",
-                region: "us-east-1",
-                roleArn: "arn:aws:iam::000000000001:role/wraps",
-                externalId: `${id}-external`,
-              },
-            ],
-          ];
-    case "contact":
-      return [
-        [
-          schema.contact,
-          {
-            ...own,
-            email: contactEmailOf(ids),
-            emailHash: schema.hashContactValue(contactEmailOf(ids)),
-            emailStatus: "active",
-            externalId: externalIdOf(ids),
-            firstName: text(),
-            lastName: text(),
-            company: text(),
-            jobTitle: text(),
-            properties: { note: text() },
-          },
-        ],
-      ];
-    case "topic":
-      return [
-        [
-          schema.topic,
-          { ...own, name: text(), slug: slugOf(id), description: text() },
-        ],
-      ];
-    case "subscription":
-      return [
-        [
-          schema.contactTopic,
-          {
-            id,
-            contactId: ids.contact,
-            topicId: ids.topic,
-            status: "subscribed",
-            channel: "email",
-          },
-        ],
-      ];
-    case "segment":
-      return [
-        [
-          schema.segment,
-          {
-            ...own,
-            name: text(),
-            description: text(),
-            condition: HAS_EMAIL,
-          },
-        ],
-      ];
-    case "template":
-      return [
-        [
-          schema.template,
-          {
-            ...own,
-            name: text(),
-            slug: slugOf(id),
-            description: text(),
-            subject: text(),
-            previewText: text(),
-            content: { note: text() },
-            source: templateSource(TEMPLATE_TEXT[org] as string),
-            sourceFormat: "react-email",
-            cliProjectPath: ENTRY,
-            compiledHtml: `<p>${text()}</p>`,
-            compiledText: text(),
-            channel: "email",
-          },
-        ],
-      ];
-    case "batch":
-      return [[schema.batchSend, { ...batch, status: "draft" }]];
-    case "scheduledBatch":
-      return [
-        [
-          schema.batchSend,
-          {
-            ...batch,
-            status: "scheduled",
-            scheduledFor: new Date(Date.now() + 7 * 24 * 3_600_000),
-          },
-        ],
-      ];
-    case "failedBatch":
-      return [
-        [
-          schema.batchSend,
-          { ...batch, status: "failed", errorMessage: text() },
-        ],
-      ];
-    case "brandKit":
-    case "defaultBrandKit":
-      return [
-        [
-          schema.brandKit,
-          {
-            ...own,
-            name: text(),
-            companyName: text(),
-            companyAddress: text(),
-            isDefault: type === "defaultBrandKit",
-          },
-        ],
-      ];
-    case "workflow":
-      return [
-        [
-          schema.workflow,
-          {
-            ...own,
-            name: text(),
-            description: text(),
-            slug: slugOf(id),
-            status: "enabled",
-            triggerType: "api",
-            triggerConfig: {},
-            steps: WORKFLOW_STEPS,
-            transitions: [],
-            sourceTs: text(),
-            pushedFromCli: true,
-            sourceHash: "0",
-            allowReentry: true,
-          },
-        ],
-      ];
-    case "failedExecution":
-      return [
-        [
-          schema.workflowExecution,
-          {
-            ...execution,
-            status: "failed",
-            error: text(),
-            errorStepId: "step-1",
-          },
-        ],
-      ];
-    case "waitingExecution":
-      return [[schema.workflowExecution, { ...execution, status: "waiting" }]];
-    case "agent":
-      return [
-        [
-          schema.agent,
-          {
-            ...own,
-            name: `${id} ${text()}`,
-            emailAddress: emailOf(id),
-            domain: "example.com",
-            policy: {
-              maxPerHour: 1,
-              maxPerDay: 1,
-              allowedRecipients: [`${text()}@example.com`],
-              allowedRecipientDomains: [],
-            },
-          },
-        ],
-      ];
-    case "approval":
-      return [
-        [
-          schema.agentApprovalQueue,
-          {
-            ...own,
-            agentId: ids.agent,
-            payload: {
-              from: "sender@example.com",
-              to: "to@example.com",
-              subject: text(),
-              text: text(),
-            },
-            reason: text(),
-          },
-        ],
-      ];
-    case "apiKey":
-      return [
-        [
-          schema.apiKey,
-          {
-            ...own,
-            name: text(),
-            keyHash: `${id}-hash`,
-            prefix: "wraps_live_",
-          },
-        ],
-      ];
-    case "event":
-      return [
-        [
-          schema.contactEvent,
-          {
-            ...own,
-            contactId: ids.contact,
-            eventName: text(),
-            eventData: { note: text() },
-          },
-        ],
-      ];
-    case "message":
-      return [
-        [
-          schema.messageSend,
-          {
-            ...own,
-            awsAccountId: owner.accountId,
-            contactId: ids.contact,
-            batchSendId: ids.batch,
-            emailTemplateId: ids.template,
-            channel: "email",
-            sourceType: "batch",
-            recipient: contactEmailOf(ids),
-            messageId: sesIdOf(id),
-            subject: text(),
-            from: `sender@${text()}.example.com`,
-            fromName: text(),
-            body: text(),
-            status: "clicked",
-            sentAt: new Date(),
-            deliveredAt: new Date(),
-            openedAt: new Date(),
-            clickedAt: new Date(),
-            clickedUrl: `https://example.com/${text()}`,
-          },
-        ],
-      ];
-    case "libraryFile":
-      return [
-        [
-          schema.templateLibraryFile,
-          {
-            ...own,
-            path: libraryPathOf(id),
-            source: `export const text = "${text()}";\n`,
-            sourceHash: "0",
-          },
-        ],
-      ];
-    case "auditLog":
-      return [
-        [
-          schema.auditLog,
-          {
-            ...own,
-            userId: owner.user,
-            actorEmail: emailOf(id),
-            action: "isolation.seeded",
-            resource: "isolation",
-            metadata: { note: text() },
-          },
-        ],
-      ];
-    case "draft":
-      // Copied from the draft `openDraft` makes through the store.
-      return [];
-    default:
-      return type satisfies never;
-  }
-}
-
-const HAS_EMAIL = {
-  logic: "AND",
-  groups: [{ filters: [{ field: "email", operator: "exists", value: "" }] }],
-};
-const inTopic = (topicId: string) => ({
-  logic: "AND",
-  groups: [
-    { filters: [{ field: "topics", operator: "hasTopic", value: topicId }] },
-  ],
-});
-
-const OWN_TEXT = "own-text";
-const NEEDLE = `${PREFIX}-needle-`;
-let needles = 0;
-const needle = () => {
-  needles += 1;
-  return `${NEEDLE}${needles}`;
-};
-/** The text node of each organization's templates. */
-const TEMPLATE_TEXT: Record<string, string> = {
-  [base.org]: OWN_TEXT,
-  [base.otherOrg]: needle(),
-};
-
-/** The bundle hash of those templates, computed by the store. */
-const BUNDLE_HASH: Record<string, string> = {};
-
-function idsOf(set: string, owner: Owner, needs: ReadonlySet<RowType>): Ids {
-  const ids = Object.fromEntries(
-    ROW_TYPES.map((type) => [type, `${PREFIX}-${set}-${type}`])
-  ) as Record<RowType, string>;
-  return {
-    ...ids,
-    contact: uuidOf(ids.contact),
-    account: needs.has("account") ? ids.account : owner.accountId,
-    set: `${PREFIX}-${set}`,
-    user: owner.user,
-    accountNumber: owner.accountNumber,
-    ...nodesOf(templateSource(TEMPLATE_TEXT[owner.org] as string)),
-    bundleHash: BUNDLE_HASH[owner.org] ?? "",
-  };
-}
-
-/** `needs` and the types their rows point at. */
-function withParents(needs: readonly RowType[]): Set<RowType> {
-  const all = new Set<RowType>();
-  const add = (type: RowType) => {
-    for (const parent of PARENTS[type] ?? []) add(parent);
-    all.add(type);
-  };
-  for (const type of needs) add(type);
-  return all;
-}
-
-/** Inserts every row of `inserts`, one statement a table. */
-async function insertAll(inserts: Insert[]) {
-  const byTable = new Map<PgTable, Record<string, unknown>[]>();
-  for (const [table, row] of inserts) {
-    byTable.set(table, [...(byTable.get(table) ?? []), row]);
-  }
-  for (const [table, rows] of byTable) {
-    await db.insert(table).values(rows as never);
-  }
-}
-
-/** Stages one change on `template` through the store, as the editor does. */
-async function openDraft(owner: Owner, template: string, turnId: string) {
-  const ctx = {
-    db,
-    organizationId: owner.org,
-    userId: null,
-    apiKeyId: null,
-    origin: "api",
-    compile: () => Promise.reject(new Error("a draft is not compiled")),
-  } as unknown as Parameters<typeof applyTemplateOps>[0];
-  const loaded = await loadTemplateModuleSet(ctx, template, {});
-  if (loaded.kind !== "ok") {
-    throw new Error(`the seeded template is ${loaded.kind}`);
-  }
-  BUNDLE_HASH[owner.org] = loaded.bundleHash;
-  const { textNode } = nodesOf(
-    templateSource(TEMPLATE_TEXT[owner.org] as string)
-  );
-  const applied = await applyTemplateOps(ctx, {
-    id: template,
-    ops: [{ op: "setText", id: textNode, text: owner.text() }],
-    bundleHash: loaded.bundleHash,
-    turnId,
-    commit: false,
-    source: "dashboard",
-  });
-  if (applied.kind !== "ok") {
-    throw new Error(`the seeded draft is ${applied.kind}`);
-  }
-}
-
-// ── What an organization holds ─────────────────────────────────────────────
-
-type Tables = {
-  orgScoped: readonly string[];
-  child: Record<string, string>;
-};
-// The list the organization checks use: a new table joins this test with it.
-const tables: Tables = await import(
-  path.resolve(import.meta.dirname, "../../../../baseline/org-tables.ts")
-);
-
-function tableOf(name: string): PgTable {
-  const table = (schema as unknown as Record<string, PgTable>)[name];
-  if (!table) {
-    throw new Error(`@wraps/db exports no table ${name}`);
-  }
-  return table;
-}
-
-/** Every row of `org`, in every table that holds an organization's rows. */
-function everyRowOf(org: string) {
-  const selects = tables.orgScoped.map((name) => {
-    const table = tableOf(name);
-    const { organizationId } = getTableColumns(table);
-    return sql`select ${name} as "table", to_jsonb(${table}) as "row" from ${table} where ${organizationId} = ${org}`;
-  });
-  for (const [name, parentName] of Object.entries(tables.child)) {
-    const table = tableOf(name);
-    const parent = tableOf(parentName);
-    const link = getTableConfig(table)
-      .foreignKeys.map((key) => key.reference())
-      .find((ref) => ref.foreignTable === parent);
-    const [column] = link?.columns ?? [];
-    const [target] = link?.foreignColumns ?? [];
-    if (!(column && target)) {
-      throw new Error(`${name} has no foreign key to ${parentName}`);
-    }
-    const { organizationId } = getTableColumns(parent);
-    selects.push(
-      sql`select ${name} as "table", to_jsonb(${table}) as "row" from ${table} join ${parent} on ${column} = ${target} where ${organizationId} = ${org}`
-    );
-  }
-  selects.push(
-    sql`select 'organization' as "table", to_jsonb(${schema.organization}) as "row" from ${schema.organization} where ${schema.organization.id} = ${org}`,
-    sql`select 'subscription' as "table", to_jsonb(${schema.subscription}) as "row" from ${schema.subscription} where ${schema.subscription.referenceId} = ${org}`
-  );
-  return selects;
-}
-
-type StoredRow = { table: string; row: Record<string, unknown> };
-
-/** Reads them in one statement, so one round trip. */
-async function readRows(org: string): Promise<StoredRow[]> {
-  const { rows } = await db.execute(
-    sql`${sql.join(everyRowOf(org), sql` union all `)} order by 1`
-  );
-  return rows as StoredRow[];
-}
-
-/** The rows by table and id, to compare and to print a readable difference. */
-function byId(rows: StoredRow[]): Record<string, unknown> {
-  return Object.fromEntries(
-    rows.map(({ table, row }) => [
-      `${table} ${row.id ?? JSON.stringify(row)}`,
-      row,
-    ])
-  );
-}
-
-function stringsIn(value: unknown): string[] {
-  if (typeof value === "string") return [value];
-  if (value === null || typeof value !== "object") return [];
-  return Object.values(value).flatMap(stringsIn);
-}
 
 // ── The requests ───────────────────────────────────────────────────────────
 
@@ -1598,7 +1010,9 @@ const LISTS: Record<string, List | List[]> = {
   // Counts, not rows: they are exactly A's.
   "GET /v1/events/analytics": {
     shows: (body) => {
-      const count = ourRows.filter((r) => r.table === "contactEvent").length;
+      const count = orgs.ourRows.filter(
+        (r) => r.table === "contactEvent"
+      ).length;
       return (
         count > 0 &&
         body.totalEvents === count &&
@@ -1631,76 +1045,15 @@ const EXCEPTIONS: Record<string, string> = {
     "rewrites the source it is sent; reads no rows, no id, no write",
 };
 
-/**
- * A row of A's without the one value that may be an id of B's: an audit-log
- * export records the filter it was called with, and nothing looks the id up.
- */
-function searchable({ table, row }: StoredRow): Record<string, unknown> {
-  if (table !== "auditLog" || row.action !== "audit_log.exported") return row;
-  const metadata = row.metadata as { filter: Record<string, unknown> };
-  const { actorId: _recorded, ...filter } = metadata.filter;
-  return { ...row, metadata: { ...metadata, filter } };
-}
-
-/** One case for each row of a table that is keyed by route. */
-const casesOf = <T extends { id?: string }>(rows: Record<string, T | T[]>) =>
-  Object.entries(rows).flatMap(([key, value]) =>
-    [value].flat().map((row) => ({
-      name: row.id ? `${key} (${row.id})` : key,
-      key,
-      row: row as T,
-    }))
-  );
-
 const CASES = casesOf(ISOLATION_ROWS)
   // Some routes take ids of at most 36 characters, so a set's name is short.
   .map((row, index) => ({ ...row, set: `a${index}` }));
 
 // ── The test ───────────────────────────────────────────────────────────────
 
-const A: Owner = {
-  org: base.org,
-  user: base.user,
-  accountId: base.awsAccount,
-  accountNumber: "",
-  text: () => OWN_TEXT,
-  createdAt: new Date(Date.now() - 3_600_000),
-};
-const B: Owner = {
-  org: base.otherOrg,
-  user: B_USER,
-  accountId: base.otherAwsAccount,
-  accountNumber: "",
-  text: needle,
-  createdAt: new Date(),
-};
-const NO_NEEDS = new Set<RowType>();
-let theirs: Ids;
-/** B's own row for a request that names one: see `Row.names`. */
-const namedIds = (set: string) => idsOf(`b${set}`, B, NO_NEEDS);
-/** B's rows as the last test left them, and the ids, names and hashes in them. */
-let theirRows: StoredRow[] = [];
-/** A's rows before the first request. */
-let ourRows: StoredRow[] = [];
-let theirValues: string[] = [];
-
 beforeAll(async () => {
-  const fixture = await seedBaseOrg(PREFIX);
-  A.accountNumber = fixture.accountNumber;
-  B.accountNumber = fixture.otherAccountNumber;
+  await orgs.seed(CASES);
   const now = new Date();
-  await db
-    .update(schema.subscription)
-    .set({ plan: "business" })
-    .where(eq(schema.subscription.id, base.subscription));
-  await db.insert(schema.user).values({
-    id: B_USER,
-    email: emailOf(B_USER),
-    name: needle(),
-    emailVerified: true,
-    createdAt: now,
-    updatedAt: now,
-  });
   await db.insert(schema.session).values({
     id: `${PREFIX}-session`,
     token: SESSION_TOKEN,
@@ -1712,129 +1065,14 @@ beforeAll(async () => {
     createdAt: now,
     updatedAt: now,
   });
-  // Both accounts have an SES plan and an inbound bucket, so validation and
-  // inbound routes get as far as AWS.
-  for (const owner of [A, B]) {
-    await db
-      .update(schema.awsAccount)
-      .set({
-        name: owner.text(),
-        features: { email: { inboundBucketName: "wraps-inbound" } } as never,
-        healthDetail: {
-          sesPricingPlan: { current: "PRO", next: null },
-          reasons: [owner.text()],
-        } as never,
-      })
-      .where(eq(schema.awsAccount.id, owner.accountId));
-  }
-
-  // B's rows, once. A's, twice for each request: the control may use its rows
-  // up, and the request after it needs its own.
-  const all = new Set(ROW_TYPES);
-  all.delete("account");
-  const copied = idsOf("copied", A, NO_NEEDS);
-  theirs = idsOf("b", B, all);
-  const mine = CASES.flatMap(({ row, set }) => {
-    const needs = withParents(row.needs);
-    return ["c", "r"].map((run) => ({
-      needs,
-      ids: idsOf(`${set}${run}`, A, needs),
-    }));
-  });
-  await insertAll([
-    ...[...all].flatMap((type) => rowsOf(type, theirs, B)),
-    ...CASES.flatMap(({ row, set }) =>
-      row.names ? rowsOf(row.names, namedIds(set), B) : []
-    ),
-    ...rowsOf("template", copied, A),
-    ...ROW_TYPES.flatMap((type) =>
-      mine
-        .filter(({ needs }) => needs.has(type))
-        .flatMap(({ ids }) => rowsOf(type, ids, A))
-    ),
-  ]);
-  await openDraft(B, theirs.template, turnOf(theirs.draft));
-  await openDraft(A, copied.template, turnOf(copied.draft));
-  theirs.bundleHash = BUNDLE_HASH[B.org] as string;
-  await copyDraft(
-    copied.template,
-    mine.filter(({ needs }) => needs.has("draft")).map(({ ids }) => ids)
-  );
-
-  theirRows = await readRows(B.org);
-  ourRows = await readRows(A.org);
-  const ours = new Set(stringsIn(ourRows));
-  theirValues = [
-    ...new Set(
-      stringsIn(theirRows).filter(
-        (value) =>
-          !ours.has(value) &&
-          (value.includes(PREFIX) || /^[0-9a-f-]{36,64}$/.test(value))
-      )
-    ),
-  ];
 }, 120_000);
 
 afterAll(async () => {
   await db
     .delete(schema.session)
     .where(eq(schema.session.id, `${PREFIX}-session`));
-  await cleanupBaseOrg(PREFIX);
-  await db.delete(schema.user).where(eq(schema.user.id, B_USER));
+  await orgs.cleanup();
 }, 120_000);
-
-/** Gives each of `sets` the draft that `from` holds. */
-async function copyDraft(from: string, sets: Ids[]) {
-  const [draft] = await db
-    .select()
-    .from(schema.templateDraft)
-    .where(eq(schema.templateDraft.templateId, from));
-  const ops = await db
-    .select()
-    .from(schema.templateOp)
-    .where(eq(schema.templateOp.templateId, from));
-  await insertAll(
-    sets.flatMap((ids): Insert[] => [
-      [
-        schema.templateDraft,
-        {
-          ...draft,
-          id: ids.draft,
-          templateId: ids.template,
-          turnId: turnOf(ids.draft),
-        },
-      ],
-      ...ops.map(
-        (op): Insert => [
-          schema.templateOp,
-          {
-            ...op,
-            id: `${ids.draft}-op-${op.seq}`,
-            templateId: ids.template,
-            draftId: ids.draft,
-            turnId: turnOf(ids.draft),
-          },
-        ]
-      ),
-    ])
-  );
-}
-
-/** What the answer holds of B's, once the values the request sent are out. */
-function shownOf(result: Result, request: Fixture): string[] {
-  const sent = stringsIn(request)
-    .filter((value) => theirValues.some((theirs) => value.includes(theirs)))
-    .sort((a, b) => b.length - a.length);
-  // Whole values only: a slug that was sent doesn't cover the id inside it.
-  const answer = sent.reduce(
-    (text, value) => text.replaceAll(JSON.stringify(value).slice(1, -1), ""),
-    JSON.stringify(result.body)
-  );
-  return [
-    ...(answer.match(new RegExp(`${NEEDLE}\\d+`, "g")) ?? []),
-    ...theirValues.filter((value) => answer.includes(value)),
-  ];
-}
 
 function routeOf(key: string): Route {
   const route = routes.find((r) => r.key === key);
@@ -1859,12 +1097,12 @@ describe("a list of organization A's", () => {
       const request = { query: list.query };
       const result = await call(routeOf(key), SESSION_TOKEN, request, MISSING);
       expect(result.status, JSON.stringify(result.body)).toBe(200);
-      expect(shownOf(result, request)).toEqual([]);
+      expect(orgs.shownOf(result.body, request)).toEqual([]);
       const { shows } = list;
       const answer = JSON.stringify(result.body);
       const showsOurs =
         typeof shows === "string"
-          ? ourRows.some(
+          ? orgs.ourRows.some(
               ({ table, row }) =>
                 table === shows && answer.includes(`"${row.path ?? row.id}"`)
             )
@@ -1879,9 +1117,8 @@ describe("organization A with organization B's ids", () => {
     "%s",
     async (_name, { key, row, set }) => {
       const route = routeOf(key);
-      const needs = withParents(row.needs);
-      const mine = idsOf(`${set}c`, A, needs);
-      const spare = idsOf(`${set}r`, A, needs);
+      const mine = orgs.ownIds(`${set}c`, row.needs);
+      const spare = orgs.ownIds(`${set}r`, row.needs);
 
       const callsAtStart = outside.calls;
       const control = await call(
@@ -1905,18 +1142,13 @@ describe("organization A with organization B's ids", () => {
         expect(await row.found(answer ?? {}, mine), says).toBe(true);
       }
 
-      const named = namedIds(set);
-      const other = row.names
-        ? { ...theirs, [row.names]: named[row.names], set: named.set }
-        : theirs;
-      const request = row.request(spare, other);
+      const request = row.request(spare, orgs.theirIds(set, row.names));
       const callsBefore = outside.calls;
       const result = await call(route, SESSION_TOKEN, request, MISSING);
-      const untouched = theirRows;
-      theirRows = await readRows(B.org);
+      const theirs = await orgs.rereadTheirs();
       const got = `answered ${result.status}`;
-      expect(byId(theirRows), got).toEqual(byId(untouched));
-      expect(shownOf(result, request), got).toEqual([]);
+      expect(theirs.after, got).toEqual(theirs.before);
+      expect(orgs.shownOf(result.body, request), got).toEqual([]);
       expect(missedTheHandler(result), got).toBe(false);
       expect(outside.calls - callsBefore, `${got}, AWS calls`).toBe(0);
       expect(result.status, got).toBeLessThan(500);
@@ -1930,22 +1162,7 @@ describe("organization A with organization B's ids", () => {
   );
 
   it("leaves none of B's ids in A's rows", async () => {
-    const ids = [
-      ...new Set([
-        B.org,
-        B.user,
-        ...theirRows.map(({ row }) => row.id),
-        ...ROW_TYPES.map((type) => theirs[type]),
-      ]),
-    ].filter((id) => typeof id === "string");
-    const held = (await readRows(A.org)).flatMap((stored) =>
-      Object.entries(searchable(stored)).flatMap(([column, value]) => {
-        const text = JSON.stringify(value);
-        return ids
-          .filter((id) => text.includes(`"${id}"`))
-          .map((id) => `${stored.table}.${column} holds ${id}`);
-      })
-    );
+    const held = await orgs.heldIds([EXPORT_FILTER]);
     expect(held, held.join("\n")).toEqual([]);
   });
 });
