@@ -1283,6 +1283,7 @@ function createMockWorkflow(
     reentryDelaySeconds: null,
     canvasViewport: { x: 0, y: 0, zoom: 1 },
     organizationId: "org-1",
+    tenantId: null,
     awsAccountId: null,
     topicId: null,
     maxConcurrentExecutions: 1000,

@@ -43,6 +43,7 @@ export const orgScoped = [
   "templateLibraryFile",
   "templateOp",
   "templateVariable",
+  "tenant",
   "topic",
   "topicSettings",
   "workflow",

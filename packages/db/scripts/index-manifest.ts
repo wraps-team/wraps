@@ -149,6 +149,54 @@ export const CONCURRENT_INDEXES: ConcurrentIndex[] = [
       "Contact creation record lookup: the audit row for one contact (organization_id, resource_id). Without it every contact detail scans the org's audit log.",
     ddl: 'CREATE INDEX CONCURRENTLY IF NOT EXISTS "audit_log_org_resource_idx" ON "audit_log" ("organization_id", "resource_id")',
   },
+  {
+    name: "contact_unique_tenant_email_idx",
+    purpose:
+      "One contact per email address within a tenant: UNIQUE on (organization_id, tenant_id, email_hash) for tenant contacts. Nothing writes tenant contacts yet; losing it later lets a tenant hold the same address twice.",
+    ddl: 'CREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS "contact_unique_tenant_email_idx" ON "contact" ("organization_id", "tenant_id", "email_hash") WHERE tenant_id IS NOT NULL AND email_hash IS NOT NULL',
+  },
+  {
+    name: "contact_unique_tenant_phone_idx",
+    purpose:
+      "One contact per phone number within a tenant: UNIQUE on (organization_id, tenant_id, phone_hash) for tenant contacts.",
+    ddl: 'CREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS "contact_unique_tenant_phone_idx" ON "contact" ("organization_id", "tenant_id", "phone_hash") WHERE tenant_id IS NOT NULL AND phone_hash IS NOT NULL',
+  },
+  {
+    name: "contact_unique_tenant_external_id_idx",
+    purpose:
+      "One contact per external id within a tenant: UNIQUE on (organization_id, tenant_id, external_id) for tenant contacts.",
+    ddl: 'CREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS "contact_unique_tenant_external_id_idx" ON "contact" ("organization_id", "tenant_id", "external_id") WHERE tenant_id IS NOT NULL AND external_id IS NOT NULL',
+  },
+  {
+    name: "topic_unique_tenant_slug_idx",
+    purpose:
+      "One topic slug per tenant: UNIQUE on (organization_id, tenant_id, slug) for tenant topics.",
+    ddl: 'CREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS "topic_unique_tenant_slug_idx" ON "topic" ("organization_id", "tenant_id", "slug") WHERE tenant_id IS NOT NULL',
+  },
+  {
+    name: "contact_org_tenant_id_idx",
+    purpose:
+      "Broadcast chunking by tenant: pages with `organization_id = ? AND tenant_id IS NULL AND id > ? ORDER BY id` for the organization's own contacts, or `tenant_id = ?` for a tenant's, and serves the composite foreign key to tenant. Not partial, because the sender pages with it for the organization's own contacts too.",
+    ddl: 'CREATE INDEX CONCURRENTLY IF NOT EXISTS "contact_org_tenant_id_idx" ON "contact" ("organization_id", "tenant_id", "id")',
+  },
+  {
+    name: "segment_org_tenant_idx",
+    purpose:
+      "Listing a tenant's segments, and the foreign key to tenant. Partial: most rows have no tenant.",
+    ddl: 'CREATE INDEX CONCURRENTLY IF NOT EXISTS "segment_org_tenant_idx" ON "segment" ("organization_id", "tenant_id") WHERE tenant_id IS NOT NULL',
+  },
+  {
+    name: "batch_send_org_tenant_idx",
+    purpose:
+      "Listing a tenant's broadcasts, and the foreign key to tenant. Partial: most rows have no tenant.",
+    ddl: 'CREATE INDEX CONCURRENTLY IF NOT EXISTS "batch_send_org_tenant_idx" ON "batch_send" ("organization_id", "tenant_id") WHERE tenant_id IS NOT NULL',
+  },
+  {
+    name: "workflow_org_tenant_idx",
+    purpose:
+      "Listing a tenant's workflows, and the foreign key to tenant. Partial: most rows have no tenant.",
+    ddl: 'CREATE INDEX CONCURRENTLY IF NOT EXISTS "workflow_org_tenant_idx" ON "workflow" ("organization_id", "tenant_id") WHERE tenant_id IS NOT NULL',
+  },
 ];
 
 export type DroppedIndex = {
@@ -196,3 +244,31 @@ export const DROPPED_INDEXES: DroppedIndex[] = [
     ddl: 'DROP INDEX CONCURRENTLY IF EXISTS "message_send_created_at_idx"',
   },
 ];
+
+export type ConstraintValidation = {
+  /** Constraint name, used for the post-validate pg_constraint check. */
+  name: string;
+  /** Table the constraint is on. */
+  table: string;
+  /** `ALTER TABLE ... VALIDATE CONSTRAINT ...`. Validating a valid one is a no-op. */
+  ddl: string;
+};
+
+/**
+ * Foreign keys a migration adds NOT VALID, so adding them takes only a brief
+ * lock and scans nothing. VALIDATE CONSTRAINT scans the table while holding
+ * only SHARE UPDATE EXCLUSIVE on it (and ROW SHARE on the referenced table),
+ * so reads and writes continue. `migrate-indexes.ts` runs these after the
+ * creates and before the drops, then checks pg_constraint.convalidated.
+ */
+export const CONSTRAINT_VALIDATIONS: ConstraintValidation[] = [
+  "contact",
+  "topic",
+  "segment",
+  "batch_send",
+  "workflow",
+].map((table) => ({
+  name: `${table}_org_tenant_fk`,
+  table,
+  ddl: `ALTER TABLE "${table}" VALIDATE CONSTRAINT "${table}_org_tenant_fk"`,
+}));

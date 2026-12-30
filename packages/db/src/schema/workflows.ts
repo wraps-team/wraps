@@ -1,6 +1,7 @@
 import { relations, sql } from "drizzle-orm";
 import {
   boolean,
+  foreignKey,
   index,
   integer,
   jsonb,
@@ -13,6 +14,7 @@ import {
 import { awsAccount } from "./app";
 import { organization, user } from "./auth";
 import { contact, topic } from "./contacts";
+import { tenant } from "./tenants";
 
 // ═══════════════════════════════════════════════════════════════════════════
 // CONSTANTS
@@ -252,6 +254,7 @@ export const workflow = pgTable(
     organizationId: text("organization_id")
       .references(() => organization.id, { onDelete: "cascade" })
       .notNull(),
+    tenantId: text("tenant_id"),
 
     awsAccountId: text("aws_account_id").references(() => awsAccount.id, {
       onDelete: "set null",
@@ -363,6 +366,15 @@ export const workflow = pgTable(
     index("workflow_aws_account_idx").on(table.awsAccountId),
     // Unique slug per organization (for CLI sync)
     uniqueIndex("workflow_org_slug_idx").on(table.organizationId, table.slug),
+    foreignKey({
+      name: "workflow_org_tenant_fk",
+      columns: [table.organizationId, table.tenantId],
+      foreignColumns: [tenant.organizationId, tenant.id],
+    }),
+    // Created CONCURRENTLY via packages/db/scripts/migrate-indexes.ts.
+    index("workflow_org_tenant_idx")
+      .on(table.organizationId, table.tenantId)
+      .where(sql`tenant_id IS NOT NULL`),
   ]
 );
 

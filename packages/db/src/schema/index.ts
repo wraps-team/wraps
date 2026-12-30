@@ -10,6 +10,7 @@ export * from "./scim-provider";
 export * from "./segments";
 export * from "./sso-provider";
 export * from "./templates";
+export * from "./tenants";
 export * from "./usage";
 export * from "./waitlist";
 export * from "./workflows";

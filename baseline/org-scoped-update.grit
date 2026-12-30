@@ -45,6 +45,7 @@ language js
     `member`,
     `invitation`,
     `statement`,
+    `tenant`,
     `aiUsageMonthly`,
     `aiUsageLog`,
     `apiUsageDaily`,

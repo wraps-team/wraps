@@ -1,6 +1,7 @@
 import { relations, sql } from "drizzle-orm";
 import {
   check,
+  foreignKey,
   index,
   integer,
   json,
@@ -15,6 +16,7 @@ import { awsAccount } from "./app";
 import { organization, user } from "./auth";
 import { contact } from "./contacts";
 import { template } from "./templates";
+import { tenant } from "./tenants";
 import { workflowExecution } from "./workflows";
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -101,6 +103,7 @@ export const batchSend = pgTable(
     organizationId: text("organization_id")
       .references(() => organization.id, { onDelete: "cascade" })
       .notNull(),
+    tenantId: text("tenant_id"),
 
     awsAccountId: text("aws_account_id").references(() => awsAccount.id, {
       onDelete: "set null",
@@ -243,6 +246,15 @@ export const batchSend = pgTable(
       table.organizationId,
       table.createdAt
     ),
+    foreignKey({
+      name: "batch_send_org_tenant_fk",
+      columns: [table.organizationId, table.tenantId],
+      foreignColumns: [tenant.organizationId, tenant.id],
+    }),
+    // Created CONCURRENTLY via packages/db/scripts/migrate-indexes.ts.
+    index("batch_send_org_tenant_idx")
+      .on(table.organizationId, table.tenantId)
+      .where(sql`tenant_id IS NOT NULL`),
   ]
 );
 
@@ -270,6 +282,10 @@ export const messageSend = pgTable(
     contactId: text("contact_id").references(() => contact.id, {
       onDelete: "set null",
     }),
+
+    // The tenant name SES reported for this send, also for a tenant Wraps
+    // doesn't know. No foreign key and no index on purpose.
+    tenantName: text("tenant_name"),
 
     awsAccountId: text("aws_account_id").references(() => awsAccount.id, {
       onDelete: "set null",
