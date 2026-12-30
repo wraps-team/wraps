@@ -5,8 +5,15 @@
  * and adjusts workflow stats atomically.
  */
 
-import { db, eq, workflow, workflowExecution } from "@wraps/db";
-import { and, sql } from "drizzle-orm";
+import {
+  cancelUnfinishedExecution,
+  db,
+  findWorkflowExecution,
+  type TenantScope,
+  updateWorkflowFields,
+  workflow,
+} from "@wraps/db";
+import { sql } from "drizzle-orm";
 
 import { log } from "../../lib/logger";
 import { deleteScheduledStep } from "../../services/workflow-queue";
@@ -22,21 +29,11 @@ type CancelResult = { success: true } | { success: false; error: string };
 
 export async function cancelWorkflowExecution(params: {
   executionId: string;
-  organizationId: string;
+  scope: TenantScope;
 }): Promise<CancelResult> {
-  const { executionId, organizationId } = params;
+  const { executionId, scope } = params;
 
-  // Load execution with org scoping
-  const [exec] = await db
-    .select()
-    .from(workflowExecution)
-    .where(
-      and(
-        eq(workflowExecution.id, executionId),
-        eq(workflowExecution.organizationId, organizationId)
-      )
-    )
-    .limit(1);
+  const exec = await findWorkflowExecution(executionId, scope);
 
   if (!exec) {
     return { success: false, error: "Execution not found" };
@@ -72,39 +69,22 @@ export async function cancelWorkflowExecution(params: {
   await Promise.all(cleanups);
 
   // Atomically cancel execution and adjust workflow stats.
-  // WHERE includes status check to prevent double-cancel race.
+  // The update checks the status again to prevent double-cancel race.
   const claimed = await db.transaction(async (tx) => {
-    const [updated] = await tx
-      .update(workflowExecution)
-      .set({
-        status: "cancelled",
-        completedAt: new Date(),
-        updatedAt: new Date(),
-      })
-      .where(
-        and(
-          eq(workflowExecution.id, executionId),
-          eq(workflowExecution.organizationId, organizationId),
-          sql`${workflowExecution.status} IN ('pending', 'active', 'paused', 'waiting')`
-        )
-      )
-      .returning({ id: workflowExecution.id });
+    const updated = await cancelUnfinishedExecution(executionId, scope, tx);
 
     if (!updated) {
       return false;
     }
 
-    await tx
-      .update(workflow)
-      .set({
+    await updateWorkflowFields(
+      exec.workflowId,
+      scope,
+      {
         activeExecutions: sql`GREATEST(0, ${workflow.activeExecutions} - 1)`,
-      })
-      .where(
-        and(
-          eq(workflow.id, exec.workflowId),
-          eq(workflow.organizationId, organizationId)
-        )
-      );
+      },
+      tx
+    );
 
     return true;
   });

@@ -818,7 +818,8 @@ export async function importContactsForOrg(
 /**
  * Every contact of `scope` matching the filters, newest first, capped
  * at MAX_EXPORT_ROWS. `total` is the real match count, so `truncated` tells the
- * caller the file is incomplete. Same query as `exportAllContacts`.
+ * caller the file is incomplete. Same filters, order and row cap as
+ * `exportAllContacts`.
  */
 export async function exportContactsForOrg(
   scope: TenantScope,

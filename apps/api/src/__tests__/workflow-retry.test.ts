@@ -10,60 +10,36 @@
 import { Elysia } from "elysia";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const { mockSelectLimit, mockTransaction, mockEnqueueWorkflowStep } =
-  vi.hoisted(() => ({
-    mockSelectLimit: vi.fn(),
-    mockTransaction: vi.fn(),
-    mockEnqueueWorkflowStep: vi.fn(),
-  }));
+const {
+  mockFindWorkflowExecution,
+  mockTransaction,
+  mockClaimFailedExecution,
+  mockRollBackRetry,
+  mockEnqueueWorkflowStep,
+} = vi.hoisted(() => ({
+  mockFindWorkflowExecution: vi.fn(),
+  mockTransaction: vi.fn(),
+  mockClaimFailedExecution: vi.fn(),
+  mockRollBackRetry: vi.fn(),
+  mockEnqueueWorkflowStep: vi.fn(),
+}));
 
-vi.mock("@wraps/db", () => {
-  const makeWhereResult = () => ({
-    limit: mockSelectLimit,
-    // biome-ignore lint/suspicious/noThenProperty: intentional thenable mock for Drizzle query chains
-    then(resolve: (v: unknown) => void, reject?: (e: unknown) => void) {
-      return Promise.resolve(mockSelectLimit()).then(resolve, reject);
-    },
-  });
-
-  return {
-    db: {
-      select: vi.fn(() => ({
-        from: vi.fn(() => ({
-          where: vi.fn(() => makeWhereResult()),
-        })),
-      })),
-      transaction: mockTransaction,
-    },
-    workflowExecution: {
-      id: "id",
-      organizationId: "organization_id",
-      status: "status",
-      currentStepId: "current_step_id",
-      error: "error",
-      errorStepId: "error_step_id",
-      completedAt: "completed_at",
-      updatedAt: "updated_at",
-    },
-    workflow: {
-      id: "id",
-      activeExecutions: "active_executions",
-      failedExecutions: "failed_executions",
-    },
-    MAX_WORKFLOW_RETRIES: 5,
-    contact: {
-      id: "id",
-      organizationId: "organization_id",
-      email: "email",
-    },
-    eq: vi.fn(),
-    and: vi.fn(),
-  };
-});
+vi.mock("@wraps/db", () => ({
+  db: { transaction: mockTransaction },
+  findWorkflowExecution: mockFindWorkflowExecution,
+  claimFailedExecutionForRetry: mockClaimFailedExecution,
+  rollBackExecutionRetry: mockRollBackRetry,
+  updateWorkflowFields: vi.fn(),
+  ownScope: (organizationId: string) => ({ organizationId, tenantId: null }),
+  workflow: {
+    id: "id",
+    activeExecutions: "active_executions",
+    failedExecutions: "failed_executions",
+  },
+  MAX_WORKFLOW_RETRIES: 5,
+}));
 
 vi.mock("drizzle-orm", () => ({
-  and: vi.fn(),
-  inArray: vi.fn(),
   sql: Object.assign(vi.fn(), { raw: vi.fn() }),
 }));
 
@@ -106,8 +82,10 @@ function createApp() {
 
 describe("Workflow Execution Retry", () => {
   beforeEach(() => {
-    mockSelectLimit.mockReset();
+    mockFindWorkflowExecution.mockReset();
     mockTransaction.mockReset();
+    mockClaimFailedExecution.mockReset();
+    mockRollBackRetry.mockReset();
     mockEnqueueWorkflowStep.mockReset();
   });
 
@@ -121,19 +99,9 @@ describe("Workflow Execution Retry", () => {
       error: "Template not found",
     };
 
-    mockSelectLimit.mockResolvedValueOnce([failedExecution]);
-    mockTransaction.mockImplementation(async (cb: Function) => {
-      const txMock = {
-        update: vi.fn(() => ({
-          set: vi.fn(() => ({
-            where: vi.fn(() => ({
-              returning: vi.fn(() => [{ id: "exec-123" }]),
-            })),
-          })),
-        })),
-      };
-      return cb(txMock);
-    });
+    mockFindWorkflowExecution.mockResolvedValueOnce(failedExecution);
+    mockTransaction.mockImplementation(async (cb: Function) => cb({}));
+    mockClaimFailedExecution.mockResolvedValue(true);
     mockEnqueueWorkflowStep.mockResolvedValueOnce(undefined);
 
     const app = createApp();
@@ -155,17 +123,15 @@ describe("Workflow Execution Retry", () => {
   });
 
   it("rejects retry when retryCount has reached the ceiling of 5", async () => {
-    mockSelectLimit.mockResolvedValueOnce([
-      {
-        id: "exec-123",
-        workflowId: "wf-456",
-        organizationId: "org-123",
-        status: "failed",
-        errorStepId: "step-789",
-        error: "Template not found",
-        retryCount: 5,
-      },
-    ]);
+    mockFindWorkflowExecution.mockResolvedValueOnce({
+      id: "exec-123",
+      workflowId: "wf-456",
+      organizationId: "org-123",
+      status: "failed",
+      errorStepId: "step-789",
+      error: "Template not found",
+      retryCount: 5,
+    });
 
     const app = createApp();
     const response = await app.handle(
@@ -185,29 +151,17 @@ describe("Workflow Execution Retry", () => {
   });
 
   it("allows retry at the boundary when retryCount is 4 (still under ceiling)", async () => {
-    mockSelectLimit.mockResolvedValueOnce([
-      {
-        id: "exec-123",
-        workflowId: "wf-456",
-        organizationId: "org-123",
-        status: "failed",
-        errorStepId: "step-789",
-        error: "Template not found",
-        retryCount: 4,
-      },
-    ]);
-    mockTransaction.mockImplementation(async (cb: Function) => {
-      const txMock = {
-        update: vi.fn(() => ({
-          set: vi.fn(() => ({
-            where: vi.fn(() => ({
-              returning: vi.fn(() => [{ id: "exec-123" }]),
-            })),
-          })),
-        })),
-      };
-      return cb(txMock);
+    mockFindWorkflowExecution.mockResolvedValueOnce({
+      id: "exec-123",
+      workflowId: "wf-456",
+      organizationId: "org-123",
+      status: "failed",
+      errorStepId: "step-789",
+      error: "Template not found",
+      retryCount: 4,
     });
+    mockTransaction.mockImplementation(async (cb: Function) => cb({}));
+    mockClaimFailedExecution.mockResolvedValue(true);
     mockEnqueueWorkflowStep.mockResolvedValueOnce(undefined);
 
     const app = createApp();
@@ -231,15 +185,13 @@ describe("Workflow Execution Retry", () => {
   });
 
   it("rejects non-failed execution with error", async () => {
-    mockSelectLimit.mockResolvedValueOnce([
-      {
-        id: "exec-123",
-        workflowId: "wf-456",
-        organizationId: "org-123",
-        status: "active",
-        errorStepId: null,
-      },
-    ]);
+    mockFindWorkflowExecution.mockResolvedValueOnce({
+      id: "exec-123",
+      workflowId: "wf-456",
+      organizationId: "org-123",
+      status: "active",
+      errorStepId: null,
+    });
 
     const app = createApp();
     const response = await app.handle(
@@ -258,7 +210,7 @@ describe("Workflow Execution Retry", () => {
 
   it("rejects execution from different org (IDOR prevention)", async () => {
     // Execution not found because org scoping filters it out
-    mockSelectLimit.mockResolvedValueOnce([]);
+    mockFindWorkflowExecution.mockResolvedValueOnce(null);
 
     const app = createApp();
     const response = await app.handle(
@@ -286,19 +238,10 @@ describe("Workflow Execution Retry", () => {
       error: "Template not found",
     };
 
-    mockSelectLimit.mockResolvedValueOnce([failedExecution]);
-    mockTransaction.mockImplementation(async (cb: Function) => {
-      const txMock = {
-        update: vi.fn(() => ({
-          set: vi.fn(() => ({
-            where: vi.fn(() => ({
-              returning: vi.fn(() => [{ id: "exec-123" }]),
-            })),
-          })),
-        })),
-      };
-      return cb(txMock);
-    });
+    mockFindWorkflowExecution.mockResolvedValueOnce(failedExecution);
+    mockTransaction.mockImplementation(async (cb: Function) => cb({}));
+    mockClaimFailedExecution.mockResolvedValue(true);
+    mockRollBackRetry.mockResolvedValue(true);
     mockEnqueueWorkflowStep.mockRejectedValueOnce(new Error("SQS send failed"));
 
     const app = createApp();

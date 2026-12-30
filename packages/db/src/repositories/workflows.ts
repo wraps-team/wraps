@@ -1,0 +1,159 @@
+import { and, count, desc, eq, ilike } from "drizzle-orm";
+import type { PgUpdateSetSource } from "drizzle-orm/pg-core";
+import { db, escapeIlike } from "../index";
+import { workflow } from "../schema/workflows";
+import { inScope, type TenantScope } from "../tenant-scope";
+import type { DbClient } from "./contacts";
+
+export type WorkflowRecord = typeof workflow.$inferSelect;
+export type WorkflowInsert = typeof workflow.$inferInsert & {
+  tenantId: string | null;
+};
+export type WorkflowUpdate = Omit<
+  PgUpdateSetSource<typeof workflow>,
+  "id" | "organizationId" | "tenantId"
+> & {
+  /** An update never moves a row to another tenant. */
+  tenantId?: never;
+};
+
+const WITH_CREATOR = {
+  createdByUser: { columns: { id: true, name: true, email: true } },
+} as const;
+
+/** One page of the scope's workflows, last updated first, and how many match. */
+export async function listWorkflowsWithCreator(
+  scope: TenantScope,
+  options: {
+    page: number;
+    pageSize: number;
+    search?: string;
+    status?: WorkflowRecord["status"];
+  }
+) {
+  const { page, pageSize, search, status } = options;
+  const where = and(
+    inScope(workflow, scope),
+    search ? ilike(workflow.name, `%${escapeIlike(search)}%`) : undefined,
+    status ? eq(workflow.status, status) : undefined
+  );
+
+  // biome-ignore lint/plugin: the first term of `where`, built above, is inScope(workflow, scope); the plugin cannot trace it through the variable.
+  const [totalResult] = await db
+    .select({ count: count() })
+    .from(workflow)
+    .where(where);
+
+  // biome-ignore lint/plugin: the first term of `where`, built above, is inScope(workflow, scope).
+  const workflows = await db.query.workflow.findMany({
+    where,
+    with: WITH_CREATOR,
+    orderBy: [desc(workflow.updatedAt)],
+    limit: pageSize,
+    offset: (page - 1) * pageSize,
+  });
+
+  return { workflows, total: totalResult?.count ?? 0 };
+}
+
+export function findWorkflowWithCreator(id: string, scope: TenantScope) {
+  return db.query.workflow.findFirst({
+    where: and(eq(workflow.id, id), inScope(workflow, scope)),
+    with: WITH_CREATOR,
+  });
+}
+
+export async function findWorkflow(
+  id: string,
+  scope: TenantScope
+): Promise<WorkflowRecord | null> {
+  const [row] = await db
+    .select()
+    .from(workflow)
+    .where(and(eq(workflow.id, id), inScope(workflow, scope)))
+    .limit(1);
+  return row ?? null;
+}
+
+export async function workflowExists(
+  id: string,
+  scope: TenantScope
+): Promise<boolean> {
+  const [row] = await db
+    .select({ id: workflow.id })
+    .from(workflow)
+    .where(and(eq(workflow.id, id), inScope(workflow, scope)))
+    .limit(1);
+  return row !== undefined;
+}
+
+/** The scope's workflows that were pushed from the CLI, with their source. */
+export function listPushedWorkflows(scope: TenantScope) {
+  return db
+    .select({
+      id: workflow.id,
+      slug: workflow.slug,
+      name: workflow.name,
+      description: workflow.description,
+      sourceTs: workflow.sourceTs,
+      sourceHash: workflow.sourceHash,
+      status: workflow.status,
+      triggerType: workflow.triggerType,
+      triggerConfig: workflow.triggerConfig,
+      steps: workflow.steps,
+      transitions: workflow.transitions,
+      updatedAt: workflow.updatedAt,
+      lastEditedFrom: workflow.lastEditedFrom,
+    })
+    .from(workflow)
+    .where(and(inScope(workflow, scope), eq(workflow.pushedFromCli, true)));
+}
+
+/**
+ * All tenants: a slug is unique in the organization, so the caller has to see a
+ * tenant's row. It returns that row's tenant, and the caller must check it
+ * before it writes.
+ */
+export async function findWorkflowBySlugAllTenants(
+  organizationId: string,
+  slug: string,
+  dbClient: DbClient = db
+) {
+  const [row] = await dbClient
+    .select({
+      id: workflow.id,
+      tenantId: workflow.tenantId,
+      lastEditedFrom: workflow.lastEditedFrom,
+      updatedAt: workflow.updatedAt,
+      status: workflow.status,
+      awsAccountId: workflow.awsAccountId,
+      triggerType: workflow.triggerType,
+      triggerConfig: workflow.triggerConfig,
+    })
+    .from(workflow)
+    .where(
+      and(eq(workflow.organizationId, organizationId), eq(workflow.slug, slug))
+    )
+    .limit(1);
+  return row ?? null;
+}
+
+export async function insertWorkflow(
+  data: WorkflowInsert,
+  dbClient: DbClient = db
+): Promise<void> {
+  await dbClient.insert(workflow).values(data);
+}
+
+/** Sets `fields` and nothing else: `updatedAt` stays unless the caller sets it. */
+export async function updateWorkflowFields(
+  id: string,
+  scope: TenantScope,
+  fields: WorkflowUpdate,
+  dbClient: DbClient = db
+): Promise<void> {
+  await dbClient
+    .update(workflow)
+    .set(fields)
+    .where(and(eq(workflow.id, id), inScope(workflow, scope)));
+}

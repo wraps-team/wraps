@@ -7,14 +7,23 @@
  */
 
 import {
-  contact,
+  type ContactRecord,
+  claimFailedExecutionForRetry,
   db,
-  eq,
+  findContactByEmailInOrg,
+  findContactById,
+  findContactsByEmailsInOrg,
+  findContactsByIdsInOrg,
+  findWorkflow,
+  findWorkflowExecution,
   MAX_WORKFLOW_RETRIES,
+  ownScope,
+  rollBackExecutionRetry,
+  type TenantScope,
+  updateWorkflowFields,
   workflow,
-  workflowExecution,
 } from "@wraps/db";
-import { and, inArray, sql } from "drizzle-orm";
+import { sql } from "drizzle-orm";
 import { t } from "elysia";
 
 import { log } from "../../lib/logger";
@@ -72,16 +81,7 @@ export const workflowsRoutes = createAuthenticatedRoutes("/v1/workflows")
       const { contactId, contactEmail, data } = body;
 
       // Find the workflow
-      const [wf] = await db
-        .select()
-        .from(workflow)
-        .where(
-          and(
-            eq(workflow.id, workflowId),
-            eq(workflow.organizationId, auth.organizationId)
-          )
-        )
-        .limit(1);
+      const wf = await findWorkflow(workflowId, ownScope(auth.organizationId));
 
       if (!wf) {
         return {
@@ -106,33 +106,21 @@ export const workflowsRoutes = createAuthenticatedRoutes("/v1/workflows")
         };
       }
 
-      // Find the contact
-      let contactRecord: typeof contact.$inferSelect | undefined;
+      // Find the contact, in the workflow's scope: a workflow only starts for
+      // contacts of its own scope.
+      const contactScope: TenantScope = {
+        organizationId: auth.organizationId,
+        tenantId: wf.tenantId,
+      };
+      let contactRecord: ContactRecord | null = null;
 
       if (contactId) {
-        const [c] = await db
-          .select()
-          .from(contact)
-          .where(
-            and(
-              eq(contact.id, contactId),
-              eq(contact.organizationId, auth.organizationId)
-            )
-          )
-          .limit(1);
-        contactRecord = c;
+        contactRecord = await findContactById(contactId, contactScope);
       } else if (contactEmail) {
-        const [c] = await db
-          .select()
-          .from(contact)
-          .where(
-            and(
-              eq(contact.email, contactEmail),
-              eq(contact.organizationId, auth.organizationId)
-            )
-          )
-          .limit(1);
-        contactRecord = c;
+        contactRecord = await findContactByEmailInOrg(
+          contactEmail,
+          contactScope
+        );
       }
 
       if (!contactRecord) {
@@ -223,16 +211,7 @@ export const workflowsRoutes = createAuthenticatedRoutes("/v1/workflows")
       const { contacts, data } = body;
 
       // Find the workflow
-      const [wf] = await db
-        .select()
-        .from(workflow)
-        .where(
-          and(
-            eq(workflow.id, workflowId),
-            eq(workflow.organizationId, auth.organizationId)
-          )
-        )
-        .limit(1);
+      const wf = await findWorkflow(workflowId, ownScope(auth.organizationId));
 
       if (!wf) {
         return {
@@ -270,35 +249,31 @@ export const workflowsRoutes = createAuthenticatedRoutes("/v1/workflows")
         .filter((c) => c.contactEmail && !c.contactId)
         .map((c) => c.contactEmail as string);
 
+      // A workflow only starts for contacts of its own scope.
+      const contactScope: TenantScope = {
+        organizationId: auth.organizationId,
+        tenantId: wf.tenantId,
+      };
+
       // Fetch contacts by ID
-      const contactsById = new Map<string, typeof contact.$inferSelect>();
+      const contactsById = new Map<string, ContactRecord>();
       if (contactIds.length > 0) {
-        const foundById = await db
-          .select()
-          .from(contact)
-          .where(
-            and(
-              inArray(contact.id, contactIds),
-              eq(contact.organizationId, auth.organizationId)
-            )
-          );
+        const foundById = await findContactsByIdsInOrg(
+          contactScope,
+          contactIds
+        );
         for (const c of foundById) {
           contactsById.set(c.id, c);
         }
       }
 
       // Fetch contacts by email
-      const contactsByEmail = new Map<string, typeof contact.$inferSelect>();
+      const contactsByEmail = new Map<string, ContactRecord>();
       if (contactEmails.length > 0) {
-        const foundByEmail = await db
-          .select()
-          .from(contact)
-          .where(
-            and(
-              inArray(contact.email, contactEmails),
-              eq(contact.organizationId, auth.organizationId)
-            )
-          );
+        const foundByEmail = await findContactsByEmailsInOrg(
+          contactScope,
+          contactEmails
+        );
         for (const c of foundByEmail) {
           if (c.email) {
             contactsByEmail.set(c.email, c);
@@ -311,7 +286,7 @@ export const workflowsRoutes = createAuthenticatedRoutes("/v1/workflows")
       const jobs: WorkflowJob[] = [];
       const seenContactIds = new Set<string>();
       for (const c of contacts) {
-        let contactRecord: typeof contact.$inferSelect | undefined;
+        let contactRecord: ContactRecord | undefined;
 
         if (c.contactId) {
           contactRecord = contactsById.get(c.contactId);
@@ -428,18 +403,9 @@ export const workflowsRoutes = createAuthenticatedRoutes("/v1/workflows")
       const { params } = ctx;
       const auth = getAuth(ctx);
       const { executionId } = params;
+      const scope = ownScope(auth.organizationId);
 
-      // Load execution with org scoping
-      const [exec] = await db
-        .select()
-        .from(workflowExecution)
-        .where(
-          and(
-            eq(workflowExecution.id, executionId),
-            eq(workflowExecution.organizationId, auth.organizationId)
-          )
-        )
-        .limit(1);
+      const exec = await findWorkflowExecution(executionId, scope);
 
       if (!exec) {
         return { success: false, error: "Execution not found" };
@@ -478,45 +444,29 @@ export const workflowsRoutes = createAuthenticatedRoutes("/v1/workflows")
       const errorStepId = exec.errorStepId;
 
       // Reset execution and fix workflow stats atomically.
-      // The WHERE includes status='failed' to prevent double-counting
-      // if two retry requests race — only one wins the UPDATE.
+      // The claim only succeeds on a failed execution, which prevents
+      // double-counting if two retry requests race — only one wins.
       const claimed = await db.transaction(async (tx) => {
-        const [updated] = await tx
-          .update(workflowExecution)
-          .set({
-            status: "active",
-            currentStepId: errorStepId,
-            error: null,
-            errorStepId: null,
-            completedAt: null,
-            retryCount: sql`${workflowExecution.retryCount} + 1`,
-            updatedAt: new Date(),
-          })
-          .where(
-            and(
-              eq(workflowExecution.id, executionId),
-              eq(workflowExecution.organizationId, auth.organizationId),
-              eq(workflowExecution.status, "failed")
-            )
-          )
-          .returning({ id: workflowExecution.id });
+        const updated = await claimFailedExecutionForRetry(
+          executionId,
+          scope,
+          errorStepId,
+          tx
+        );
 
         if (!updated) {
           return false;
         }
 
-        await tx
-          .update(workflow)
-          .set({
+        await updateWorkflowFields(
+          exec.workflowId,
+          scope,
+          {
             activeExecutions: sql`${workflow.activeExecutions} + 1`,
             failedExecutions: sql`GREATEST(0, ${workflow.failedExecutions} - 1)`,
-          })
-          .where(
-            and(
-              eq(workflow.id, exec.workflowId),
-              eq(workflow.organizationId, auth.organizationId)
-            )
-          );
+          },
+          tx
+        );
 
         return true;
       });
@@ -538,43 +488,29 @@ export const workflowsRoutes = createAuthenticatedRoutes("/v1/workflows")
         });
       } catch (error) {
         await db.transaction(async (tx) => {
-          const [rolledBack] = await tx
-            .update(workflowExecution)
-            .set({
-              status: "failed",
+          const rolledBack = await rollBackExecutionRetry(
+            executionId,
+            scope,
+            {
+              stepId: errorStepId,
               error: exec.error ?? "Retry enqueue failed",
-              errorStepId,
-              completedAt: new Date(),
-              retryCount: sql`GREATEST(0, ${workflowExecution.retryCount} - 1)`,
-              updatedAt: new Date(),
-            })
-            .where(
-              and(
-                eq(workflowExecution.id, executionId),
-                eq(workflowExecution.organizationId, auth.organizationId),
-                eq(workflowExecution.status, "active"),
-                eq(workflowExecution.currentStepId, errorStepId),
-                sql`${workflowExecution.errorStepId} IS NULL`
-              )
-            )
-            .returning({ id: workflowExecution.id });
+            },
+            tx
+          );
 
           if (!rolledBack) {
             return;
           }
 
-          await tx
-            .update(workflow)
-            .set({
+          await updateWorkflowFields(
+            exec.workflowId,
+            scope,
+            {
               activeExecutions: sql`GREATEST(0, ${workflow.activeExecutions} - 1)`,
               failedExecutions: sql`${workflow.failedExecutions} + 1`,
-            })
-            .where(
-              and(
-                eq(workflow.id, exec.workflowId),
-                eq(workflow.organizationId, auth.organizationId)
-              )
-            );
+            },
+            tx
+          );
         });
 
         log.error("Workflow execution retry enqueue failed", error, {
@@ -639,7 +575,7 @@ export const workflowsRoutes = createAuthenticatedRoutes("/v1/workflows")
 
       return cancelWorkflowExecution({
         executionId: params.executionId,
-        organizationId: auth.organizationId,
+        scope: ownScope(auth.organizationId),
       });
     },
     {

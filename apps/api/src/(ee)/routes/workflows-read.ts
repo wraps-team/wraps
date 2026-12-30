@@ -14,6 +14,7 @@
  * permission is the action's `workflows` read.
  */
 
+import { ownScope, workflowExists } from "@wraps/db";
 import { t } from "elysia";
 import { requirePermission } from "../../lib/require-permission";
 import { createAuthenticatedRoutes, getAuth } from "../../middleware/auth";
@@ -23,7 +24,6 @@ import {
   getWorkflowForOrg,
   listExecutionsForWorkflow,
   listWorkflowsForOrg,
-  workflowExistsForOrg,
 } from "../services/workflows-read";
 
 const errorResponse = t.Object({ error: t.String() });
@@ -177,7 +177,7 @@ export const workflowsReadRoutes = createAuthenticatedRoutes("/v1/workflows")
       const { page = 1, pageSize = 50, search, status } = ctx.query;
 
       const { workflows, total } = await listWorkflowsForOrg(
-        authContext.organizationId,
+        ownScope(authContext.organizationId),
         { page, pageSize, search, status }
       );
 
@@ -228,7 +228,7 @@ export const workflowsReadRoutes = createAuthenticatedRoutes("/v1/workflows")
       const authContext = getAuth(ctx);
 
       const row = await getWorkflowForOrg(
-        authContext.organizationId,
+        ownScope(authContext.organizationId),
         params.workflowId
       );
       if (!row) {
@@ -268,19 +268,17 @@ export const workflowsReadRoutes = createAuthenticatedRoutes("/v1/workflows")
       const { params, query, set } = ctx;
       const authContext = getAuth(ctx);
       const { page = 1, pageSize = 50, status } = query;
+      const scope = ownScope(authContext.organizationId);
 
-      if (
-        !(await workflowExistsForOrg(
-          authContext.organizationId,
-          params.workflowId
-        ))
-      ) {
+      // The dashboard action returns an empty list for an unknown workflow id;
+      // here a 404 tells a foreign or missing id from a workflow with no runs.
+      if (!(await workflowExists(params.workflowId, scope))) {
         set.status = 404;
         return { error: "Workflow not found" };
       }
 
       const { executions, total } = await listExecutionsForWorkflow(
-        authContext.organizationId,
+        scope,
         params.workflowId,
         { page, pageSize, status }
       );
@@ -333,7 +331,7 @@ export const workflowsReadRoutes = createAuthenticatedRoutes("/v1/workflows")
       const authContext = getAuth(ctx);
 
       const exec = await getExecutionForOrg(
-        authContext.organizationId,
+        ownScope(authContext.organizationId),
         params.executionId
       );
       if (!exec) {
