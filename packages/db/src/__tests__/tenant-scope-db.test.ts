@@ -1,0 +1,965 @@
+/**
+ * Every exported function of the seven modules below is either called in four
+ * scopes here, or listed as exempt with a reason.
+ */
+import { eq, inArray, sql } from "drizzle-orm";
+import { PgDialect } from "drizzle-orm/pg-core";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { type DbOrTx, db } from "../index";
+import * as broadcasts from "../repositories/broadcasts";
+import * as changeMarkers from "../repositories/change-markers";
+import * as contacts from "../repositories/contacts";
+import * as events from "../repositories/events";
+import * as segments from "../repositories/segments";
+import * as templateDeleteBlockers from "../repositories/template-delete-blockers";
+import {
+  batchSend,
+  contact,
+  contactEvent,
+  contactTopic,
+  type FilterCondition,
+  messageSend,
+  organization,
+  segment,
+  tenant,
+  topic,
+  workflow,
+  workflowExecution,
+} from "../schema";
+import * as segmentEvaluator from "../segment-evaluator";
+import {
+  inScope,
+  ownScope,
+  ownScopeForNow,
+  type TenantScope,
+} from "../tenant-scope";
+
+const MODULES = [
+  contacts,
+  broadcasts,
+  segments,
+  events,
+  templateDeleteBlockers,
+  changeMarkers,
+  segmentEvaluator,
+];
+
+const suffix = crypto.randomUUID().slice(0, 8);
+const org1 = `tenant-scope-org-1-${suffix}`;
+const org2 = `tenant-scope-org-2-${suffix}`;
+const tenantA = crypto.randomUUID();
+const tenantB = crypto.randomUUID();
+
+const EVENT = "order.placed";
+const EVENT_DAY = "2026-01-15";
+const SINCE = "2026-01-01";
+const PAGE = { page: 1, pageSize: 50 };
+
+const oneFilter = (
+  filter: FilterCondition["groups"][number]["filters"][number]
+): FilterCondition => ({
+  logic: "AND",
+  groups: [{ filters: [filter] }],
+});
+/** Matches every contact, so only the scope conditions keep others out. */
+const EVERYONE = oneFilter({ field: "email", operator: "exists", value: null });
+
+/** The rows one scope owns. */
+type Rows = ReturnType<typeof rowsFor>;
+
+function rowsFor(label: string) {
+  const name = `${label.toLowerCase()}-${suffix}`;
+  // The old unique indexes still refuse one address twice in an organization,
+  // so each scope gets its own address, phone, external id and topic slug.
+  const email = `person-${name}@example.com`;
+  const suppressedEmail = `suppressed-${name}@example.com`;
+  const phone = `+1555${name}`;
+  return {
+    name,
+    contactId: crypto.randomUUID(),
+    email,
+    emailHash: contacts.hashContactValue(email),
+    phone,
+    phoneHash: contacts.hashContactValue(phone),
+    externalId: `ext-${name}`,
+    suppressedId: crypto.randomUUID(),
+    suppressedEmail,
+    propertyKey: `plan_${name}`,
+    topicId: crypto.randomUUID(),
+    topicSlug: `news-${name}`,
+    segmentId: crypto.randomUUID(),
+    draftId: crypto.randomUUID(),
+    scheduledId: crypto.randomUUID(),
+    messageId: crypto.randomUUID(),
+    workflowId: crypto.randomUUID(),
+    executionId: crypto.randomUUID(),
+    eventId: crypto.randomUUID(),
+    eventName: `signup.${name}`,
+  };
+}
+
+type Owner = { label: string; scope: TenantScope; rows: Rows };
+
+const OWNERS: Owner[] = [
+  { label: "own", scope: { organizationId: org1, tenantId: null } },
+  { label: "A", scope: { organizationId: org1, tenantId: tenantA } },
+  { label: "B", scope: { organizationId: org1, tenantId: tenantB } },
+  { label: "org2", scope: { organizationId: org2, tenantId: null } },
+].map((owner) => ({ ...owner, rows: rowsFor(owner.label) }));
+
+async function insertRows({ scope, rows }: Owner): Promise<void> {
+  const { organizationId } = scope;
+
+  await db.insert(contact).values([
+    {
+      ...scope,
+      id: rows.contactId,
+      email: rows.email,
+      emailHash: rows.emailHash,
+      emailStatus: "active",
+      phone: rows.phone,
+      phoneHash: rows.phoneHash,
+      externalId: rows.externalId,
+      properties: { [rows.propertyKey]: true },
+    },
+    {
+      ...scope,
+      id: rows.suppressedId,
+      email: rows.suppressedEmail,
+      emailHash: contacts.hashContactValue(rows.suppressedEmail),
+      emailStatus: "suppressed",
+    },
+  ]);
+  await db.insert(topic).values({
+    ...scope,
+    id: rows.topicId,
+    name: rows.name,
+    slug: rows.topicSlug,
+  });
+  await db.insert(contactTopic).values({
+    contactId: rows.contactId,
+    topicId: rows.topicId,
+    status: "subscribed",
+  });
+  await db.insert(segment).values({
+    ...scope,
+    id: rows.segmentId,
+    name: rows.name,
+    condition: EVERYONE,
+  });
+  await db.insert(batchSend).values([
+    { ...scope, id: rows.draftId, name: rows.name, status: "draft" },
+    { ...scope, id: rows.scheduledId, name: rows.name, status: "scheduled" },
+  ]);
+  await db.insert(messageSend).values({
+    id: rows.messageId,
+    organizationId,
+    batchSendId: rows.scheduledId,
+    contactId: rows.contactId,
+    sourceType: "batch",
+    recipient: rows.email,
+    status: "sent",
+  });
+  await db.insert(workflow).values({
+    ...scope,
+    id: rows.workflowId,
+    name: rows.name,
+    status: "enabled",
+    triggerType: "event",
+    triggerConfig: { eventName: EVENT },
+  });
+  await db.insert(workflowExecution).values({
+    id: rows.executionId,
+    organizationId,
+    workflowId: rows.workflowId,
+    contactId: rows.contactId,
+    status: "waiting",
+    waitingForEvent: EVENT,
+  });
+  await db.insert(contactEvent).values({
+    id: rows.eventId,
+    organizationId,
+    contactId: rows.contactId,
+    eventName: rows.eventName,
+    createdAt: new Date(`${EVENT_DAY}T12:00:00Z`),
+  });
+}
+
+/** A list or a count: called once in each scope, returns that scope's rows. */
+type PerScope = {
+  read: (scope: TenantScope) => Promise<unknown>;
+  returns: (own: Rows) => unknown;
+};
+
+/** Takes a value of one row: called in each scope with each scope's value. */
+type PerValue = {
+  call: (row: Rows, scope: TenantScope, client: DbOrTx) => Promise<unknown>;
+  finds: (row: Rows, owner: TenantScope) => unknown;
+  misses: unknown;
+  /** Set for a write: the one row a matching call changes. */
+  changes?: (row: Rows) => string;
+};
+
+const ids = (rows: { id: string }[]) => rows.map((row) => row.id).sort();
+const idOf = (row: { id: string } | null | undefined) => row?.id ?? null;
+const bothContacts = (own: Rows) => [own.contactId, own.suppressedId].sort();
+const bothBroadcasts = (own: Rows) => [own.draftId, own.scheduledId].sort();
+const toSegment = (row: Rows) => ({
+  audienceType: "segment" as const,
+  segmentId: row.segmentId,
+});
+
+const scoped: Record<string, PerScope | PerValue> = {
+  // contacts
+  listContacts: {
+    read: async (scope) => {
+      const result = await contacts.listContacts(scope, {}, PAGE);
+      return { ids: ids(result.contacts), total: result.total };
+    },
+    returns: (own) => ({ ids: bothContacts(own), total: 2 }),
+  },
+  findContact: {
+    call: async (row, scope) => {
+      const found = await contacts.findContact(row.contactId, scope);
+      return found && [found.id, found.topics.map((t) => t.topicId)];
+    },
+    finds: (row) => [row.contactId, [row.topicId]],
+    misses: null,
+  },
+  resolveContactId: {
+    call: (row, scope) => contacts.resolveContactId(row.email, scope),
+    finds: (row) => row.contactId,
+    misses: null,
+  },
+  findContactByExternalId: {
+    call: (row, scope) =>
+      contacts.findContactByExternalId(row.externalId, scope),
+    finds: (row) => ({ id: row.contactId }),
+    misses: null,
+  },
+  findContactByEmailHash: {
+    call: (row, scope) => contacts.findContactByEmailHash(row.emailHash, scope),
+    finds: (row) => ({ id: row.contactId }),
+    misses: null,
+  },
+  findContactByPhoneHash: {
+    call: (row, scope) => contacts.findContactByPhoneHash(row.phoneHash, scope),
+    finds: (row) => ({ id: row.contactId }),
+    misses: null,
+  },
+  suppressContactByEmail: {
+    call: (row, scope, client) =>
+      contacts.suppressContactByEmail(scope, row.email, client),
+    finds: () => true,
+    misses: false,
+    changes: (row) => row.contactId,
+  },
+  suppressContactByEmailWithChange: {
+    call: (row, scope, client) =>
+      contacts.suppressContactByEmailWithChange(scope, row.email, client),
+    finds: (row) => ({ changed: true, contactId: row.contactId }),
+    misses: { changed: false, contactId: null },
+    changes: (row) => row.contactId,
+  },
+  unsuppressContactByEmail: {
+    call: (row, scope, client) =>
+      contacts.unsuppressContactByEmail(scope, row.suppressedEmail, client),
+    finds: () => true,
+    misses: false,
+    changes: (row) => row.suppressedId,
+  },
+  unsuppressContactByEmailWithChange: {
+    call: (row, scope, client) =>
+      contacts.unsuppressContactByEmailWithChange(
+        scope,
+        row.suppressedEmail,
+        client
+      ),
+    finds: (row) => ({ changed: true, contactId: row.suppressedId }),
+    misses: { changed: false, contactId: null },
+    changes: (row) => row.suppressedId,
+  },
+  resolveTopicSlugs: {
+    call: (row, scope) => contacts.resolveTopicSlugs([row.topicSlug], scope),
+    finds: (row) => [row.topicId],
+    misses: [],
+  },
+  fetchTopicsForSubscription: {
+    call: async (row, scope) =>
+      ids(await contacts.fetchTopicsForSubscription([row.topicId], scope)),
+    finds: (row) => [row.topicId],
+    misses: [],
+  },
+  updateContactFields: {
+    call: async (row, scope, client) =>
+      idOf(
+        await contacts.updateContactFields(
+          row.contactId,
+          scope,
+          { firstName: "Changed" },
+          client
+        )
+      ),
+    finds: (row) => row.contactId,
+    misses: null,
+    changes: (row) => row.contactId,
+  },
+  deleteContact: {
+    call: (row, scope, client) =>
+      contacts.deleteContact(row.contactId, scope, client),
+    finds: () => undefined,
+    misses: undefined,
+    changes: (row) => row.contactId,
+  },
+  bulkDeleteContacts: {
+    call: (row, scope, client) =>
+      contacts.bulkDeleteContacts([row.contactId], scope, client),
+    finds: () => 1,
+    misses: 0,
+    changes: (row) => row.contactId,
+  },
+  findContactById: {
+    call: async (row, scope) =>
+      idOf(await contacts.findContactById(row.contactId, scope)),
+    finds: (row) => row.contactId,
+    misses: null,
+  },
+  findContactsByEmailHashes: {
+    call: (row, scope) =>
+      contacts.findContactsByEmailHashes(scope, [row.emailHash]),
+    finds: (row) => [{ id: row.contactId, email: row.email }],
+    misses: [],
+  },
+  listContactsWithRelations: {
+    read: async (scope) => {
+      const result = await contacts.listContactsWithRelations(scope, {}, PAGE);
+      return { ids: ids(result.contacts), total: result.total };
+    },
+    returns: (own) => ({ ids: bothContacts(own), total: 2 }),
+  },
+  findContactWithRelations: {
+    call: async (row, scope) =>
+      idOf(await contacts.findContactWithRelations(row.contactId, scope)),
+    finds: (row) => row.contactId,
+    misses: null,
+  },
+
+  // broadcasts
+  findBroadcast: {
+    call: async (row, scope) =>
+      idOf(await broadcasts.findBroadcast(row.draftId, scope)),
+    finds: (row) => row.draftId,
+    misses: null,
+  },
+  findBroadcastStatus: {
+    call: (row, scope) => broadcasts.findBroadcastStatus(row.draftId, scope),
+    finds: (row) => ({ id: row.draftId, status: "draft" }),
+    misses: null,
+  },
+  findDraftBroadcast: {
+    call: async (row, scope) =>
+      idOf(await broadcasts.findDraftBroadcast(row.draftId, scope)),
+    finds: (row) => row.draftId,
+    misses: null,
+  },
+  findBroadcastWithMeta: {
+    call: async (row, scope) =>
+      idOf(await broadcasts.findBroadcastWithMeta(row.draftId, scope)),
+    finds: (row) => row.draftId,
+    misses: null,
+  },
+  listBroadcastRecipients: {
+    call: async (row, scope) => {
+      const result = await broadcasts.listBroadcastRecipients(
+        row.scheduledId,
+        scope
+      );
+      return { ids: ids(result.rows), total: result.total };
+    },
+    finds: (row) => ({ ids: [row.messageId], total: 1 }),
+    misses: { ids: [], total: 0 },
+  },
+  listBroadcasts: {
+    read: async (scope) => {
+      const result = await broadcasts.listBroadcasts(scope, {});
+      return { ids: ids(result.batches), total: result.total };
+    },
+    returns: (own) => ({ ids: bothBroadcasts(own), total: 2 }),
+  },
+  promoteBroadcast: {
+    call: async (row, scope, client) =>
+      idOf(
+        await broadcasts.promoteBroadcast(
+          row.draftId,
+          scope,
+          { status: "queued" },
+          client
+        )
+      ),
+    finds: (row) => row.draftId,
+    misses: null,
+    changes: (row) => row.draftId,
+  },
+  updateScheduledBroadcast: {
+    call: async (row, scope, client) =>
+      idOf(
+        await broadcasts.updateScheduledBroadcast(
+          row.scheduledId,
+          scope,
+          { subject: "Changed" },
+          client
+        )
+      ),
+    finds: (row) => row.scheduledId,
+    misses: null,
+    changes: (row) => row.scheduledId,
+  },
+  markBroadcastNotScheduled: {
+    call: (row, scope, client) =>
+      broadcasts.markBroadcastNotScheduled(
+        row.scheduledId,
+        scope,
+        "Not scheduled",
+        client
+      ),
+    finds: () => undefined,
+    misses: undefined,
+    changes: (row) => row.scheduledId,
+  },
+  cancelBroadcast: {
+    call: (row, scope, client) =>
+      broadcasts.cancelBroadcast(row.scheduledId, scope, client),
+    finds: () => undefined,
+    misses: undefined,
+    changes: (row) => row.scheduledId,
+  },
+  updateDraftBroadcast: {
+    call: (row, scope, client) =>
+      broadcasts.updateDraftBroadcast(
+        row.draftId,
+        scope,
+        { subject: "Changed" },
+        client
+      ),
+    finds: () => undefined,
+    misses: undefined,
+    changes: (row) => row.draftId,
+  },
+  deleteDraftBroadcast: {
+    call: (row, scope, client) =>
+      broadcasts.deleteDraftBroadcast(row.draftId, scope, client),
+    finds: (row) => [{ id: row.draftId }],
+    misses: [],
+    changes: (row) => row.draftId,
+  },
+  duplicateBroadcast: {
+    call: async (row, scope, client) => {
+      const [source] = await client
+        .select()
+        .from(batchSend)
+        .where(eq(batchSend.id, row.draftId));
+      if (!source) {
+        throw new Error("The draft to copy is missing");
+      }
+      const copy = await broadcasts.duplicateBroadcast(
+        source,
+        scope,
+        null,
+        client
+      );
+      return (
+        copy && {
+          organizationId: copy.organizationId,
+          tenantId: copy.tenantId,
+          status: copy.status,
+        }
+      );
+    },
+    finds: (_row, owner) => ({ ...owner, status: "draft" }),
+    misses: null,
+    changes: () => "new row",
+  },
+  checkSegmentUsable: {
+    call: (row, scope) => broadcasts.checkSegmentUsable(scope, row.segmentId),
+    finds: () => "ok",
+    misses: "missing",
+  },
+  countBroadcastRecipients: {
+    call: (row, scope) =>
+      broadcasts.countBroadcastRecipients(scope, "email", toSegment(row)),
+    finds: () => 1,
+    misses: 0,
+  },
+  countRecipientsBySegment: {
+    call: async (row, scope) => {
+      const counts = await broadcasts.countRecipientsBySegment(scope, "email", [
+        row.segmentId,
+      ]);
+      return counts.get(row.segmentId);
+    },
+    finds: () => 1,
+    misses: 0,
+  },
+  previewConditionAudience: {
+    read: (scope) =>
+      broadcasts.previewConditionAudience(scope, "email", EVERYONE),
+    returns: (own) => ({ matched: 2, sendable: 1, sampleEmails: [own.email] }),
+  },
+  getSampleBroadcastRecipients: {
+    call: async (row, scope) => {
+      const sample = await broadcasts.getSampleBroadcastRecipients(
+        scope,
+        "email",
+        toSegment(row)
+      );
+      return { ids: ids(sample.contacts), total: sample.totalCount };
+    },
+    finds: (row) => ({ ids: [row.contactId], total: 1 }),
+    misses: { ids: [], total: 0 },
+  },
+  getSampleRecipientsWithProperties: {
+    call: async (row, scope) => {
+      const sample = await broadcasts.getSampleRecipientsWithProperties(
+        scope,
+        "email",
+        toSegment(row)
+      );
+      return { ids: ids(sample.contacts), total: sample.totalCount };
+    },
+    finds: (row) => ({ ids: [row.contactId], total: 1 }),
+    misses: { ids: [], total: 0 },
+  },
+  countTopicAudience: {
+    call: async (row, scope) => {
+      const counts = await broadcasts.countTopicAudience(scope, [row.topicId]);
+      return counts.get(row.topicId) ?? null;
+    },
+    finds: () => ({ subscribed: 1, pending: 0, unsubscribed: 0, sendable: 1 }),
+    misses: null,
+  },
+  listTopicsWithSubscriberCounts: {
+    read: (scope) => broadcasts.listTopicsWithSubscriberCounts(scope),
+    returns: (own) => [{ id: own.topicId, name: own.name, subscriberCount: 1 }],
+  },
+  listSegmentsForBroadcast: {
+    read: (scope) => broadcasts.listSegmentsForBroadcast(scope),
+    returns: (own) => [{ id: own.segmentId, name: own.name, memberCount: 1 }],
+  },
+
+  // segments
+  listSegmentsForOrg: {
+    read: async (scope) => {
+      const result = await segments.listSegmentsForOrg(scope);
+      return { ids: ids(result.segments), total: result.total };
+    },
+    returns: (own) => ({ ids: [own.segmentId], total: 1 }),
+  },
+  findSegment: {
+    call: async (row, scope) =>
+      idOf(await segments.findSegment(row.segmentId, scope)),
+    finds: (row) => row.segmentId,
+    misses: null,
+  },
+  updateSegmentFields: {
+    call: async (row, scope, client) =>
+      idOf(
+        await segments.updateSegmentFields(
+          row.segmentId,
+          scope,
+          { name: "Changed" },
+          client
+        )
+      ),
+    finds: (row) => row.segmentId,
+    misses: null,
+    changes: (row) => row.segmentId,
+  },
+  deleteSegmentRow: {
+    call: (row, scope, client) =>
+      segments.deleteSegmentRow(row.segmentId, scope, client),
+    finds: () => true,
+    misses: false,
+    changes: (row) => row.segmentId,
+  },
+  listContactPropertyKeys: {
+    read: (scope) => segments.listContactPropertyKeys(scope),
+    returns: (own) => [own.propertyKey],
+  },
+
+  // events
+  listContactEvents: {
+    read: async (scope) => {
+      const result = await events.listContactEvents(scope, {}, PAGE);
+      return { ids: ids(result.events), total: result.total };
+    },
+    returns: (own) => ({ ids: [own.eventId], total: 1 }),
+  },
+  getContactEvent: {
+    call: async (row, scope) =>
+      idOf(await events.getContactEvent(row.eventId, scope)),
+    finds: (row) => row.eventId,
+    misses: null,
+  },
+  listDistinctEventNames: {
+    read: (scope) => events.listDistinctEventNames(scope),
+    returns: (own) => [own.eventName],
+  },
+  exportContactEvents: {
+    read: async (scope) =>
+      ids(await events.exportContactEvents(scope, {}, 100)),
+    returns: (own) => [own.eventId],
+  },
+  countAllContactEvents: {
+    read: (scope) => events.countAllContactEvents(scope),
+    returns: () => 1,
+  },
+  countContactEventsInPeriod: {
+    read: (scope) => events.countContactEventsInPeriod(scope, SINCE, "UTC"),
+    returns: () => 1,
+  },
+  countActiveContactsWithEvents: {
+    read: (scope) => events.countActiveContactsWithEvents(scope, SINCE, "UTC"),
+    returns: () => 1,
+  },
+  getDailyContactEventCounts: {
+    read: (scope) => events.getDailyContactEventCounts(scope, SINCE, "UTC"),
+    returns: () => [{ date: EVENT_DAY, count: 1 }],
+  },
+  getTopContactEventNames: {
+    read: (scope) => events.getTopContactEventNames(scope, SINCE, "UTC", 10),
+    returns: (own) => [{ name: own.eventName, count: 1 }],
+  },
+  findContactByEmailInOrg: {
+    call: async (row, scope) =>
+      idOf(await events.findContactByEmailInOrg(row.email, scope)),
+    finds: (row) => row.contactId,
+    misses: null,
+  },
+  findContactByExternalIdInOrg: {
+    call: async (row, scope) =>
+      idOf(await events.findContactByExternalIdInOrg(row.externalId, scope)),
+    finds: (row) => row.contactId,
+    misses: null,
+  },
+  findEventWorkflows: {
+    read: async (scope) => ids(await events.findEventWorkflows(scope, EVENT)),
+    returns: (own) => [own.workflowId],
+  },
+  findEventWorkflowsBatch: {
+    read: async (scope) =>
+      ids(await events.findEventWorkflowsBatch(scope, [EVENT])),
+    returns: (own) => [own.workflowId],
+  },
+  findWaitingExecutions: {
+    call: async (row, scope) =>
+      ids(await events.findWaitingExecutions(scope, row.contactId, EVENT)),
+    finds: (row) => [row.executionId],
+    misses: [],
+  },
+  findWaitingExecutionsBatch: {
+    call: async (row, scope) =>
+      ids(
+        await events.findWaitingExecutionsBatch(scope, [row.contactId], [EVENT])
+      ),
+    finds: (row) => [row.executionId],
+    misses: [],
+  },
+  touchContactLastActivity: {
+    call: (row, scope, client) =>
+      events.touchContactLastActivity(row.contactId, scope, client),
+    finds: () => undefined,
+    misses: undefined,
+    changes: (row) => row.contactId,
+  },
+  findContactsByIdsInOrg: {
+    call: async (row, scope) =>
+      ids(await events.findContactsByIdsInOrg(scope, [row.contactId])),
+    finds: (row) => [row.contactId],
+    misses: [],
+  },
+  findContactsByExternalIdsInOrg: {
+    call: async (row, scope) =>
+      ids(await events.findContactsByExternalIdsInOrg(scope, [row.externalId])),
+    finds: (row) => [row.contactId],
+    misses: [],
+  },
+  findContactsByEmailsInOrg: {
+    call: async (row, scope) =>
+      ids(await events.findContactsByEmailsInOrg(scope, [row.email])),
+    finds: (row) => [row.contactId],
+    misses: [],
+  },
+
+  // segment-evaluator
+  contactMatchesCondition: {
+    call: (row, scope) =>
+      segmentEvaluator.contactMatchesCondition(
+        db,
+        row.contactId,
+        scope,
+        EVERYONE
+      ),
+    finds: () => true,
+    misses: false,
+  },
+  contactIdsMatchingCondition: {
+    call: (row, scope) =>
+      segmentEvaluator.contactIdsMatchingCondition(
+        db,
+        [row.contactId],
+        scope,
+        EVERYONE
+      ),
+    finds: (row) => [row.contactId],
+    misses: [],
+  },
+  getSegmentsByIds: {
+    call: async (row, scope) => [
+      ...(
+        await segmentEvaluator.getSegmentsByIds(db, [row.segmentId], scope)
+      ).keys(),
+    ],
+    finds: (row) => [row.segmentId],
+    misses: [],
+  },
+};
+
+const REQUIRED_FIELD =
+  "`tenantId` is a required field of the data type, so the compiler checks it";
+const SCOPED_BROADCAST =
+  "takes the id of a broadcast the caller already found in its scope";
+const TEMPLATE_IN_USE =
+  "a template in use by a tenant's broadcast or workflow can't be deleted either";
+const OTHER_TABLE = "reads `aws_account` or `template`, not a tenant's table";
+const SCOPED_IDS = "takes ids the caller got from a scoped lookup";
+const SCOPED_CONTACT = "the row names a contact the caller found in its scope";
+const NO_QUERY = "runs no query";
+
+const exempt: Record<string, string> = {
+  insertContact: REQUIRED_FIELD,
+  createBroadcast: REQUIRED_FIELD,
+  insertDraftBroadcast: REQUIRED_FIELD,
+  insertSegment: REQUIRED_FIELD,
+
+  sumInFlightBroadcastRecipients: "SES's sending limit is per AWS account",
+  findBlockingBroadcasts: TEMPLATE_IN_USE,
+  findBlockingWorkflows: TEMPLATE_IN_USE,
+  findTemplateDeleteBlockers: TEMPLATE_IN_USE,
+  getBroadcastSendOutcomes: SCOPED_BROADCAST,
+  getBroadcastSendOutcomesForBatches: SCOPED_BROADCAST,
+  countBroadcastSkipped: SCOPED_BROADCAST,
+  getBroadcastClickBreakdown: SCOPED_BROADCAST,
+  listChangeMarkerRows:
+    "its markers explain charts that count all the organization's mail",
+  findAwsAccountForOrg: OTHER_TABLE,
+  findTemplateForValidation: OTHER_TABLE,
+  findTemplateVariables: OTHER_TABLE,
+  findTemplateContent: OTHER_TABLE,
+  listPublishedTemplates: OTHER_TABLE,
+
+  insertContactTopics: SCOPED_IDS,
+  fetchContactSubscriptions: SCOPED_IDS,
+  reactivateContactSubscriptions: SCOPED_IDS,
+  setPendingContactSubscriptions: SCOPED_IDS,
+  subscribeContactToTopicsOnCreate: SCOPED_IDS,
+  insertContactEvent: SCOPED_CONTACT,
+  insertContactEventsBatch: SCOPED_CONTACT,
+
+  hashContactValue: NO_QUERY,
+  contactUniqueViolationField: NO_QUERY,
+  isContactTopicConflict: NO_QUERY,
+  detectContactIdType: NO_QUERY,
+  channelEligibilitySQL: NO_QUERY,
+  describeBlocker: NO_QUERY,
+  referencedTemplateIds: NO_QUERY,
+};
+
+/** Every row of the five tables in both organizations: id to content hash. */
+async function readAllRows(client: DbOrTx): Promise<Map<string, string>> {
+  const tables = ["contact", "topic", "segment", "batch_send", "workflow"];
+  const result = await client.execute<{ id: string; hash: string }>(
+    sql.join(
+      tables.map(
+        (table) =>
+          sql`select id, md5(t::text) as hash from ${sql.identifier(table)} t where organization_id in (${org1}, ${org2})`
+      ),
+      sql` union all `
+    )
+  );
+  return new Map(result.rows.map((row) => [row.id, row.hash]));
+}
+
+function changedRows(before: Map<string, string>, after: Map<string, string>) {
+  const existing = [...before.keys()].filter(
+    (id) => after.get(id) !== before.get(id)
+  );
+  const added = [...after.keys()].filter((id) => !before.has(id));
+  return [...existing, ...added.map(() => "new row")];
+}
+
+class Rollback extends Error {}
+
+/** Runs one write, reads every row back, and undoes it. */
+async function runWrite(
+  before: Map<string, string>,
+  write: (client: DbOrTx) => Promise<unknown>
+) {
+  let outcome: { result: unknown; changed: string[] } | undefined;
+  try {
+    await db.transaction(async (tx) => {
+      const result = await write(tx);
+      outcome = { result, changed: changedRows(before, await readAllRows(tx)) };
+      throw new Rollback();
+    });
+  } catch (error) {
+    if (!(error instanceof Rollback)) {
+      throw error;
+    }
+  }
+  return outcome;
+}
+
+beforeAll(async () => {
+  await db.insert(organization).values(
+    [org1, org2].map((id) => ({
+      id,
+      name: id,
+      slug: id,
+      createdAt: new Date(),
+    }))
+  );
+  await db.insert(tenant).values([
+    { id: tenantA, organizationId: org1, name: "a" },
+    { id: tenantB, organizationId: org1, name: "b" },
+  ]);
+  for (const owner of OWNERS) {
+    await insertRows(owner);
+  }
+});
+
+afterAll(async () => {
+  await db.delete(organization).where(inArray(organization.id, [org1, org2]));
+});
+
+describe("exported functions", () => {
+  it("each have a case in one list, scoped or exempt", () => {
+    const names = MODULES.flatMap((module) =>
+      Object.entries(module)
+        .filter(([, value]) => typeof value === "function")
+        .map(([name]) => name)
+    );
+    const listed = [...Object.keys(scoped), ...Object.keys(exempt)];
+
+    expect([
+      ...names
+        .filter((name) => !listed.includes(name))
+        .map((n) => `${n} takes no tenant scope: add a case or a reason`),
+      ...names
+        .filter((name) => name in scoped && name in exempt)
+        .map((n) => `${n} is in both lists`),
+      ...listed
+        .filter((name) => !names.includes(name))
+        .map((n) => `${n} is listed but not exported`),
+    ]).toEqual([]);
+  });
+
+  it.each(Object.entries(scoped))(
+    "%s stays in its scope",
+    async (_name, test) => {
+      const actual: Record<string, unknown> = {};
+      const expected: Record<string, unknown> = {};
+
+      if ("read" in test) {
+        for (const { label, scope, rows } of OWNERS) {
+          actual[label] = await test.read(scope);
+          expected[label] = test.returns(rows);
+        }
+        expect(actual).toEqual(expected);
+        return;
+      }
+
+      const { call, finds, misses, changes } = test;
+      const before = changes ? await readAllRows(db) : null;
+      for (const caller of OWNERS) {
+        for (const owner of OWNERS) {
+          const key = `${owner.label}'s row in scope ${caller.label}`;
+          const matches = caller === owner;
+          const run = (client: DbOrTx) =>
+            call(owner.rows, caller.scope, client);
+          const result = matches ? finds(owner.rows, owner.scope) : misses;
+          if (before && changes) {
+            actual[key] = await runWrite(before, run);
+            const changed = matches ? [changes(owner.rows)] : [];
+            expected[key] = { result, changed };
+          } else {
+            actual[key] = await run(db);
+            expected[key] = result;
+          }
+        }
+      }
+      expect(actual).toEqual(expected);
+    },
+    120_000
+  );
+});
+
+describe("topic filters", () => {
+  it.each([
+    { operator: "hasTopic", own: 1, foreign: 0 },
+    { operator: "notHasTopic", own: 1, foreign: 2 },
+  ] as const)(
+    "$operator counts only the scope's contacts",
+    async ({ operator, own, foreign }) => {
+      const actual: Record<string, unknown> = {};
+      const expected: Record<string, unknown> = {};
+      for (const caller of OWNERS) {
+        for (const owner of OWNERS) {
+          const key = `${owner.label}'s topic in scope ${caller.label}`;
+          const audience = await broadcasts.previewConditionAudience(
+            caller.scope,
+            "email",
+            oneFilter({ field: "topics", operator, value: owner.rows.topicId })
+          );
+          actual[key] = audience?.matched;
+          expected[key] = caller === owner ? own : foreign;
+        }
+      }
+      expect(actual).toEqual(expected);
+    }
+  );
+});
+
+describe("tenant scope", () => {
+  const toQuery = (scope: TenantScope) =>
+    new PgDialect().sqlToQuery(inScope(contact, scope));
+
+  it("matches NULL for the organization's own rows", () => {
+    expect(toQuery({ organizationId: "o", tenantId: null })).toMatchObject({
+      sql: '("contact"."organization_id" = $1 and "contact"."tenant_id" is null)',
+      params: ["o"],
+    });
+  });
+
+  it("matches the id for a tenant's rows", () => {
+    expect(toQuery({ organizationId: "o", tenantId: "t" })).toMatchObject({
+      sql: '("contact"."organization_id" = $1 and "contact"."tenant_id" = $2)',
+      params: ["o", "t"],
+    });
+  });
+
+  it.each([
+    ["an empty tenant", { organizationId: "o", tenantId: "" }],
+    ["an undefined tenant", { organizationId: "o", tenantId: undefined }],
+    ["an empty organization", { organizationId: "", tenantId: null }],
+  ])("throws on %s", (_, scope) => {
+    expect(() => inScope(contact, scope as TenantScope)).toThrow(
+      "A tenant scope needs"
+    );
+  });
+
+  it("has two helpers for the organization's own rows", () => {
+    const own = { organizationId: "o", tenantId: null };
+    expect(ownScope("o")).toEqual(own);
+    expect(ownScopeForNow("o")).toEqual(own);
+  });
+});
