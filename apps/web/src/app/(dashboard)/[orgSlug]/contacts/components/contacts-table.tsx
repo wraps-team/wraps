@@ -796,7 +796,10 @@ export function ContactsTable({
           source: "bulk",
         });
         toast.success("Contacts subscribed", {
-          description: `${result.count} contacts subscribed to topic.`,
+          description:
+            result.keptUnsubscribed > 0
+              ? `Subscribed ${result.count} contacts. ${result.keptUnsubscribed} had unsubscribed and were left alone.`
+              : `${result.count} contacts subscribed to topic.`,
         });
         setBulkSubscribeDialogOpen(false);
         setSelectedTopicId("");

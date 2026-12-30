@@ -96,7 +96,7 @@ const DATA_COMMAND_GROUPS: DataCommandGroup[] = [
           "--format (csv or json), --duplicate-strategy (skip or update), --topic-ids, --validate with --aws-account-id and --yes, --dry-run",
         data: "dryRun, file, format, rows, created, updated, skipped, invalid, errors, duplicates, duplicateStrategy, topicIds, sesValidation",
         notes:
-          "A row that matches an existing contact by email or phone is skipped by default. update fills blank fields and merges properties, and never overwrites consent. Split a longer file into parts of at most 10,000 rows, each with the header row. --validate checks addresses with SES and AWS bills per address, so it needs --yes.",
+          "A row that matches an existing contact by email or phone is skipped by default. update fills blank fields and merges properties, and never overwrites consent. --topic-ids subscribes the imported contacts to those topics, but anyone who unsubscribed from a topic stays unsubscribed. Split a longer file into parts of at most 10,000 rows, each with the header row. --validate checks addresses with SES and AWS bills per address, so it needs --yes.",
       },
       {
         command: "contacts export",
