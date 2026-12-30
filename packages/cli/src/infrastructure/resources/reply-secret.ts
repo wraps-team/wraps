@@ -12,8 +12,13 @@ import * as pulumi from "@pulumi/pulumi";
  * Pulumi OWNS the parameter resource (create/destroy), but NOT the value
  * after the first apply — rotations happen out-of-band via `ssm:PutParameter`
  * in `wraps email reply rotate`. `ignoreChanges: ["value"]` prevents
- * subsequent `pulumi up` runs from clobbering a rotated secret with the
- * original `initialSecret`.
+ * subsequent `pulumi up` runs from replacing the stored secret with the
+ * `initialSecret` of that run.
+ *
+ * Every deploy must declare the parameter of every reply-threading domain:
+ * Pulumi deletes a parameter that a run doesn't declare. Never set
+ * `overwrite`: if the parameter exists outside Pulumi's state, the create must
+ * fail instead of replacing the signing key in use.
  */
 export type ReplySecretConfig = {
   domain: string;
