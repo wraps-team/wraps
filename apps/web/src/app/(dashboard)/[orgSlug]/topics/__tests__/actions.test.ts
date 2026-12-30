@@ -3,10 +3,11 @@ import {
   db,
   member,
   organization,
+  template,
   topicSettings,
   user,
 } from "@wraps/db";
-import { eq } from "drizzle-orm";
+import { eq, inArray } from "drizzle-orm";
 import {
   afterAll,
   beforeAll,
@@ -54,6 +55,31 @@ const testOrganization = {
   createdAt: new Date(),
   logo: null,
   metadata: null,
+};
+
+const otherOrganization = {
+  id: "test-topic-settings-org-2",
+  name: "Topic Settings Other Org",
+  slug: "topic-settings-other-org",
+  createdAt: new Date(),
+  logo: null,
+  metadata: null,
+};
+
+const testOrganizationIds = [testOrganization.id, otherOrganization.id];
+
+const ownTemplate = {
+  id: "test-topic-settings-template-1",
+  organizationId: testOrganization.id,
+  name: "Own Confirmation Template",
+  content: {},
+};
+
+const otherTemplate = {
+  id: "test-topic-settings-template-2",
+  organizationId: otherOrganization.id,
+  name: "Other Confirmation Template",
+  content: {},
 };
 
 const testOwnerMember = {
@@ -142,6 +168,19 @@ beforeAll(async () => {
       set: { name: testOrganization.name },
     });
 
+  await db
+    .insert(organization)
+    .values(otherOrganization)
+    .onConflictDoUpdate({
+      target: organization.id,
+      set: { name: otherOrganization.name },
+    });
+
+  await db
+    .insert(template)
+    .values([ownTemplate, otherTemplate])
+    .onConflictDoNothing();
+
   // Insert test members
   await db
     .insert(member)
@@ -165,7 +204,7 @@ beforeEach(async () => {
   currentMockUserId = testUser.id; // Reset to owner
   await db
     .delete(topicSettings)
-    .where(eq(topicSettings.organizationId, testOrganization.id));
+    .where(inArray(topicSettings.organizationId, testOrganizationIds));
   await db
     .delete(contact)
     .where(eq(contact.organizationId, testOrganization.id));
@@ -175,16 +214,28 @@ beforeEach(async () => {
 afterAll(async () => {
   await db
     .delete(topicSettings)
-    .where(eq(topicSettings.organizationId, testOrganization.id));
+    .where(inArray(topicSettings.organizationId, testOrganizationIds));
   await db
     .delete(contact)
     .where(eq(contact.organizationId, testOrganization.id));
   await db.delete(member).where(eq(member.id, testOwnerMember.id));
   await db.delete(member).where(eq(member.id, testRegularMember.id));
-  await db.delete(organization).where(eq(organization.id, testOrganization.id));
+  await db
+    .delete(template)
+    .where(inArray(template.id, [ownTemplate.id, otherTemplate.id]));
+  await db
+    .delete(organization)
+    .where(inArray(organization.id, testOrganizationIds));
   await db.delete(user).where(eq(user.id, testUser.id));
   await db.delete(user).where(eq(user.id, testMemberUser.id));
 });
+
+function readSettingsRows() {
+  return db
+    .select()
+    .from(topicSettings)
+    .where(inArray(topicSettings.organizationId, testOrganizationIds));
+}
 
 describe("Topic Settings Server Actions", () => {
   describe("getTopicSettings", () => {
@@ -429,8 +480,7 @@ describe("Topic Settings Server Actions", () => {
     });
 
     it("should persist both theme and logo in a single call", async () => {
-      // Guards the sanitizedData spread: sanitizing the logo must not discard
-      // the already-sanitized theme.
+      // Sanitizing the logo must not discard the already-sanitized theme.
       const logo = "https://example.com/logo.png";
 
       const result = await updateTopicSettings(testOrganization.id, {
@@ -467,6 +517,109 @@ describe("Topic Settings Server Actions", () => {
       if (!result.success) {
         expect(result.error).toContain("Only owners and admins");
       }
+    });
+
+    it("should create settings only for the given organization", async () => {
+      const data = {
+        organizationId: otherOrganization.id,
+        preferenceCenterTitle: "My Preferences",
+      };
+
+      const result = await updateTopicSettings(testOrganization.id, data);
+
+      expect(result).toEqual({ success: true });
+      const rows = await readSettingsRows();
+      expect(rows).toHaveLength(1);
+      expect(rows[0]).toMatchObject({
+        organizationId: testOrganization.id,
+        preferenceCenterTitle: "My Preferences",
+      });
+    });
+
+    it("should update settings only for the given organization", async () => {
+      await db.insert(topicSettings).values({
+        organizationId: testOrganization.id,
+        confirmationFromName: "Kept Name",
+        preferenceCenterTitle: "Old Title",
+      });
+      const data = {
+        organizationId: otherOrganization.id,
+        preferenceCenterTitle: "New Title",
+      };
+
+      const result = await updateTopicSettings(testOrganization.id, data);
+
+      expect(result).toEqual({ success: true });
+      const rows = await readSettingsRows();
+      expect(rows).toHaveLength(1);
+      expect(rows[0]).toMatchObject({
+        organizationId: testOrganization.id,
+        confirmationFromName: "Kept Name",
+        preferenceCenterTitle: "New Title",
+      });
+    });
+
+    it("should ignore fields that are not settings", async () => {
+      const updatedAt = new Date("2000-01-01T00:00:00.000Z");
+      const data = {
+        preferenceCenterTitle: "My Preferences",
+        updatedAt,
+        unknownField: "ignored",
+      };
+
+      const created = await updateTopicSettings(testOrganization.id, data);
+      expect(created).toEqual({ success: true });
+      const [createdRow] = await readSettingsRows();
+      expect(createdRow.preferenceCenterTitle).toBe("My Preferences");
+      expect(createdRow.updatedAt).not.toEqual(updatedAt);
+
+      const updated = await updateTopicSettings(testOrganization.id, data);
+      expect(updated).toEqual({ success: true });
+      const [updatedRow] = await readSettingsRows();
+      expect(updatedRow.updatedAt).not.toEqual(updatedAt);
+    });
+
+    it("should not create settings when the template is not found", async () => {
+      const result = await updateTopicSettings(testOrganization.id, {
+        confirmationFromName: "New Name",
+        confirmationTemplateId: otherTemplate.id,
+      });
+
+      expect(result).toEqual({ success: false, error: "Template not found" });
+      expect(await readSettingsRows()).toEqual([]);
+    });
+
+    it("should leave settings unchanged when the template is not found", async () => {
+      await db.insert(topicSettings).values({
+        organizationId: testOrganization.id,
+        confirmationFromName: "Kept Name",
+        confirmationTemplateId: ownTemplate.id,
+      });
+      const before = await readSettingsRows();
+
+      const result = await updateTopicSettings(testOrganization.id, {
+        confirmationFromName: "New Name",
+        confirmationTemplateId: otherTemplate.id,
+      });
+
+      expect(result).toEqual({ success: false, error: "Template not found" });
+      expect(await readSettingsRows()).toEqual(before);
+    });
+
+    it("should save and clear the organization's confirmation template", async () => {
+      const saved = await updateTopicSettings(testOrganization.id, {
+        confirmationTemplateId: ownTemplate.id,
+      });
+      expect(saved).toEqual({ success: true });
+      const [savedRow] = await readSettingsRows();
+      expect(savedRow.confirmationTemplateId).toBe(ownTemplate.id);
+
+      const cleared = await updateTopicSettings(testOrganization.id, {
+        confirmationTemplateId: null,
+      });
+      expect(cleared).toEqual({ success: true });
+      const [clearedRow] = await readSettingsRows();
+      expect(clearedRow.confirmationTemplateId).toBeNull();
     });
   });
 
