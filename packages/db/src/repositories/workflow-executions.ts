@@ -64,9 +64,11 @@ export async function findWorkflowExecutionWithSteps(
  *
  * The scope condition is on the workflow and names no column of the execution,
  * so Postgres evaluates it once. `contactInScope` would look up one contact per
- * execution, and a workflow can have hundreds of thousands. The join keeps the
- * contact in the scope too: an execution whose contact is in another scope is
- * listed with `contact: null`.
+ * execution, and a workflow can have hundreds of thousands. The join is by
+ * contact id alone, because a scope condition in it lets Postgres read every
+ * contact of the scope for each execution when it has no statistics. The scope of
+ * the contact is a selected column instead: an execution whose contact is in
+ * another scope is listed with `contact: null`.
  */
 export async function listWorkflowExecutions(
   workflowId: string,
@@ -97,19 +99,20 @@ export async function listWorkflowExecutions(
         firstName: contact.firstName,
         lastName: contact.lastName,
       },
+      contactIsInScope: sql<boolean | null>`${inScope(contact, scope)}`,
     })
     .from(workflowExecution)
-    .leftJoin(
-      contact,
-      and(eq(workflowExecution.contactId, contact.id), inScope(contact, scope))
-    )
+    .leftJoin(contact, eq(workflowExecution.contactId, contact.id))
     .where(where)
     .orderBy(desc(workflowExecution.startedAt))
     .limit(pageSize)
     .offset((page - 1) * pageSize);
 
   return {
-    executions: rows.map((row) => ({ ...row.execution, contact: row.contact })),
+    executions: rows.map((row) => ({
+      ...row.execution,
+      contact: row.contactIsInScope === true ? row.contact : null,
+    })),
     total: totalResult?.count ?? 0,
   };
 }

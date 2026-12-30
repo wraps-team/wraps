@@ -63,9 +63,10 @@ its WHERE, which adds both conditions. `contact_event` and `workflow_execution` 
 `tenant_id`: keep their own `organization_id` condition and add `contactInScope(...)`, or
 `inScope(contact, scope)` in a join on `contact`. Use `contactInScope` in `db.select()`
 queries, not in a `db.query` where: Drizzle rewrites every column there to the queried table.
-A list of one workflow's executions instead adds `exists (select 1 from workflow where id =
-$workflowId and <inScope(workflow, scope)>)`, which names no column of the outer query, so
-Postgres evaluates it once and not once per execution.
+A list of one workflow's executions instead joins the contact by id alone, checks its scope in
+the selected columns, and adds `exists (select 1 from workflow where id = $workflowId and
+<inScope(workflow, scope)>)`, which names no column of the outer query, so Postgres evaluates
+it once and not once per execution.
 
 `ownScopeForNow` is temporary: it marks a caller that doesn't know the row's tenant yet.
 Don't add a use.

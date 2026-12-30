@@ -51,8 +51,12 @@ export function inScope(
 /**
  * The scope of a `contact_event` or `workflow_execution` row, which has no
  * `tenant_id` of its own: the scope of its contact. The query keeps its own
- * `organization_id` condition as well. A query that already joins `contact`
- * puts `inScope(contact, scope)` in the join instead.
+ * `organization_id` condition as well.
+ *
+ * A query that already joins `contact`, and starts from the contact or from a few
+ * rows, can put `inScope(contact, scope)` in the join instead. A list that may
+ * read many rows joins the contact by id alone and checks `inScope(contact, scope)`
+ * in the selected columns, as `listWorkflowExecutions` does.
  */
 export function contactInScope(
   contactIdColumn: AnyColumn,
