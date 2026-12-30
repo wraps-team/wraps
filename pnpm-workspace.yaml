@@ -179,15 +179,26 @@ allowBuilds:
   sharp: true
   unrs-resolver: true
 
-# drizzle-kit's Postgres introspection has two bugs that make every
+# drizzle-kit's Postgres introspection has four bugs that make every
 # `drizzle-kit push` (dev DB, test parent, CI branches) drop and recreate
-# message_send_org_recipient_lower_idx and re-add the message_send_diagnostic
-# primary key, although nothing changed. The patch fixes both in bin.cjs:
+# message_send_org_recipient_lower_idx and the five composite *_org_tenant_fk
+# foreign keys, re-add the message_send_diagnostic primary key, and re-create
+# tenant_org_id_idx (which fails 42P07), although nothing changed. The patch
+# fixes all four in bin.cjs:
 #   1. an index column counts as an expression only when it is one
 #      (indkey entry 0), not whenever the index has any expression;
-#   2. constraint columns are read in key order (key_column_usage.ordinal_position).
+#   2. constraint columns are read in key order (key_column_usage.ordinal_position);
+#   3. an index counts as made by a constraint only for a primary key, unique or
+#      exclusion constraint (contype p, u, x). The query joined pg_constraint on
+#      conindid alone, and for a foreign key that is the index on the REFERENCED
+#      table, so an index a foreign key points at was left out of the introspected
+#      schema and push created it again;
+#   4. a foreign key's columns are read in key order (ORDER BY on the position in
+#      conkey/confkey). The query had no ORDER BY, so a composite key could come
+#      back as (id, organization_id) against a schema that says
+#      (organization_id, id), and push dropped and re-added it.
 # It is keyed to exactly 0.31.11 (packages/db pins that version): any
-# drizzle-kit bump must redo or drop this patch. Drop it once upstream fixes both.
+# drizzle-kit bump must redo or drop this patch. Drop it once upstream fixes all four.
 #
 # @react-email/tailwind 2.0.7 inlines every `sm:`, `max-sm:`, `dark:` and
 # `print:` class as if it had no condition under tailwindcss 4.3.3+, which writes

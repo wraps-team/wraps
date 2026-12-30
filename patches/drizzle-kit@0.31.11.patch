@@ -1,5 +1,5 @@
 diff --git a/bin.cjs b/bin.cjs
-index c28f3e4732f0d911237dc1eb1bc466cefaa1b976..e9013acbaaa918cd232cfd5968bb258119efef78 100755
+index c28f3e4732f0d911237dc1eb1bc466cefaa1b976..8d4a3c438fa9c2c70ae7c4e6d7280f1a50f6d553 100755
 --- a/bin.cjs
 +++ b/bin.cjs
 @@ -17732,12 +17732,15 @@ WHERE
@@ -20,7 +20,17 @@ index c28f3e4732f0d911237dc1eb1bc466cefaa1b976..e9013acbaaa918cd232cfd5968bb2581
              );
              const tableChecks = await db.query(`SELECT 
  						tc.constraint_name,
-@@ -17992,7 +17995,7 @@ WHERE
+@@ -17803,7 +17806,8 @@ WHERE
+           WHERE
+             nsp.nspname = '${tableSchema}'
+             AND rel.relname = '${tableName}'
+-            AND con.contype IN ('f');`
++            AND con.contype IN ('f')
++            ORDER BY con.conname, array_position(con.conkey, att.attnum), array_position(con.confkey, fatt.attnum);`
+             );
+             foreignKeysCount += tableForeignKeys.length;
+             if (progressCallback) {
+@@ -17992,7 +17996,7 @@ WHERE
          ic.reloptions as with,
          coalesce(a.attname, pg_get_indexdef(i.indexrelid, k.i, false)) AS column_name,
            CASE
@@ -29,3 +39,31 @@ index c28f3e4732f0d911237dc1eb1bc466cefaa1b976..e9013acbaaa918cd232cfd5968bb2581
          ELSE 0
      END AS is_expression,
          i.indoption[k.i-1] & 1 = 1 AS descending,
+@@ -18024,7 +18028,7 @@ WHERE
+         FROM
+           pg_stat_user_indexes idx
+         LEFT JOIN
+-          pg_constraint con ON con.conindid = idx.indexrelid
++          pg_constraint con ON con.conindid = idx.indexrelid AND con.contype IN ('p', 'u', 'x')
+         WHERE idx.relname = '${tableName}' and schemaname = '${tableSchema}'
+         group by index_name, table_name,schemaname, generated_by_constraint;`
+             );
+@@ -83412,7 +83416,8 @@ WHERE
+ 					  WHERE
+ 					    nsp.nspname = '${tableSchema}'
+ 					    AND rel.relname = '${tableName}'
+-					    AND con.contype IN ('f');`
++					    AND con.contype IN ('f')
++            ORDER BY con.conname, array_position(con.conkey, att.attnum), array_position(con.confkey, fatt.attnum);`
+             );
+             foreignKeysCount += tableForeignKeys.length;
+             if (progressCallback) {
+@@ -83608,7 +83613,7 @@ WHERE
+         FROM
+           pg_stat_user_indexes idx
+         LEFT JOIN
+-          pg_constraint con ON con.conindid = idx.indexrelid
++          pg_constraint con ON con.conindid = idx.indexrelid AND con.contype IN ('p', 'u', 'x')
+         WHERE idx.relname = '${tableName}' and schemaname = '${tableSchema}'
+         group by index_name, table_name,schemaname, generated_by_constraint;`
+             );
