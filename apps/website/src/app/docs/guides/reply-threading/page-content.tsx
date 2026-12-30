@@ -389,11 +389,10 @@ export default function ReplyThreadingPageContent() {
                   to the prefix only
                 </li>
                 <li>
-                  The same{" "}
                   <code className="rounded bg-muted px-1.5 py-0.5">
                     ssm:GetParameter
                   </code>{" "}
-                  statement on{" "}
+                  on the same prefix for{" "}
                   <code className="rounded bg-muted px-1.5 py-0.5">
                     wraps-email-role
                   </code>
@@ -460,7 +459,7 @@ export default function ReplyThreadingPageContent() {
                   ssm:GetParameter
                 </code>{" "}
                 on{" "}
-                <code className="rounded bg-muted px-1.5 py-0.5">
+                <code className="break-all rounded bg-muted px-1.5 py-0.5">
                   arn:aws:ssm:*:*:parameter/wraps/email/reply-secret/*
                 </code>
                 .
