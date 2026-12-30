@@ -34,6 +34,7 @@ import {
   type Fixture,
   missedTheHandler,
   type Result,
+  type Route,
   templateDefinition,
   workflowDefinition,
 } from "./route-walk";
@@ -166,6 +167,8 @@ type Owner = {
   accountNumber: string;
   /** A value for a free-text column: unique in each of B's columns. */
   text: () => string;
+  /** When its rows were created. B's are the newest, so first in any list. */
+  createdAt: Date;
 };
 
 /** The ids a request can name: one set of rows, and what its owner shares. */
@@ -181,6 +184,7 @@ type Ids = Record<RowType, string> & {
 
 const emailOf = (id: string) => `${id}@example.com`;
 const contactEmailOf = (ids: Ids) => emailOf(`${ids.set}-contact`);
+const externalIdOf = (ids: Ids) => `${ids.set}-external`;
 /** Contact routes read an id that isn't a UUID as an external id. */
 const uuidOf = (id: string) =>
   createHash("sha256")
@@ -234,7 +238,8 @@ type Insert = readonly [PgTable, Record<string, unknown>];
 function rowsOf(type: RowType, ids: Ids, owner: Owner): Insert[] {
   const id = ids[type];
   const { org, text } = owner;
-  const own = { id, organizationId: org };
+  const { createdAt } = owner;
+  const own = { id, organizationId: org, createdAt, updatedAt: createdAt };
   const batch = {
     ...own,
     awsAccountId: owner.accountId,
@@ -289,7 +294,7 @@ function rowsOf(type: RowType, ids: Ids, owner: Owner): Insert[] {
             email: contactEmailOf(ids),
             emailHash: schema.hashContactValue(contactEmailOf(ids)),
             emailStatus: "active",
-            externalId: `${ids.set}-external`,
+            externalId: externalIdOf(ids),
             firstName: text(),
             lastName: text(),
             company: text(),
@@ -400,6 +405,7 @@ function rowsOf(type: RowType, ids: Ids, owner: Owner): Insert[] {
             steps: WORKFLOW_STEPS,
             transitions: [],
             sourceTs: text(),
+            pushedFromCli: true,
             sourceHash: "0",
             allowReentry: true,
           },
@@ -473,7 +479,7 @@ function rowsOf(type: RowType, ids: Ids, owner: Owner): Insert[] {
           {
             ...own,
             contactId: ids.contact,
-            eventName: "isolation.event",
+            eventName: text(),
             eventData: { note: text() },
           },
         ],
@@ -719,10 +725,17 @@ type Row = {
   /** `own` is always the caller's; `other` is A's in the control, then B's. */
   request: (own: Ids, other: Ids) => Fixture;
   /**
-   * The type of B's row whose slug, path or email the request names. A keeps a
-   * row with that name afterwards, so each such request gets a row of its own.
+   * The type of B's row whose slug, path, email or external id the request
+   * names. Names are per organization, so the answer has the control's status.
+   * A keeps a row with that name afterwards, so each such request gets a row
+   * of its own.
    */
   names?: RowType;
+  /**
+   * Past the lookup the route calls AWS, which is offline here. So the control
+   * may fail, with a 5xx too, but has to make that call.
+   */
+  needsAws?: true;
   /** The control found its row, where the status doesn't show it. */
   found?: (
     body: Record<string, unknown>,
@@ -745,6 +758,33 @@ const oneId = (
       ...rest,
     }),
   }) satisfies Row;
+
+/** A row whose route needs AWS: see `Row.needsAws`. */
+const withAws = (row: Row): Row => ({ ...row, needsAws: true });
+
+/** The control subscribed a contact to its topic. */
+const subscribes: Row["found"] = async (_body, own) =>
+  (await db.$count(
+    schema.contactTopic,
+    // biome-ignore lint/plugin: the topic id is unique to one set of A's rows.
+    eq(schema.contactTopic.topicId, own.topic)
+  )) === 1;
+
+/** The control stored the id of its own template in the workflow's step. */
+const storesTemplateId: Row["found"] = async (_body, own) => {
+  const [stored] = await db
+    .select({ steps: schema.workflow.steps })
+    .from(schema.workflow)
+    .where(
+      and(
+        eq(schema.workflow.organizationId, base.org),
+        eq(schema.workflow.slug, slugOf(own.workflow))
+      )
+    );
+  return JSON.stringify(stored?.steps).includes(`"${own.template}"`);
+};
+
+const newEmailOf = (own: Ids) => emailOf(`${own.set}-new`);
 
 const CONFIRM = { query: { confirm: "true" } };
 const CRON = { body: { cronExpression: "0 9 * * *" } };
@@ -775,6 +815,20 @@ function broadcastRefs(
   }));
 }
 
+/** One row for each way an event can name its contact. */
+function contactRefs(request: (ref: Record<string, string>) => Fixture): Row[] {
+  const refs: Record<string, (other: Ids) => string> = {
+    contactId: (other) => other.contact,
+    contactExternalId: externalIdOf,
+    contactEmail: contactEmailOf,
+  };
+  return Object.entries(refs).map(([id, ref]) => ({
+    id,
+    needs: ["contact"],
+    request: (_own, other) => request({ [id]: ref(other) }),
+  }));
+}
+
 const newBroadcast = (own: Ids, refs: Record<string, unknown>) => ({
   name: "Isolation broadcast",
   subject: "Hi",
@@ -787,19 +841,14 @@ const newBroadcast = (own: Ids, refs: Record<string, unknown>) => ({
 
 const ISOLATION_ROWS: Record<string, Row | Row[]> = {
   // Workflow schedules
-  "POST /v1/workflow-schedules/:workflowId/enable": oneId(
-    "workflowId",
-    "workflow",
-    CRON
+  "POST /v1/workflow-schedules/:workflowId/enable": withAws(
+    oneId("workflowId", "workflow", CRON)
   ),
-  "POST /v1/workflow-schedules/:workflowId/disable": oneId(
-    "workflowId",
-    "workflow"
+  "POST /v1/workflow-schedules/:workflowId/disable": withAws(
+    oneId("workflowId", "workflow")
   ),
-  "PUT /v1/workflow-schedules/:workflowId": oneId(
-    "workflowId",
-    "workflow",
-    CRON
+  "PUT /v1/workflow-schedules/:workflowId": withAws(
+    oneId("workflowId", "workflow", CRON)
   ),
 
   // Workflows
@@ -812,19 +861,21 @@ const ISOLATION_ROWS: Record<string, Row | Row[]> = {
     "executionId",
     "failedExecution"
   ),
-  // A push stores `steps` and `triggerConfig` as sent, on purpose: a template
-  // step names a slug, which only its own organization's templates resolve. So
-  // these rows send the other workflow's slug, and no id.
+  // A push stores `steps` and `triggerConfig` as sent, on purpose, except that
+  // a template slug in a step becomes the id of the organization's own template.
+  // So these rows send the other workflow's and template's slugs, and no id.
   "POST /v1/workflows/push": {
-    needs: [],
+    needs: ["template"],
     names: "workflow",
+    found: storesTemplateId,
     request: (_own, other) => ({
       body: { ...pushedWorkflow(other), force: true },
     }),
   },
   "POST /v1/workflows/push/batch": {
-    needs: [],
+    needs: ["template"],
     names: "workflow",
+    found: storesTemplateId,
     request: (_own, other) => ({
       body: { workflows: [{ ...pushedWorkflow(other), force: true }] },
     }),
@@ -833,6 +884,7 @@ const ISOLATION_ROWS: Record<string, Row | Row[]> = {
     {
       id: "workflowId",
       needs: ["workflow", "contact"],
+      needsAws: true,
       request: (own, other) => ({
         params: { workflowId: other.workflow },
         body: { contactId: own.contact },
@@ -841,9 +893,19 @@ const ISOLATION_ROWS: Record<string, Row | Row[]> = {
     {
       id: "contactId",
       needs: ["workflow", "contact"],
+      needsAws: true,
       request: (own, other) => ({
         params: { workflowId: own.workflow },
         body: { contactId: other.contact },
+      }),
+    },
+    {
+      id: "contactEmail",
+      needs: ["workflow", "contact"],
+      needsAws: true,
+      request: (own, other) => ({
+        params: { workflowId: own.workflow },
+        body: { contactEmail: contactEmailOf(other) },
       }),
     },
   ],
@@ -851,6 +913,7 @@ const ISOLATION_ROWS: Record<string, Row | Row[]> = {
     {
       id: "workflowId",
       needs: ["workflow", "contact"],
+      needsAws: true,
       request: (own, other) => ({
         params: { workflowId: other.workflow },
         body: { contacts: [{ contactId: own.contact }] },
@@ -859,15 +922,24 @@ const ISOLATION_ROWS: Record<string, Row | Row[]> = {
     {
       id: "contactId",
       needs: ["workflow", "contact"],
+      needsAws: true,
       request: (own, other) => ({
         params: { workflowId: own.workflow },
         body: { contacts: [{ contactId: other.contact }] },
       }),
     },
+    {
+      id: "contactEmail",
+      needs: ["workflow", "contact"],
+      needsAws: true,
+      request: (own, other) => ({
+        params: { workflowId: own.workflow },
+        body: { contacts: [{ contactEmail: contactEmailOf(other) }] },
+      }),
+    },
   ],
-  "POST /v1/workflows/executions/:executionId/retry": oneId(
-    "executionId",
-    "failedExecution"
+  "POST /v1/workflows/executions/:executionId/retry": withAws(
+    oneId("executionId", "failedExecution")
   ),
   "POST /v1/workflows/executions/:executionId/cancel": oneId(
     "executionId",
@@ -877,6 +949,7 @@ const ISOLATION_ROWS: Record<string, Row | Row[]> = {
   // AWS accounts
   "POST /v1/account/console-policy/:awsAccountId/recheck": {
     needs: [],
+    needsAws: true,
     request: (_own, other) => ({ params: { awsAccountId: other.account } }),
   },
   "GET /v1/account/health/:awsAccountId": {
@@ -1023,17 +1096,59 @@ const ISOLATION_ROWS: Record<string, Row | Row[]> = {
     found: (body) => body.total === 1,
   },
   "GET /v1/contacts/:id": oneId("id", "contact"),
-  "POST /v1/contacts/": {
-    needs: ["topic"],
-    names: "contact",
-    request: (_own, other) => ({
-      body: { email: contactEmailOf(other), topicIds: [other.topic] },
-    }),
-  },
+  "POST /v1/contacts/": [
+    {
+      id: "email",
+      needs: ["topic"],
+      names: "contact",
+      request: (own, other) => ({
+        body: { email: contactEmailOf(other), topicIds: [own.topic] },
+      }),
+      found: subscribes,
+    },
+    {
+      id: "externalId",
+      needs: [],
+      names: "contact",
+      request: (own, other) => ({
+        body: { email: newEmailOf(own), externalId: externalIdOf(other) },
+      }),
+    },
+    {
+      id: "topicIds",
+      needs: ["topic"],
+      request: (own, other) => ({
+        body: { email: newEmailOf(own), topicIds: [other.topic] },
+      }),
+      found: subscribes,
+    },
+    {
+      id: "topicSlugs",
+      needs: ["topic"],
+      request: (own, other) => ({
+        body: { email: newEmailOf(own), topicSlugs: [slugOf(other.topic)] },
+      }),
+      found: subscribes,
+    },
+  ],
   "PATCH /v1/contacts/:id": [
     {
       id: "id",
-      ...oneId("id", "contact", { body: { firstName: "Changed" } }),
+      needs: ["contact", "topic"],
+      request: (own, other) => ({
+        params: { id: other.contact },
+        body: { firstName: "Changed", topicIds: [own.topic] },
+      }),
+      found: subscribes,
+    },
+    {
+      id: "externalId",
+      needs: ["contact"],
+      names: "contact",
+      request: (own, other) => ({
+        params: { id: own.contact },
+        body: { externalId: externalIdOf(other) },
+      }),
     },
     {
       id: "topicIds",
@@ -1042,6 +1157,16 @@ const ISOLATION_ROWS: Record<string, Row | Row[]> = {
         params: { id: own.contact },
         body: { topicIds: [other.topic] },
       }),
+      found: subscribes,
+    },
+    {
+      id: "topicSlugs",
+      needs: ["contact", "topic"],
+      request: (own, other) => ({
+        params: { id: own.contact },
+        body: { topicSlugs: [slugOf(other.topic)] },
+      }),
+      found: subscribes,
     },
   ],
   "PUT /v1/contacts/:id/topics": [
@@ -1052,6 +1177,7 @@ const ISOLATION_ROWS: Record<string, Row | Row[]> = {
         params: { id: other.contact },
         body: { topicIds: [own.topic] },
       }),
+      found: subscribes,
     },
     {
       id: "topicIds",
@@ -1060,6 +1186,16 @@ const ISOLATION_ROWS: Record<string, Row | Row[]> = {
         params: { id: own.contact },
         body: { topicIds: [other.topic] },
       }),
+      found: subscribes,
+    },
+    {
+      id: "topicSlugs",
+      needs: ["contact", "topic"],
+      request: (own, other) => ({
+        params: { id: own.contact },
+        body: { topicSlugs: [slugOf(other.topic)] },
+      }),
+      found: subscribes,
     },
   ],
   "DELETE /v1/contacts/:id": oneId("id", "contact"),
@@ -1087,23 +1223,36 @@ const ISOLATION_ROWS: Record<string, Row | Row[]> = {
   },
   "POST /v1/contacts/import": [
     {
-      id: "topicIds",
+      id: "email",
       needs: ["topic"],
       names: "contact",
-      request: (_own, other) => ({
+      request: (own, other) => ({
         body: {
           contacts: [{ email: contactEmailOf(other), firstName: "Changed" }],
-          topicIds: [other.topic],
+          topicIds: [own.topic],
           duplicateStrategy: "update",
         },
       }),
+      found: subscribes,
+    },
+    {
+      id: "topicIds",
+      needs: ["topic"],
+      request: (own, other) => ({
+        body: {
+          contacts: [{ email: newEmailOf(own) }],
+          topicIds: [other.topic],
+        },
+      }),
+      found: subscribes,
     },
     {
       id: "sesValidation.awsAccountId",
       needs: [],
+      needsAws: true,
       request: (own, other) => ({
         body: {
-          contacts: [{ email: `imported-${own.set}@example.com` }],
+          contacts: [{ email: newEmailOf(own) }],
           sesValidation: { awsAccountId: other.account },
         },
       }),
@@ -1111,6 +1260,7 @@ const ISOLATION_ROWS: Record<string, Row | Row[]> = {
   ],
   "POST /v1/contacts/validate": {
     needs: [],
+    needsAws: true,
     request: (_own, other) => ({
       body: { awsAccountId: other.account, emails: ["nobody@example.com"] },
     }),
@@ -1119,10 +1269,12 @@ const ISOLATION_ROWS: Record<string, Row | Row[]> = {
   // Domains
   "GET /v1/domains/": {
     needs: [],
+    needsAws: true,
     request: (_own, other) => ({ query: { awsAccountId: other.account } }),
   },
   "GET /v1/domains/:identity": {
     needs: [],
+    needsAws: true,
     request: (_own, other) => ({
       params: { identity: "example.com" },
       query: { awsAccountId: other.account },
@@ -1138,10 +1290,12 @@ const ISOLATION_ROWS: Record<string, Row | Row[]> = {
   },
   "GET /v1/email/inbound": {
     needs: [],
+    needsAws: true,
     request: (_own, other) => ({ query: { awsAccountId: other.account } }),
   },
   "GET /v1/email/inbound/:emailId": {
     needs: [],
+    needsAws: true,
     request: (_own, other) => ({
       params: { emailId: "message" },
       query: { awsAccountId: other.account },
@@ -1158,23 +1312,32 @@ const ISOLATION_ROWS: Record<string, Row | Row[]> = {
         aws_account_id: other.account,
       },
     }),
-    found: (body) => (body.totals as { sent?: unknown }).sent === 1,
+    found: ({ totals }) => {
+      const { sent, costUsd } = totals as Record<string, number>;
+      return sent === 1 && (costUsd as number) > 0;
+    },
+    refused: ({ body }) => {
+      const { totals } = body as { totals: Record<string, unknown> };
+      return totals.sent === 0 && totals.costUsd === 0;
+    },
   },
 
   // Events
   "GET /v1/events/:id": oneId("id", "event"),
-  "POST /v1/events/": {
-    needs: ["contact"],
+  "GET /v1/events/": {
+    id: "contactEmail",
+    needs: ["event"],
     request: (_own, other) => ({
-      body: { name: "isolation.sent", contactId: other.contact },
+      query: { contactEmail: contactEmailOf(other) },
     }),
+    found: (body, own) => JSON.stringify(body).includes(`"${own.event}"`),
   },
-  "POST /v1/events/batch": {
-    needs: ["contact"],
-    request: (_own, other) => ({
-      body: { events: [{ name: "isolation.sent", contactId: other.contact }] },
-    }),
-  },
+  "POST /v1/events/": contactRefs((ref) => ({
+    body: { name: "isolation.sent", ...ref },
+  })),
+  "POST /v1/events/batch": contactRefs((ref) => ({
+    body: { events: [{ name: "isolation.sent", ...ref }] },
+  })),
 
   // Segments. A condition stores a topic id as sent, on purpose: it is only
   // ever read inside the organization's own contacts, which the preview row
@@ -1201,18 +1364,22 @@ const ISOLATION_ROWS: Record<string, Row | Row[]> = {
   // Suppressions
   "GET /v1/suppressions/": {
     needs: [],
+    needsAws: true,
     request: (_own, other) => ({ query: { awsAccountId: other.account } }),
   },
   "POST /v1/suppressions/": {
     needs: [],
+    needsAws: true,
     request: (_own, other) => ({ body: suppression(other) }),
   },
   "POST /v1/suppressions/bulk": {
     needs: [],
+    needsAws: true,
     request: (_own, other) => ({ body: { entries: [suppression(other)] } }),
   },
   "DELETE /v1/suppressions/:email": {
     needs: [],
+    needsAws: true,
     request: (_own, other) => ({
       params: { email: "nobody@example.com" },
       query: { awsAccountId: other.account, confirm: "true" },
@@ -1234,10 +1401,11 @@ const ISOLATION_ROWS: Record<string, Row | Row[]> = {
     body: { name: "Changed" },
   }),
   "POST /v1/templates/:id/publish": [
-    { id: "id", ...oneId("id", "template", { body: {} }) },
+    { id: "id", ...withAws(oneId("id", "template", { body: {} })) },
     {
       id: "awsAccountId",
       needs: ["template"],
+      needsAws: true,
       request: (own, other) => ({
         params: { id: own.template },
         body: { awsAccountId: other.account },
@@ -1320,7 +1488,8 @@ const ISOLATION_ROWS: Record<string, Row | Row[]> = {
   "POST /v1/templates/:id/drafts/:turnId/keep": draftRow({}),
   "POST /v1/templates/:id/drafts/:turnId/undo": draftRow({ body: { seq: 1 } }),
   "DELETE /v1/templates/:id/drafts/:turnId": draftRow({}),
-  // The ticket is the leak: it opens the template's live connection.
+  // The ticket opens the template's live connection, so only the status shows a
+  // refusal.
   "POST /v1/realtime/tickets": {
     needs: ["template"],
     request: (_own, other) => ({ body: { templateId: other.template } }),
@@ -1340,7 +1509,18 @@ const ISOLATION_ROWS: Record<string, Row | Row[]> = {
       body: { name: "Isolation topic", slug: slugOf(other.topic) },
     }),
   },
-  "PATCH /v1/topics/:id": oneId("id", "topic", { body: { name: "Changed" } }),
+  "PATCH /v1/topics/:id": [
+    { id: "id", ...oneId("id", "topic", { body: { name: "Changed" } }) },
+    {
+      id: "slug",
+      needs: ["topic"],
+      names: "topic",
+      request: (own, other) => ({
+        params: { id: own.topic },
+        body: { slug: slugOf(other.topic) },
+      }),
+    },
+  ],
   "DELETE /v1/topics/:id": oneId("id", "topic", CONFIRM),
 
   // Last: afterwards A holds an account with B's 12-digit AWS account number,
@@ -1354,7 +1534,19 @@ const ISOLATION_ROWS: Record<string, Row | Row[]> = {
 };
 
 function pushedWorkflow(other: Ids) {
-  return { ...workflowDefinition(PREFIX), slug: slugOf(other.workflow) };
+  return {
+    ...workflowDefinition(PREFIX),
+    slug: slugOf(other.workflow),
+    steps: [
+      {
+        id: "step-1",
+        type: "send_email",
+        name: "Step",
+        position: { x: 0, y: 0 },
+        config: { type: "send_email", templateId: slugOf(other.template) },
+      },
+    ],
+  };
 }
 
 function pushedTemplate(other: Ids) {
@@ -1379,32 +1571,64 @@ function draftRow(rest: Omit<Fixture, "params">): Row {
   };
 }
 
-const LISTS = "takes no id and writes nothing";
-/** Routes without a row, each with its reason. */
+type List = {
+  id?: string;
+  query?: Record<string, string>;
+  /** The answer holds A's own rows: by default a row of this table. */
+  shows: string | ((body: Record<string, unknown>) => boolean);
+};
+
+/**
+ * Routes that take no id: they show A's rows, and nothing of B's. B's rows are
+ * the newest, so a page of the longest size would start with them.
+ */
+const LISTS: Record<string, List | List[]> = {
+  "GET /v1/workflows/": { query: { pageSize: "100" }, shows: "workflow" },
+  "GET /v1/workflows/pull": { shows: "workflow" },
+  "GET /v1/account/health": { shows: "awsAccount" },
+  "GET /v1/agents/": { shows: "agent" },
+  "GET /v1/agents/approvals": { shows: "agentApprovalQueue" },
+  "GET /v1/api-keys/": { shows: "apiKey" },
+  "GET /v1/batch/": { query: { pageSize: "100" }, shows: "batchSend" },
+  "GET /v1/brand-kits/": { shows: "brandKit" },
+  "GET /v1/connections/": { shows: "awsAccount" },
+  "GET /v1/contacts/": { query: { pageSize: "100" }, shows: "contact" },
+  "GET /v1/email/logs/": { query: { limit: "100" }, shows: "messageSend" },
+  "GET /v1/events/": { query: { pageSize: "100" }, shows: "contactEvent" },
+  // Counts, not rows: they are exactly A's.
+  "GET /v1/events/analytics": {
+    shows: (body) => {
+      const count = ourRows.filter((r) => r.table === "contactEvent").length;
+      return (
+        count > 0 &&
+        body.totalEvents === count &&
+        body.eventsThisPeriod === count &&
+        body.activeContacts === count &&
+        JSON.stringify(body.topEventNames) ===
+          JSON.stringify([{ name: OWN_TEXT, count }])
+      );
+    },
+  },
+  "GET /v1/events/names": {
+    shows: (body) =>
+      JSON.stringify(body.eventNames) === JSON.stringify([OWN_TEXT]),
+  },
+  "GET /v1/segments/": { query: { limit: "100" }, shows: "segment" },
+  "GET /v1/templates/library": { shows: "templateLibraryFile" },
+  "GET /v1/templates/pull": [
+    { shows: "template" },
+    { id: "paged", query: { limit: "200" }, shows: "template" },
+  ],
+  "GET /v1/templates/": { query: { limit: "100" }, shows: "template" },
+  "GET /v1/topics/": { shows: "topic" },
+};
+
+/** Routes that read no organization's rows, each with its reason. */
 const EXCEPTIONS: Record<string, string> = {
-  "GET /v1/workflows/": LISTS,
-  "GET /v1/workflows/pull": LISTS,
-  "GET /v1/account/health": LISTS,
-  "GET /v1/agents/": LISTS,
-  "GET /v1/agents/approvals": LISTS,
-  "GET /v1/api-keys/": LISTS,
-  "GET /v1/batch/": LISTS,
-  "GET /v1/brand-kits/": LISTS,
-  "GET /v1/connections/": LISTS,
-  "GET /v1/contacts/": LISTS,
-  "GET /v1/email/logs/": LISTS,
-  "GET /v1/events/": LISTS,
-  "GET /v1/events/analytics": LISTS,
-  "GET /v1/events/names": LISTS,
-  "GET /v1/segments/": LISTS,
-  "GET /v1/templates/library": LISTS,
-  "GET /v1/templates/pull": LISTS,
-  "GET /v1/templates/": LISTS,
-  "GET /v1/topics/": LISTS,
   "POST /v1/templates/compile":
     "compiles the source it is sent; no id, no write",
   "POST /v1/templates/migrate-variables":
-    "rewrites the source it is sent; no id, no write",
+    "rewrites the source it is sent; reads no rows, no id, no write",
 };
 
 /**
@@ -1418,14 +1642,17 @@ function searchable({ table, row }: StoredRow): Record<string, unknown> {
   return { ...row, metadata: { ...metadata, filter } };
 }
 
-const CASES = Object.entries(ISOLATION_ROWS)
-  .flatMap(([key, value]) =>
+/** One case for each row of a table that is keyed by route. */
+const casesOf = <T extends { id?: string }>(rows: Record<string, T | T[]>) =>
+  Object.entries(rows).flatMap(([key, value]) =>
     [value].flat().map((row) => ({
       name: row.id ? `${key} (${row.id})` : key,
       key,
-      row,
+      row: row as T,
     }))
-  )
+  );
+
+const CASES = casesOf(ISOLATION_ROWS)
   // Some routes take ids of at most 36 characters, so a set's name is short.
   .map((row, index) => ({ ...row, set: `a${index}` }));
 
@@ -1437,6 +1664,7 @@ const A: Owner = {
   accountId: base.awsAccount,
   accountNumber: "",
   text: () => OWN_TEXT,
+  createdAt: new Date(Date.now() - 3_600_000),
 };
 const B: Owner = {
   org: base.otherOrg,
@@ -1444,6 +1672,7 @@ const B: Owner = {
   accountId: base.otherAwsAccount,
   accountNumber: "",
   text: needle,
+  createdAt: new Date(),
 };
 const NO_NEEDS = new Set<RowType>();
 let theirs: Ids;
@@ -1451,6 +1680,8 @@ let theirs: Ids;
 const namedIds = (set: string) => idsOf(`b${set}`, B, NO_NEEDS);
 /** B's rows as the last test left them, and the ids, names and hashes in them. */
 let theirRows: StoredRow[] = [];
+/** A's rows before the first request. */
+let ourRows: StoredRow[] = [];
 let theirValues: string[] = [];
 
 beforeAll(async () => {
@@ -1531,7 +1762,8 @@ beforeAll(async () => {
   );
 
   theirRows = await readRows(B.org);
-  const ours = new Set(stringsIn(await readRows(A.org)));
+  ourRows = await readRows(A.org);
+  const ours = new Set(stringsIn(ourRows));
   theirValues = [
     ...new Set(
       stringsIn(theirRows).filter(
@@ -1588,33 +1820,65 @@ async function copyDraft(from: string, sets: Ids[]) {
   );
 }
 
-/** What the answer holds of B's that the request didn't name. */
+/** What the answer holds of B's, once the values the request sent are out. */
 function shownOf(result: Result, request: Fixture): string[] {
-  const answer = JSON.stringify(result.body);
-  const sent = JSON.stringify(request);
-  const needlesShown = answer.match(new RegExp(`${NEEDLE}\\d+`, "g")) ?? [];
+  const sent = stringsIn(request)
+    .filter((value) => theirValues.some((theirs) => value.includes(theirs)))
+    .sort((a, b) => b.length - a.length);
+  // Whole values only: a slug that was sent doesn't cover the id inside it.
+  const answer = sent.reduce(
+    (text, value) => text.replaceAll(JSON.stringify(value).slice(1, -1), ""),
+    JSON.stringify(result.body)
+  );
   return [
-    ...needlesShown,
-    ...theirValues.filter(
-      (value) => answer.includes(value) && !sent.includes(value)
-    ),
+    ...(answer.match(new RegExp(`${NEEDLE}\\d+`, "g")) ?? []),
+    ...theirValues.filter((value) => answer.includes(value)),
   ];
+}
+
+function routeOf(key: string): Route {
+  const route = routes.find((r) => r.key === key);
+  if (!route) throw new Error(`no route ${key}`);
+  return route;
 }
 
 describe("the rows", () => {
   it("cover every route, and name only routes that exist", () => {
-    expect(
-      [...Object.keys(ISOLATION_ROWS), ...Object.keys(EXCEPTIONS)].sort()
-    ).toEqual(routes.map((route) => route.key).sort());
+    const named = new Set(
+      [ISOLATION_ROWS, LISTS, EXCEPTIONS].flatMap((rows) => Object.keys(rows))
+    );
+    expect([...named].sort()).toEqual(routes.map((route) => route.key).sort());
   });
+});
+
+// Before the requests below, which add rows to A's lists.
+describe("a list of organization A's", () => {
+  it.each(casesOf(LISTS).map((list) => [list.name, list] as const))(
+    "%s",
+    async (_name, { key, row: list }) => {
+      const request = { query: list.query };
+      const result = await call(routeOf(key), SESSION_TOKEN, request, MISSING);
+      expect(result.status, JSON.stringify(result.body)).toBe(200);
+      expect(shownOf(result, request)).toEqual([]);
+      const { shows } = list;
+      const answer = JSON.stringify(result.body);
+      const showsOurs =
+        typeof shows === "string"
+          ? ourRows.some(
+              ({ table, row }) =>
+                table === shows && answer.includes(`"${row.path ?? row.id}"`)
+            )
+          : shows(result.body as Record<string, unknown>);
+      expect(showsOurs, answer.slice(0, 1000)).toBe(true);
+    }
+  );
 });
 
 describe("organization A with organization B's ids", () => {
   it.each(CASES.map((row) => [row.name, row] as const))(
     "%s",
     async (_name, { key, row, set }) => {
-      const route = routes.find((r) => r.key === key);
-      if (!route) throw new Error(`no route ${key}`);
+      const route = routeOf(key);
       const needs = withParents(row.needs);
       const mine = idsOf(`${set}c`, A, needs);
       const spare = idsOf(`${set}r`, A, needs);
@@ -1629,11 +1893,14 @@ describe("organization A with organization B's ids", () => {
       const answer = control.body as Record<string, unknown> | null;
       const says = `the control answered ${control.status} ${JSON.stringify(answer)}`;
       expect(missedTheHandler(control), says).toBe(false);
-      const succeeded =
-        control.status >= 200 &&
-        control.status < 300 &&
-        answer?.success !== false;
-      expect(succeeded || outside.calls > callsAtStart, says).toBe(true);
+      if (row.needsAws) {
+        expect(outside.calls, `${says}, AWS calls`).toBeGreaterThan(
+          callsAtStart
+        );
+      } else {
+        expect(control.status, says).toBeLessThan(300);
+        expect(answer?.success, says).not.toBe(false);
+      }
       if (row.found) {
         expect(await row.found(answer ?? {}, mine), says).toBe(true);
       }
@@ -1652,6 +1919,10 @@ describe("organization A with organization B's ids", () => {
       expect(shownOf(result, request), got).toEqual([]);
       expect(missedTheHandler(result), got).toBe(false);
       expect(outside.calls - callsBefore, `${got}, AWS calls`).toBe(0);
+      expect(result.status, got).toBeLessThan(500);
+      if (row.names) {
+        expect(result.status, "the control's status").toBe(control.status);
+      }
       if (row.refused) {
         expect(row.refused(result), got).toBe(true);
       }
