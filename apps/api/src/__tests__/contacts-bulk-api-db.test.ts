@@ -118,6 +118,13 @@ const RO_MEMBER = `${PREFIX}-ro-member`;
 const A_TOPIC = `${PREFIX}-topic-a`;
 const B_TOPIC = `${PREFIX}-topic-b`;
 const B_CONTACT = `${PREFIX}-b-contact`;
+// One topic per state a contact can already be in, plus one it has no row for.
+const KEEP_TOPICS = {
+  unsubscribed: `${PREFIX}-keep-unsub`,
+  pending: `${PREFIX}-keep-pending`,
+  subscribed: `${PREFIX}-keep-subbed`,
+  fresh: `${PREFIX}-keep-fresh`,
+} as const;
 const B_SHARED_EMAIL = `shared-${PREFIX}@example.com`;
 
 function sha256(v: string) {
@@ -203,6 +210,12 @@ beforeAll(async () => {
         name: "Topic B",
         slug: `${PREFIX}-b`,
       },
+      ...Object.entries(KEEP_TOPICS).map(([state, id]) => ({
+        id,
+        organizationId: ids.org,
+        name: `Keep ${state}`,
+        slug: `${PREFIX}-keep-${state}`,
+      })),
     ])
     .onConflictDoNothing();
 });
@@ -228,7 +241,11 @@ afterEach(() => {
 
 afterAll(async () => {
   await clearRows();
-  await db.delete(topic).where(inArray(topic.id, [A_TOPIC, B_TOPIC]));
+  await db
+    .delete(topic)
+    .where(
+      inArray(topic.id, [A_TOPIC, B_TOPIC, ...Object.values(KEEP_TOPICS)])
+    );
   await db.delete(member).where(eq(member.id, RO_MEMBER));
   await db.delete(user).where(eq(user.id, RO_USER));
   await cleanupBaseOrg(PREFIX);
@@ -868,6 +885,81 @@ describe("org isolation", () => {
       .from(contactTopic)
       .where(eq(contactTopic.topicId, B_TOPIC));
     expect(bSubs).toHaveLength(0);
+  });
+
+  it("import: an existing contact keeps its unsubscribed, pending and subscribed topics, and new contacts are subscribed", async () => {
+    const app = appFor(ids.org, ids.user);
+    const email = `keep-${PREFIX}@example.com`;
+    const topicIds = Object.values(KEEP_TOPICS);
+
+    expect(
+      (
+        await postImport(app, {
+          contacts: [{ email }],
+          duplicateStrategy: "skip",
+        })
+      ).status
+    ).toBe(200);
+    const [existing] = await rowsFor(ids.org);
+
+    const earlier = new Date("2026-01-15T10:00:00Z");
+    const later = new Date("2026-02-20T10:00:00Z");
+    await db.insert(contactTopic).values([
+      {
+        contactId: existing.id,
+        topicId: KEEP_TOPICS.unsubscribed,
+        status: "unsubscribed",
+        subscribedAt: earlier,
+        unsubscribedAt: later,
+      },
+      {
+        contactId: existing.id,
+        topicId: KEEP_TOPICS.pending,
+        status: "pending",
+        subscribedAt: earlier,
+      },
+      {
+        contactId: existing.id,
+        topicId: KEEP_TOPICS.subscribed,
+        status: "subscribed",
+        subscribedAt: earlier,
+        confirmedAt: later,
+      },
+    ]);
+    const before = await db
+      .select()
+      .from(contactTopic)
+      .where(eq(contactTopic.contactId, existing.id));
+
+    const res = await postImport(app, {
+      contacts: [{ email }, { email: `brand-new-${PREFIX}@example.com` }],
+      duplicateStrategy: "update",
+      topicIds,
+    });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ created: 1, updated: 1 });
+
+    const after = await db
+      .select()
+      .from(contactTopic)
+      .where(eq(contactTopic.contactId, existing.id));
+    const byTopic = new Map(after.map((r) => [r.topicId, r]));
+    for (const row of before) {
+      expect(byTopic.get(row.topicId)).toEqual(row);
+    }
+    expect(byTopic.get(KEEP_TOPICS.fresh)?.status).toBe("subscribed");
+    expect(after).toHaveLength(4);
+
+    const [created] = (await rowsFor(ids.org)).filter(
+      (c) => c.id !== existing.id
+    );
+    const createdTopics = await db
+      .select()
+      .from(contactTopic)
+      .where(eq(contactTopic.contactId, created.id));
+    expect(createdTopics.map((r) => r.status)).toEqual(
+      topicIds.map(() => "subscribed")
+    );
   });
 
   it("export: org A never contains org B rows (pinned count and no B email)", async () => {

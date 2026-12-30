@@ -702,18 +702,8 @@ export async function importContacts(
       // Topic subscriptions for all created + updated contacts
       const allContactIds = [...allCreatedContactIds, ...allUpdatedContactIds];
       if (validatedTopicIds.length > 0 && allContactIds.length > 0) {
-        // For updated contacts, remove existing subscriptions to these topics first
-        if (allUpdatedContactIds.length > 0) {
-          await tx
-            .delete(contactTopic)
-            .where(
-              and(
-                inArray(contactTopic.contactId, allUpdatedContactIds),
-                inArray(contactTopic.topicId, validatedTopicIds)
-              )
-            );
-        }
-
+        // A contact who already has a row for a topic keeps it as it is,
+        // including one they unsubscribed from.
         // Batch insert topic subscriptions
         const topicValues = allContactIds.flatMap((contactId) =>
           validatedTopicIds.map((topicId) => ({
@@ -728,7 +718,10 @@ export async function importContacts(
         for (let i = 0; i < topicValues.length; i += TOPIC_BATCH) {
           await tx
             .insert(contactTopic)
-            .values(topicValues.slice(i, i + TOPIC_BATCH));
+            .values(topicValues.slice(i, i + TOPIC_BATCH))
+            .onConflictDoNothing({
+              target: [contactTopic.contactId, contactTopic.topicId],
+            });
         }
       }
 
