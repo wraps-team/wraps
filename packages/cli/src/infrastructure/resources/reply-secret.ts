@@ -1,5 +1,6 @@
 import * as aws from "@pulumi/aws";
 import * as pulumi from "@pulumi/pulumi";
+import type { WrapsEmailConfig } from "../../types/index.js";
 
 /**
  * Reply-threading signing secret configuration
@@ -30,6 +31,20 @@ export type ReplySecretResources = {
   parameterName: string;
   domain: string;
 };
+
+/**
+ * The domains with a reply-threading signing secret. Empty unless inbound is
+ * enabled, because reply threading needs it. Everything that reads a secret
+ * (the inbound Lambda, the runtime role) gets its grant from this one list.
+ */
+export function replyThreadingDomains(
+  emailConfig: WrapsEmailConfig
+): NonNullable<WrapsEmailConfig["replyThreading"]>["domains"] {
+  if (!(emailConfig.inbound?.enabled && emailConfig.replyThreading?.enabled)) {
+    return [];
+  }
+  return emailConfig.replyThreading.domains ?? [];
+}
 
 /**
  * Create an SSM SecureString parameter that holds the signing secret for a
