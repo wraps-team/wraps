@@ -1,6 +1,7 @@
 import { relations, sql } from "drizzle-orm";
 import {
   boolean,
+  foreignKey,
   index,
   integer,
   json,
@@ -13,6 +14,7 @@ import {
 } from "drizzle-orm/pg-core";
 import { organization, user } from "./auth";
 import { template } from "./templates";
+import { tenant } from "./tenants";
 
 // ═══════════════════════════════════════════════════════════════════════════
 // TYPES
@@ -130,6 +132,8 @@ export const contact = pgTable(
     organizationId: text("organization_id")
       .references(() => organization.id, { onDelete: "cascade" })
       .notNull(),
+    // NULL = the organization's own contact. Set = belongs to one of its tenants.
+    tenantId: text("tenant_id"),
 
     // ═══════════════════════════════════════════════════════════════════════
     // EMAIL CHANNEL
@@ -272,6 +276,30 @@ export const contact = pgTable(
     // createdAt and cannot serve that ordering. Created CONCURRENTLY in prod
     // via packages/db/scripts/create-broadcast-audience-index.ts.
     orgIdIdx: index("contact_org_id_idx").on(table.organizationId, table.id),
+
+    tenantFk: foreignKey({
+      name: "contact_org_tenant_fk",
+      columns: [table.organizationId, table.tenantId],
+      foreignColumns: [tenant.organizationId, tenant.id],
+    }),
+
+    // Per-tenant uniqueness. The unique indexes above stay until contacts are
+    // keyed by tenant. Created CONCURRENTLY via packages/db/scripts/migrate-indexes.ts.
+    uniqueTenantEmail: uniqueIndex("contact_unique_tenant_email_idx")
+      .on(table.organizationId, table.tenantId, table.emailHash)
+      .where(sql`tenant_id IS NOT NULL AND email_hash IS NOT NULL`),
+    uniqueTenantPhone: uniqueIndex("contact_unique_tenant_phone_idx")
+      .on(table.organizationId, table.tenantId, table.phoneHash)
+      .where(sql`tenant_id IS NOT NULL AND phone_hash IS NOT NULL`),
+    uniqueTenantExternalId: uniqueIndex("contact_unique_tenant_external_id_idx")
+      .on(table.organizationId, table.tenantId, table.externalId)
+      .where(sql`tenant_id IS NOT NULL AND external_id IS NOT NULL`),
+    // Not partial: the broadcast sender pages with it for own contacts too.
+    orgTenantIdIdx: index("contact_org_tenant_id_idx").on(
+      table.organizationId,
+      table.tenantId,
+      table.id
+    ),
   })
 );
 
@@ -285,6 +313,7 @@ export const topic = pgTable(
     organizationId: text("organization_id")
       .references(() => organization.id, { onDelete: "cascade" })
       .notNull(),
+    tenantId: text("tenant_id"),
 
     name: text("name").notNull(),
     slug: text("slug").notNull(),
@@ -307,6 +336,15 @@ export const topic = pgTable(
       table.organizationId,
       table.slug
     ),
+    tenantFk: foreignKey({
+      name: "topic_org_tenant_fk",
+      columns: [table.organizationId, table.tenantId],
+      foreignColumns: [tenant.organizationId, tenant.id],
+    }),
+    // Created CONCURRENTLY via packages/db/scripts/migrate-indexes.ts.
+    uniqueTenantSlug: uniqueIndex("topic_unique_tenant_slug_idx")
+      .on(table.organizationId, table.tenantId, table.slug)
+      .where(sql`tenant_id IS NOT NULL`),
   })
 );
 

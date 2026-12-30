@@ -6,7 +6,8 @@
  *
  * Safe to run any time — every statement is CONCURRENTLY + IF NOT EXISTS (or
  * IF EXISTS for drops), so it takes no blocking locks and re-runs cost nothing.
- * Creates run first; DROPPED_INDEXES run last, so a replaced index is never
+ * Creates run first, then CONSTRAINT_VALIDATIONS (foreign keys a migration
+ * added NOT VALID), then DROPPED_INDEXES last, so a replaced index is never
  * dropped before its replacement exists.
  *
  * Two failure modes this exists to make visible:
@@ -37,6 +38,7 @@ import {
 } from "../src/connection-url";
 import {
   CONCURRENT_INDEXES,
+  CONSTRAINT_VALIDATIONS,
   DROPPED_INDEXES,
   INDEX_PREREQUISITES,
 } from "./index-manifest";
@@ -134,6 +136,57 @@ async function run() {
 
     if (missing.length > 0 || invalid.length > 0 || failed.length > 0) {
       console.error("skipping drops: creates not all valid");
+      process.exit(1);
+    }
+
+    // Foreign keys a migration added NOT VALID. One statement each, so a
+    // failure names its constraint. Validating a valid one is a no-op.
+    for (const constraint of CONSTRAINT_VALIDATIONS) {
+      try {
+        console.log(`validating ${constraint.name}...`);
+        await pool.query(constraint.ddl);
+      } catch (err) {
+        console.error(`  ${constraint.name} FAILED: ${describe(err)}`);
+        failed.push(constraint.name);
+      }
+    }
+
+    const { rows: constraintRows } = await pool.query<{
+      conname: string;
+      relname: string;
+      convalidated: boolean;
+    }>(
+      `SELECT con.conname, rel.relname, con.convalidated
+       FROM pg_constraint con
+       JOIN pg_class rel ON rel.oid = con.conrelid
+       WHERE con.contype = 'f' AND con.conname = ANY($1::text[])`,
+      [CONSTRAINT_VALIDATIONS.map((c) => c.name)]
+    );
+    const constraintByName = new Map(
+      constraintRows.map((r) => [`${r.relname}.${r.conname}`, r.convalidated])
+    );
+    const constraintNames = CONSTRAINT_VALIDATIONS.map(
+      (c) => `${c.table}.${c.name}`
+    );
+    const missingConstraints = constraintNames.filter(
+      (n) => !constraintByName.has(n)
+    );
+    const notValid = constraintNames.filter(
+      (n) => constraintByName.get(n) === false
+    );
+    console.log(
+      `${constraintNames.length - missingConstraints.length - notValid.length}/${constraintNames.length} constraints present and valid.`
+    );
+    if (missingConstraints.length > 0) {
+      console.error(`MISSING constraints: ${missingConstraints.join(", ")}`);
+    }
+    if (notValid.length > 0) {
+      console.error(
+        `NOT VALID constraints (existing rows violate them, or validation failed): ${notValid.join(", ")}`
+      );
+    }
+    if (missingConstraints.length > 0 || notValid.length > 0) {
+      console.error("skipping drops: constraints not all valid");
       process.exit(1);
     }
 

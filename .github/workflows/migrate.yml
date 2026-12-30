@@ -118,6 +118,11 @@ jobs:
       # EXISTS) after the creates, for indexes the schema no longer declares,
       # and fails the deploy if one is still present afterwards.
       #
+      # Between the creates and the drops it also runs CONSTRAINT_VALIDATIONS
+      # (VALIDATE CONSTRAINT for foreign keys a migration added NOT VALID, such
+      # as the *_org_tenant_fk ones), then fails the deploy if one is missing or
+      # still not valid.
+      #
       # DATABASE_DIRECT_URL is preferred by resolveDirectDatabaseUrl and must
       # point at the direct (non-pooled) endpoint; a transaction-mode pooler
       # rejects CONCURRENTLY with "cannot run inside a transaction block".

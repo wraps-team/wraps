@@ -1,6 +1,7 @@
-import { relations } from "drizzle-orm";
+import { relations, sql } from "drizzle-orm";
 import {
   boolean,
+  foreignKey,
   index,
   integer,
   json,
@@ -9,6 +10,7 @@ import {
   timestamp,
 } from "drizzle-orm/pg-core";
 import { organization, user } from "./auth";
+import { tenant } from "./tenants";
 
 // Filter Types
 
@@ -65,6 +67,7 @@ export const segment = pgTable(
     organizationId: text("organization_id")
       .references(() => organization.id, { onDelete: "cascade" })
       .notNull(),
+    tenantId: text("tenant_id"),
 
     name: text("name").notNull(),
     description: text("description"),
@@ -89,6 +92,15 @@ export const segment = pgTable(
   (table) => ({
     orgIdx: index("segment_org_idx").on(table.organizationId),
     nameIdx: index("segment_name_idx").on(table.organizationId, table.name),
+    tenantFk: foreignKey({
+      name: "segment_org_tenant_fk",
+      columns: [table.organizationId, table.tenantId],
+      foreignColumns: [tenant.organizationId, tenant.id],
+    }),
+    // Created CONCURRENTLY via packages/db/scripts/migrate-indexes.ts.
+    orgTenantIdx: index("segment_org_tenant_idx")
+      .on(table.organizationId, table.tenantId)
+      .where(sql`tenant_id IS NOT NULL`),
   })
 );
 

@@ -67,6 +67,7 @@ function buildWorkflow(
   return {
     id: "workflow-1",
     organizationId: "org-1",
+    tenantId: null,
     awsAccountId: null,
     name: "Order follow-up",
     description: "Send a reminder when a contact is created",

@@ -51,6 +51,9 @@ values never block another's. Real exceptions today:
 - tables with no `organizationId` (rule 1) key their unique indexes on their parent or
   their own columns instead.
 
+A tenant's unique index also includes `tenant_id`, e.g.
+`contact_unique_tenant_email_idx` on (`organizationId`, `tenantId`, `emailHash`).
+
 ### 3. User FKs: set null for Authorship, cascade for Identity
 
 Authorship and audit FKs (`createdBy`, `lastEditedBy`, `grantedBy`, `decidedBy`, and the
@@ -123,6 +126,14 @@ production self-hosted install. `baseline/architecture.test.ts` enforces this
 on `migrate-indexes.ts` and `run-index-subset.ts`.
 
 Reference: `scripts/index-manifest.ts`, `scripts/run-index-subset.ts`.
+
+#### Foreign keys on a big table: NOT VALID, then validate
+
+Add the constraint `NOT VALID` in the migration so it scans nothing, and list it in
+`CONSTRAINT_VALIDATIONS` in `scripts/index-manifest.ts`. `migrate-indexes.ts` then runs
+`VALIDATE CONSTRAINT` (a lock that lets reads and writes through) after the creates and
+before the drops, checks `pg_constraint.convalidated`, and exits 1 if one is missing or not
+valid. Re-runs are free. The `*_org_tenant_fk` constraints are the example.
 
 #### These scripts need a DIRECT connection
 
