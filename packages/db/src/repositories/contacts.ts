@@ -4,7 +4,6 @@ import {
   and,
   asc,
   desc,
-  exists,
   ilike,
   inArray,
   isNull,
@@ -646,15 +645,16 @@ function resolveContactOrderBy(sort?: ContactSort) {
 }
 
 /**
- * Leaves out a contact's link to a topic of another scope.
+ * Leaves out a contact's link to a topic of another scope. `ARRAY` makes
+ * Postgres read the scope's topic ids once per query; `IN` and `EXISTS` become
+ * a join, which can read them again for every link.
  */
 function topicInScope(topicIdColumn: AnyColumn, scope: TenantScope): SQL {
-  return exists(
-    db
-      .select({ one: sql`1` })
-      .from(topic)
-      .where(and(eq(topic.id, topicIdColumn), inScope(topic, scope)))
-  );
+  const topicIds = db
+    .select({ id: topic.id })
+    .from(topic)
+    .where(inScope(topic, scope));
+  return sql`${topicIdColumn} = any(array(${topicIds}))`;
 }
 
 export async function listContactsWithRelations(

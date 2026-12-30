@@ -992,11 +992,37 @@ describe("a contact linked to another scope's topic", () => {
     status: "subscribed",
   }));
 
+  const tenantC = crypto.randomUUID();
+  const noTopics: TenantScope = { organizationId: org1, tenantId: tenantC };
+  const noTopicsRows = rowsFor("no-topics", OWNERS.length + 1);
+
   beforeAll(async () => {
     await db.insert(contactTopic).values(links);
+    await db
+      .insert(tenant)
+      .values({ id: tenantC, organizationId: org1, name: "c" });
+    await db.insert(contact).values({
+      ...noTopics,
+      id: noTopicsRows.contactId,
+      email: noTopicsRows.email,
+      emailHash: noTopicsRows.emailHash,
+    });
+    await db.insert(contactTopic).values({
+      contactId: noTopicsRows.contactId,
+      topicId: OWNERS[0]?.rows.topicId ?? "",
+      status: "subscribed",
+    });
   });
 
   afterAll(async () => {
+    await db
+      .delete(contact)
+      .where(
+        and(
+          eq(contact.id, noTopicsRows.contactId),
+          eq(contact.organizationId, org1)
+        )
+      );
     for (const { contactId, topicId } of links) {
       await db
         .delete(contactTopic)
@@ -1041,6 +1067,13 @@ describe("a contact linked to another scope's topic", () => {
         expected[label] = [rows.name];
       }
       expect(actual).toEqual(expected);
+    }
+  );
+
+  it.each(Object.entries(topicReads))(
+    "%s returns the contact without topics when its scope has none",
+    async (_name, read) => {
+      expect(await read(noTopicsRows, noTopics)).toEqual([]);
     }
   );
 });
