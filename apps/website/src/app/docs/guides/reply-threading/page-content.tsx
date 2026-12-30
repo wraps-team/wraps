@@ -441,13 +441,13 @@ export default function ReplyThreadingPageContent() {
                 Your app needs permission to read the secret
               </p>
               <p className="mt-2 text-muted-foreground text-sm">
-                If you enabled reply threading with a CLI older than vX.Y.Z,{" "}
+                If you enabled reply threading with a CLI older than v3.26.0,{" "}
                 <code className="rounded bg-muted px-1.5 py-0.5">
                   wraps-email-role
                 </code>{" "}
-                can&apos;t read the signing secret yet. Update the CLI to vX.Y.Z
-                or later first, because older versions delete existing signing
-                secrets when they redeploy. Then run{" "}
+                can&apos;t read the signing secret yet. Update the CLI to
+                v3.26.0 or later first, because older versions delete existing
+                signing secrets when they redeploy. Then run{" "}
                 <code className="rounded bg-muted px-1.5 py-0.5">
                   wraps email config
                 </code>

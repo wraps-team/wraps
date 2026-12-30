@@ -1247,6 +1247,7 @@ describe("parsePulumiError", () => {
         expect(error.suggestion).toContain(
           "wraps email reply rotate --domain other-0.example.com"
         );
+        expect(error.suggestion).toContain("run it again to finish the setup");
         expect(error.suggestion).not.toMatch(NO_WRITE);
       }
     });

@@ -259,7 +259,9 @@ export async function emailDestroy(options: DestroyOptions): Promise<void> {
         : "Domain(s): none configured",
       "SES configuration sets and event destinations for the above domain(s)",
       `Event pipeline: ${EVENTS_QUEUE_NAME} / ${EVENTS_DLQ_NAME} queues, wraps-email-event-processor Lambda, EventBridge rule ${EVENTBRIDGE_RULE_NAME}`,
-      ...(emailConfig?.replyThreading?.domains.length
+      ...(inboundEnabled &&
+      emailConfig?.replyThreading?.enabled &&
+      emailConfig.replyThreading.domains.length > 0
         ? [
             `Reply-threading signing keys: ${emailConfig.replyThreading.domains.map((d) => d.domain).join(", ")}. Reply addresses already sent stop verifying for good.`,
           ]

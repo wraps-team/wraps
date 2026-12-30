@@ -1216,11 +1216,34 @@ describe("replyRotate", () => {
       expect([written.kid, saved?.currentKid, output.currentKid]).toEqual([
         4, 4, 4,
       ]);
+      expect(written.previous).toBeUndefined();
       for (const place of [written, saved, output]) {
         expect(place.previousKid).toBeUndefined();
       }
     }
   );
+
+  it("a stored key with a text kid: the new number isn't NaN", async () => {
+    const { saveConnectionMetadata } = await import(
+      "../../utils/shared/metadata.js"
+    );
+    await withEntry({ currentKid: 3 });
+    ssmMock.on(GetParameterCommand).resolves({
+      Parameter: { Value: JSON.stringify({ kid: "two", current: "AAAA" }) },
+    });
+
+    setJsonMode(true);
+    await replyRotate({ domain: DOMAIN });
+
+    const written = JSON.parse(
+      ssmMock.commandCalls(PutParameterCommand)[0].args[0].input.Value as string
+    );
+    expect(written).toMatchObject({ kid: 4, previous: "AAAA" });
+    expect(
+      vi.mocked(saveConnectionMetadata).mock.calls[0][0].services.email?.config
+        .replyThreading?.domains[0]
+    ).toMatchObject({ currentKid: 4, previousKid: 3 });
+  });
 
   it("without inbound, says to set it up and writes nothing", async () => {
     const { loadConnectionMetadata } = await import(

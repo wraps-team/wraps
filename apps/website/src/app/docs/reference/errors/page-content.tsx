@@ -650,7 +650,7 @@ const CLI_ERROR_SECTIONS: ErrorSection[] = [
         message:
           "The SSM parameter <name> doesn't hold a reply-threading secret",
         solution:
-          "The deploy stopped and left the parameter as it is. Find out what wrote the value first: the error prints a command that shows when it was changed and by whom. If the parameter held a signing key before, put that value back. Otherwise write a new key with wraps email reply rotate --domain <domain>, then deploy again.",
+          "The deploy stopped and left the parameter as it is. Find out what wrote the value first: the error prints a command that shows when it was changed and by whom. If the parameter held a signing key before, put that value back. Otherwise write a new key with wraps email reply rotate --domain <domain>, then deploy again. If wraps email reply init stopped here, run it again to finish the setup: it keeps the new key.",
       },
       {
         code: "REPLY_DOMAIN_NAME_CLASH",
