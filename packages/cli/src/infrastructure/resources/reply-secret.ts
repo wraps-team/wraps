@@ -19,6 +19,10 @@ import * as pulumi from "@pulumi/pulumi";
  * Pulumi deletes a parameter that a run doesn't declare. Never set
  * `overwrite`: if the parameter exists outside Pulumi's state, the create must
  * fail instead of replacing the signing key in use.
+ *
+ * Don't change the type, tier, key or description of existing parameters
+ * without a refresh first: the provider then writes the value from Pulumi's
+ * state, which is the secret from before the last rotation. Tags are safe.
  */
 export type ReplySecretConfig = {
   domain: string;
@@ -37,6 +41,15 @@ export type ReplySecretResources = {
 };
 
 /**
+ * Pulumi's name for a domain's parameter. Dots become dashes, so two domains
+ * that differ only in that get the same name and can't share a stack. Don't
+ * change it: that would replace existing parameters.
+ */
+export function replySecretLogicalName(domain: string): string {
+  return `wraps-email-reply-secret-${domain.replace(/\./g, "-")}`;
+}
+
+/**
  * Create an SSM SecureString parameter that holds the signing secret for a
  * single sending domain's reply-threading tokens.
  *
@@ -49,10 +62,7 @@ export function createReplySecret(
 ): ReplySecretResources {
   const parameterName = `/wraps/email/reply-secret/${config.domain}`;
 
-  // Use the domain as the resource-logical-name suffix so Pulumi tracks one
-  // resource per domain. Pulumi requires logical names be URN-safe, so we
-  // replace dots with dashes.
-  const logicalName = `wraps-email-reply-secret-${config.domain.replace(/\./g, "-")}`;
+  const logicalName = replySecretLogicalName(config.domain);
 
   const parameter = new aws.ssm.Parameter(
     logicalName,

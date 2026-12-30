@@ -11,6 +11,7 @@ import * as pulumi from "@pulumi/pulumi";
 import { decodeReplyToken } from "@wraps/core";
 import pc from "picocolors";
 import { deployEmailStack } from "../../infrastructure/email-stack.js";
+import { replySecretLogicalName } from "../../infrastructure/resources/reply-secret.js";
 import type {
   EmailReplyDecodeOptions,
   EmailReplyDestroyOptions,
@@ -488,6 +489,31 @@ export async function replyInit(options: EmailReplyInitOptions): Promise<void> {
       "Use one of:\n  wraps email reply init --domain yourapp.com\n  wraps email reply init --all",
       "https://wraps.dev/docs/guides/reply-threading"
     );
+  }
+
+  // Pulumi rejects a stack that declares two parameters with one name, so
+  // refuse before anything is saved: a saved clash would fail every deploy.
+  const enabledDomains = (emailConfig.replyThreading?.domains ?? []).map(
+    (d) => d.domain
+  );
+  for (const target of targetDomains) {
+    const clash = [...enabledDomains, ...targetDomains].find(
+      (d) =>
+        d !== target &&
+        replySecretLogicalName(d) === replySecretLogicalName(target)
+    );
+    if (clash) {
+      throw new WrapsError(
+        `Reply threading can't be enabled for both ${target} and ${clash}`,
+        "REPLY_DOMAIN_NAME_CLASH",
+        `Their names differ only in dots and dashes, and the stack can hold one of them. ${
+          enabledDomains.includes(clash)
+            ? `To use ${target} instead, first remove the other:\n  wraps email reply destroy --domain ${clash}`
+            : `Enable the one you need:\n  wraps email reply init --domain ${target}`
+        }`,
+        "https://wraps.dev/docs/guides/reply-threading"
+      );
+    }
   }
 
   const stackName =
@@ -1238,6 +1264,7 @@ export async function replyDestroy(
     dnsCleanupByDomain.push({ domain, result });
   }
 
+  metadata.timestamp = new Date().toISOString();
   await saveConnectionMetadata(metadata);
 
   if (isJsonMode()) {
