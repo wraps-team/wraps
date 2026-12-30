@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { and, asc, desc, ilike, inArray, isNull, or, sql } from "drizzle-orm";
 import { db, eq, escapeIlike } from "../index";
 import { contact, contactTopic, topic } from "../schema/contacts";
+import { inScope, type TenantScope } from "../tenant-scope";
 
 type DrizzleTransaction = Parameters<Parameters<typeof db.transaction>[0]>[0];
 export type DbClient = typeof db | DrizzleTransaction;
@@ -51,9 +52,12 @@ const UUID_RE =
 
 /** Partial unique indexes on `contact`, keyed by the field that collided. */
 const CONTACT_UNIQUE_CONSTRAINTS = {
-  externalId: "contact_unique_org_external_id_idx",
-  email: "contact_unique_org_email_idx",
-  phone: "contact_unique_org_phone_idx",
+  externalId: [
+    "contact_unique_org_external_id_idx",
+    "contact_unique_tenant_external_id_idx",
+  ],
+  email: ["contact_unique_org_email_idx", "contact_unique_tenant_email_idx"],
+  phone: ["contact_unique_org_phone_idx", "contact_unique_tenant_phone_idx"],
 } as const;
 
 export type ContactUniqueField = keyof typeof CONTACT_UNIQUE_CONSTRAINTS;
@@ -107,7 +111,7 @@ export function contactUniqueViolationField(
   }
 
   const match = Object.entries(CONTACT_UNIQUE_CONSTRAINTS).find(
-    ([, indexName]) => constraint === indexName
+    ([, indexNames]) => indexNames.some((name) => name === constraint)
   );
   return match ? (match[0] as ContactUniqueField) : null;
 }
@@ -130,7 +134,7 @@ export function detectContactIdType(
 }
 
 export async function listContacts(
-  organizationId: string,
+  scope: TenantScope,
   filters: ContactListFilters,
   pagination: { page: number; pageSize: number },
   dbClient: DbClient = db
@@ -138,7 +142,7 @@ export async function listContacts(
   const { page, pageSize } = pagination;
   const offset = (page - 1) * pageSize;
 
-  const conditions = [eq(contact.organizationId, organizationId)];
+  const conditions = [inScope(contact, scope)];
 
   if (filters.emailStatus) {
     conditions.push(eq(contact.emailStatus, filters.emailStatus as never));
@@ -161,7 +165,7 @@ export async function listContacts(
     );
   }
 
-  // biome-ignore lint/plugin: the org predicate built above is always the first entry in `conditions` — the plugin can't trace `organizationId` through the `...conditions` spread.
+  // biome-ignore lint/plugin: the org predicate built above is always the first entry in `conditions` — the plugin can't trace `inScope` through the `...conditions` spread.
   const [countResult] = await dbClient
     .select({ count: sql<number>`count(*)::int` })
     .from(contact)
@@ -169,7 +173,7 @@ export async function listContacts(
 
   const total = countResult?.count ?? 0;
 
-  // biome-ignore lint/plugin: the org predicate built above is always the first entry in `conditions` — the plugin can't trace `organizationId` through the `...conditions` spread.
+  // biome-ignore lint/plugin: the org predicate built above is always the first entry in `conditions` — the plugin can't trace `inScope` through the `...conditions` spread.
   const contacts = await dbClient
     .select()
     .from(contact)
@@ -208,7 +212,7 @@ function contactIdMatch(id: string) {
 
 export async function findContact(
   id: string,
-  organizationId: string,
+  scope: TenantScope,
   dbClient: DbClient = db
 ): Promise<(ContactRecord & { topics: ContactTopicRecord[] }) | null> {
   const { where, preference } = contactIdMatch(id);
@@ -216,7 +220,7 @@ export async function findContact(
   const [result] = await dbClient
     .select()
     .from(contact)
-    .where(and(where, eq(contact.organizationId, organizationId)))
+    .where(and(where, inScope(contact, scope)))
     .orderBy(preference)
     .limit(1);
 
@@ -232,10 +236,7 @@ export async function findContact(
     .from(contactTopic)
     .innerJoin(
       topic,
-      and(
-        eq(topic.id, contactTopic.topicId),
-        eq(topic.organizationId, organizationId)
-      )
+      and(eq(topic.id, contactTopic.topicId), inScope(topic, scope))
     )
     .where(eq(contactTopic.contactId, result.id));
 
@@ -244,7 +245,7 @@ export async function findContact(
 
 export async function resolveContactId(
   id: string,
-  organizationId: string,
+  scope: TenantScope,
   dbClient: DbClient = db
 ): Promise<string | null> {
   const { where, preference } = contactIdMatch(id);
@@ -252,7 +253,7 @@ export async function resolveContactId(
   const [result] = await dbClient
     .select({ id: contact.id })
     .from(contact)
-    .where(and(where, eq(contact.organizationId, organizationId)))
+    .where(and(where, inScope(contact, scope)))
     .orderBy(preference)
     .limit(1);
 
@@ -261,36 +262,26 @@ export async function resolveContactId(
 
 export async function findContactByExternalId(
   externalId: string,
-  organizationId: string,
+  scope: TenantScope,
   dbClient: DbClient = db
 ): Promise<{ id: string } | null> {
   const [result] = await dbClient
     .select({ id: contact.id })
     .from(contact)
-    .where(
-      and(
-        eq(contact.organizationId, organizationId),
-        eq(contact.externalId, externalId)
-      )
-    )
+    .where(and(inScope(contact, scope), eq(contact.externalId, externalId)))
     .limit(1);
   return result ?? null;
 }
 
 export async function findContactByEmailHash(
   emailHash: string,
-  organizationId: string,
+  scope: TenantScope,
   dbClient: DbClient = db
 ): Promise<{ id: string } | null> {
   const [result] = await dbClient
     .select({ id: contact.id })
     .from(contact)
-    .where(
-      and(
-        eq(contact.organizationId, organizationId),
-        eq(contact.emailHash, emailHash)
-      )
-    )
+    .where(and(inScope(contact, scope), eq(contact.emailHash, emailHash)))
     .limit(1);
   return result ?? null;
 }
@@ -321,13 +312,12 @@ function emailStatusWrite(rows: { id: string }[]): ContactEmailStatusWrite {
  * its status says more. Returns whether a contact changed.
  */
 export async function suppressContactByEmail(
-  organizationId: string,
+  scope: TenantScope,
   email: string,
   dbClient: DbClient = db
 ): Promise<boolean> {
-  return (
-    await suppressContactByEmailWithChange(organizationId, email, dbClient)
-  ).changed;
+  return (await suppressContactByEmailWithChange(scope, email, dbClient))
+    .changed;
 }
 
 /**
@@ -335,7 +325,7 @@ export async function suppressContactByEmail(
  * for callers that emit `contact_updated`.
  */
 export async function suppressContactByEmailWithChange(
-  organizationId: string,
+  scope: TenantScope,
   email: string,
   dbClient: DbClient = db
 ): Promise<ContactEmailStatusWrite> {
@@ -344,7 +334,7 @@ export async function suppressContactByEmailWithChange(
     .set({ emailStatus: "suppressed", emailSuppressedAt: new Date() })
     .where(
       and(
-        eq(contact.organizationId, organizationId),
+        inScope(contact, scope),
         eq(contact.emailHash, hashContactValue(email)),
         or(
           isNull(contact.emailStatus),
@@ -363,13 +353,12 @@ export async function suppressContactByEmailWithChange(
  * changed.
  */
 export async function unsuppressContactByEmail(
-  organizationId: string,
+  scope: TenantScope,
   email: string,
   dbClient: DbClient = db
 ): Promise<boolean> {
-  return (
-    await unsuppressContactByEmailWithChange(organizationId, email, dbClient)
-  ).changed;
+  return (await unsuppressContactByEmailWithChange(scope, email, dbClient))
+    .changed;
 }
 
 /**
@@ -377,7 +366,7 @@ export async function unsuppressContactByEmail(
  * for callers that emit `contact_updated`.
  */
 export async function unsuppressContactByEmailWithChange(
-  organizationId: string,
+  scope: TenantScope,
   email: string,
   dbClient: DbClient = db
 ): Promise<ContactEmailStatusWrite> {
@@ -386,7 +375,7 @@ export async function unsuppressContactByEmailWithChange(
     .set({ emailStatus: "active" })
     .where(
       and(
-        eq(contact.organizationId, organizationId),
+        inScope(contact, scope),
         eq(contact.emailHash, hashContactValue(email)),
         eq(contact.emailStatus, "suppressed")
       )
@@ -397,23 +386,20 @@ export async function unsuppressContactByEmailWithChange(
 
 export async function findContactByPhoneHash(
   phoneHash: string,
-  organizationId: string,
+  scope: TenantScope,
   dbClient: DbClient = db
 ): Promise<{ id: string } | null> {
   const [result] = await dbClient
     .select({ id: contact.id })
     .from(contact)
-    .where(
-      and(
-        eq(contact.organizationId, organizationId),
-        eq(contact.phoneHash, phoneHash)
-      )
-    )
+    .where(and(inScope(contact, scope), eq(contact.phoneHash, phoneHash)))
     .limit(1);
   return result ?? null;
 }
 
-export type InsertContactData = typeof contact.$inferInsert;
+export type InsertContactData = typeof contact.$inferInsert & {
+  tenantId: string | null;
+};
 
 export async function insertContact(
   data: InsertContactData,
@@ -429,7 +415,7 @@ export async function insertContact(
 
 export async function resolveTopicSlugs(
   slugs: string[],
-  organizationId: string,
+  scope: TenantScope,
   dbClient: DbClient = db
 ): Promise<string[]> {
   if (slugs.length === 0) return [];
@@ -437,16 +423,14 @@ export async function resolveTopicSlugs(
   const topics = await dbClient
     .select({ id: topic.id })
     .from(topic)
-    .where(
-      and(eq(topic.organizationId, organizationId), inArray(topic.slug, slugs))
-    );
+    .where(and(inScope(topic, scope), inArray(topic.slug, slugs)));
 
   return topics.map((t) => t.id);
 }
 
 export async function fetchTopicsForSubscription(
   topicIds: string[],
-  organizationId: string,
+  scope: TenantScope,
   dbClient: DbClient = db
 ): Promise<TopicSubscriptionInfo[]> {
   if (topicIds.length === 0) return [];
@@ -459,9 +443,7 @@ export async function fetchTopicsForSubscription(
       doubleOptIn: topic.doubleOptIn,
     })
     .from(topic)
-    .where(
-      and(eq(topic.organizationId, organizationId), inArray(topic.id, topicIds))
-    );
+    .where(and(inScope(topic, scope), inArray(topic.id, topicIds)));
 }
 
 export async function insertContactTopics(
@@ -523,18 +505,22 @@ export async function setPendingContactSubscriptions(
     );
 }
 
+export type UpdateContactData = Partial<typeof contact.$inferInsert> &
+  Record<string, unknown> & {
+    /** An update never moves a row to another tenant. */
+    tenantId?: never;
+  };
+
 export async function updateContactFields(
   contactId: string,
-  organizationId: string,
-  updateValues: Partial<typeof contact.$inferInsert> & Record<string, unknown>,
+  scope: TenantScope,
+  updateValues: UpdateContactData,
   dbClient: DbClient = db
 ): Promise<ContactRecord> {
   const [updated] = await dbClient
     .update(contact)
     .set(updateValues as never)
-    .where(
-      and(eq(contact.id, contactId), eq(contact.organizationId, organizationId))
-    )
+    .where(and(eq(contact.id, contactId), inScope(contact, scope)))
     .returning();
   // Callers ensure contact exists before calling this (via resolveContactId)
   return updated as ContactRecord;
@@ -542,50 +528,41 @@ export async function updateContactFields(
 
 export async function deleteContact(
   resolvedId: string,
-  organizationId: string,
+  scope: TenantScope,
   dbClient: DbClient = db
 ): Promise<void> {
   await dbClient
     .delete(contact)
-    .where(
-      and(
-        eq(contact.id, resolvedId),
-        eq(contact.organizationId, organizationId)
-      )
-    );
+    .where(and(eq(contact.id, resolvedId), inScope(contact, scope)));
 }
 
 export async function bulkDeleteContacts(
   ids: string[],
-  organizationId: string,
+  scope: TenantScope,
   dbClient: DbClient = db
 ): Promise<number> {
   const result = await dbClient
     .delete(contact)
-    .where(
-      and(eq(contact.organizationId, organizationId), inArray(contact.id, ids))
-    )
+    .where(and(inScope(contact, scope), inArray(contact.id, ids)))
     .returning({ id: contact.id });
   return result.length;
 }
 
 export async function findContactById(
   contactId: string,
-  organizationId: string,
+  scope: TenantScope,
   dbClient: DbClient = db
 ): Promise<ContactRecord | null> {
   const [result] = await dbClient
     .select()
     .from(contact)
-    .where(
-      and(eq(contact.id, contactId), eq(contact.organizationId, organizationId))
-    )
+    .where(and(eq(contact.id, contactId), inScope(contact, scope)))
     .limit(1);
   return result ?? null;
 }
 
 export async function findContactsByEmailHashes(
-  organizationId: string,
+  scope: TenantScope,
   emailHashes: string[],
   dbClient: DbClient = db
 ): Promise<{ id: string; email: string | null }[]> {
@@ -594,10 +571,7 @@ export async function findContactsByEmailHashes(
     .select({ id: contact.id, email: contact.email })
     .from(contact)
     .where(
-      and(
-        eq(contact.organizationId, organizationId),
-        inArray(contact.emailHash, emailHashes)
-      )
+      and(inScope(contact, scope), inArray(contact.emailHash, emailHashes))
     );
 }
 
@@ -660,7 +634,7 @@ function resolveContactOrderBy(sort?: ContactSort) {
 }
 
 export async function listContactsWithRelations(
-  organizationId: string,
+  scope: TenantScope,
   filters: ContactWebFilters,
   pagination: { page: number; pageSize: number },
   topicId?: string,
@@ -669,7 +643,7 @@ export async function listContactsWithRelations(
   const { page, pageSize } = pagination;
   const offset = (page - 1) * pageSize;
 
-  const conditions = [eq(contact.organizationId, organizationId)];
+  const conditions = [inScope(contact, scope)];
 
   if (filters.search) {
     conditions.push(ilike(contact.email, `%${escapeIlike(filters.search)}%`));
@@ -697,7 +671,7 @@ export async function listContactsWithRelations(
     where = and(...conditions);
   }
 
-  // biome-ignore lint/plugin: `where` above is built from `conditions`, whose first entry is always eq(contact.organizationId, organizationId) — the plugin can't trace it through the `where` variable.
+  // biome-ignore lint/plugin: `where` above is built from `conditions`, whose first entry is always inScope(contact, scope) — the plugin can't trace it through the `where` variable.
   const [countResult] = await db
     .select({ count: sql<number>`count(*)::int` })
     .from(contact)
@@ -730,11 +704,11 @@ export async function listContactsWithRelations(
 
 export async function findContactWithRelations(
   contactId: string,
-  organizationId: string
+  scope: TenantScope
 ) {
   return db.query.contact.findFirst({
     where: (c, { and: andOp, eq: eqOp }) =>
-      andOp(eqOp(c.id, contactId), eqOp(c.organizationId, organizationId)),
+      andOp(eqOp(c.id, contactId), inScope(c, scope)),
     with: {
       createdByUser: {
         columns: { id: true, name: true, email: true },

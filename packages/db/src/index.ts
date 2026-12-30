@@ -138,3 +138,11 @@ export {
   editsPushOwnedTemplateField,
   TEMPLATE_PUSH_OWNED_FIELDS,
 } from "./template-edit-origin";
+// Re-export the tenant scope and its conditions
+export {
+  contactInScope,
+  inScope,
+  ownScope,
+  ownScopeForNow,
+  type TenantScope,
+} from "./tenant-scope";

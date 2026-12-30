@@ -226,6 +226,8 @@ export async function queryAddressSendTotals(
  * PROBLEM_SEND_COLUMNS plus the names of the broadcast, workflow and template
  * the send came from. A caller that passes PROBLEM_SEND_QUERY_LIMIT rows gets
  * one row more than it shows, to learn whether there are more.
+ *
+ * All tenants: it reports on all mail the organization's AWS accounts sent.
  */
 export async function queryAddressProblemSends(
   query: { organizationId: string; address: string },

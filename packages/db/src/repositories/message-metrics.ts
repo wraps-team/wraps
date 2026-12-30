@@ -617,6 +617,8 @@ function attributionLabel(by: AttributionBy, key: DimensionColumn): SQL {
  * org predicate in its ON clause. A joined name is taken only from a row that
  * belongs to the requesting org. A predicate in WHERE would turn each LEFT JOIN
  * into an inner join and drop the null group.
+ *
+ * All tenants: it reports on all mail the organization's AWS accounts sent.
  */
 export async function queryMessageAttributionRows(
   query: AttributionQuery,

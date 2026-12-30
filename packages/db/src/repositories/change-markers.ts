@@ -78,6 +78,10 @@ export type ChangeMarkerRowQuery = {
  * Loads the three sources of change markers for one organization and window.
  * Sources are read in parallel. A source that hits the row limit sets
  * `truncated`, and its rows are cut to MAX_SOURCE_ROWS.
+ *
+ * All tenants: the markers explain charts that count all the organization's
+ * mail, tenants' broadcasts and workflows included. A chart for one tenant
+ * will need a scope here.
  */
 export async function listChangeMarkerRows(
   query: ChangeMarkerRowQuery,
