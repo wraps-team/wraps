@@ -645,16 +645,16 @@ function resolveContactOrderBy(sort?: ContactSort) {
 }
 
 /**
- * Leaves out a contact's link to a topic of another scope. `ARRAY` makes
- * Postgres read the scope's topic ids once per query; `IN` and `EXISTS` become
- * a join, which can read them again for every link.
+ * Leaves out a contact's link to a topic of another scope. `IS TRUE` keeps
+ * Postgres from using this condition to look links up by topic: with old
+ * statistics it did, and read every subscriber of the topics for each contact.
  */
 function topicInScope(topicIdColumn: AnyColumn, scope: TenantScope): SQL {
   const topicIds = db
     .select({ id: topic.id })
     .from(topic)
     .where(inScope(topic, scope));
-  return sql`${topicIdColumn} = any(array(${topicIds}))`;
+  return sql`(${topicIdColumn} = ANY(ARRAY(${topicIds}))) IS TRUE`;
 }
 
 export async function listContactsWithRelations(
