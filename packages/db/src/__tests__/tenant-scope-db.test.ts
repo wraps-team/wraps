@@ -1985,9 +1985,9 @@ describe("tenant scope", () => {
   const toQuery = (scope: TenantScope) =>
     new PgDialect().sqlToQuery(inScope(contact, scope));
 
-  it("matches NULL for the organization's own rows", () => {
+  it("keeps the organization's own rows with a case, not IS NULL", () => {
     expect(toQuery({ organizationId: "o", tenantId: null })).toMatchObject({
-      sql: '("contact"."organization_id" = $1 and "contact"."tenant_id" is null)',
+      sql: '("contact"."organization_id" = $1 and case when "contact"."tenant_id" is null then true else false end)',
       params: ["o"],
     });
   });

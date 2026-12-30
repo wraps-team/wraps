@@ -1,11 +1,12 @@
 /**
  * Read-only workflow queries for the public API.
  *
- * Lifted from `apps/web/src/actions/(ee)/workflows.ts` (listWorkflows,
- * getWorkflow, listWorkflowExecutions, getWorkflowExecution). The dashboard
- * action keeps its own copy: it is `"use server"` with `headers()` and
- * `revalidatePath`, and this node does not edit it. Keep the two in step when
- * either changes.
+ * The queries are in `packages/db/src/repositories/workflows.ts` and
+ * `workflow-executions.ts`, and match the dashboard action's own copy in
+ * `apps/web/src/actions/(ee)/workflows.ts` (listWorkflows, getWorkflow,
+ * listWorkflowExecutions, getWorkflowExecution). The action keeps its own: it
+ * is `"use server"` with `headers()` and `revalidatePath`. Keep the two in step
+ * when either changes.
  *
  * Every query on workflows, executions and contacts takes the caller's tenant
  * scope (including by-id lookups). Nothing here reads the request or the session;
