@@ -492,6 +492,7 @@ describe("retrying an execution", () => {
     );
 
     expect(body.success).toBe(false);
+    expect(mocks.enqueueWorkflowStep).toHaveBeenCalledTimes(1);
     const { workflows, executions } = await readState();
     expect(executions.find((e) => e.id === OWN_FAILED)).toMatchObject({
       status: "failed",
