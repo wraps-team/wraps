@@ -637,6 +637,20 @@ const CLI_ERROR_SECTIONS: ErrorSection[] = [
         solution: "Run wraps email reply status to diagnose, or retry the init",
       },
       {
+        code: "REPLY_SECRET_UNMANAGED",
+        message:
+          "A reply-threading secret exists in SSM, but the email stack doesn't manage it",
+        solution:
+          "The deploy stopped to protect a signing key that may be in use. The error prints the commands: save the value to a file, delete the parameter, deploy again, then put the value back.",
+      },
+      {
+        code: "REPLY_DOMAIN_NAME_CLASH",
+        message:
+          "Reply threading can't be enabled for both <target> and <other>",
+        solution:
+          "The names differ only in dots and dashes, and the stack can hold one of them. If the other one is enabled: wraps email reply destroy --domain <other>",
+      },
+      {
         code: "REPLY_REQUIRES_INBOUND",
         message: "Reply threading requires inbound email infrastructure",
         solution: "Deploy inbound first: wraps email inbound init",

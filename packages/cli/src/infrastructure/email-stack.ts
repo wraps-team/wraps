@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import * as aws from "@pulumi/aws";
 import * as pulumi from "@pulumi/pulumi";
 import {
@@ -340,17 +341,17 @@ export async function deployEmailStack(
       const { createReplySecret } = await import("./resources/reply-secret.js");
       replySecretsOutput = {};
       for (const entry of replyDomains) {
-        if (!entry.initialSecret) {
-          // No initial secret supplied on this apply — the parameter already
-          // exists in SSM (previous deploy), and `ignoreChanges: ["value"]`
-          // preserves its current rotated value. Skip recreation.
-          continue;
-        }
+        // Declare every listed domain: Pulumi deletes a parameter this program
+        // stops declaring. Only `reply init` supplies an initialSecret. For a
+        // parameter Pulumi already manages, `ignoreChanges: ["value"]` drops
+        // the random bytes; they are used only when it has to be created.
         const secret = createReplySecret({
           domain: entry.domain,
           accountId,
           region: config.region,
-          initialSecret: Buffer.from(entry.initialSecret, "base64"),
+          initialSecret: entry.initialSecret
+            ? Buffer.from(entry.initialSecret, "base64")
+            : randomBytes(32),
         });
         replySecretsOutput[entry.domain] = {
           parameterArn: secret.parameterArn,

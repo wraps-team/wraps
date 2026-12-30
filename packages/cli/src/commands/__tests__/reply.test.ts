@@ -398,6 +398,53 @@ describe("replyInit", () => {
     expect(deployHooks.deploy).not.toHaveBeenCalled();
   });
 
+  it.each([
+    {
+      label: "a domain that is already enabled",
+      options: { domain: "my.app.foo.com" },
+      enabled: ["my-app.foo.com"],
+      command: "wraps email reply destroy --domain my-app.foo.com",
+    },
+    {
+      label: "another target of --all",
+      options: { all: true, yes: true },
+      enabled: [],
+      command: "wraps email reply init --domain my-app.foo.com",
+    },
+  ])(
+    "refuses a domain that differs only in dots and dashes from $label",
+    async ({ options, enabled, command }) => {
+      const { loadConnectionMetadata, saveConnectionMetadata } = await import(
+        "../../utils/shared/metadata.js"
+      );
+      const meta = cloneMetadata((m) => {
+        m.services.email.config.inboundDomains = [
+          "my-app.foo.com",
+          "my.app.foo.com",
+        ].map((domain) => ({
+          subdomain: "inbound",
+          receivingDomain: domain,
+          parentDomain: domain,
+          addedAt: "2024-01-01T00:00:00.000Z",
+        }));
+        // biome-ignore lint/suspicious/noExplicitAny: test setup
+        (m.services.email.config as any).replyThreading = {
+          enabled: enabled.length > 0,
+          domains: enabled.map((domain) => ({ domain, currentKid: 1 })),
+        };
+      });
+      vi.mocked(loadConnectionMetadata).mockResolvedValue(meta);
+
+      await expect(replyInit(options)).rejects.toMatchObject({
+        code: "REPLY_DOMAIN_NAME_CLASH",
+        suggestion: expect.stringContaining(command),
+      });
+
+      expect(deployHooks.deploy).not.toHaveBeenCalled();
+      expect(vi.mocked(saveConnectionMetadata)).not.toHaveBeenCalled();
+    }
+  );
+
   it("--all enables every inbound domain and skips those already enabled", async () => {
     const { loadConnectionMetadata, saveConnectionMetadata } = await import(
       "../../utils/shared/metadata.js"
@@ -1061,6 +1108,12 @@ describe("replyDestroy", () => {
 
     expect(vi.mocked(saveConnectionMetadata)).toHaveBeenCalled();
     expect(order).toEqual(["deploy", "save"]);
+    // Another machine keeps its own copy, which still lists the domain, unless
+    // the saved one is newer.
+    const saved = vi.mocked(saveConnectionMetadata).mock.calls[0][0];
+    expect(Date.parse(saved.timestamp)).toBeGreaterThan(
+      Date.parse(baseMetadata.timestamp)
+    );
   });
 
   describe("r.mail DNS cleanup", () => {
