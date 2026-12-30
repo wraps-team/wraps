@@ -26,8 +26,7 @@ vi.mock("@wraps/db", async () => {
   const mockDbFrom = vi.fn(() => ({ where: mockWhere }));
   const mockDbSelect = vi.fn(() => ({ from: mockDbFrom }));
 
-  const actual =
-    await vi.importActual<typeof import("@wraps/db")>("@wraps/db");
+  const actual = await vi.importActual<typeof import("@wraps/db")>("@wraps/db");
 
   return {
     // The real query, which runs on the `db` below.
