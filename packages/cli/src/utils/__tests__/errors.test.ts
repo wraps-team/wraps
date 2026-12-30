@@ -52,6 +52,31 @@ Duration: 1s
 
  err?: Error: Command failed with exit code 1: pulumi up --yes --skip-preview --client=127.0.0.1:12345 --exec-kind auto.inline --stack orphan --non-interactive`;
 
+/**
+ * The same for a stored value that isn't a reply-threading secret: the Pulumi
+ * program throws, and only its message gets through. Paths are placeholders.
+ */
+const INVALID_SECRET_OUTPUT = `code: -2
+ stdout: 
+ stderr: Command failed with exit code 1: pulumi preview --client=127.0.0.1:12345 --exec-kind auto.inline --event-log tcp://127.0.0.1:12345 --stack other-0 --non-interactive
+Previewing update (other-0):
+
+ +  pulumi:pulumi:Stack wraps-email-other-0 create 
+ +  pulumi:pulumi:Stack wraps-email-other-0 create error: Unhandled exception: WrapsError: The SSM parameter /wraps/email/reply-secret/other-0.example.com doesn't hold a reply-threading secret
+ +  pulumi:pulumi:Stack wraps-email-other-0 create error: The SSM parameter /wraps/email/reply-secret/other-0.example.com doesn't hold a reply-threading secret
+ +  pulumi:pulumi:Stack wraps-email-other-0 create 2 errors
+Diagnostics:
+  pulumi:pulumi:Stack (wraps-email-other-0):
+    error: Unhandled exception: WrapsError: The SSM parameter /wraps/email/reply-secret/other-0.example.com doesn't hold a reply-threading secret
+        at Object.replySecretInvalid (/app/packages/cli/src/utils/shared/errors.ts:1515:5)
+        at canImport (/app/packages/cli/src/infrastructure/resources/reply-secret.ts:117:18)
+    error: The SSM parameter /wraps/email/reply-secret/other-0.example.com doesn't hold a reply-threading secret
+
+Resources:
+    + 1 to create
+    1 errored
+`;
+
 describe("WrapsError", () => {
   it("should create error with all properties", () => {
     const error = new WrapsError(
@@ -1174,42 +1199,50 @@ describe("parsePulumiError", () => {
       expect(result.code).toBe("RESOURCE_CONFLICT");
     });
 
-    it("tells the user to save the secret, owner-readable only, before deleting it", () => {
+    /** What `--json` prints for this error, thrown by `email config`. */
+    function reported(message: string) {
       setJsonMode(true);
       const log = vi.spyOn(console, "log").mockImplementation(() => {});
       try {
         // `email config` and `email upgrade` rethrow with this prefix.
         handleCLIError(
-          new Error(
-            `Pulumi update failed: ${providerError("/wraps/email/reply-secret/example.com")}`
-          ),
+          new Error(`Pulumi update failed: ${message}`),
           "email:config"
         );
-        const { error } = JSON.parse(log.mock.calls[0][0] as string);
-        const steps = [
-          "wraps email reply status",
-          "(umask 077; aws ssm get-parameter",
-          // One file per domain: a second save can't overwrite the first key.
-          "> reply-secret-<domain>.json)",
-          // One line: the delete can't run when the save failed.
-          `grep -q '"current"' reply-secret-<domain>.json && aws ssm delete-parameter`,
-          "Run your deploy again",
-          "keep the files you have",
-          "aws ssm put-parameter",
-          "file://reply-secret-<domain>.json",
-          "delete the reply-secret-<domain>.json files",
-        ].map((step) => error.suggestion.indexOf(step));
-
-        expect(error.code).toBe("PULUMI_REPLY_SECRET_UNMANAGED");
-        expect(steps).not.toContain(-1);
-        expect(steps).toEqual([...steps].sort((a, b) => a - b));
-        expect(error.suggestion).not.toContain("doctor --cleanup");
-        // Pasted as a whole, an apostrophe opens a quote that swallows commands.
-        expect(error.suggestion.replace(`'"current"'`, "")).not.toContain("'");
+        return JSON.parse(log.mock.calls[0][0] as string).error;
       } finally {
         log.mockRestore();
         setJsonMode(false);
         process.exitCode = undefined;
+      }
+    }
+
+    // A step that deletes or overwrites the parameter can lose the key.
+    const NO_WRITE = /delete-parameter|put-parameter|doctor --cleanup/;
+
+    it("says to allow the read and deploy again", () => {
+      const error = reported(
+        providerError("/wraps/email/reply-secret/example.com")
+      );
+
+      expect(error.code).toBe("PULUMI_REPLY_SECRET_UNMANAGED");
+      expect(error.suggestion).toContain("ssm:GetParameter");
+      expect(error.suggestion).toContain("deploy again");
+      expect(error.suggestion).not.toMatch(NO_WRITE);
+    });
+
+    it("names a parameter whose value isn't a reply-threading secret, also after `email upgrade` shortens the output", () => {
+      const name = "/wraps/email/reply-secret/other-0.example.com";
+      for (const message of [
+        INVALID_SECRET_OUTPUT,
+        extractPulumiErrorSummary(INVALID_SECRET_OUTPUT),
+      ]) {
+        const error = reported(message);
+
+        expect(error.code).toBe("PULUMI_REPLY_SECRET_INVALID");
+        expect(error.message).toContain(name);
+        expect(error.suggestion).toContain(name);
+        expect(error.suggestion).not.toMatch(NO_WRITE);
       }
     });
   });

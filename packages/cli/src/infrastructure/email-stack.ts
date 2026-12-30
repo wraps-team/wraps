@@ -343,10 +343,10 @@ export async function deployEmailStack(
       replySecretsOutput = {};
       for (const entry of replyDomains) {
         // Declare every listed domain: Pulumi deletes a parameter this program
-        // stops declaring. Only `reply init` supplies an initialSecret. For a
-        // parameter Pulumi already manages, `ignoreChanges: ["value"]` drops
-        // the random bytes; they are used only when it has to be created.
-        const secret = createReplySecret({
+        // stops declaring. Only `reply init` supplies an initialSecret. The
+        // secret is used only when the parameter has to be created; an existing
+        // one keeps its value.
+        const secret = await createReplySecret({
           domain: entry.domain,
           accountId,
           region: config.region,
