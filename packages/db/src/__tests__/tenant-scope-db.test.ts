@@ -2,7 +2,7 @@
  * Every exported function of the seven modules below is either called in four
  * scopes here, or listed as exempt with a reason.
  */
-import { eq, inArray, sql } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import { PgDialect } from "drizzle-orm/pg-core";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { type DbOrTx, db } from "../index";
@@ -67,7 +67,7 @@ const EVERYONE = oneFilter({ field: "email", operator: "exists", value: null });
 /** The rows one scope owns. */
 type Rows = ReturnType<typeof rowsFor>;
 
-function rowsFor(label: string) {
+function rowsFor(label: string, eventCount: number) {
   const name = `${label.toLowerCase()}-${suffix}`;
   // The old unique indexes still refuse one address twice in an organization,
   // so each scope gets its own address, phone, external id and topic slug.
@@ -93,8 +93,10 @@ function rowsFor(label: string) {
     messageId: crypto.randomUUID(),
     workflowId: crypto.randomUUID(),
     executionId: crypto.randomUUID(),
-    eventId: crypto.randomUUID(),
+    // A different number per scope, so a count can't pass with another's rows.
+    eventIds: Array.from({ length: eventCount }, () => crypto.randomUUID()),
     eventName: `signup.${name}`,
+    strayEventId: crypto.randomUUID(),
   };
 }
 
@@ -105,7 +107,7 @@ const OWNERS: Owner[] = [
   { label: "A", scope: { organizationId: org1, tenantId: tenantA } },
   { label: "B", scope: { organizationId: org1, tenantId: tenantB } },
   { label: "org2", scope: { organizationId: org2, tenantId: null } },
-].map((owner) => ({ ...owner, rows: rowsFor(owner.label) }));
+].map((owner, index) => ({ ...owner, rows: rowsFor(owner.label, index + 1) }));
 
 async function insertRows({ scope, rows }: Owner): Promise<void> {
   const { organizationId } = scope;
@@ -176,12 +178,34 @@ async function insertRows({ scope, rows }: Owner): Promise<void> {
     status: "waiting",
     waitingForEvent: EVENT,
   });
+  const createdAt = new Date(`${EVENT_DAY}T12:00:00Z`);
+  await db.insert(contactEvent).values(
+    rows.eventIds.map((id, index) => ({
+      id,
+      organizationId,
+      contactId: index === 0 ? rows.contactId : rows.suppressedId,
+      eventName: rows.eventName,
+      createdAt,
+    }))
+  );
+
+  // Rows that name this contact under the other organization. No query may
+  // return them: the organization of the row and of the contact must both match.
+  const otherOrganizationId = organizationId === org1 ? org2 : org1;
   await db.insert(contactEvent).values({
-    id: rows.eventId,
-    organizationId,
+    id: rows.strayEventId,
+    organizationId: otherOrganizationId,
     contactId: rows.contactId,
-    eventName: rows.eventName,
-    createdAt: new Date(`${EVENT_DAY}T12:00:00Z`),
+    eventName: `stray.${rows.name}`,
+    createdAt,
+  });
+  await db.insert(workflowExecution).values({
+    organizationId: otherOrganizationId,
+    workflowId: rows.workflowId,
+    contactId: rows.contactId,
+    allowReentry: true,
+    status: "waiting",
+    waitingForEvent: EVENT,
   });
 }
 
@@ -592,13 +616,21 @@ const scoped: Record<string, PerScope | PerValue> = {
       const result = await events.listContactEvents(scope, {}, PAGE);
       return { ids: ids(result.events), total: result.total };
     },
-    returns: (own) => ({ ids: [own.eventId], total: 1 }),
+    returns: (own) => ({
+      ids: [...own.eventIds].sort(),
+      total: own.eventIds.length,
+    }),
   },
   getContactEvent: {
-    call: async (row, scope) =>
-      idOf(await events.getContactEvent(row.eventId, scope)),
-    finds: (row) => row.eventId,
-    misses: null,
+    call: async (row, scope) => {
+      const [eventId = ""] = row.eventIds;
+      return [
+        idOf(await events.getContactEvent(eventId, scope)),
+        idOf(await events.getContactEvent(row.strayEventId, scope)),
+      ];
+    },
+    finds: (row) => [row.eventIds[0], null],
+    misses: [null, null],
   },
   listDistinctEventNames: {
     read: (scope) => events.listDistinctEventNames(scope),
@@ -607,27 +639,28 @@ const scoped: Record<string, PerScope | PerValue> = {
   exportContactEvents: {
     read: async (scope) =>
       ids(await events.exportContactEvents(scope, {}, 100)),
-    returns: (own) => [own.eventId],
+    returns: (own) => [...own.eventIds].sort(),
   },
   countAllContactEvents: {
     read: (scope) => events.countAllContactEvents(scope),
-    returns: () => 1,
+    returns: (own) => own.eventIds.length,
   },
   countContactEventsInPeriod: {
     read: (scope) => events.countContactEventsInPeriod(scope, SINCE, "UTC"),
-    returns: () => 1,
+    returns: (own) => own.eventIds.length,
   },
   countActiveContactsWithEvents: {
     read: (scope) => events.countActiveContactsWithEvents(scope, SINCE, "UTC"),
-    returns: () => 1,
+    // The first event is on one contact and the rest on the other.
+    returns: (own) => Math.min(own.eventIds.length, 2),
   },
   getDailyContactEventCounts: {
     read: (scope) => events.getDailyContactEventCounts(scope, SINCE, "UTC"),
-    returns: () => [{ date: EVENT_DAY, count: 1 }],
+    returns: (own) => [{ date: EVENT_DAY, count: own.eventIds.length }],
   },
   getTopContactEventNames: {
     read: (scope) => events.getTopContactEventNames(scope, SINCE, "UTC", 10),
-    returns: (own) => [{ name: own.eventName, count: 1 }],
+    returns: (own) => [{ name: own.eventName, count: own.eventIds.length }],
   },
   findContactByEmailInOrg: {
     call: async (row, scope) =>
@@ -923,6 +956,68 @@ describe("topic filters", () => {
           actual[key] = audience?.matched;
           expected[key] = caller === owner ? own : foreign;
         }
+      }
+      expect(actual).toEqual(expected);
+    }
+  );
+});
+
+describe("a contact linked to another scope's topic", () => {
+  // Added here and not in the fixture: a topic's counts follow its links, so
+  // the link would change what the cases above expect.
+  const links = OWNERS.map((owner, index) => ({
+    contactId: owner.rows.contactId,
+    topicId: OWNERS[(index + 1) % OWNERS.length]?.rows.topicId ?? "",
+    status: "subscribed",
+  }));
+
+  beforeAll(async () => {
+    await db.insert(contactTopic).values(links);
+  });
+
+  afterAll(async () => {
+    for (const { contactId, topicId } of links) {
+      await db
+        .delete(contactTopic)
+        .where(
+          and(
+            eq(contactTopic.contactId, contactId),
+            eq(contactTopic.topicId, topicId)
+          )
+        );
+    }
+  });
+
+  const topicReads: Record<
+    string,
+    (row: Rows, scope: TenantScope) => Promise<string[] | undefined>
+  > = {
+    findContact: async (row, scope) => {
+      const found = await contacts.findContact(row.contactId, scope);
+      return found?.topics.map((t) => t.topicName);
+    },
+    findContactWithRelations: async (row, scope) => {
+      const found = await contacts.findContactWithRelations(
+        row.contactId,
+        scope
+      );
+      return found?.topics.map((t) => t.topic.name);
+    },
+    listContactsWithRelations: async (row, scope) => {
+      const page = await contacts.listContactsWithRelations(scope, {}, PAGE);
+      const found = page.contacts.find((c) => c.id === row.contactId);
+      return found?.topics.map((t) => t.topic.name);
+    },
+  };
+
+  it.each(Object.entries(topicReads))(
+    "%s returns only the topics of its scope",
+    async (_name, read) => {
+      const actual: Record<string, unknown> = {};
+      const expected: Record<string, unknown> = {};
+      for (const { label, scope, rows } of OWNERS) {
+        actual[label] = await read(rows, scope);
+        expected[label] = [rows.name];
       }
       expect(actual).toEqual(expected);
     }
