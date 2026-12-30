@@ -1,7 +1,12 @@
 "use server";
 
-import { contactTopic, db, fetchTopicsForSubscription } from "@wraps/db";
-import { and, eq, inArray, or } from "drizzle-orm";
+import {
+  contact,
+  contactTopic,
+  db,
+  fetchTopicsForSubscription,
+} from "@wraps/db";
+import { and, eq, inArray } from "drizzle-orm";
 import { revalidateContacts } from "./contacts";
 import { orgAction } from "./shared/org-action";
 
@@ -259,16 +264,32 @@ export const bulkUnsubscribeContactsFromTopics: (
     contactIds: string[],
     topicIds: string[]
   ): Promise<BulkTopicResult> => {
+    if (contactIds.length === 0 || topicIds.length === 0) {
+      return { success: true, count: 0 };
+    }
+
+    // contact_topic has no organization_id, so scope it through its contact
+    const subscriptionsToEnd = and(
+      eq(contactTopic.status, "subscribed"),
+      inArray(
+        contactTopic.contactId,
+        db
+          .select({ id: contact.id })
+          .from(contact)
+          .where(
+            and(
+              inArray(contact.id, contactIds),
+              eq(contact.organizationId, organizationId)
+            )
+          )
+      ),
+      inArray(contactTopic.topicId, topicIds)
+    );
+
     const existingSubscriptions = await db
       .selectDistinct({ contactId: contactTopic.contactId })
       .from(contactTopic)
-      .where(
-        and(
-          eq(contactTopic.status, "subscribed"),
-          or(...contactIds.map((id) => eq(contactTopic.contactId, id))),
-          or(...topicIds.map((id) => eq(contactTopic.topicId, id)))
-        )
-      );
+      .where(subscriptionsToEnd);
 
     const unsubscribedCount = existingSubscriptions.length;
 
@@ -281,13 +302,7 @@ export const bulkUnsubscribeContactsFromTopics: (
               status: "unsubscribed",
               unsubscribedAt: new Date(),
             })
-            .where(
-              and(
-                eq(contactTopic.status, "subscribed"),
-                or(...contactIds.map((id) => eq(contactTopic.contactId, id))),
-                or(...topicIds.map((id) => eq(contactTopic.topicId, id)))
-              )
-            );
+            .where(subscriptionsToEnd);
 
           return { unsubscribedCount, topicIds };
         },
@@ -333,6 +348,10 @@ export const unsubscribeContactFromTopics = orgAction(
       return { success: false, error: "Contact not found" };
     }
 
+    if (topicIds.length === 0) {
+      return { success: true };
+    }
+
     await ctx.audited(
       async (tx) => {
         await tx
@@ -345,7 +364,7 @@ export const unsubscribeContactFromTopics = orgAction(
             and(
               eq(contactTopic.contactId, contactId),
               eq(contactTopic.status, "subscribed"),
-              or(...topicIds.map((id) => eq(contactTopic.topicId, id)))
+              inArray(contactTopic.topicId, topicIds)
             )
           );
         return { contactId, topicIds };
