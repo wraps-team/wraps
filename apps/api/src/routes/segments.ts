@@ -17,13 +17,10 @@
  */
 
 import {
-  and,
-  batchSend,
   countRecipientsBySegment,
-  db,
   deleteSegmentRow,
-  eq,
   findSegment,
+  hasBroadcastForSegment,
   insertSegment,
   listSegmentsForOrg,
   ownScope,
@@ -31,7 +28,6 @@ import {
   updateSegmentFields,
   validateCondition,
 } from "@wraps/db";
-import { inArray } from "drizzle-orm";
 import { t } from "elysia";
 import { requirePermission } from "../lib/require-permission";
 import { createAuthenticatedRoutes, getAuth } from "../middleware/auth";
@@ -395,19 +391,13 @@ export const segmentsRoutes = createAuthenticatedRoutes("/v1/segments")
         return { error: "Segment not found" };
       }
 
-      const blocking = await db
-        .select({ id: batchSend.id })
-        .from(batchSend)
-        .where(
-          and(
-            eq(batchSend.organizationId, authContext.organizationId),
-            eq(batchSend.segmentId, params.id),
-            inArray(batchSend.status, [...BLOCKING_BATCH_STATUSES])
-          )
-        )
-        .limit(1);
+      const blocked = await hasBroadcastForSegment(
+        params.id,
+        ownScope(authContext.organizationId),
+        [...BLOCKING_BATCH_STATUSES]
+      );
 
-      if (blocking.length > 0) {
+      if (blocked) {
         set.status = 409;
         return {
           error:
