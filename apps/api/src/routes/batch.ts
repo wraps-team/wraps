@@ -1081,6 +1081,15 @@ export const batchRoutes = createAuthenticatedRoutes("/v1/batch")
         throw new Error("AWS account does not belong to this organization");
       }
 
+      const unresolved = await findUnresolvedReference(
+        body,
+        authContext.organizationId
+      );
+      if (unresolved) {
+        set.status = 404;
+        return { error: unresolved };
+      }
+
       const schedule = resolveSchedule(body.scheduledFor);
       if (!schedule.ok) {
         set.status = 400;
@@ -1223,6 +1232,7 @@ export const batchRoutes = createAuthenticatedRoutes("/v1/batch")
           warning: t.Optional(t.String()),
         }),
         403: errorResponseSchema,
+        404: notFoundResponseSchema,
       },
       detail: {
         tags: ["batch"],
