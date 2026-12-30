@@ -215,6 +215,15 @@ export async function cancelUnfinishedExecution(
   return rows.length > 0;
 }
 
+/**
+ * Whether the one contact a query is about is in the scope. The condition names
+ * no column of the execution, so Postgres checks it once per query, not once per
+ * execution. Use it next to `contact_id = contactId`, with the same id.
+ */
+function oneContactInScope(contactId: string, scope: TenantScope) {
+  return sql`exists (select 1 from ${contact} where ${contact.id} = ${contactId} and ${inScope(contact, scope)})`;
+}
+
 /** The contact's executions of these workflows that have not ended. */
 export async function listUnfinishedExecutionsOfContact(
   contactId: string,
@@ -235,7 +244,7 @@ export async function listUnfinishedExecutionsOfContact(
       and(
         eq(workflowExecution.organizationId, scope.organizationId),
         eq(workflowExecution.contactId, contactId),
-        contactInScope(workflowExecution.contactId, scope),
+        oneContactInScope(contactId, scope),
         inArray(workflowExecution.workflowId, workflowIds),
         inArray(workflowExecution.status, UNFINISHED)
       )
@@ -261,9 +270,8 @@ export async function cancelExecutionsOfContact(
       and(
         inArray(workflowExecution.id, ids),
         eq(workflowExecution.organizationId, scope.organizationId),
-        // The contact by id as well, so Postgres looks it up by primary key.
         eq(workflowExecution.contactId, contactId),
-        contactInScope(workflowExecution.contactId, scope)
+        oneContactInScope(contactId, scope)
       )
     );
 }
