@@ -20,17 +20,22 @@ import { notifyUser } from "@wraps/auth/notify";
 import {
   auditLog,
   awsAccount,
+  type ContactExportFilters,
   contact,
   contactTopic,
   db,
-  type EmailStatus,
-  escapeIlike,
+  fetchTopicsForSubscription,
+  findContactIdsByEmailHashes,
+  findContactIdsByPhoneHashes,
+  insertContacts,
+  listContactsForExport,
   member,
   organization,
-  topic,
+  type TenantScope,
+  updateContactFields,
   user,
 } from "@wraps/db";
-import { and, desc, eq, ilike, inArray, sql } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { log } from "../lib/logger";
 import { checkContactLimitForOrg } from "./contact-limits";
 import { getCredentials } from "./credentials";
@@ -314,7 +319,7 @@ export type ImportResult = {
 };
 
 export type ImportInput = {
-  organizationId: string;
+  scope: TenantScope;
   /** For an API key, its creator (null once gone). */
   userId: string | null;
   contacts: ImportContactRow[];
@@ -329,7 +334,8 @@ export type ImportInput = {
 export async function importContactsForOrg(
   input: ImportInput
 ): Promise<ImportResult | ServiceFailure> {
-  const { organizationId, userId } = input;
+  const { scope, userId } = input;
+  const { organizationId } = scope;
 
   if (input.contacts.length === 0) {
     return { ok: false, status: 400, error: "No contacts provided" };
@@ -342,18 +348,10 @@ export async function importContactsForOrg(
     };
   }
 
-  // Topic ids must belong to this org (cross-org IDOR guard, as in the action).
+  // Topic ids must belong to this scope (cross-org IDOR guard, as in the action).
   let validatedTopicIds: string[] = [];
   if (input.topicIds && input.topicIds.length > 0) {
-    const ownedTopics = await db
-      .select({ id: topic.id })
-      .from(topic)
-      .where(
-        and(
-          inArray(topic.id, input.topicIds),
-          eq(topic.organizationId, organizationId)
-        )
-      );
+    const ownedTopics = await fetchTopicsForSubscription(input.topicIds, scope);
     validatedTopicIds = ownedTopics.map((t) => t.id);
   }
 
@@ -580,17 +578,10 @@ export async function importContactsForOrg(
       const emailHashes = validRows
         .map((r) => r.emailHash)
         .filter((h): h is string => h !== null);
-      const existingByEmail =
-        emailHashes.length > 0
-          ? await db.query.contact.findMany({
-              where: (c, { and: a, eq: e, inArray: iA }) =>
-                a(
-                  e(c.organizationId, organizationId),
-                  iA(c.emailHash, emailHashes)
-                ),
-              columns: { id: true, emailHash: true },
-            })
-          : [];
+      const existingByEmail = await findContactIdsByEmailHashes(
+        scope,
+        emailHashes
+      );
       const existingEmailHashMap = new Map(
         existingByEmail.map((c) => [c.emailHash, c.id])
       );
@@ -598,17 +589,10 @@ export async function importContactsForOrg(
       const phoneHashes = validRows
         .map((r) => r.phoneHash)
         .filter((h): h is string => h !== null);
-      const existingByPhone =
-        phoneHashes.length > 0
-          ? await db.query.contact.findMany({
-              where: (c, { and: a, eq: e, inArray: iA }) =>
-                a(
-                  e(c.organizationId, organizationId),
-                  iA(c.phoneHash, phoneHashes)
-                ),
-              columns: { id: true, phoneHash: true },
-            })
-          : [];
+      const existingByPhone = await findContactIdsByPhoneHashes(
+        scope,
+        phoneHashes
+      );
       const existingPhoneHashMap = new Map(
         existingByPhone.map((c) => [c.phoneHash, c.id])
       );
@@ -647,34 +631,32 @@ export async function importContactsForOrg(
 
       await db.transaction(async (tx) => {
         if (newRows.length > 0) {
-          const insertedContacts = await tx
-            .insert(contact)
-            .values(
-              newRows.map((row) => ({
-                organizationId,
-                email: row.email,
-                emailHash: row.emailHash,
-                emailStatus: row.email ? ("active" as const) : null,
-                emailVerifiedAt: row.email ? new Date() : null,
-                phone: row.phone,
-                phoneHash: row.phoneHash,
-                smsStatus: row.phone
-                  ? (row.smsStatus ?? ("pending_consent" as const))
-                  : null,
-                smsConsentedAt: row.smsConsentedAt,
-                smsOptedOutAt:
-                  row.smsStatus === "opted_out" ? new Date() : null,
-                smsInvalidAt: row.smsStatus === "invalid" ? new Date() : null,
-                firstName: row.firstName,
-                lastName: row.lastName,
-                company: row.company,
-                jobTitle: row.jobTitle,
-                properties: row.properties,
-                createdBy: userId,
-                ...(row.createdAt ? { createdAt: row.createdAt } : {}),
-              }))
-            )
-            .returning({ id: contact.id });
+          const insertedContacts = await insertContacts(
+            newRows.map((row) => ({
+              organizationId,
+              tenantId: scope.tenantId,
+              email: row.email,
+              emailHash: row.emailHash,
+              emailStatus: row.email ? ("active" as const) : null,
+              emailVerifiedAt: row.email ? new Date() : null,
+              phone: row.phone,
+              phoneHash: row.phoneHash,
+              smsStatus: row.phone
+                ? (row.smsStatus ?? ("pending_consent" as const))
+                : null,
+              smsConsentedAt: row.smsConsentedAt,
+              smsOptedOutAt: row.smsStatus === "opted_out" ? new Date() : null,
+              smsInvalidAt: row.smsStatus === "invalid" ? new Date() : null,
+              firstName: row.firstName,
+              lastName: row.lastName,
+              company: row.company,
+              jobTitle: row.jobTitle,
+              properties: row.properties,
+              createdBy: userId,
+              ...(row.createdAt ? { createdAt: row.createdAt } : {}),
+            })),
+            tx
+          );
 
           created += insertedContacts.length;
           allCreatedContactIds.push(...insertedContacts.map((c) => c.id));
@@ -709,15 +691,12 @@ export async function importContactsForOrg(
             }
 
             if (Object.keys(updateData).length > 0) {
-              await tx
-                .update(contact)
-                .set(updateData)
-                .where(
-                  and(
-                    eq(contact.id, existingContactId),
-                    eq(contact.organizationId, organizationId)
-                  )
-                );
+              await updateContactFields(
+                existingContactId,
+                scope,
+                updateData,
+                tx
+              );
             }
             updated++;
             allUpdatedContactIds.push(existingContactId);
@@ -836,65 +815,20 @@ export async function importContactsForOrg(
 // Export
 // ───────────────────────────────────────────────────────────────────────────
 
-export type ExportFilters = {
-  search?: string;
-  emailStatus?: EmailStatus;
-  topicId?: string;
-};
-
 /**
- * Every contact of `organizationId` matching the filters, newest first, capped
+ * Every contact of `scope` matching the filters, newest first, capped
  * at MAX_EXPORT_ROWS. `total` is the real match count, so `truncated` tells the
  * caller the file is incomplete. Same query as `exportAllContacts`.
  */
 export async function exportContactsForOrg(
-  organizationId: string,
-  filters: ExportFilters
+  scope: TenantScope,
+  filters: ContactExportFilters
 ) {
-  const conditions = [eq(contact.organizationId, organizationId)];
-  if (filters.search) {
-    conditions.push(ilike(contact.email, `%${escapeIlike(filters.search)}%`));
-  }
-  if (filters.emailStatus) {
-    conditions.push(eq(contact.emailStatus, filters.emailStatus));
-  }
-
-  let topicFilter: ReturnType<typeof sql> | undefined;
-  if (filters.topicId) {
-    const subscribedContactIds = db
-      .select({ contactId: contactTopic.contactId })
-      .from(contactTopic)
-      .where(
-        and(
-          eq(contactTopic.topicId, filters.topicId),
-          eq(contactTopic.status, "subscribed")
-        )
-      );
-    topicFilter = sql`${contact.id} IN (${subscribedContactIds})`;
-  }
-
-  const whereClause = topicFilter
-    ? and(...conditions, topicFilter)
-    : and(...conditions);
-
-  // biome-ignore lint/plugin: `whereClause` always spreads `conditions`, whose first entry is eq(contact.organizationId, organizationId); the plugin cannot trace it through the variable.
-  const [{ value: matchingCount }] = await db
-    .select({ value: sql<number>`count(*)::int` })
-    .from(contact)
-    .where(whereClause);
-
-  // biome-ignore lint/plugin: `whereClause` always spreads `conditions`, whose first entry is eq(contact.organizationId, organizationId).
-  const rows = await db.query.contact.findMany({
-    where: whereClause,
-    with: {
-      createdByUser: { columns: { id: true, name: true, email: true } },
-      topics: {
-        with: { topic: { columns: { id: true, name: true } } },
-      },
-    },
-    orderBy: [desc(contact.createdAt)],
-    limit: MAX_EXPORT_ROWS,
-  });
+  const { contacts: rows, total } = await listContactsForExport(
+    scope,
+    filters,
+    MAX_EXPORT_ROWS
+  );
 
   const contacts = rows.map((c) => ({
     id: c.id,
@@ -947,8 +881,8 @@ export async function exportContactsForOrg(
 
   return {
     contacts,
-    total: matchingCount,
-    truncated: matchingCount > contacts.length,
+    total,
+    truncated: total > contacts.length,
   };
 }
 
