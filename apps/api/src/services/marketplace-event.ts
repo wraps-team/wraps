@@ -123,7 +123,7 @@ export async function findSubscription(keys: {
   }
 
   if (keys.accountId && keys.productCode) {
-    // biome-ignore lint/plugin: an AWS Marketplace event names an AWS account, not an organization; the account and product find the row.
+    // biome-ignore lint/plugin: an AWS Marketplace event names an AWS account, not an organization; when no license or agreement id matches, the newest row of that account and product is used.
     const [byAccount] = await db
       .select()
       .from(awsMarketplaceSubscription) // baseline:allow-unscoped

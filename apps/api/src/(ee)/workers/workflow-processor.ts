@@ -515,7 +515,7 @@ async function getSegmentContacts(
  */
 async function processStep(executionId: string, stepId: string): Promise<void> {
   // Load execution with workflow and contact
-  // biome-ignore lint/plugin: executionId comes from the workflow queue, which only our own code writes; the row's organizationId scopes every query below.
+  // biome-ignore lint/plugin: executionId comes from the workflow queue, which only our own code writes; the workflow and contact below are loaded with the row's organizationId.
   const execution = await db.query.workflowExecution.findFirst({
     where: eq(workflowExecution.id, executionId),
   });

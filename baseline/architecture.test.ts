@@ -149,8 +149,8 @@ async function loadSchemaTables(): Promise<Map<string, string[]>> {
   for (const file of SCHEMA_FILES) {
     const exports: Record<string, unknown> = await import(resolve(ROOT, file));
     for (const [name, value] of Object.entries(exports)) {
-      // drizzle-orm isn't a dependency of the repo root, so read the columns
-      // the way its getTableColumns() does.
+      // The columns that drizzle-orm's getTableColumns() returns, or undefined
+      // for an export that isn't a table.
       const columns = (value as Record<symbol, object> | null)?.[
         Symbol.for("drizzle:Columns")
       ];

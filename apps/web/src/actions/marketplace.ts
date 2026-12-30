@@ -50,7 +50,7 @@ export async function registerMarketplaceContact(
     };
   }
 
-  // biome-ignore lint/plugin: the buyer has no organization yet; the id comes from the httpOnly cookie that the registration route sets.
+  // biome-ignore lint/plugin: the id comes from the httpOnly cookie that the registration route sets.
   const updated = await db
     .update(awsMarketplaceSubscription) // baseline:allow-unscoped
     .set({

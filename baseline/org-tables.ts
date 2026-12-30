@@ -56,17 +56,22 @@ export const orgScoped = [
 export const child: Record<string, (typeof orgScoped)[number]> = {
   awsAccountPermission: "awsAccount",
   contactTopic: "contact",
+  notificationDelivery: "notification",
   templateLibraryFileVersion: "templateLibraryFile",
   templateVersion: "template",
   workflowStepExecution: "workflowExecution",
 };
 
-/** Tables that no single organization owns: table → why. */
+/**
+ * Tables without the column and without a foreign key to an org-scoped table:
+ * table → what its rows are, or what they are keyed by. Some rows still belong
+ * to one organization, as in `subscription` and the SCIM tables; the lint
+ * rules don't check queries on these tables.
+ */
 export const global: Record<string, string> = {
   account: "a user's sign-in accounts",
   deviceCode: "CLI sign-in, before an organization is known",
   inboxPresence: "one row per user",
-  notificationDelivery: "one row per notification and user",
   organization: "the organization itself, keyed by id",
   passkey: "a user's passkeys",
   scimConnectionBinding: "keyed by SCIM connection",

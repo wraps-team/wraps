@@ -33,6 +33,7 @@ JsCallExpression() as $source where {
       $child <: or {
         `awsAccountPermission`,
         `contactTopic`,
+        `notificationDelivery`,
         `templateLibraryFileVersion`,
         `templateVersion`,
         `workflowStepExecution`

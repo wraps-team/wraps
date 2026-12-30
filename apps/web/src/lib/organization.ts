@@ -128,7 +128,7 @@ export const getOrganizationWithDashboardData = cache(
  * Used to seed the org switcher with server-rendered data (no client waterfall).
  */
 export const getUserOrganizations = cache(async (userId: string) => {
-  // biome-ignore lint/plugin: lists one user's own memberships across organizations, for the organization switcher.
+  // biome-ignore lint/plugin: lists the memberships of one user, by userId, across organizations.
   const memberships = await db.query.member.findMany({
     where: eq(member.userId, userId),
     with: { organization: true },
