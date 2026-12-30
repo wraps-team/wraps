@@ -29,8 +29,11 @@ import { Button } from "@/components/ui/button";
 import { Markdown } from "@/components/ui/markdown";
 import { getAiUsageQueryKey, useAiUsage } from "@/hooks/use-ai-usage";
 import { useAutoResizeTextarea } from "@/hooks/use-auto-resize-textarea";
+import { useTemplates } from "@/hooks/use-template-queries";
+import { blankUnknownReferences } from "@/lib/(ee)/workflow-references";
 import { extractWorkflowFromMessage } from "@/lib/ai/(ee)/workflow-parser";
 import { useWorkflowStore } from "./use-workflow-store";
+import { useWorkflowData } from "./workflow-data-context";
 
 type ExistingWorkflow = {
   name: string;
@@ -90,6 +93,9 @@ export function AIDesignPanel({ orgSlug, workflowId }: AIDesignPanelProps) {
 
   // Fetch AI usage to show warnings
   const { data: aiUsage, refetch: refetchUsage } = useAiUsage(orgSlug);
+
+  const { topics, segments } = useWorkflowData();
+  const { data: templates } = useTemplates(orgSlug);
 
   // Get the applyAIFlow action and workflow definition from the store
   const applyAIFlow = useWorkflowStore((state) => state.applyAIFlow);
@@ -193,12 +199,26 @@ export function AIDesignPanel({ orgSlug, workflowId }: AIDesignPanelProps) {
       return;
     }
 
-    applyAIFlow(pendingWorkflow.steps, pendingWorkflow.transitions);
+    applyAIFlow(
+      blankUnknownReferences(
+        pendingWorkflow.steps,
+        { template: templates, topic: topics, segment: segments },
+        getWorkflowDefinition().steps
+      ),
+      pendingWorkflow.transitions
+    );
     toast.success("Workflow applied to canvas", {
       description: `Created ${pendingWorkflow.steps.length} steps with ${pendingWorkflow.transitions.length} connections.`,
     });
     setPendingWorkflow(null);
-  }, [pendingWorkflow, applyAIFlow]);
+  }, [
+    pendingWorkflow,
+    applyAIFlow,
+    getWorkflowDefinition,
+    templates,
+    topics,
+    segments,
+  ]);
 
   // Handle discarding the pending workflow
   const handleDiscardWorkflow = useCallback(() => {

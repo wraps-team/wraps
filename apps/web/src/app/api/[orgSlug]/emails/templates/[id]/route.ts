@@ -4,6 +4,7 @@ import {
   db,
   editsPushOwnedTemplateField,
   findTemplateDeleteBlockers,
+  findUnresolvedReference,
   type TemplateBlocker,
   template,
   templateVersion,
@@ -176,6 +177,14 @@ export async function PUT(request: Request, context: RouteContext) {
       createVersion,
       brandKitId,
     } = parsed.data;
+
+    const unresolved = await findUnresolvedReference(
+      [{ kind: "brandKit", ids: [brandKitId] }],
+      orgWithMembership.id
+    );
+    if (unresolved) {
+      return NextResponse.json({ error: unresolved }, { status: 404 });
+    }
 
     // Build update object
     const updateData: Record<string, unknown> = {

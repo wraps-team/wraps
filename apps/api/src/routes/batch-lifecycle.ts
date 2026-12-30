@@ -14,13 +14,11 @@
 
 import {
   duplicateBroadcast,
-  fetchTopicsForSubscription,
   findAwsAccountForOrg,
   findBroadcast,
   findBroadcastStatus,
   findBroadcastWithMeta,
-  findSegment,
-  findTemplateForValidation,
+  findUnresolvedReference,
   updateDraftBroadcast,
 } from "@wraps/db";
 import { t } from "elysia";
@@ -187,42 +185,6 @@ function resolveDraftSchedule(raw: string | null): ScheduleResult {
     return { ok: true, scheduledFor: null, isScheduled: false };
   }
   return { ok: true, scheduledFor, isScheduled: true };
-}
-
-/**
- * Same check as batch.ts `findUnresolvedReference`: a segment, topic or
- * template id stored on a draft must belong to the caller's org. Returns the
- * message for the first reference that does not resolve, or null.
- */
-async function findUnresolvedReference(
-  body: { segmentId?: string; topicId?: string; templateId?: string },
-  organizationId: string
-): Promise<string | null> {
-  if (body.segmentId) {
-    const row = await findSegment(body.segmentId, organizationId);
-    if (!row) {
-      return "Segment not found";
-    }
-  }
-  if (body.topicId) {
-    const [row] = await fetchTopicsForSubscription(
-      [body.topicId],
-      organizationId
-    );
-    if (!row) {
-      return "Topic not found";
-    }
-  }
-  if (body.templateId) {
-    const row = await findTemplateForValidation(
-      body.templateId,
-      organizationId
-    );
-    if (!row) {
-      return "Template not found";
-    }
-  }
-  return null;
 }
 
 export const batchLifecycleRoutes = createAuthenticatedRoutes("/v1/batch")
@@ -441,11 +403,11 @@ export const batchLifecycleRoutes = createAuthenticatedRoutes("/v1/batch")
       }
 
       const unresolved = await findUnresolvedReference(
-        {
-          segmentId: body.segmentId ?? undefined,
-          topicId: body.topicId ?? undefined,
-          templateId: body.templateId ?? undefined,
-        },
+        [
+          { kind: "segment", ids: [body.segmentId] },
+          { kind: "topic", ids: [body.topicId] },
+          { kind: "template", ids: [body.templateId] },
+        ],
         orgId
       );
       if (unresolved) {
