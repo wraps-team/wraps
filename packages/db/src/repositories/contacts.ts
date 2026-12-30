@@ -4,6 +4,7 @@ import {
   and,
   asc,
   desc,
+  exists,
   ilike,
   inArray,
   isNull,
@@ -12,7 +13,12 @@ import {
   sql,
 } from "drizzle-orm";
 import { db, eq, escapeIlike } from "../index";
-import { contact, contactTopic, topic } from "../schema/contacts";
+import {
+  contact,
+  contactTopic,
+  type EmailStatus,
+  topic,
+} from "../schema/contacts";
 import { inScope, type TenantScope } from "../tenant-scope";
 
 type DrizzleTransaction = Parameters<Parameters<typeof db.transaction>[0]>[0];
@@ -424,6 +430,17 @@ export async function insertContact(
   return result ?? null;
 }
 
+/**
+ * Inserts every row or none. No `onConflictDoNothing`, unlike `insertContact`:
+ * the caller reports the unique violation.
+ */
+export async function insertContacts(
+  data: InsertContactData[],
+  dbClient: DbClient = db
+): Promise<{ id: string }[]> {
+  return dbClient.insert(contact).values(data).returning({ id: contact.id });
+}
+
 export async function resolveTopicSlugs(
   slugs: string[],
   scope: TenantScope,
@@ -572,6 +589,90 @@ export async function findContactById(
   return result ?? null;
 }
 
+/**
+ * All tenants: finds the contact whatever tenant it belongs to, and returns
+ * that tenant, so the caller can build the scope for every later query. Only
+ * for a contact id from a signed token or a row already loaded, never for an
+ * id from an authenticated request.
+ */
+export async function findContactWithTenant(
+  contactId: string,
+  organizationId: string
+): Promise<Pick<
+  ContactRecord,
+  "id" | "email" | "emailStatus" | "tenantId"
+> | null> {
+  const [result] = await db
+    .select({
+      id: contact.id,
+      email: contact.email,
+      emailStatus: contact.emailStatus,
+      tenantId: contact.tenantId,
+    })
+    .from(contact)
+    .where(
+      and(eq(contact.id, contactId), eq(contact.organizationId, organizationId))
+    )
+    .limit(1);
+  return result ?? null;
+}
+
+/**
+ * Marks the contact `unsubscribed` for all email. Returns false when it
+ * already was (or is not in the scope), and then keeps the first
+ * `emailUnsubscribedAt`.
+ */
+export async function unsubscribeContactFromEmail(
+  contactId: string,
+  scope: TenantScope,
+  unsubscribedAt: Date,
+  dbClient: DbClient = db
+): Promise<boolean> {
+  const changed = await dbClient
+    .update(contact)
+    .set({
+      emailStatus: "unsubscribed",
+      emailUnsubscribedAt: unsubscribedAt,
+    })
+    .where(
+      and(
+        eq(contact.id, contactId),
+        inScope(contact, scope),
+        sql`${contact.emailStatus} IS DISTINCT FROM 'unsubscribed'`
+      )
+    )
+    .returning({ id: contact.id });
+  return changed.length > 0;
+}
+
+/** Which of `emailHashes` the scope already has, and on which contact. */
+export async function findContactIdsByEmailHashes(
+  scope: TenantScope,
+  emailHashes: string[]
+): Promise<{ id: string; emailHash: string | null }[]> {
+  if (emailHashes.length === 0) return [];
+  return db
+    .select({ id: contact.id, emailHash: contact.emailHash })
+    .from(contact)
+    .where(
+      and(inScope(contact, scope), inArray(contact.emailHash, emailHashes))
+    );
+}
+
+/** Which of `phoneHashes` the scope already has, and on which contact. */
+export async function findContactIdsByPhoneHashes(
+  scope: TenantScope,
+  phoneHashes: string[]
+): Promise<{ id: string; phoneHash: string | null }[]> {
+  if (phoneHashes.length === 0) return [];
+  return db
+    .select({ id: contact.id, phoneHash: contact.phoneHash })
+    .from(contact)
+    .where(
+      and(inScope(contact, scope), inArray(contact.phoneHash, phoneHashes))
+    );
+}
+
 export async function findContactsByEmailHashes(
   scope: TenantScope,
   emailHashes: string[],
@@ -658,6 +759,32 @@ function topicInScope(topicIdColumn: AnyColumn, scope: TenantScope): SQL {
   return sql`(${topicIdColumn} = ANY(ARRAY(${topicIds}))) IS TRUE`;
 }
 
+/**
+ * The topic's subscribers, or nobody when the topic is not in the scope.
+ * `IS TRUE` makes Postgres check the topic once, not once per contact. Don't
+ * put it around the `IN`: a topic too large for work_mem is then read again
+ * for every contact.
+ */
+function subscribedToTopic(topicId: string, scope: TenantScope): SQL {
+  const topicExists = exists(
+    db
+      .select({ one: sql`1` })
+      .from(topic)
+      .where(and(eq(topic.id, topicId), inScope(topic, scope)))
+  );
+  const subscribers = db
+    .select({ contactId: contactTopic.contactId })
+    .from(contactTopic)
+    .where(
+      and(
+        eq(contactTopic.topicId, topicId),
+        eq(contactTopic.status, "subscribed"),
+        sql`(${topicExists}) IS TRUE`
+      )
+    );
+  return sql`${contact.id} IN (${subscribers})`;
+}
+
 export async function listContactsWithRelations(
   scope: TenantScope,
   filters: ContactWebFilters,
@@ -680,21 +807,10 @@ export async function listContactsWithRelations(
     conditions.push(eq(contact.status, filters.status));
   }
 
-  let where;
   if (topicId) {
-    const subquery = db
-      .select({ contactId: contactTopic.contactId })
-      .from(contactTopic)
-      .where(
-        and(
-          eq(contactTopic.topicId, topicId),
-          eq(contactTopic.status, "subscribed")
-        )
-      );
-    where = and(...conditions, sql`${contact.id} IN (${subquery})`);
-  } else {
-    where = and(...conditions);
+    conditions.push(subscribedToTopic(topicId, scope));
   }
+  const where = and(...conditions);
 
   // biome-ignore lint/plugin: `where` above is built from `conditions`, whose first entry is always inScope(contact, scope) — the plugin can't trace it through the `where` variable.
   const [countResult] = await db
@@ -726,6 +842,57 @@ export async function listContactsWithRelations(
   });
 
   return { contacts, total };
+}
+
+export type ContactExportFilters = {
+  search?: string;
+  emailStatus?: EmailStatus;
+  /** Only contacts with a `subscribed` link to this topic. */
+  topicId?: string;
+};
+
+/**
+ * The scope's contacts that match the filters, newest first, at most `limit`
+ * of them. `total` counts every match.
+ */
+export async function listContactsForExport(
+  scope: TenantScope,
+  filters: ContactExportFilters,
+  limit: number
+) {
+  const conditions = [inScope(contact, scope)];
+  if (filters.search) {
+    conditions.push(ilike(contact.email, `%${escapeIlike(filters.search)}%`));
+  }
+  if (filters.emailStatus) {
+    conditions.push(eq(contact.emailStatus, filters.emailStatus));
+  }
+  if (filters.topicId) {
+    conditions.push(subscribedToTopic(filters.topicId, scope));
+  }
+  const where = and(...conditions);
+
+  // biome-ignore lint/plugin: `where` is built from `conditions`, whose first entry is always inScope(contact, scope).
+  const [countResult] = await db
+    .select({ count: sql<number>`count(*)::int` })
+    .from(contact)
+    .where(where);
+
+  // biome-ignore lint/plugin: `where` is built from `conditions`, whose first entry is always inScope(contact, scope).
+  const contacts = await db.query.contact.findMany({
+    where,
+    with: {
+      createdByUser: { columns: { id: true, name: true, email: true } },
+      topics: {
+        where: (link) => topicInScope(link.topicId, scope),
+        with: { topic: { columns: { id: true, name: true } } },
+      },
+    },
+    orderBy: [desc(contact.createdAt)],
+    limit,
+  });
+
+  return { contacts, total: countResult?.count ?? 0 };
 }
 
 export async function findContactWithRelations(

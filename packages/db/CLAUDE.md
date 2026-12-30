@@ -67,10 +67,10 @@ queries, not in a `db.query` where: Drizzle rewrites every column there to the q
 `ownScopeForNow` is temporary: it marks a caller that doesn't know the row's tenant yet.
 Don't add a use.
 
-`tenant-scope-db.test.ts` lists every exported function of the eight modules it reads
-(`contacts`, `broadcasts`, `segments`, `events`, `template-delete-blockers`,
-`change-markers`, `references`, `segment-evaluator`). A new one fails there until you give it a case, or
-a reason why it takes no scope.
+`tenant-scope-db.test.ts` lists every exported function of the ten modules it reads
+(`contacts`, `contact-topics`, `topics`, `broadcasts`, `segments`, `events`,
+`template-delete-blockers`, `change-markers`, `references`, `segment-evaluator`). A new one
+fails there until you give it a case, or a reason why it takes no scope.
 
 ### 4. User FKs: set null for Authorship, cascade for Identity
 
