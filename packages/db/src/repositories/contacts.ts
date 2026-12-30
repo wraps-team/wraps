@@ -1,5 +1,17 @@
 import { createHash } from "node:crypto";
-import { and, asc, desc, ilike, inArray, isNull, or, sql } from "drizzle-orm";
+import {
+  type AnyColumn,
+  and,
+  asc,
+  desc,
+  exists,
+  ilike,
+  inArray,
+  isNull,
+  or,
+  type SQL,
+  sql,
+} from "drizzle-orm";
 import { db, eq, escapeIlike } from "../index";
 import { contact, contactTopic, topic } from "../schema/contacts";
 import { inScope, type TenantScope } from "../tenant-scope";
@@ -633,6 +645,19 @@ function resolveContactOrderBy(sort?: ContactSort) {
   }
 }
 
+/**
+ * Leaves out a contact's link to a topic of another scope: no constraint on
+ * `contact_topic` keeps the two in one scope.
+ */
+function topicInScope(topicIdColumn: AnyColumn, scope: TenantScope): SQL {
+  return exists(
+    db
+      .select({ one: sql`1` })
+      .from(topic)
+      .where(and(eq(topic.id, topicIdColumn), inScope(topic, scope)))
+  );
+}
+
 export async function listContactsWithRelations(
   scope: TenantScope,
   filters: ContactWebFilters,
@@ -687,6 +712,7 @@ export async function listContactsWithRelations(
         columns: { id: true, name: true, email: true },
       },
       topics: {
+        where: (link) => topicInScope(link.topicId, scope),
         with: {
           topic: {
             columns: { id: true, name: true },
@@ -714,6 +740,7 @@ export async function findContactWithRelations(
         columns: { id: true, name: true, email: true },
       },
       topics: {
+        where: (link) => topicInScope(link.topicId, scope),
         with: {
           topic: {
             columns: { id: true, name: true },
