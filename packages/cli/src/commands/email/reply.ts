@@ -135,12 +135,18 @@ function findInboundEntry(
   );
 }
 
+/**
+ * An entry that still has its `initialSecret` is an init that didn't finish
+ * (its deploy failed, for example), so `reply init` can run again for it.
+ */
 function isReplyEnabledFor(
   metadata: NonNullable<Awaited<ReturnType<typeof loadConnectionMetadata>>>,
   domain: string
 ): boolean {
   const rt = metadata.services.email?.config.replyThreading;
-  return Boolean(rt?.domains?.some((d) => d.domain === domain));
+  return Boolean(
+    rt?.domains?.some((d) => d.domain === domain && !d.initialSecret)
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -191,12 +197,16 @@ async function replyInitForSingleDomain(params: {
     domains: [],
   };
   const filtered = replyThreading.domains.filter((d) => d.domain !== domain);
-  filtered.push({
-    domain,
-    initialSecret,
+  // An unfinished init may have been rotated since: keep its key numbers, or a
+  // later rotation reuses one.
+  const pendingEntry: ReplyDomainEntry = {
     currentKid: 1,
     createdAt: new Date().toISOString(),
-  });
+    ...replyThreading.domains.find((d) => d.domain === domain),
+    domain,
+    initialSecret,
+  };
+  filtered.push(pendingEntry);
 
   emailConfig.replyThreading = {
     enabled: true,
@@ -238,12 +248,11 @@ async function replyInitForSingleDomain(params: {
   }
 
   // Strip initialSecret; persist ARN/name.
+  const { initialSecret: _deployed, ...savedEntry } = pendingEntry;
   const finalEntry: ReplyDomainEntry = {
-    domain,
+    ...savedEntry,
     parameterArn: paramInfo.parameterArn,
     parameterName: paramInfo.parameterName,
-    currentKid: 1,
-    createdAt: filtered.find((d) => d.domain === domain)?.createdAt,
   };
   emailConfig.replyThreading = {
     enabled: true,

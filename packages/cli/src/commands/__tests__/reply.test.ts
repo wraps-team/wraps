@@ -518,6 +518,128 @@ describe("replyInit", () => {
     expect(salesEntry.initialSecret).toBeUndefined();
   });
 
+  describe("continues an init that didn't finish", () => {
+    // biome-ignore lint/suspicious/noExplicitAny: replyThreading isn't on the fixture's type
+    type Entry = Record<string, any>;
+
+    /** Metadata on disk: what a command saves is what the next one loads. */
+    async function metadataOnDisk(entries: Entry[], parents: string[]) {
+      const { loadConnectionMetadata, saveConnectionMetadata } = await import(
+        "../../utils/shared/metadata.js"
+      );
+      let disk = JSON.stringify(
+        cloneMetadata((m) => {
+          // biome-ignore lint/suspicious/noExplicitAny: test setup
+          (m.services.email as any).dnsProvider = "cloudflare";
+          m.services.email.config.inboundDomains = parents.map((domain) => ({
+            subdomain: "inbound",
+            receivingDomain: domain,
+            parentDomain: domain,
+            addedAt: "2024-01-01T00:00:00.000Z",
+          }));
+          // biome-ignore lint/suspicious/noExplicitAny: test setup
+          (m.services.email.config as any).replyThreading = {
+            enabled: entries.length > 0,
+            domains: entries,
+          };
+        })
+      );
+      vi.mocked(loadConnectionMetadata).mockImplementation(async () =>
+        JSON.parse(disk)
+      );
+      vi.mocked(saveConnectionMetadata).mockImplementation(async (m) => {
+        disk = JSON.stringify(m);
+      });
+      return (domain: string): Entry | undefined =>
+        JSON.parse(disk).services.email.config.replyThreading.domains.find(
+          (d: Entry) => d.domain === domain
+        );
+    }
+
+    const FINISHED = {
+      domain: "sales.foo.com",
+      parameterName: "/wraps/email/reply-secret/sales.foo.com",
+      currentKid: 1,
+      createdAt: "2024-01-02T00:00:00.000Z",
+    };
+    const UNFINISHED = {
+      domain: "support.foo.com",
+      initialSecret: "AAAA",
+      currentKid: 1,
+      createdAt: "2024-01-02T00:00:00.000Z",
+    };
+
+    it("a second run after a failed deploy deploys, adds the receipt rule and DNS, and drops initialSecret", async () => {
+      const { addDomainToReceiptRule } = await import(
+        "../../utils/email/receipt-rules.js"
+      );
+      const { createInboundDNSRecordsForProvider } = await import(
+        "../../utils/dns/index.js"
+      );
+      const entryOf = await metadataOnDisk([], ["support.foo.com"]);
+      const run = () => replyInit({ domain: "support.foo.com", yes: true });
+
+      deployHooks.deploy = vi
+        .fn()
+        .mockRejectedValueOnce(new Error("pulumi up failed"))
+        .mockResolvedValue(undefined);
+      await expect(run()).rejects.toThrow("pulumi up failed");
+      expect(entryOf("support.foo.com")?.initialSecret).toBeDefined();
+      expect(vi.mocked(addDomainToReceiptRule)).not.toHaveBeenCalled();
+
+      await run();
+      expect(deployHooks.deploy).toHaveBeenCalledTimes(2);
+      expect(vi.mocked(addDomainToReceiptRule).mock.calls[0][2]).toBe(
+        "r.mail.support.foo.com"
+      );
+      expect(
+        vi.mocked(createInboundDNSRecordsForProvider).mock.calls[0]
+      ).toContain("r.mail.support.foo.com");
+      expect(entryOf("support.foo.com")).not.toHaveProperty("initialSecret");
+      expect(entryOf("support.foo.com")?.parameterArn).toBeDefined();
+
+      await expect(run()).rejects.toMatchObject({
+        code: "REPLY_ALREADY_ENABLED",
+      });
+    });
+
+    it("--all picks up the unfinished domain and skips the finished one", async () => {
+      const entryOf = await metadataOnDisk(
+        [FINISHED, UNFINISHED],
+        ["sales.foo.com", "support.foo.com"]
+      );
+
+      await replyInit({ all: true, yes: true });
+
+      expect(deployHooks.deploy).toHaveBeenCalledTimes(1);
+      expect(entryOf("support.foo.com")).not.toHaveProperty("initialSecret");
+      expect(entryOf("sales.foo.com")).toEqual(FINISHED);
+    });
+
+    it("keeps the key numbers and dates of an entry that was rotated in between", async () => {
+      const rotated = {
+        currentKid: 3,
+        previousKid: 2,
+        rotatedAt: "2024-02-01T00:00:00.000Z",
+        createdAt: UNFINISHED.createdAt,
+      };
+      const entryOf = await metadataOnDisk(
+        [{ ...UNFINISHED, ...rotated }],
+        ["support.foo.com"]
+      );
+      let atDeploy: Entry | undefined;
+      deployHooks.deploy = vi.fn().mockImplementation(async () => {
+        atDeploy = entryOf("support.foo.com");
+      });
+
+      await replyInit({ domain: "support.foo.com", yes: true });
+
+      expect(atDeploy).toMatchObject(rotated);
+      expect(entryOf("support.foo.com")).toMatchObject(rotated);
+      expect(entryOf("support.foo.com")).not.toHaveProperty("initialSecret");
+    });
+  });
+
   it("noops with a friendly message when --all and everything is already enabled", async () => {
     const { loadConnectionMetadata } = await import(
       "../../utils/shared/metadata.js"
