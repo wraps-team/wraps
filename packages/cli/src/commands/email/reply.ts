@@ -780,16 +780,18 @@ export async function replyRotate(
     let previousKid: number | undefined;
     try {
       const parsed = JSON.parse(currentValue) as {
-        kid: number;
-        current: string;
-        previous?: string;
-      };
-      previousSecret = parsed.current;
-      previousKid = parsed.kid;
+        kid?: unknown;
+        current?: unknown;
+      } | null;
+      // Any other value holds no key to keep.
+      if (typeof parsed?.current === "string" && parsed.current !== "") {
+        previousSecret = parsed.current;
+        previousKid = typeof parsed.kid === "number" ? parsed.kid : undefined;
+      }
     } catch (err) {
-      // JSON.parse failure on stored SSM value is a non-actionable edge case —
-      // we write a fresh blob regardless. Re-throw anything that isn't a parse
-      // error so unexpected failures don't get silently swallowed.
+      // A stored value that isn't JSON holds no key to keep, so we write a
+      // fresh blob. Re-throw anything that isn't a parse error so unexpected
+      // failures don't get silently swallowed.
       if (!(err instanceof SyntaxError)) {
         throw err;
       }
@@ -1187,7 +1189,7 @@ export async function replyDestroy(
   // Confirm (skip in JSON mode, --force, or --preview).
   if (!(options.force || options.preview || isJsonMode())) {
     const confirmed = await clack.confirm({
-      message: `Remove reply threading for ${targets.join(", ")}?`,
+      message: `Remove reply threading for ${targets.join(", ")}? This deletes the signing key. Reply addresses already sent stop verifying for good.`,
       initialValue: false,
     });
     if (clack.isCancel(confirmed) || !confirmed) {

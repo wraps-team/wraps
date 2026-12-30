@@ -643,14 +643,14 @@ const CLI_ERROR_SECTIONS: ErrorSection[] = [
         message:
           "A reply-threading secret exists in SSM, but the email stack doesn't manage it",
         solution:
-          "The deploy stopped to protect a signing key that may be in use. A deploy takes over an existing secret, but it couldn't read this one. Allow ssm:GetParameter on it for the AWS identity that deploys (and kms:Decrypt if it uses your own KMS key), then deploy again.",
+          "The deploy stopped to protect a signing key that may be in use. A deploy takes over an existing secret, but it couldn't read this one. Allow ssm:GetParameter on it for the AWS identity that deploys (and kms:Decrypt if it uses your own KMS key; wraps-email-role and wraps-inbound-lambda-role need it too, because they read the secret later), then deploy again. If the identity already has the permission, the read failed for another reason, such as throttling: deploy again.",
       },
       {
         code: "REPLY_SECRET_INVALID",
         message:
           "The SSM parameter <name> doesn't hold a reply-threading secret",
         solution:
-          "The deploy stopped and left the parameter as it is. Wraps keeps the signing key for reply addresses there. Find out what wrote the value before you change it: the error prints a command that shows when it was changed and by whom.",
+          "The deploy stopped and left the parameter as it is. Find out what wrote the value first: the error prints a command that shows when it was changed and by whom. If the parameter held a signing key before, put that value back. Otherwise write a new key with wraps email reply rotate --domain <domain>, then deploy again.",
       },
       {
         code: "REPLY_DOMAIN_NAME_CLASH",

@@ -1516,7 +1516,7 @@ export const errors = {
     new WrapsError(
       "A reply-threading secret exists in SSM, but the email stack doesn't manage it",
       "REPLY_SECRET_UNMANAGED",
-      "The deploy stopped instead of replacing a signing key that may be in use. A deploy takes over an existing secret, but it couldn't read this one.\n\nAllow the AWS identity that deploys to read it:\n  ssm:GetParameter on arn:aws:ssm:*:*:parameter/wraps/email/reply-secret/*\n\nIf the secret is encrypted with your own KMS key, also allow kms:Decrypt on that key. Then deploy again. The secret doesn't change.",
+      "The deploy stopped instead of replacing a signing key that may be in use. A deploy takes over an existing secret, but it couldn't read this one.\n\nAllow the AWS identity that deploys to read it:\n  ssm:GetParameter on arn:aws:ssm:*:*:parameter/wraps/email/reply-secret/*\n\nIf it already has this permission, the read failed for another reason, such as throttling: deploy again.\n\nIf the secret is encrypted with your own KMS key, also allow kms:Decrypt on that key: for this identity, and for wraps-email-role and wraps-inbound-lambda-role, which read the secret later. Then deploy again. The secret doesn't change.",
       "https://wraps.dev/docs/guides/reply-threading"
     ),
 
@@ -1524,7 +1524,7 @@ export const errors = {
     new WrapsError(
       `The SSM parameter ${parameterName} doesn't hold a reply-threading secret`,
       "REPLY_SECRET_INVALID",
-      `Wraps keeps the signing key for reply addresses in this parameter, as JSON with the key in "current". The deploy stopped and left the parameter as it is.\n\nFind out what wrote it before you change it. This shows when it was changed and by whom, without the value:\n  aws ssm describe-parameters --region <region> --parameter-filters Key=Name,Values=${parameterName}`,
+      `Wraps keeps the signing key for reply addresses in this parameter, as JSON with the key in "current". The deploy stopped and left the parameter as it is.\n\nFind out what wrote it before you change it. This shows when it was changed and by whom, without the value:\n  aws ssm describe-parameters --region <region> --parameter-filters Key=Name,Values=${parameterName}\n\nIf it held a signing key before, put that value back. SSM keeps earlier versions as long as the parameter isn't deleted.\n\nIf there is no key to keep, write a new one. Reply addresses signed with an earlier key then stop verifying:\n  wraps email reply rotate --domain ${parameterName.replace("/wraps/email/reply-secret/", "")} --region <region>\n\nThen deploy again.`,
       "https://wraps.dev/docs/guides/reply-threading"
     ),
 

@@ -168,6 +168,7 @@ const NEVER_UPDATED = [
   "keyId",
   "description",
   "allowedPattern",
+  "dataType",
   "tags",
 ];
 

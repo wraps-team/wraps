@@ -1194,7 +1194,7 @@ describe("replyRotate", () => {
     }
   );
 
-  it.each(["not json", '{"kid":1}'])(
+  it.each(["not json", "null", '{"kid":1}', '{"kid":1,"current":7}'])(
     "stored value %s: names no previous key in SSM, the metadata or the output",
     async (Value) => {
       const { saveConnectionMetadata } = await import(
@@ -1424,6 +1424,40 @@ describe("replyDestroy", () => {
     const saved = vi.mocked(saveConnectionMetadata).mock.calls[0][0];
     expect(Date.parse(saved.timestamp)).toBeGreaterThan(
       Date.parse(baseMetadata.timestamp)
+    );
+  });
+
+  it("tells the user at the prompt that the signing key is deleted", async () => {
+    const { loadConnectionMetadata } = await import(
+      "../../utils/shared/metadata.js"
+    );
+    const clack = await import("@clack/prompts");
+    vi.mocked(loadConnectionMetadata).mockResolvedValue(
+      cloneMetadata((m) => {
+        // biome-ignore lint/suspicious/noExplicitAny: test setup
+        (m.services.email.config as any).replyThreading = {
+          enabled: true,
+          domains: [
+            {
+              domain: "support.foo.com",
+              parameterName: "/wraps/email/reply-secret/support.foo.com",
+              currentKid: 1,
+              createdAt: "2024-01-02T00:00:00.000Z",
+            },
+          ],
+        };
+      })
+    );
+    vi.mocked(clack.confirm).mockResolvedValueOnce(false);
+
+    await replyDestroy({ domain: "support.foo.com" });
+
+    expect(vi.mocked(clack.confirm)).toHaveBeenCalledWith(
+      expect.objectContaining({
+        message: expect.stringContaining(
+          "This deletes the signing key. Reply addresses already sent stop verifying for good."
+        ),
+      })
     );
   });
 

@@ -1228,6 +1228,8 @@ describe("parsePulumiError", () => {
       expect(error.code).toBe("PULUMI_REPLY_SECRET_UNMANAGED");
       expect(error.suggestion).toContain("ssm:GetParameter");
       expect(error.suggestion).toContain("deploy again");
+      expect(error.suggestion).toContain("throttling");
+      expect(error.suggestion).toContain("wraps-inbound-lambda-role");
       expect(error.suggestion).not.toMatch(NO_WRITE);
     });
 
@@ -1242,6 +1244,9 @@ describe("parsePulumiError", () => {
         expect(error.code).toBe("PULUMI_REPLY_SECRET_INVALID");
         expect(error.message).toContain(name);
         expect(error.suggestion).toContain(name);
+        expect(error.suggestion).toContain(
+          "wraps email reply rotate --domain other-0.example.com"
+        );
         expect(error.suggestion).not.toMatch(NO_WRITE);
       }
     });

@@ -37,6 +37,7 @@ const NEVER_UPDATED = [
   "keyId",
   "description",
   "allowedPattern",
+  "dataType",
   "tags",
 ];
 
@@ -156,7 +157,8 @@ export async function createReplySecret(
     },
     {
       ignoreChanges: NEVER_UPDATED,
-      // No effect on a parameter that is already in the stack's state.
+      // For a parameter that is already in the stack's state this imports
+      // nothing, but Pulumi then refuses to replace it.
       ...((await canImport(parameterName, config.region))
         ? { import: parameterName }
         : {}),
