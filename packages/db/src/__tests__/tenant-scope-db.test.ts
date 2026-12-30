@@ -1076,6 +1076,57 @@ describe("a contact linked to another scope's topic", () => {
       expect(await read(noTopicsRows, noTopics)).toEqual([]);
     }
   );
+
+  const listByTopic = async (topicId: string, scope: TenantScope) => {
+    const page = await contacts.listContactsWithRelations(
+      scope,
+      {},
+      PAGE,
+      topicId
+    );
+    return { ids: ids(page.contacts), total: page.total };
+  };
+
+  it("the topic filter returns only the scope's subscribed contacts", async () => {
+    // Each topic also has an unsubscribed contact of its own scope, and a
+    // subscribed contact of another one.
+    const unsubscribed = OWNERS.map(({ rows }) => ({
+      contactId: rows.suppressedId,
+      topicId: rows.topicId,
+      status: "unsubscribed",
+    }));
+    await db.insert(contactTopic).values(unsubscribed);
+
+    const actual: Record<string, unknown> = {};
+    const expected: Record<string, unknown> = {};
+    for (const { label, scope, rows } of OWNERS) {
+      actual[label] = await listByTopic(rows.topicId, scope);
+      expected[label] = { ids: [rows.contactId], total: 1 };
+    }
+    for (const { contactId, topicId } of unsubscribed) {
+      await db
+        .delete(contactTopic)
+        .where(
+          and(
+            eq(contactTopic.contactId, contactId),
+            eq(contactTopic.topicId, topicId)
+          )
+        );
+    }
+
+    expect(actual).toEqual(expected);
+  });
+
+  it("the topic filter with another scope's topic returns only the scope's contacts", async () => {
+    const actual: Record<string, unknown> = {};
+    const expected: Record<string, unknown> = {};
+    for (const { label, scope, rows } of OWNERS) {
+      const linked = links.find((link) => link.contactId === rows.contactId);
+      actual[label] = await listByTopic(linked?.topicId ?? "", scope);
+      expected[label] = { ids: [rows.contactId], total: 1 };
+    }
+    expect(actual).toEqual(expected);
+  });
 });
 
 describe("tenant scope", () => {

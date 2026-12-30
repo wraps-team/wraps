@@ -648,6 +648,7 @@ function resolveContactOrderBy(sort?: ContactSort) {
  * Leaves out a contact's link to a topic of another scope. `IS TRUE` keeps
  * Postgres from using this condition to look links up by topic: with old
  * statistics it did, and read every subscriber of the topics for each contact.
+ * Keep it, although it changes no row.
  */
 function topicInScope(topicIdColumn: AnyColumn, scope: TenantScope): SQL {
   const topicIds = db
