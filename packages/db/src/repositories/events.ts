@@ -92,7 +92,7 @@ export async function listContactEvents(
     inScope(contact, scope)
   );
 
-  // biome-ignore lint/plugin: buildEventConditions always starts with eq(contactEvent.organizationId, organizationId).
+  // biome-ignore lint/plugin: buildEventConditions always starts with eq(contactEvent.organizationId, scope.organizationId).
   const [totalResult] = await dbClient
     .select({ count: count() })
     .from(contactEvent)
@@ -101,7 +101,7 @@ export async function listContactEvents(
 
   const total = totalResult?.count ?? 0;
 
-  // biome-ignore lint/plugin: buildEventConditions always starts with eq(contactEvent.organizationId, organizationId).
+  // biome-ignore lint/plugin: buildEventConditions always starts with eq(contactEvent.organizationId, scope.organizationId).
   const events = await dbClient
     .select(EVENT_CONTACT_FIELDS)
     .from(contactEvent)
@@ -163,7 +163,7 @@ export async function exportContactEvents(
 ) {
   const conditions = buildEventConditions(scope, filters);
 
-  // biome-ignore lint/plugin: buildEventConditions always starts with eq(contactEvent.organizationId, organizationId).
+  // biome-ignore lint/plugin: buildEventConditions always starts with eq(contactEvent.organizationId, scope.organizationId).
   return dbClient
     .select(EVENT_CONTACT_FIELDS)
     .from(contactEvent)

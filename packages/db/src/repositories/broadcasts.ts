@@ -24,8 +24,9 @@ import {
   contact,
   contactTopic,
   SENDABLE_EMAIL_STATUSES,
+  topic,
 } from "../schema/contacts";
-import type { FilterCondition } from "../schema/segments";
+import { type FilterCondition, segment } from "../schema/segments";
 import { template } from "../schema/templates";
 import { buildConditionSQL } from "../segment-filter";
 import { inScope, type TenantScope } from "../tenant-scope";
@@ -462,7 +463,7 @@ export async function listBroadcasts(
 
   const total = totalResult?.count ?? 0;
 
-  // biome-ignore lint/plugin: the first entry in `conditions` is always eq(batchSend.organizationId, organizationId).
+  // biome-ignore lint/plugin: the first entry in `conditions` is always inScope(batchSend, scope).
   const batches = await dbClient.query.batchSend.findMany({
     where: and(...conditions),
     with: {
@@ -665,7 +666,7 @@ export async function checkSegmentUsable(
   dbClient: DbClient = db
 ): Promise<SegmentUsability> {
   const seg = await dbClient.query.segment.findFirst({
-    where: (s, { and: a, eq: e }) => a(e(s.id, segmentId), inScope(s, scope)),
+    where: and(eq(segment.id, segmentId), inScope(segment, scope)),
   });
   if (!seg) {
     return "missing";
@@ -732,8 +733,7 @@ async function buildRecipientConditions(
     conditions.push(exists(topicSubquery));
   } else if (filter?.audienceType === "segment" && filter.segmentId) {
     const seg = await dbClient.query.segment.findFirst({
-      where: (s, { and: a, eq: e }) =>
-        a(e(s.id, filter.segmentId!), inScope(s, scope)),
+      where: and(eq(segment.id, filter.segmentId), inScope(segment, scope)),
     });
     const segmentSQL = seg?.condition ? buildConditionSQL(seg.condition) : null;
     // Fail closed. A deleted segment, or one whose filters compile to no SQL
@@ -788,8 +788,7 @@ export async function countRecipientsBySegment(
   }
 
   const rows = await dbClient.query.segment.findMany({
-    where: (s, { and: a, inArray: ia }) =>
-      a(inScope(s, scope), ia(s.id, segmentIds)),
+    where: and(inScope(segment, scope), inArray(segment.id, segmentIds)),
     columns: { id: true, condition: true },
   });
   const conditionById = new Map(rows.map((r) => [r.id, r.condition]));
@@ -1158,7 +1157,7 @@ export async function listTopicsWithSubscriberCounts(
   dbClient: DbClient = db
 ): Promise<TopicWithSubscriberCount[]> {
   const topics = await dbClient.query.topic.findMany({
-    where: (t) => inScope(t, scope),
+    where: inScope(topic, scope),
     columns: { id: true, name: true },
   });
 
@@ -1202,7 +1201,7 @@ export async function listSegmentsForBroadcast(
   dbClient: DbClient = db
 ): Promise<SegmentSummary[]> {
   const segments = await dbClient.query.segment.findMany({
-    where: (s) => inScope(s, scope),
+    where: inScope(segment, scope),
     columns: { id: true, name: true },
   });
 

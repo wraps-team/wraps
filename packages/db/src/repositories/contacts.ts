@@ -704,7 +704,7 @@ export async function listContactsWithRelations(
 
   const total = countResult?.count ?? 0;
 
-  // biome-ignore lint/plugin: `where` is built from `conditions`, whose first entry is always eq(contact.organizationId, organizationId).
+  // biome-ignore lint/plugin: `where` is built from `conditions`, whose first entry is always inScope(contact, scope).
   const contacts = await db.query.contact.findMany({
     where,
     with: {
@@ -733,8 +733,7 @@ export async function findContactWithRelations(
   scope: TenantScope
 ) {
   return db.query.contact.findFirst({
-    where: (c, { and: andOp, eq: eqOp }) =>
-      andOp(eqOp(c.id, contactId), inScope(c, scope)),
+    where: and(eq(contact.id, contactId), inScope(contact, scope)),
     with: {
       createdByUser: {
         columns: { id: true, name: true, email: true },
