@@ -15,6 +15,7 @@
  * and update need `topics:write`, delete needs `topics:delete`.
  */
 
+import { ownScope } from "@wraps/db";
 import { t } from "elysia";
 import { auditIp } from "../lib/audit-ip";
 import { requirePermission } from "../lib/require-permission";
@@ -121,7 +122,9 @@ export const topicsRoutes = createAuthenticatedRoutes("/v1/topics")
         return gate.body;
       }
       const authContext = getAuth(ctx);
-      const topics = await listTopicsForOrg(authContext.organizationId);
+      const topics = await listTopicsForOrg(
+        ownScope(authContext.organizationId)
+      );
       return { topics: topics.map(toTopicResponse) };
     },
     {
@@ -147,7 +150,10 @@ export const topicsRoutes = createAuthenticatedRoutes("/v1/topics")
       }
       const authContext = getAuth(ctx);
 
-      const view = await getTopicForOrg(authContext.organizationId, params.id);
+      const view = await getTopicForOrg(
+        ownScope(authContext.organizationId),
+        params.id
+      );
       if (!view) {
         set.status = 404;
         return { error: "Topic not found" };
@@ -179,7 +185,7 @@ export const topicsRoutes = createAuthenticatedRoutes("/v1/topics")
       const authContext = getAuth(ctx);
 
       const result = await createTopicForOrg(
-        authContext.organizationId,
+        ownScope(authContext.organizationId),
         actorFrom(ctx, gate.userId),
         body
       );
@@ -224,7 +230,7 @@ export const topicsRoutes = createAuthenticatedRoutes("/v1/topics")
       const authContext = getAuth(ctx);
 
       const result = await updateTopicForOrg(
-        authContext.organizationId,
+        ownScope(authContext.organizationId),
         actorFrom(ctx, gate.userId),
         params.id,
         body
@@ -278,7 +284,7 @@ export const topicsRoutes = createAuthenticatedRoutes("/v1/topics")
 
       const authContext = getAuth(ctx);
       const result = await deleteTopicForOrg(
-        authContext.organizationId,
+        ownScope(authContext.organizationId),
         actorFrom(ctx, gate.userId),
         params.id
       );
@@ -322,7 +328,7 @@ export const topicsRoutes = createAuthenticatedRoutes("/v1/topics")
       const authContext = getAuth(ctx);
 
       const result = await listTopicSubscribersForOrg(
-        authContext.organizationId,
+        ownScope(authContext.organizationId),
         params.id,
         {
           page: query.page ?? 1,
