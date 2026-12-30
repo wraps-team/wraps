@@ -299,8 +299,8 @@ export async function findContactByEmailHash(
 }
 
 /**
- * Which contact a by-email status write changed. At most one can: a contact is
- * unique per (organization, email hash).
+ * Which contact a by-email status write changed. At most one can: an email hash
+ * is unique within a tenant scope.
  */
 export type ContactEmailStatusWrite =
   | { changed: true; contactId: string }
