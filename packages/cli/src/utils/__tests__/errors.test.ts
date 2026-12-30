@@ -7,6 +7,7 @@ import { trackError } from "../../telemetry/events.js";
 import {
   awsErrorToWrapsError,
   errors,
+  extractPulumiErrorSummary,
   handleCLIError,
   isAWSError,
   isPulumiError,
@@ -16,6 +17,40 @@ import {
   WrapsError,
 } from "../shared/errors.js";
 import { setJsonMode } from "../shared/json-output.js";
+
+/**
+ * Message of a failed `stack.up()` (Pulumi 3.270.0, AWS provider 7.39.0) when
+ * the reply secret exists in SSM but not in the stack's state. RequestID and
+ * port are placeholders.
+ */
+const UNMANAGED_SECRET_OUTPUT = `code: -2
+ stdout: 
+ stderr: Command failed with exit code 1: pulumi up --yes --skip-preview --client=127.0.0.1:12345 --exec-kind auto.inline --stack orphan --non-interactive
+Updating (orphan):
+
+ +  pulumi:pulumi:Stack wraps-email-orphan creating (0s) 
+ +  aws:ssm:Parameter wraps-email-reply-secret-three-example-com creating (0s) 
+ +  aws:ssm:Parameter wraps-email-reply-secret-three-example-com creating (0s) error:   sdk-v2/provider2.go:571: sdk.helper_schema: creating SSM Parameter (/wraps/email/reply-secret/three.example.com): operation error SSM: PutParameter, https response error StatusCode: 400, RequestID: 00000000-0000-0000-0000-000000000000, ParameterAlreadyExists: The parameter already exists. To overwrite this value, set the overwrite option in the request to true.: provider=aws@7.39.0
+ +  aws:ssm:Parameter wraps-email-reply-secret-three-example-com creating (0s) error: 1 error occurred:
+ +  aws:ssm:Parameter wraps-email-reply-secret-three-example-com **creating failed** error: 1 error occurred:
+ +  pulumi:pulumi:Stack wraps-email-orphan creating (0s) error: update failed
+ +  pulumi:pulumi:Stack wraps-email-orphan **creating failed (0.92s)** 1 error
+Diagnostics:
+  pulumi:pulumi:Stack (wraps-email-orphan):
+    error: update failed
+
+  aws:ssm:Parameter (wraps-email-reply-secret-three-example-com):
+    error:   sdk-v2/provider2.go:571: sdk.helper_schema: creating SSM Parameter (/wraps/email/reply-secret/three.example.com): operation error SSM: PutParameter, https response error StatusCode: 400, RequestID: 00000000-0000-0000-0000-000000000000, ParameterAlreadyExists: The parameter already exists. To overwrite this value, set the overwrite option in the request to true.: provider=aws@7.39.0
+    error: 1 error occurred:
+    	* creating SSM Parameter (/wraps/email/reply-secret/three.example.com): operation error SSM: PutParameter, https response error StatusCode: 400, RequestID: 00000000-0000-0000-0000-000000000000, ParameterAlreadyExists: The parameter already exists. To overwrite this value, set the overwrite option in the request to true.
+
+Resources:
+    + 1 created
+    2 errored
+
+Duration: 1s
+
+ err?: Error: Command failed with exit code 1: pulumi up --yes --skip-preview --client=127.0.0.1:12345 --exec-kind auto.inline --stack orphan --non-interactive`;
 
 describe("WrapsError", () => {
   it("should create error with all properties", () => {
@@ -1125,6 +1160,13 @@ describe("parsePulumiError", () => {
       expect(result).toEqual({ code: "REPLY_SECRET_UNMANAGED" });
     });
 
+    it("is still recognized after `email upgrade` shortens the Pulumi output", () => {
+      const summary = extractPulumiErrorSummary(UNMANAGED_SECRET_OUTPUT);
+      expect(
+        parsePulumiError(new Error(`Pulumi upgrade failed: ${summary}`))
+      ).toEqual({ code: "REPLY_SECRET_UNMANAGED" });
+    });
+
     it("leaves any other existing parameter as RESOURCE_CONFLICT", () => {
       const result = parsePulumiError(
         new Error(providerError("/wraps/other/example.com"))
@@ -1147,7 +1189,8 @@ describe("parsePulumiError", () => {
         const steps = [
           "wraps email reply status",
           "(umask 077; aws ssm get-parameter",
-          "aws ssm delete-parameter",
+          // One line: the delete can't run when the save failed.
+          `grep -q '"current"' reply-secret.json && aws ssm delete-parameter`,
           "Run your deploy again",
           "aws ssm put-parameter",
           "delete reply-secret.json",

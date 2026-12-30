@@ -406,6 +406,13 @@ describe("replyInit", () => {
       command: "wraps email reply destroy --domain my-app.foo.com",
     },
     {
+      label: "an enabled domain, with --all",
+      options: { all: true, yes: true },
+      enabled: ["my-app.foo.com"],
+      command:
+        "Or keep my-app.foo.com and enable the other inbound domains one at a time:\n  wraps email reply init --domain <domain>",
+    },
+    {
       label: "another target of --all",
       options: { all: true, yes: true },
       enabled: [],

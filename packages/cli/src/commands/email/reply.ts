@@ -508,7 +508,11 @@ export async function replyInit(options: EmailReplyInitOptions): Promise<void> {
         "REPLY_DOMAIN_NAME_CLASH",
         `Their names differ only in dots and dashes, and the stack can hold one of them. ${
           enabledDomains.includes(clash)
-            ? `To use ${target} instead, first remove the other:\n  wraps email reply destroy --domain ${clash}`
+            ? `To use ${target} instead, first remove the other:\n  wraps email reply destroy --domain ${clash}${
+                options.all
+                  ? `\n\nOr keep ${clash} and enable the other inbound domains one at a time:\n  wraps email reply init --domain <domain>`
+                  : ""
+              }`
             : `Enable the one you need:\n  wraps email reply init --domain ${target}`
         }`,
         "https://wraps.dev/docs/guides/reply-threading"
