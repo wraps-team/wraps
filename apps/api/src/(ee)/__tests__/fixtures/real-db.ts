@@ -94,8 +94,10 @@ export function baseOrgIds(prefix: string): BaseOrgIds {
  * membership in the primary org, an AWS account per org (with webhook secret),
  * an active `free` subscription per org, and one contact per org. Idempotent — safe to call in beforeAll across reruns.
  */
-export async function seedBaseOrg(prefix: string): Promise<BaseOrgFixture> {
-  const ids = baseOrgIds(prefix);
+export async function seedBaseOrg(
+  prefix: string,
+  ids: BaseOrgIds = baseOrgIds(prefix)
+): Promise<BaseOrgFixture> {
   const secret = `${prefix}-webhook-secret`;
   const accountNumber = accountNumberFor(prefix, 1);
   const otherAccountNumber = accountNumberFor(prefix, 2);
@@ -266,8 +268,10 @@ export async function clearWorkflowState(...orgIds: string[]): Promise<void> {
 }
 
 /** Tear down the full org graph in reverse-FK order. Call in afterAll. */
-export async function cleanupBaseOrg(prefix: string): Promise<void> {
-  const ids = baseOrgIds(prefix);
+export async function cleanupBaseOrg(
+  prefix: string,
+  ids: BaseOrgIds = baseOrgIds(prefix)
+): Promise<void> {
   const orgIds = [ids.org, ids.otherOrg];
 
   await clearWorkflowState(...orgIds);
