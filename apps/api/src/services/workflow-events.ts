@@ -13,6 +13,7 @@ import {
   eq,
   findContactsByIdsInOrg,
   getSegmentsByIds,
+  ownScopeForNow,
   workflow,
   workflowExecution,
 } from "@wraps/db";
@@ -278,7 +279,11 @@ export async function emitContactsUpdated(
   }
 
   const contactIds = [...new Set(items.map((item) => item.contactId))];
-  const rows = await findContactsByIdsInOrg(organizationId, contactIds, db);
+  const rows = await findContactsByIdsInOrg(
+    ownScopeForNow(organizationId),
+    contactIds,
+    db
+  );
   const rowsById = new Map(rows.map((row) => [row.id, row]));
 
   const updatedAt = new Date().toISOString();
@@ -568,7 +573,7 @@ export async function getSegmentMembership(params: {
   const segmentsMap = await getSegmentsByIds(
     db,
     segmentIds,
-    params.organizationId
+    ownScopeForNow(params.organizationId)
   );
 
   const memberOf: string[] = [];
@@ -577,7 +582,7 @@ export async function getSegmentMembership(params: {
       await contactMatchesCondition(
         db,
         params.contactId,
-        params.organizationId,
+        ownScopeForNow(params.organizationId),
         seg.condition
       )
     ) {
@@ -650,7 +655,7 @@ export async function checkSegmentEntry(params: {
   const segmentsMap = await getSegmentsByIds(
     db,
     segmentIds,
-    params.organizationId
+    ownScopeForNow(params.organizationId)
   );
 
   // 4. Evaluate via SQL and collect trigger jobs
@@ -676,7 +681,7 @@ export async function checkSegmentEntry(params: {
       const matches = await contactMatchesCondition(
         db,
         params.contactId,
-        params.organizationId,
+        ownScopeForNow(params.organizationId),
         seg.condition
       );
 
@@ -783,7 +788,7 @@ export async function checkSegmentExit(params: {
   const segmentsMap = await getSegmentsByIds(
     db,
     segmentIds,
-    params.organizationId
+    ownScopeForNow(params.organizationId)
   );
 
   // 4. Evaluate via SQL and collect trigger jobs
@@ -810,7 +815,7 @@ export async function checkSegmentExit(params: {
       const matches = await contactMatchesCondition(
         db,
         params.contactId,
-        params.organizationId,
+        ownScopeForNow(params.organizationId),
         seg.condition
       );
 

@@ -108,7 +108,7 @@ describe("getSegmentMembership", () => {
     expect(mockGetSegmentsByIds).toHaveBeenCalledWith(
       expect.anything(),
       ["seg-1"],
-      "org-1"
+      { organizationId: "org-1", tenantId: null }
     );
   });
 

@@ -32,6 +32,7 @@ import {
   MAX_RECIPIENT_EXPORT_ROWS,
   type MessageSendStatus,
   messageSendStatusEnum,
+  ownScope,
   type StoredReference,
   sumInFlightBroadcastRecipients,
   updateDraftBroadcast,
@@ -127,7 +128,10 @@ export const listBatchSends = orgAction(
       search?: string;
     } = {}
   ): Promise<ListBatchesResult> => {
-    const { batches, total } = await listBroadcasts(organizationId, options);
+    const { batches, total } = await listBroadcasts(
+      ownScope(organizationId),
+      options
+    );
 
     // Same reconciled source as the detail page (loadBatchWithMeta): the list
     // used to render the raw batch_send counters, so one broadcast showed two
@@ -374,7 +378,7 @@ async function assessCoverageForVariables(
   if (riskyVars.length === 0) return EMPTY;
 
   const { contacts, totalCount } = await getSampleRecipientsWithProperties(
-    organizationId,
+    ownScope(organizationId),
     "email",
     recipientFilter
       ? {
@@ -915,7 +919,7 @@ async function validateAndPrepareSend(
   }
 
   const recipientCount = await countBroadcastRecipients(
-    organizationId,
+    ownScope(organizationId),
     data.channel ?? "email",
     data.recipientFilter
       ? {
@@ -934,7 +938,7 @@ async function validateAndPrepareSend(
       data.recipientFilter.segmentId
     ) {
       const usability = await checkSegmentUsable(
-        organizationId,
+        ownScope(organizationId),
         data.recipientFilter.segmentId
       );
       if (usability === "missing") {
@@ -1283,7 +1287,7 @@ export const saveDraftBatchSend = orgAction(
 
     const unresolved = await findUnresolvedReference(
       draftReferences(data),
-      organizationId
+      ownScope(organizationId)
     );
     if (unresolved) {
       return { success: false, error: unresolved };
@@ -1294,6 +1298,7 @@ export const saveDraftBatchSend = orgAction(
         const inserted = await insertDraftBroadcast(
           {
             organizationId,
+            tenantId: null,
             status: "draft",
             channel: data.channel ?? "email",
             name: data.name ?? null,
@@ -1347,7 +1352,7 @@ async function loadBatchWithMeta(
   // rows self-heal as SES events arrive, counters don't. Broadcasts that
   // predate per-message rows (total === 0) fall back to the counters.
   const [b, outcomes] = await Promise.all([
-    findBroadcastWithMeta(batchId, organizationId),
+    findBroadcastWithMeta(batchId, ownScope(organizationId)),
     getBroadcastSendOutcomes(batchId, organizationId),
   ]);
 
@@ -1424,7 +1429,10 @@ export const updateDraftBatchSend = orgAction(
     organizationId: string,
     data: UpdateDraftBatchInput
   ): Promise<UpdateDraftBatchResult> => {
-    const existing = await findBroadcastStatus(batchId, organizationId);
+    const existing = await findBroadcastStatus(
+      batchId,
+      ownScope(organizationId)
+    );
 
     if (!existing) {
       return { success: false, error: "Draft not found" };
@@ -1455,7 +1463,7 @@ export const updateDraftBatchSend = orgAction(
 
     const unresolved = await findUnresolvedReference(
       draftReferences(data),
-      organizationId
+      ownScope(organizationId)
     );
     if (unresolved) {
       return { success: false, error: unresolved };
@@ -1493,7 +1501,12 @@ export const updateDraftBatchSend = orgAction(
 
     await ctx.audited(
       async (tx) => {
-        await updateDraftBroadcast(batchId, organizationId, updateData, tx);
+        await updateDraftBroadcast(
+          batchId,
+          ownScope(organizationId),
+          updateData,
+          tx
+        );
       },
       () => ({
         action: "broadcast.draft_updated" as const,
@@ -1534,7 +1547,10 @@ export const promoteDraftToSend = orgAction(
     organizationId: string,
     data: UpdateDraftBatchInput & { scheduledFor?: Date }
   ): Promise<PromoteDraftBatchResult> => {
-    const existing = await findDraftBroadcast(batchId, organizationId);
+    const existing = await findDraftBroadcast(
+      batchId,
+      ownScope(organizationId)
+    );
 
     if (!existing) {
       return { success: false, error: "Draft not found" };
@@ -1732,7 +1748,7 @@ export const updateScheduledBatchSend = orgAction(
     organizationId: string,
     data: UpdateScheduledBatchInput
   ): Promise<UpdateScheduledBatchResult> => {
-    const existing = await findBroadcast(batchId, organizationId);
+    const existing = await findBroadcast(batchId, ownScope(organizationId));
 
     if (!existing) {
       return { success: false, error: "Broadcast not found" };
@@ -1895,14 +1911,17 @@ export const deleteDraftBatchSend = orgAction(
     organizationId: string
   ): Promise<DeleteDraftBatchResult> => {
     // Pre-check: verify the draft exists and is in draft status
-    const existing = await findBroadcastStatus(batchId, organizationId);
+    const existing = await findBroadcastStatus(
+      batchId,
+      ownScope(organizationId)
+    );
     if (!existing || existing.status !== "draft") {
       return { success: false, error: "Draft not found or already sent" };
     }
 
     await ctx.audited(
       async (tx) => {
-        await deleteDraftBroadcast(batchId, organizationId, tx);
+        await deleteDraftBroadcast(batchId, ownScope(organizationId), tx);
       },
       () => ({
         action: "broadcast.draft_deleted" as const,
@@ -1943,7 +1962,10 @@ export const duplicateBatchSend = orgAction(
       };
     }
 
-    const source = await findBroadcastWithMeta(sourceBatchId, organizationId);
+    const source = await findBroadcastWithMeta(
+      sourceBatchId,
+      ownScope(organizationId)
+    );
 
     if (!source) {
       return { success: false, error: "Broadcast not found" };
@@ -1953,7 +1975,7 @@ export const duplicateBatchSend = orgAction(
       async (tx) => {
         const inserted = await duplicateBroadcast(
           source,
-          organizationId,
+          ownScope(organizationId),
           ctx.access.userId,
           tx
         );
@@ -1997,7 +2019,7 @@ export const cancelBatchSend = orgAction(
       return { success: false, error: "Invalid organization ID" };
     }
 
-    const batch = await findBroadcast(batchId, organizationId);
+    const batch = await findBroadcast(batchId, ownScope(organizationId));
 
     if (!batch) {
       return { success: false, error: "Batch not found" };
@@ -2099,7 +2121,7 @@ export const resumeBatchSend = orgAction(
       return { success: false, error: "Invalid batch ID" };
     }
 
-    const batch = await findBroadcast(batchId, organizationId);
+    const batch = await findBroadcast(batchId, ownScope(organizationId));
 
     if (!batch) {
       return { success: false, error: "Broadcast not found" };
@@ -2207,7 +2229,7 @@ export const getRecipientCount = orgAction(
     { success: true; count: number } | { success: false; error: string }
   > => {
     const count = await countBroadcastRecipients(
-      organizationId,
+      ownScope(organizationId),
       channel,
       filter
         ? {
@@ -2256,7 +2278,7 @@ export const listBroadcastRecipientOutcomes = orgAction(
     }
     const { rows, total } = await listBroadcastRecipients(
       batchId,
-      organizationId,
+      ownScope(organizationId),
       { ...options, status: parsed.status }
     );
     return { success: true as const, recipients: rows, total };
@@ -2287,7 +2309,7 @@ export const exportBroadcastRecipients = orgAction(
     }
     const { rows, total } = await listBroadcastRecipients(
       batchId,
-      organizationId,
+      ownScope(organizationId),
       { status: parsed.status, limit: MAX_RECIPIENT_EXPORT_ROWS, offset: 0 }
     );
     return {
@@ -2323,7 +2345,7 @@ export const getSampleContacts = orgAction(
     limit = 5
   ): Promise<GetSampleContactsResult> => {
     const { contacts, totalCount } = await getSampleBroadcastRecipients(
-      organizationId,
+      ownScope(organizationId),
       channel,
       filter
         ? {
@@ -2396,7 +2418,9 @@ export const listTopicsForBatch = orgAction(
       }
     | { success: false; error: string }
   > => {
-    const topics = await listTopicsWithSubscriberCounts(organizationId);
+    const topics = await listTopicsWithSubscriberCounts(
+      ownScope(organizationId)
+    );
 
     return { success: true, topics };
   }
@@ -2423,7 +2447,7 @@ export const listSegmentsForBatch = orgAction(
       }
     | { success: false; error: string }
   > => {
-    const segments = await listSegmentsForBroadcast(organizationId);
+    const segments = await listSegmentsForBroadcast(ownScope(organizationId));
 
     return { success: true, segments };
   }

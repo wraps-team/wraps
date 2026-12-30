@@ -45,6 +45,8 @@ async function count(table: string, organizationId: string): Promise<number> {
   return Number((result.rows[0] as { n: number }).n);
 }
 
+// These tests need a database built from the schema with `drizzle-kit push`: the
+// migrations leave the per-tenant indexes to scripts/migrate-indexes.ts.
 describe("tenant schema", () => {
   beforeAll(async () => {
     await db.insert(organization).values(
@@ -348,10 +350,10 @@ describe("tenant schema", () => {
           }
         });
 
-      // Only the table's schema and the index's name differ.
+      // Only the table's schema, its cmp_ prefix and the index's name differ.
       const normalize = (def: string) =>
         def
-          .replace(/ ON \S+ USING /, " ON <table> USING ")
+          .replace(/ ON (?:\w+\.)?(?:cmp_)?(\w+) USING /, " ON $1 USING ")
           .replace(/INDEX \S+ ON/, "INDEX <name> ON");
       expect(
         Object.fromEntries(
@@ -442,7 +444,7 @@ describe("tenant schema", () => {
     it("uses no action as the delete rule on all five foreign keys", async () => {
       const result = await db.execute(
         sql`select conname, confdeltype from pg_constraint
-            where contype = 'f' and conname like '%\_org\_tenant\_fk'
+            where contype = 'f' and conname like '%\\_org\\_tenant\\_fk'
             order by conname`
       );
       expect(result.rows).toEqual(

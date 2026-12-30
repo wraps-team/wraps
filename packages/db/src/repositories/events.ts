@@ -13,6 +13,7 @@ import { db, escapeIlike } from "../index";
 import { contact } from "../schema/contacts";
 import { contactEvent } from "../schema/events";
 import { workflow, workflowExecution } from "../schema/workflows";
+import { contactInScope, inScope, type TenantScope } from "../tenant-scope";
 
 type DrizzleTransaction = Parameters<Parameters<typeof db.transaction>[0]>[0];
 export type DbClient = typeof db | DrizzleTransaction;
@@ -39,10 +40,10 @@ const EVENT_CONTACT_FIELDS = {
   contactLastName: contact.lastName,
 };
 
-function buildEventConditions(organizationId: string, filters: EventFilters) {
+function buildEventConditions(scope: TenantScope, filters: EventFilters) {
   const { search, eventName, contactEmail, dateFrom, dateTo } = filters;
   const conditions: ReturnType<typeof eq>[] = [
-    eq(contactEvent.organizationId, organizationId),
+    eq(contactEvent.organizationId, scope.organizationId),
   ];
 
   if (eventName) {
@@ -78,20 +79,20 @@ function buildEventConditions(organizationId: string, filters: EventFilters) {
 // ─── Web Dashboard Queries ────────────────────────────────────────────────────
 
 export async function listContactEvents(
-  organizationId: string,
+  scope: TenantScope,
   filters: EventFilters,
   pagination: { page: number; pageSize: number },
   dbClient: DbClient = db
 ) {
   const { page, pageSize } = pagination;
   const offset = (page - 1) * pageSize;
-  const conditions = buildEventConditions(organizationId, filters);
+  const conditions = buildEventConditions(scope, filters);
   const joinOn = and(
     eq(contactEvent.contactId, contact.id),
-    eq(contact.organizationId, organizationId)
+    inScope(contact, scope)
   );
 
-  // biome-ignore lint/plugin: buildEventConditions always starts with eq(contactEvent.organizationId, organizationId).
+  // biome-ignore lint/plugin: buildEventConditions always starts with eq(contactEvent.organizationId, scope.organizationId).
   const [totalResult] = await dbClient
     .select({ count: count() })
     .from(contactEvent)
@@ -100,7 +101,7 @@ export async function listContactEvents(
 
   const total = totalResult?.count ?? 0;
 
-  // biome-ignore lint/plugin: buildEventConditions always starts with eq(contactEvent.organizationId, organizationId).
+  // biome-ignore lint/plugin: buildEventConditions always starts with eq(contactEvent.organizationId, scope.organizationId).
   const events = await dbClient
     .select(EVENT_CONTACT_FIELDS)
     .from(contactEvent)
@@ -115,7 +116,7 @@ export async function listContactEvents(
 
 export async function getContactEvent(
   eventId: string,
-  organizationId: string,
+  scope: TenantScope,
   dbClient: DbClient = db
 ) {
   const [event] = await dbClient
@@ -123,15 +124,12 @@ export async function getContactEvent(
     .from(contactEvent)
     .innerJoin(
       contact,
-      and(
-        eq(contactEvent.contactId, contact.id),
-        eq(contact.organizationId, organizationId)
-      )
+      and(eq(contactEvent.contactId, contact.id), inScope(contact, scope))
     )
     .where(
       and(
         eq(contactEvent.id, eventId),
-        eq(contactEvent.organizationId, organizationId)
+        eq(contactEvent.organizationId, scope.organizationId)
       )
     )
     .limit(1);
@@ -140,36 +138,38 @@ export async function getContactEvent(
 }
 
 export async function listDistinctEventNames(
-  organizationId: string,
+  scope: TenantScope,
   dbClient: DbClient = db
 ): Promise<string[]> {
   const results = await dbClient
     .selectDistinct({ eventName: contactEvent.eventName })
     .from(contactEvent)
-    .where(eq(contactEvent.organizationId, organizationId))
+    .where(
+      and(
+        eq(contactEvent.organizationId, scope.organizationId),
+        contactInScope(contactEvent.contactId, scope)
+      )
+    )
     .orderBy(contactEvent.eventName);
 
   return results.map((r) => r.eventName);
 }
 
 export async function exportContactEvents(
-  organizationId: string,
+  scope: TenantScope,
   filters: EventFilters,
   limit: number,
   dbClient: DbClient = db
 ) {
-  const conditions = buildEventConditions(organizationId, filters);
+  const conditions = buildEventConditions(scope, filters);
 
-  // biome-ignore lint/plugin: buildEventConditions always starts with eq(contactEvent.organizationId, organizationId).
+  // biome-ignore lint/plugin: buildEventConditions always starts with eq(contactEvent.organizationId, scope.organizationId).
   return dbClient
     .select(EVENT_CONTACT_FIELDS)
     .from(contactEvent)
     .innerJoin(
       contact,
-      and(
-        eq(contactEvent.contactId, contact.id),
-        eq(contact.organizationId, organizationId)
-      )
+      and(eq(contactEvent.contactId, contact.id), inScope(contact, scope))
     )
     .where(and(...conditions))
     .orderBy(desc(contactEvent.createdAt))
@@ -179,13 +179,18 @@ export async function exportContactEvents(
 // ─── Analytics Queries ────────────────────────────────────────────────────────
 
 export async function countAllContactEvents(
-  organizationId: string,
+  scope: TenantScope,
   dbClient: DbClient = db
 ): Promise<number> {
   const [result] = await dbClient
     .select({ count: count() })
     .from(contactEvent)
-    .where(eq(contactEvent.organizationId, organizationId));
+    .where(
+      and(
+        eq(contactEvent.organizationId, scope.organizationId),
+        contactInScope(contactEvent.contactId, scope)
+      )
+    );
 
   return result?.count ?? 0;
 }
@@ -197,7 +202,7 @@ function makeLocalTs(tz: string) {
 }
 
 export async function countContactEventsInPeriod(
-  organizationId: string,
+  scope: TenantScope,
   startDateStr: string,
   tz: string,
   dbClient: DbClient = db
@@ -208,7 +213,8 @@ export async function countContactEventsInPeriod(
     .from(contactEvent)
     .where(
       and(
-        eq(contactEvent.organizationId, organizationId),
+        eq(contactEvent.organizationId, scope.organizationId),
+        contactInScope(contactEvent.contactId, scope),
         sql`${contactEvent.createdAt} >= ${startDateStr}::date - interval '1 day'`,
         sql`DATE(${createdAtLocal}) >= ${startDateStr}::date`
       )
@@ -218,7 +224,7 @@ export async function countContactEventsInPeriod(
 }
 
 export async function countActiveContactsWithEvents(
-  organizationId: string,
+  scope: TenantScope,
   startDateStr: string,
   tz: string,
   dbClient: DbClient = db
@@ -231,7 +237,8 @@ export async function countActiveContactsWithEvents(
     .from(contactEvent)
     .where(
       and(
-        eq(contactEvent.organizationId, organizationId),
+        eq(contactEvent.organizationId, scope.organizationId),
+        contactInScope(contactEvent.contactId, scope),
         sql`${contactEvent.createdAt} >= ${startDateStr}::date - interval '1 day'`,
         sql`DATE(${createdAtLocal}) >= ${startDateStr}::date`
       )
@@ -241,7 +248,7 @@ export async function countActiveContactsWithEvents(
 }
 
 export async function getDailyContactEventCounts(
-  organizationId: string,
+  scope: TenantScope,
   startDateStr: string,
   tz: string,
   dbClient: DbClient = db
@@ -255,7 +262,8 @@ export async function getDailyContactEventCounts(
     .from(contactEvent)
     .where(
       and(
-        eq(contactEvent.organizationId, organizationId),
+        eq(contactEvent.organizationId, scope.organizationId),
+        contactInScope(contactEvent.contactId, scope),
         sql`${contactEvent.createdAt} >= ${startDateStr}::date - interval '1 day'`,
         sql`DATE(${createdAtLocal}) >= ${startDateStr}::date`
       )
@@ -270,7 +278,7 @@ export async function getDailyContactEventCounts(
 }
 
 export async function getTopContactEventNames(
-  organizationId: string,
+  scope: TenantScope,
   startDateStr: string,
   tz: string,
   limit: number,
@@ -285,7 +293,8 @@ export async function getTopContactEventNames(
     .from(contactEvent)
     .where(
       and(
-        eq(contactEvent.organizationId, organizationId),
+        eq(contactEvent.organizationId, scope.organizationId),
+        contactInScope(contactEvent.contactId, scope),
         sql`${contactEvent.createdAt} >= ${startDateStr}::date - interval '1 day'`,
         sql`DATE(${createdAtLocal}) >= ${startDateStr}::date`
       )
@@ -301,15 +310,13 @@ export async function getTopContactEventNames(
 
 export async function findContactByEmailInOrg(
   email: string,
-  organizationId: string,
+  scope: TenantScope,
   dbClient: DbClient = db
 ): Promise<typeof contact.$inferSelect | null> {
   const [result] = await dbClient
     .select()
     .from(contact)
-    .where(
-      and(eq(contact.email, email), eq(contact.organizationId, organizationId))
-    )
+    .where(and(eq(contact.email, email), inScope(contact, scope)))
     .limit(1);
 
   return result ?? null;
@@ -317,18 +324,13 @@ export async function findContactByEmailInOrg(
 
 export async function findContactByExternalIdInOrg(
   externalId: string,
-  organizationId: string,
+  scope: TenantScope,
   dbClient: DbClient = db
 ): Promise<typeof contact.$inferSelect | null> {
   const [result] = await dbClient
     .select()
     .from(contact)
-    .where(
-      and(
-        eq(contact.externalId, externalId),
-        eq(contact.organizationId, organizationId)
-      )
-    )
+    .where(and(eq(contact.externalId, externalId), inScope(contact, scope)))
     .limit(1);
 
   return result ?? null;
@@ -352,7 +354,7 @@ export async function insertContactEventsBatch(
 }
 
 export async function findEventWorkflows(
-  organizationId: string,
+  scope: TenantScope,
   eventName: string,
   dbClient: DbClient = db
 ): Promise<(typeof workflow.$inferSelect)[]> {
@@ -361,7 +363,7 @@ export async function findEventWorkflows(
     .from(workflow)
     .where(
       and(
-        eq(workflow.organizationId, organizationId),
+        inScope(workflow, scope),
         eq(workflow.status, "enabled"),
         eq(workflow.triggerType, "event"),
         sql`${workflow.triggerConfig}->>'eventName' = ${eventName}`
@@ -370,7 +372,7 @@ export async function findEventWorkflows(
 }
 
 export async function findEventWorkflowsBatch(
-  organizationId: string,
+  scope: TenantScope,
   eventNames: string[],
   dbClient: DbClient = db
 ): Promise<{ id: string; triggerConfig: unknown }[]> {
@@ -380,7 +382,7 @@ export async function findEventWorkflowsBatch(
     .from(workflow)
     .where(
       and(
-        eq(workflow.organizationId, organizationId),
+        inScope(workflow, scope),
         eq(workflow.status, "enabled"),
         eq(workflow.triggerType, "event"),
         inArray(sql`${workflow.triggerConfig}->>'eventName'`, eventNames)
@@ -389,7 +391,7 @@ export async function findEventWorkflowsBatch(
 }
 
 export async function findWaitingExecutions(
-  organizationId: string,
+  scope: TenantScope,
   contactId: string,
   eventName: string,
   dbClient: DbClient = db
@@ -399,7 +401,8 @@ export async function findWaitingExecutions(
     .from(workflowExecution)
     .where(
       and(
-        eq(workflowExecution.organizationId, organizationId),
+        eq(workflowExecution.organizationId, scope.organizationId),
+        contactInScope(workflowExecution.contactId, scope),
         eq(workflowExecution.contactId, contactId),
         eq(workflowExecution.status, "waiting"),
         eq(workflowExecution.waitingForEvent, eventName)
@@ -408,7 +411,7 @@ export async function findWaitingExecutions(
 }
 
 export async function findWaitingExecutionsBatch(
-  organizationId: string,
+  scope: TenantScope,
   contactIds: string[],
   eventNames: string[],
   dbClient: DbClient = db
@@ -419,7 +422,8 @@ export async function findWaitingExecutionsBatch(
     .from(workflowExecution)
     .where(
       and(
-        eq(workflowExecution.organizationId, organizationId),
+        eq(workflowExecution.organizationId, scope.organizationId),
+        contactInScope(workflowExecution.contactId, scope),
         inArray(workflowExecution.contactId, contactIds),
         eq(workflowExecution.status, "waiting"),
         inArray(workflowExecution.waitingForEvent, eventNames)
@@ -429,19 +433,17 @@ export async function findWaitingExecutionsBatch(
 
 export async function touchContactLastActivity(
   contactId: string,
-  organizationId: string,
+  scope: TenantScope,
   dbClient: DbClient = db
 ): Promise<void> {
   await dbClient
     .update(contact)
     .set({ lastActivityAt: new Date() })
-    .where(
-      and(eq(contact.id, contactId), eq(contact.organizationId, organizationId))
-    );
+    .where(and(eq(contact.id, contactId), inScope(contact, scope)));
 }
 
 export async function findContactsByIdsInOrg(
-  organizationId: string,
+  scope: TenantScope,
   ids: string[],
   dbClient: DbClient = db
 ): Promise<(typeof contact.$inferSelect)[]> {
@@ -449,13 +451,11 @@ export async function findContactsByIdsInOrg(
   return dbClient
     .select()
     .from(contact)
-    .where(
-      and(inArray(contact.id, ids), eq(contact.organizationId, organizationId))
-    );
+    .where(and(inArray(contact.id, ids), inScope(contact, scope)));
 }
 
 export async function findContactsByExternalIdsInOrg(
-  organizationId: string,
+  scope: TenantScope,
   externalIds: string[],
   dbClient: DbClient = db
 ): Promise<(typeof contact.$inferSelect)[]> {
@@ -464,15 +464,12 @@ export async function findContactsByExternalIdsInOrg(
     .select()
     .from(contact)
     .where(
-      and(
-        inArray(contact.externalId, externalIds),
-        eq(contact.organizationId, organizationId)
-      )
+      and(inArray(contact.externalId, externalIds), inScope(contact, scope))
     );
 }
 
 export async function findContactsByEmailsInOrg(
-  organizationId: string,
+  scope: TenantScope,
   emails: string[],
   dbClient: DbClient = db
 ): Promise<(typeof contact.$inferSelect)[]> {
@@ -480,10 +477,5 @@ export async function findContactsByEmailsInOrg(
   return dbClient
     .select()
     .from(contact)
-    .where(
-      and(
-        inArray(contact.email, emails),
-        eq(contact.organizationId, organizationId)
-      )
-    );
+    .where(and(inArray(contact.email, emails), inScope(contact, scope)));
 }

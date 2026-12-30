@@ -190,11 +190,18 @@ afterAll(async () => {
 
 describe("segment counts equal what a broadcast to that segment would send", () => {
   it("the broadcast picker's number is the send-path number", async () => {
-    const sendCount = await countBroadcastRecipients(orgId, "email", {
-      audienceType: "segment",
-      segmentId,
+    const sendCount = await countBroadcastRecipients(
+      { organizationId: orgId, tenantId: null },
+      "email",
+      {
+        audienceType: "segment",
+        segmentId,
+      }
+    );
+    const picker = await listSegmentsForBroadcast({
+      organizationId: orgId,
+      tenantId: null,
     });
-    const picker = await listSegmentsForBroadcast(orgId);
     const row = picker.find((s) => s.id === segmentId);
 
     expect(sendCount).toBe(2);
@@ -202,33 +209,49 @@ describe("segment counts equal what a broadcast to that segment would send", () 
   });
 
   it("ignores the stale cached member_count entirely", async () => {
-    const picker = await listSegmentsForBroadcast(orgId);
+    const picker = await listSegmentsForBroadcast({
+      organizationId: orgId,
+      tenantId: null,
+    });
 
     expect(picker.find((s) => s.id === segmentId)?.memberCount).not.toBe(999);
   });
 
   it("excludes unsubscribed, bounced, complained, suppressed and email-less contacts", async () => {
-    const counts = await countRecipientsBySegment(orgId, "email", [segmentId]);
+    const counts = await countRecipientsBySegment(
+      { organizationId: orgId, tenantId: null },
+      "email",
+      [segmentId]
+    );
 
     // 7 contacts match the condition; 2 of them can be emailed.
     expect(counts.get(segmentId)).toBe(2);
   });
 
   it("fails closed on a segment whose filters do not all compile", async () => {
-    const sendCount = await countBroadcastRecipients(orgId, "email", {
-      audienceType: "segment",
-      segmentId: brokenSegmentId,
+    const sendCount = await countBroadcastRecipients(
+      { organizationId: orgId, tenantId: null },
+      "email",
+      {
+        audienceType: "segment",
+        segmentId: brokenSegmentId,
+      }
+    );
+    const picker = await listSegmentsForBroadcast({
+      organizationId: orgId,
+      tenantId: null,
     });
-    const picker = await listSegmentsForBroadcast(orgId);
 
     expect(sendCount).toBe(0);
     expect(picker.find((s) => s.id === brokenSegmentId)?.memberCount).toBe(0);
   });
 
   it("returns 0 for a segment in another organization", async () => {
-    const counts = await countRecipientsBySegment(`${orgId}-other`, "email", [
-      segmentId,
-    ]);
+    const counts = await countRecipientsBySegment(
+      { organizationId: `${orgId}-other`, tenantId: null },
+      "email",
+      [segmentId]
+    );
 
     expect(counts.get(segmentId)).toBe(0);
   });
@@ -237,14 +260,18 @@ describe("segment counts equal what a broadcast to that segment would send", () 
 describe("condition preview equals what a broadcast to the saved segment would send", () => {
   it("reports the sendable count, and the raw match count beside it", async () => {
     const preview = await previewConditionAudience(
-      orgId,
+      { organizationId: orgId, tenantId: null },
       "email",
       matchAllCondition
     );
-    const sendCount = await countBroadcastRecipients(orgId, "email", {
-      audienceType: "segment",
-      segmentId,
-    });
+    const sendCount = await countBroadcastRecipients(
+      { organizationId: orgId, tenantId: null },
+      "email",
+      {
+        audienceType: "segment",
+        segmentId,
+      }
+    );
 
     expect(preview?.sendable).toBe(sendCount);
     expect(preview?.matched).toBe(7);
@@ -252,7 +279,7 @@ describe("condition preview equals what a broadcast to the saved segment would s
 
   it("samples only contacts that could actually receive the broadcast", async () => {
     const preview = await previewConditionAudience(
-      orgId,
+      { organizationId: orgId, tenantId: null },
       "email",
       matchAllCondition
     );
@@ -264,18 +291,29 @@ describe("condition preview equals what a broadcast to the saved segment would s
 
   it("returns null when the condition does not compile in full", async () => {
     expect(
-      await previewConditionAudience(orgId, "email", partiallyBrokenCondition)
+      await previewConditionAudience(
+        { organizationId: orgId, tenantId: null },
+        "email",
+        partiallyBrokenCondition
+      )
     ).toBeNull();
   });
 });
 
 describe("topic counts equal what a broadcast to that topic would send", () => {
   it("the broadcast picker's number is the send-path number", async () => {
-    const sendCount = await countBroadcastRecipients(orgId, "email", {
-      audienceType: "topic",
-      topicId,
+    const sendCount = await countBroadcastRecipients(
+      { organizationId: orgId, tenantId: null },
+      "email",
+      {
+        audienceType: "topic",
+        topicId,
+      }
+    );
+    const picker = await listTopicsWithSubscriberCounts({
+      organizationId: orgId,
+      tenantId: null,
     });
-    const picker = await listTopicsWithSubscriberCounts(orgId);
     const row = picker.find((t) => t.id === topicId);
 
     // 6 subscribed rows, 1 of which is a sendable contact.
@@ -284,7 +322,10 @@ describe("topic counts equal what a broadcast to that topic would send", () => {
   });
 
   it("separates subscribed, pending and sendable", async () => {
-    const counts = await countTopicAudience(orgId, [topicId]);
+    const counts = await countTopicAudience(
+      { organizationId: orgId, tenantId: null },
+      [topicId]
+    );
     const row = counts.get(topicId);
 
     expect(row).toEqual({
@@ -296,7 +337,10 @@ describe("topic counts equal what a broadcast to that topic would send", () => {
   });
 
   it("counts nothing for topics in another organization", async () => {
-    const counts = await countTopicAudience(`${orgId}-other`, [topicId]);
+    const counts = await countTopicAudience(
+      { organizationId: `${orgId}-other`, tenantId: null },
+      [topicId]
+    );
 
     expect(counts.get(topicId)).toBeUndefined();
   });

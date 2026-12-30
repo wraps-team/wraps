@@ -210,7 +210,7 @@ export async function updateTopicSubscriptions(params: {
   const { organizationId, contactId, subscriptions } = params;
 
   const [contactRecord] = await db
-    .select({ email: contact.email })
+    .select({ email: contact.email, tenantId: contact.tenantId })
     .from(contact)
     .where(
       and(eq(contact.id, contactId), eq(contact.organizationId, organizationId))
@@ -221,10 +221,10 @@ export async function updateTopicSubscriptions(params: {
   }
 
   // Topics outside the org are dropped here, so nothing below can name them.
-  const topics = await fetchTopicsForSubscription(
-    Object.keys(subscriptions),
-    organizationId
-  );
+  const topics = await fetchTopicsForSubscription(Object.keys(subscriptions), {
+    organizationId,
+    tenantId: contactRecord.tenantId,
+  });
   if (topics.length === 0) {
     return { found: true, pendingTopics: [], subscribed: 0, unsubscribed: 0 };
   }

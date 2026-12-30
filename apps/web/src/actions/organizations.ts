@@ -1,7 +1,7 @@
 "use server";
 
 import { auth } from "@wraps/auth";
-import { auditLog, db, findUnresolvedReference } from "@wraps/db";
+import { auditLog, db, findUnresolvedReference, ownScope } from "@wraps/db";
 import { organizationExtension } from "@wraps/db/schema/app";
 import { organization } from "@wraps/db/schema/auth";
 import { eq } from "drizzle-orm";
@@ -496,7 +496,7 @@ export async function updateSenderDefaultsAction(
 
     const unresolved = await findUnresolvedReference(
       [{ kind: "awsAccount", ids: [data.defaultAwsAccountId] }],
-      orgWithMembership.id
+      ownScope(orgWithMembership.id)
     );
     if (unresolved) {
       return { success: false, error: unresolved };

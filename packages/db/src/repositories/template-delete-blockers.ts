@@ -56,7 +56,11 @@ export function describeBlocker(blocker: TemplateBlocker): string {
   return `enabled workflow "${blocker.name}"`;
 }
 
-/** The org's broadcasts in a blocking status that use one of the templates. */
+/**
+ * The org's broadcasts in a blocking status that use one of the templates.
+ *
+ * All tenants: a template in use by a tenant's broadcast can't be deleted either.
+ */
 export async function findBlockingBroadcasts(
   tx: Selector,
   organizationId: string,
@@ -125,6 +129,8 @@ export function referencedTemplateIds(
  * or cascade channels reference one of the templates. Draft, paused and
  * archived workflows do not block. Cascades are flattened into steps at save
  * time, but `cascadeChannels` on the first step is checked too.
+ *
+ * All tenants: a template in use by a tenant's workflow can't be deleted either.
  */
 export async function findBlockingWorkflows(
   tx: Selector,
@@ -163,6 +169,8 @@ export async function findBlockingWorkflows(
 /**
  * Every broadcast and enabled workflow of the org that keeps one of the
  * templates from being deleted. Empty means the delete may go ahead.
+ *
+ * All tenants: a template in use by a tenant can't be deleted either.
  */
 export async function findTemplateDeleteBlockers(
   tx: Selector,

@@ -1464,7 +1464,7 @@ describe("segment counts equal what a broadcast to the segment would send", () =
     }
 
     const sendCount = await countBroadcastRecipients(
-      testOrganization.id,
+      { organizationId: testOrganization.id, tenantId: null },
       "email",
       { audienceType: "segment", segmentId: created.segment.id }
     );
@@ -1490,7 +1490,7 @@ describe("segment counts equal what a broadcast to the segment would send", () =
 
     const preview = await previewSegment(testOrganization.id, everyone);
     const sendCount = await countBroadcastRecipients(
-      testOrganization.id,
+      { organizationId: testOrganization.id, tenantId: null },
       "email",
       { audienceType: "segment", segmentId: created.segment.id }
     );
@@ -1523,7 +1523,7 @@ describe("segment counts equal what a broadcast to the segment would send", () =
 
     const listed = await listSegments(testOrganization.id);
     const sendCount = await countBroadcastRecipients(
-      testOrganization.id,
+      { organizationId: testOrganization.id, tenantId: null },
       "email",
       { audienceType: "segment", segmentId: created.segment.id }
     );

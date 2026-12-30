@@ -24,16 +24,24 @@ import {
   contact,
   contactTopic,
   SENDABLE_EMAIL_STATUSES,
+  topic,
 } from "../schema/contacts";
-import type { FilterCondition } from "../schema/segments";
+import { type FilterCondition, segment } from "../schema/segments";
 import { template } from "../schema/templates";
 import { buildConditionSQL } from "../segment-filter";
+import { inScope, type TenantScope } from "../tenant-scope";
 
 type DrizzleTransaction = Parameters<Parameters<typeof db.transaction>[0]>[0];
 export type DbClient = typeof db | DrizzleTransaction;
 
 export type BroadcastRecord = typeof batchSend.$inferSelect;
-export type BroadcastInsert = typeof batchSend.$inferInsert;
+export type BroadcastInsert = typeof batchSend.$inferInsert & {
+  tenantId: string | null;
+};
+export type BroadcastUpdate = Partial<typeof batchSend.$inferInsert> & {
+  /** An update never moves a row to another tenant. */
+  tenantId?: never;
+};
 
 export type BroadcastRecipientFilter = {
   audienceType?: "all" | "topic" | "segment";
@@ -84,29 +92,24 @@ export async function findAwsAccountForOrg(
 
 export async function findBroadcast(
   id: string,
-  organizationId: string,
+  scope: TenantScope,
   dbClient: DbClient = db
 ): Promise<BroadcastRecord | null> {
   const [result] = await dbClient
     .select()
     .from(batchSend)
-    .where(
-      and(eq(batchSend.id, id), eq(batchSend.organizationId, organizationId))
-    )
+    .where(and(eq(batchSend.id, id), inScope(batchSend, scope)))
     .limit(1);
   return result ?? null;
 }
 
 export async function findBroadcastStatus(
   id: string,
-  organizationId: string,
+  scope: TenantScope,
   dbClient: DbClient = db
 ): Promise<{ id: string; status: BroadcastRecord["status"] } | null> {
   const result = await dbClient.query.batchSend.findFirst({
-    where: and(
-      eq(batchSend.id, id),
-      eq(batchSend.organizationId, organizationId)
-    ),
+    where: and(eq(batchSend.id, id), inScope(batchSend, scope)),
     columns: { id: true, status: true },
   });
   return result ?? null;
@@ -114,13 +117,13 @@ export async function findBroadcastStatus(
 
 export async function findDraftBroadcast(
   id: string,
-  organizationId: string,
+  scope: TenantScope,
   dbClient: DbClient = db
 ): Promise<BroadcastRecord | null> {
   const result = await dbClient.query.batchSend.findFirst({
     where: and(
       eq(batchSend.id, id),
-      eq(batchSend.organizationId, organizationId),
+      inScope(batchSend, scope),
       eq(batchSend.status, "draft")
     ),
   });
@@ -129,14 +132,11 @@ export async function findDraftBroadcast(
 
 export async function findBroadcastWithMeta(
   id: string,
-  organizationId: string,
+  scope: TenantScope,
   dbClient: DbClient = db
 ) {
   return dbClient.query.batchSend.findFirst({
-    where: and(
-      eq(batchSend.id, id),
-      eq(batchSend.organizationId, organizationId)
-    ),
+    where: and(eq(batchSend.id, id), inScope(batchSend, scope)),
     with: {
       createdByUser: { columns: { id: true, name: true, email: true } },
       awsAccount: { columns: { id: true, name: true, region: true } },
@@ -166,6 +166,8 @@ export type BroadcastSendOutcomes = {
  * ('failed', 'skipped' and the pre-send statuses are the only exclusions).
  * `total` is 0 for broadcasts that predate per-message rows — callers
  * should fall back to the counters in that case.
+ *
+ * All tenants: takes the id of a broadcast the caller already found in its scope.
  */
 export async function getBroadcastSendOutcomes(
   batchId: string,
@@ -198,6 +200,8 @@ export async function getBroadcastSendOutcomes(
  * same reconciled source — one grouped query rather than N per-row queries.
  * Broadcasts with no per-message rows are simply absent from the map; callers
  * fall back to the counters exactly as the single-batch path does.
+ *
+ * All tenants: takes ids of broadcasts the caller already found in its scope.
  */
 export async function getBroadcastSendOutcomesForBatches(
   batchIds: string[],
@@ -246,6 +250,8 @@ export async function getBroadcastSendOutcomesForBatches(
  * (the API's batch routes, the finished notification). The read enters
  * through message_send_batch_idx and filters the batch's rows on status.
  * A broadcast with no skipped rows is absent from the map.
+ *
+ * All tenants: takes ids of broadcasts the caller already found in its scope.
  */
 export async function countBroadcastSkipped(
   batchIds: string[],
@@ -295,11 +301,12 @@ export type BroadcastRecipientRow = {
 /**
  * Per-recipient outcomes for one broadcast. Scoped by BOTH batchSendId and
  * organizationId — never by batch id alone. Backed by the existing
- * message_send_batch_idx (batch_send_id) index.
+ * message_send_batch_idx (batch_send_id) index. `message_send` has no
+ * `tenant_id`, so the tenant condition is on its broadcast.
  */
 export async function listBroadcastRecipients(
   batchId: string,
-  organizationId: string,
+  scope: TenantScope,
   options: {
     status?: MessageSendStatus;
     limit?: number;
@@ -312,7 +319,18 @@ export async function listBroadcastRecipients(
 
   const conditions = [
     eq(messageSend.batchSendId, batchId),
-    eq(messageSend.organizationId, organizationId),
+    eq(messageSend.organizationId, scope.organizationId),
+    exists(
+      dbClient
+        .select({ one: sql`1` })
+        .from(batchSend)
+        .where(
+          and(
+            eq(batchSend.id, messageSend.batchSendId),
+            inScope(batchSend, scope)
+          )
+        )
+    ),
   ];
   if (options.status) {
     conditions.push(eq(messageSend.status, options.status));
@@ -365,6 +383,7 @@ export type BroadcastClickBreakdown = {
   totalDistinctUrls: number;
 };
 
+/** All tenants: takes the id of a broadcast the caller already found in its scope. */
 export async function getBroadcastClickBreakdown(
   batchId: string,
   organizationId: string,
@@ -409,7 +428,7 @@ export async function getBroadcastClickBreakdown(
 }
 
 export async function listBroadcasts(
-  organizationId: string,
+  scope: TenantScope,
   options: {
     page?: number;
     pageSize?: number;
@@ -422,7 +441,7 @@ export async function listBroadcasts(
   const { page = 1, pageSize = 20, status, channel, search } = options;
   const offset = (page - 1) * pageSize;
 
-  const conditions = [eq(batchSend.organizationId, organizationId)];
+  const conditions = [inScope(batchSend, scope)];
   if (status) conditions.push(eq(batchSend.status, status));
   if (channel) conditions.push(eq(batchSend.channel, channel));
   if (search) {
@@ -436,7 +455,7 @@ export async function listBroadcasts(
     }
   }
 
-  // biome-ignore lint/plugin: the org predicate built above is always the first entry in `conditions` — the plugin can't trace `organizationId` through the `...conditions` spread.
+  // biome-ignore lint/plugin: the org predicate built above is always the first entry in `conditions` — the plugin can't trace `inScope` through the `...conditions` spread.
   const [totalResult] = await dbClient
     .select({ count: sql<number>`count(*)::int` })
     .from(batchSend)
@@ -444,7 +463,7 @@ export async function listBroadcasts(
 
   const total = totalResult?.count ?? 0;
 
-  // biome-ignore lint/plugin: the first entry in `conditions` is always eq(batchSend.organizationId, organizationId).
+  // biome-ignore lint/plugin: the first entry in `conditions` is always inScope(batchSend, scope).
   const batches = await dbClient.query.batchSend.findMany({
     where: and(...conditions),
     with: {
@@ -472,8 +491,8 @@ export async function createBroadcast(
 
 export async function promoteBroadcast(
   id: string,
-  organizationId: string,
-  data: Partial<BroadcastInsert>,
+  scope: TenantScope,
+  data: BroadcastUpdate,
   dbClient: DbClient = db
 ): Promise<BroadcastRecord | null> {
   const [result] = await dbClient
@@ -482,7 +501,7 @@ export async function promoteBroadcast(
     .where(
       and(
         eq(batchSend.id, id),
-        eq(batchSend.organizationId, organizationId),
+        inScope(batchSend, scope),
         eq(batchSend.status, "draft")
       )
     )
@@ -497,8 +516,8 @@ export async function promoteBroadcast(
  */
 export async function updateScheduledBroadcast(
   id: string,
-  organizationId: string,
-  data: Partial<BroadcastInsert>,
+  scope: TenantScope,
+  data: BroadcastUpdate,
   dbClient: DbClient = db
 ): Promise<BroadcastRecord | null> {
   const [result] = await dbClient
@@ -507,7 +526,7 @@ export async function updateScheduledBroadcast(
     .where(
       and(
         eq(batchSend.id, id),
-        eq(batchSend.organizationId, organizationId),
+        inScope(batchSend, scope),
         eq(batchSend.status, "scheduled")
       )
     )
@@ -522,29 +541,25 @@ export async function updateScheduledBroadcast(
  */
 export async function markBroadcastNotScheduled(
   id: string,
-  organizationId: string,
+  scope: TenantScope,
   message: string,
   dbClient: DbClient = db
 ): Promise<void> {
   await dbClient
     .update(batchSend)
     .set({ errorMessage: message, updatedAt: new Date() })
-    .where(
-      and(eq(batchSend.id, id), eq(batchSend.organizationId, organizationId))
-    );
+    .where(and(eq(batchSend.id, id), inScope(batchSend, scope)));
 }
 
 export async function cancelBroadcast(
   id: string,
-  organizationId: string,
+  scope: TenantScope,
   dbClient: DbClient = db
 ): Promise<void> {
   await dbClient
     .update(batchSend)
     .set({ status: "cancelled", updatedAt: new Date() })
-    .where(
-      and(eq(batchSend.id, id), eq(batchSend.organizationId, organizationId))
-    );
+    .where(and(eq(batchSend.id, id), inScope(batchSend, scope)));
 }
 
 export async function insertDraftBroadcast(
@@ -557,8 +572,8 @@ export async function insertDraftBroadcast(
 
 export async function updateDraftBroadcast(
   id: string,
-  organizationId: string,
-  data: Partial<BroadcastInsert>,
+  scope: TenantScope,
+  data: BroadcastUpdate,
   dbClient: DbClient = db
 ): Promise<void> {
   await dbClient
@@ -567,7 +582,7 @@ export async function updateDraftBroadcast(
     .where(
       and(
         eq(batchSend.id, id),
-        eq(batchSend.organizationId, organizationId),
+        inScope(batchSend, scope),
         eq(batchSend.status, "draft")
       )
     );
@@ -575,7 +590,7 @@ export async function updateDraftBroadcast(
 
 export async function deleteDraftBroadcast(
   id: string,
-  organizationId: string,
+  scope: TenantScope,
   dbClient: DbClient = db
 ): Promise<{ id: string }[]> {
   return dbClient
@@ -583,23 +598,35 @@ export async function deleteDraftBroadcast(
     .where(
       and(
         eq(batchSend.id, id),
-        eq(batchSend.organizationId, organizationId),
+        inScope(batchSend, scope),
         eq(batchSend.status, "draft")
       )
     )
     .returning({ id: batchSend.id });
 }
 
+/**
+ * Copies a broadcast to a new draft in the same scope. A source outside the
+ * scope inserts nothing and returns null.
+ */
 export async function duplicateBroadcast(
   source: BroadcastRecord,
-  organizationId: string,
+  scope: TenantScope,
   createdBy: string | null,
   dbClient: DbClient = db
 ): Promise<BroadcastRecord | null> {
+  if (
+    source.organizationId !== scope.organizationId ||
+    source.tenantId !== scope.tenantId
+  ) {
+    return null;
+  }
+
   const [result] = await dbClient
     .insert(batchSend)
     .values({
-      organizationId,
+      organizationId: scope.organizationId,
+      tenantId: scope.tenantId,
       status: "draft",
       channel: source.channel,
       name: `${source.name ?? "Untitled broadcast"} (copy)`,
@@ -634,13 +661,12 @@ export type SegmentUsability = "ok" | "missing" | "no-valid-filters";
  * count alone — call this to tell the user which it was.
  */
 export async function checkSegmentUsable(
-  organizationId: string,
+  scope: TenantScope,
   segmentId: string,
   dbClient: DbClient = db
 ): Promise<SegmentUsability> {
   const seg = await dbClient.query.segment.findFirst({
-    where: (s, { and: a, eq: e }) =>
-      a(e(s.id, segmentId), e(s.organizationId, organizationId)),
+    where: and(eq(segment.id, segmentId), inScope(segment, scope)),
   });
   if (!seg) {
     return "missing";
@@ -679,13 +705,13 @@ export function channelEligibilitySQL(channel: Channel): SQL {
 }
 
 async function buildRecipientConditions(
-  organizationId: string,
+  scope: TenantScope,
   channel: Channel,
   filter?: BroadcastRecipientFilter,
   dbClient: DbClient = db
 ): Promise<SQL[]> {
   const conditions: SQL[] = [
-    eq(contact.organizationId, organizationId),
+    inScope(contact, scope),
     channelEligibilitySQL(channel),
   ];
 
@@ -707,8 +733,7 @@ async function buildRecipientConditions(
     conditions.push(exists(topicSubquery));
   } else if (filter?.audienceType === "segment" && filter.segmentId) {
     const seg = await dbClient.query.segment.findFirst({
-      where: (s, { and: a, eq: e }) =>
-        a(e(s.id, filter.segmentId!), e(s.organizationId, organizationId)),
+      where: and(eq(segment.id, filter.segmentId), inScope(segment, scope)),
     });
     const segmentSQL = seg?.condition ? buildConditionSQL(seg.condition) : null;
     // Fail closed. A deleted segment, or one whose filters compile to no SQL
@@ -721,19 +746,19 @@ async function buildRecipientConditions(
 }
 
 export async function countBroadcastRecipients(
-  organizationId: string,
+  scope: TenantScope,
   channel: Channel,
   filter?: BroadcastRecipientFilter,
   dbClient: DbClient = db
 ): Promise<number> {
   const conditions = await buildRecipientConditions(
-    organizationId,
+    scope,
     channel,
     filter,
     dbClient
   );
 
-  // biome-ignore lint/plugin: buildRecipientConditions above always returns eq(contact.organizationId, organizationId) as its first entry — the plugin can't trace `organizationId` through the `...conditions` spread.
+  // biome-ignore lint/plugin: buildRecipientConditions above always returns inScope(contact, scope) as its first entry — the plugin can't trace `inScope` through the `...conditions` spread.
   const [result] = await dbClient
     .select({ count: sql<number>`count(*)::int` })
     .from(contact)
@@ -752,7 +777,7 @@ export async function countBroadcastRecipients(
  * the point: the list and the send must not be able to disagree.
  */
 export async function countRecipientsBySegment(
-  organizationId: string,
+  scope: TenantScope,
   channel: Channel,
   segmentIds: string[],
   dbClient: DbClient = db
@@ -763,8 +788,7 @@ export async function countRecipientsBySegment(
   }
 
   const rows = await dbClient.query.segment.findMany({
-    where: (s, { and: a, eq: e, inArray: ia }) =>
-      a(e(s.organizationId, organizationId), ia(s.id, segmentIds)),
+    where: and(inScope(segment, scope), inArray(segment.id, segmentIds)),
     columns: { id: true, condition: true },
   });
   const conditionById = new Map(rows.map((r) => [r.id, r.condition]));
@@ -784,12 +808,7 @@ export async function countRecipientsBySegment(
   const [result] = await dbClient
     .select(selection)
     .from(contact)
-    .where(
-      and(
-        eq(contact.organizationId, organizationId),
-        channelEligibilitySQL(channel)
-      )
-    );
+    .where(and(inScope(contact, scope), channelEligibilitySQL(channel)));
 
   for (const [alias, segmentId] of idByAlias) {
     counts.set(segmentId, result?.[alias] ?? 0);
@@ -814,7 +833,7 @@ export type ConditionAudience = {
  * rather than reporting a zero the query never measured.
  */
 export async function previewConditionAudience(
-  organizationId: string,
+  scope: TenantScope,
   channel: Channel,
   condition: FilterCondition,
   sampleLimit = 5,
@@ -826,12 +845,9 @@ export async function previewConditionAudience(
   }
 
   const eligible = channelEligibilitySQL(channel);
-  const matchWhere = and(
-    eq(contact.organizationId, organizationId),
-    conditionSQL
-  );
+  const matchWhere = and(inScope(contact, scope), conditionSQL);
 
-  // biome-ignore lint/plugin: `matchWhere` above already includes eq(contact.organizationId, organizationId) — the plugin can't trace `organizationId` through the `matchWhere` variable.
+  // biome-ignore lint/plugin: `matchWhere` above already includes inScope(contact, scope) — the plugin can't trace `inScope` through the `matchWhere` variable.
   const [counts] = await dbClient
     .select({
       matched: sql<number>`count(*)::int`,
@@ -842,7 +858,7 @@ export async function previewConditionAudience(
 
   // Sampling the reachable rows, not the matching ones: a sample drawn from
   // contacts that cannot be mailed is not a sample of the send.
-  // biome-ignore lint/plugin: `matchWhere` above already includes eq(contact.organizationId, organizationId) — the plugin can't trace `organizationId` through the `matchWhere` variable.
+  // biome-ignore lint/plugin: `matchWhere` above already includes inScope(contact, scope) — the plugin can't trace `inScope` through the `matchWhere` variable.
   const samples = await dbClient
     .select({ email: contact.email })
     .from(contact)
@@ -871,6 +887,8 @@ export async function previewConditionAudience(
  * Counts the REMAINDER (`total − processed`), not the total: whatever a
  * running broadcast has already sent is already inside SES's
  * `SentLast24Hours`, so counting it again would double-charge it.
+ *
+ * All tenants: SES's sending limit is per AWS account, and they share it.
  */
 export async function sumInFlightBroadcastRecipients(
   organizationId: string,
@@ -907,14 +925,14 @@ export type SampleRecipient = {
 };
 
 export async function getSampleBroadcastRecipients(
-  organizationId: string,
+  scope: TenantScope,
   channel: Channel,
   filter?: BroadcastRecipientFilter,
   limit = 5,
   dbClient: DbClient = db
 ): Promise<{ contacts: SampleRecipient[]; totalCount: number }> {
   const conditions = await buildRecipientConditions(
-    organizationId,
+    scope,
     channel,
     filter,
     dbClient
@@ -923,12 +941,12 @@ export async function getSampleBroadcastRecipients(
   const whereClause = and(...conditions);
 
   const [[countResult], contacts] = await Promise.all([
-    // biome-ignore lint/plugin: `whereClause` above is built from buildRecipientConditions, which always returns eq(contact.organizationId, organizationId) as its first entry — the plugin can't trace it through the `whereClause` variable.
+    // biome-ignore lint/plugin: `whereClause` above is built from buildRecipientConditions, which always returns inScope(contact, scope) as its first entry — the plugin can't trace it through the `whereClause` variable.
     dbClient
       .select({ count: sql<number>`count(*)::int` })
       .from(contact)
       .where(whereClause),
-    // biome-ignore lint/plugin: `whereClause` above is built from buildRecipientConditions, which always returns eq(contact.organizationId, organizationId) as its first entry — the plugin can't trace it through the `whereClause` variable.
+    // biome-ignore lint/plugin: `whereClause` above is built from buildRecipientConditions, which always returns inScope(contact, scope) as its first entry — the plugin can't trace it through the `whereClause` variable.
     dbClient
       .select({
         id: contact.id,
@@ -952,14 +970,14 @@ export type SampleRecipientWithProperties = SampleRecipient & {
 };
 
 export async function getSampleRecipientsWithProperties(
-  organizationId: string,
+  scope: TenantScope,
   channel: Channel,
   filter?: BroadcastRecipientFilter,
   limit = 50,
   dbClient: DbClient = db
 ): Promise<{ contacts: SampleRecipientWithProperties[]; totalCount: number }> {
   const conditions = await buildRecipientConditions(
-    organizationId,
+    scope,
     channel,
     filter,
     dbClient
@@ -968,12 +986,12 @@ export async function getSampleRecipientsWithProperties(
   const whereClause = and(...conditions);
 
   const [[countResult], contacts] = await Promise.all([
-    // biome-ignore lint/plugin: `whereClause` above is built from buildRecipientConditions, which always returns eq(contact.organizationId, organizationId) as its first entry — the plugin can't trace it through the `whereClause` variable.
+    // biome-ignore lint/plugin: `whereClause` above is built from buildRecipientConditions, which always returns inScope(contact, scope) as its first entry — the plugin can't trace it through the `whereClause` variable.
     dbClient
       .select({ count: sql<number>`count(*)::int` })
       .from(contact)
       .where(whereClause),
-    // biome-ignore lint/plugin: `whereClause` above is built from buildRecipientConditions, which always returns eq(contact.organizationId, organizationId) as its first entry — the plugin can't trace it through the `whereClause` variable.
+    // biome-ignore lint/plugin: `whereClause` above is built from buildRecipientConditions, which always returns inScope(contact, scope) as its first entry — the plugin can't trace it through the `whereClause` variable.
     dbClient
       .select({
         id: contact.id,
@@ -1095,7 +1113,7 @@ export type TopicAudienceCounts = {
  * on one production topic.
  */
 export async function countTopicAudience(
-  organizationId: string,
+  scope: TenantScope,
   topicIds: string[],
   channel: Channel = "email",
   dbClient: DbClient = db
@@ -1117,10 +1135,7 @@ export async function countTopicAudience(
     .from(contactTopic)
     .innerJoin(contact, eq(contact.id, contactTopic.contactId))
     .where(
-      and(
-        inArray(contactTopic.topicId, topicIds),
-        eq(contact.organizationId, organizationId)
-      )
+      and(inArray(contactTopic.topicId, topicIds), inScope(contact, scope))
     )
     .groupBy(contactTopic.topicId);
 
@@ -1138,16 +1153,16 @@ export async function countTopicAudience(
 }
 
 export async function listTopicsWithSubscriberCounts(
-  organizationId: string,
+  scope: TenantScope,
   dbClient: DbClient = db
 ): Promise<TopicWithSubscriberCount[]> {
   const topics = await dbClient.query.topic.findMany({
-    where: (t, { eq: e }) => e(t.organizationId, organizationId),
+    where: inScope(topic, scope),
     columns: { id: true, name: true },
   });
 
   const audience = await countTopicAudience(
-    organizationId,
+    scope,
     topics.map((t) => t.id),
     "email",
     dbClient
@@ -1182,16 +1197,16 @@ export type SegmentSummary = {
  * divergence by construction instead of by synchronisation.
  */
 export async function listSegmentsForBroadcast(
-  organizationId: string,
+  scope: TenantScope,
   dbClient: DbClient = db
 ): Promise<SegmentSummary[]> {
   const segments = await dbClient.query.segment.findMany({
-    where: (s, { eq: e }) => e(s.organizationId, organizationId),
+    where: inScope(segment, scope),
     columns: { id: true, name: true },
   });
 
   const counts = await countRecipientsBySegment(
-    organizationId,
+    scope,
     "email",
     segments.map((s) => s.id),
     dbClient

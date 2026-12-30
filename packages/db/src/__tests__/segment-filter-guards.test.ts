@@ -172,7 +172,7 @@ describe("evaluator fails closed on a condition that compiles to no SQL", () => 
       contactMatchesCondition(
         { select } as never,
         "contact-1",
-        "org-1",
+        { organizationId: "org-1", tenantId: null },
         uncompilable
       )
     ).resolves.toBe(false);
@@ -186,7 +186,7 @@ describe("evaluator fails closed on a condition that compiles to no SQL", () => 
       contactIdsMatchingCondition(
         { select } as never,
         ["contact-1", "contact-2"],
-        "org-1",
+        { organizationId: "org-1", tenantId: null },
         uncompilable
       )
     ).resolves.toEqual([]);
@@ -195,10 +195,15 @@ describe("evaluator fails closed on a condition that compiles to no SQL", () => 
 
   it("an empty condition matches nobody", async () => {
     await expect(
-      contactMatchesCondition(db, "contact-1", "org-1", {
-        logic: "AND",
-        groups: [],
-      })
+      contactMatchesCondition(
+        db,
+        "contact-1",
+        { organizationId: "org-1", tenantId: null },
+        {
+          logic: "AND",
+          groups: [],
+        }
+      )
     ).resolves.toBe(false);
   });
 });

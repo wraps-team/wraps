@@ -6,6 +6,7 @@
  *   DELETE /v1/batch/:id — cancel, status gate, scheduled side-effect, IDOR
  */
 
+import type { TenantScope } from "@wraps/db";
 import { Elysia } from "elysia";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { FULL_ACCESS_PERMISSIONS } from "../services/api-keys";
@@ -18,11 +19,17 @@ const {
 } = vi.hoisted(() => ({
   mockFindBroadcast: vi.fn(),
   mockCountBroadcastSkipped: vi.fn(),
-  mockCancelBroadcast: vi.fn(async (_id: string, _orgId: string) => {}),
+  mockCancelBroadcast: vi.fn(async (_id: string, _scope: TenantScope) => {}),
   mockDeleteBroadcastSchedule: vi.fn(async (_id: string) => {}),
 }));
 
-vi.mock("@wraps/db", () => ({
+vi.mock("@wraps/db", async () => ({
+  // The real helpers, so the code under test builds a real scope.
+  ownScope: (await vi.importActual<typeof import("@wraps/db")>("@wraps/db"))
+    .ownScope,
+  ownScopeForNow: (
+    await vi.importActual<typeof import("@wraps/db")>("@wraps/db")
+  ).ownScopeForNow,
   findBroadcast: mockFindBroadcast,
   countBroadcastSkipped: mockCountBroadcastSkipped,
   cancelBroadcast: mockCancelBroadcast,
@@ -161,10 +168,10 @@ describe("GET /v1/batch/:id", () => {
     expect(body.completedAt).toBeNull();
 
     // Verify the lookup was org-scoped — not just by id
-    expect(mockFindBroadcast).toHaveBeenCalledWith(
-      processingBatch.id,
-      "org-123"
-    );
+    expect(mockFindBroadcast).toHaveBeenCalledWith(processingBatch.id, {
+      organizationId: "org-123",
+      tenantId: null,
+    });
   });
 
   it("returns 404 for a batch that belongs to a different org (IDOR)", async () => {
@@ -179,10 +186,10 @@ describe("GET /v1/batch/:id", () => {
     expect(response.status).toBe(404);
 
     // Verify the lookup used the caller's org, not the attacker's
-    expect(mockFindBroadcast).toHaveBeenCalledWith(
-      "other-orgs-batch-id",
-      "org-123"
-    );
+    expect(mockFindBroadcast).toHaveBeenCalledWith("other-orgs-batch-id", {
+      organizationId: "org-123",
+      tenantId: null,
+    });
   });
 
   it("returns 404 for a batch that does not exist", async () => {
@@ -225,7 +232,10 @@ describe("DELETE /v1/batch/:id (cancel)", () => {
 
     // Verify the cancel was org-scoped
     expect(mockCancelBroadcast).toHaveBeenCalledTimes(1);
-    expect(mockCancelBroadcast).toHaveBeenCalledWith(queuedBatch.id, "org-123");
+    expect(mockCancelBroadcast).toHaveBeenCalledWith(queuedBatch.id, {
+      organizationId: "org-123",
+      tenantId: null,
+    });
 
     // No EventBridge cleanup for a non-scheduled batch
     expect(mockDeleteBroadcastSchedule).not.toHaveBeenCalled();
@@ -254,10 +264,10 @@ describe("DELETE /v1/batch/:id (cancel)", () => {
 
     // DB cancel must happen regardless
     expect(mockCancelBroadcast).toHaveBeenCalledTimes(1);
-    expect(mockCancelBroadcast).toHaveBeenCalledWith(
-      scheduledBatch.id,
-      "org-123"
-    );
+    expect(mockCancelBroadcast).toHaveBeenCalledWith(scheduledBatch.id, {
+      organizationId: "org-123",
+      tenantId: null,
+    });
 
     // Order matters: EventBridge must be cleaned up BEFORE the DB status is updated,
     // so a failed delete doesn't leave a live schedule pointing at a cancelled batch.
@@ -298,10 +308,10 @@ describe("DELETE /v1/batch/:id (cancel)", () => {
     expect(mockDeleteBroadcastSchedule).not.toHaveBeenCalled();
 
     // Verify the lookup was org-scoped
-    expect(mockFindBroadcast).toHaveBeenCalledWith(
-      "other-orgs-batch-id",
-      "org-123"
-    );
+    expect(mockFindBroadcast).toHaveBeenCalledWith("other-orgs-batch-id", {
+      organizationId: "org-123",
+      tenantId: null,
+    });
   });
 
   it("returns 400 when cancelling a completed batch (status gate)", async () => {

@@ -119,11 +119,15 @@ describe("Repository: contact-event analytics boundary", () => {
 
   it("countContactEventsInPeriod: NY=1, UTC=2", async () => {
     const ny = await countContactEventsInPeriod(
-      orgId,
+      { organizationId: orgId, tenantId: null },
       startDateStr,
       "America/New_York"
     );
-    const utc = await countContactEventsInPeriod(orgId, startDateStr, "UTC");
+    const utc = await countContactEventsInPeriod(
+      { organizationId: orgId, tenantId: null },
+      startDateStr,
+      "UTC"
+    );
 
     expect(ny).toBe(1);
     expect(utc).toBe(2);
@@ -131,11 +135,15 @@ describe("Repository: contact-event analytics boundary", () => {
 
   it("countActiveContactsWithEvents: NY=1, UTC=2", async () => {
     const ny = await countActiveContactsWithEvents(
-      orgId,
+      { organizationId: orgId, tenantId: null },
       startDateStr,
       "America/New_York"
     );
-    const utc = await countActiveContactsWithEvents(orgId, startDateStr, "UTC");
+    const utc = await countActiveContactsWithEvents(
+      { organizationId: orgId, tenantId: null },
+      startDateStr,
+      "UTC"
+    );
 
     expect(ny).toBe(1);
     expect(utc).toBe(2);
@@ -143,11 +151,15 @@ describe("Repository: contact-event analytics boundary", () => {
 
   it("getDailyContactEventCounts: NY=[{2026-01-15:1}], UTC=[{2026-01-15:2}], ascending", async () => {
     const ny = await getDailyContactEventCounts(
-      orgId,
+      { organizationId: orgId, tenantId: null },
       startDateStr,
       "America/New_York"
     );
-    const utc = await getDailyContactEventCounts(orgId, startDateStr, "UTC");
+    const utc = await getDailyContactEventCounts(
+      { organizationId: orgId, tenantId: null },
+      startDateStr,
+      "UTC"
+    );
 
     expect(ny).toEqual([{ date: "2026-01-15", count: 1 }]);
     expect(utc).toEqual([{ date: "2026-01-15", count: 2 }]);
@@ -155,12 +167,17 @@ describe("Repository: contact-event analytics boundary", () => {
 
   it("getTopContactEventNames: NY=[{signup:1}], UTC=[{signup:2}]", async () => {
     const ny = await getTopContactEventNames(
-      orgId,
+      { organizationId: orgId, tenantId: null },
       startDateStr,
       "America/New_York",
       10
     );
-    const utc = await getTopContactEventNames(orgId, startDateStr, "UTC", 10);
+    const utc = await getTopContactEventNames(
+      { organizationId: orgId, tenantId: null },
+      startDateStr,
+      "UTC",
+      10
+    );
 
     expect(ny).toEqual([{ name: "signup", count: 1 }]);
     expect(utc).toEqual([{ name: "signup", count: 2 }]);
@@ -173,7 +190,7 @@ describe("Repository: contact-event analytics boundary", () => {
   // ever runs. See the fixture comment above for the by-hand arithmetic.
   it("countContactEventsInPeriod: Kiritimati (UTC+14)=3", async () => {
     const kiritimati = await countContactEventsInPeriod(
-      orgId,
+      { organizationId: orgId, tenantId: null },
       startDateStr,
       "Pacific/Kiritimati"
     );
@@ -183,7 +200,7 @@ describe("Repository: contact-event analytics boundary", () => {
 
   it("countActiveContactsWithEvents: Kiritimati (UTC+14)=3", async () => {
     const kiritimati = await countActiveContactsWithEvents(
-      orgId,
+      { organizationId: orgId, tenantId: null },
       startDateStr,
       "Pacific/Kiritimati"
     );
@@ -193,7 +210,7 @@ describe("Repository: contact-event analytics boundary", () => {
 
   it("getDailyContactEventCounts: Kiritimati (UTC+14)=[{2026-01-15:2},{2026-01-16:1}]", async () => {
     const kiritimati = await getDailyContactEventCounts(
-      orgId,
+      { organizationId: orgId, tenantId: null },
       startDateStr,
       "Pacific/Kiritimati"
     );
@@ -206,7 +223,7 @@ describe("Repository: contact-event analytics boundary", () => {
 
   it("getTopContactEventNames: Kiritimati (UTC+14)=[{signup:2},{purchase:1}]", async () => {
     const kiritimati = await getTopContactEventNames(
-      orgId,
+      { organizationId: orgId, tenantId: null },
       startDateStr,
       "Pacific/Kiritimati",
       10

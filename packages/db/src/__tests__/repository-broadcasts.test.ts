@@ -69,7 +69,7 @@ describe("Repository: getSampleRecipientsWithProperties", () => {
 
   it("includes the properties field for each contact", async () => {
     const { contacts } = await getSampleRecipientsWithProperties(
-      orgId,
+      { organizationId: orgId, tenantId: null },
       "email"
     );
 
@@ -85,7 +85,7 @@ describe("Repository: getSampleRecipientsWithProperties", () => {
 
   it("includes jobTitle, which broadcast variable mappings can target", async () => {
     const { contacts } = await getSampleRecipientsWithProperties(
-      orgId,
+      { organizationId: orgId, tenantId: null },
       "email"
     );
 
@@ -96,7 +96,7 @@ describe("Repository: getSampleRecipientsWithProperties", () => {
 
   it("returns contacts with empty properties as empty object", async () => {
     const { contacts } = await getSampleRecipientsWithProperties(
-      orgId,
+      { organizationId: orgId, tenantId: null },
       "email"
     );
 
@@ -107,7 +107,7 @@ describe("Repository: getSampleRecipientsWithProperties", () => {
 
   it("returns totalCount matching the full audience size", async () => {
     const { totalCount } = await getSampleRecipientsWithProperties(
-      orgId,
+      { organizationId: orgId, tenantId: null },
       "email"
     );
 
@@ -116,7 +116,7 @@ describe("Repository: getSampleRecipientsWithProperties", () => {
 
   it("respects the limit parameter", async () => {
     const { contacts } = await getSampleRecipientsWithProperties(
-      orgId,
+      { organizationId: orgId, tenantId: null },
       "email",
       undefined,
       1
@@ -248,32 +248,49 @@ describe("Repository: countBroadcastRecipients fails closed on bad segments", ()
   it("counts the whole audience when no segment filter is applied", async () => {
     // Guards the test itself: proves 0 below is the segment clause working,
     // not an empty fixture.
-    expect(await countBroadcastRecipients(badOrgId, "email")).toBe(3);
+    expect(
+      await countBroadcastRecipients(
+        { organizationId: badOrgId, tenantId: null },
+        "email"
+      )
+    ).toBe(3);
   });
 
   it("counts nobody when the segment condition uses an unknown field", async () => {
-    const count = await countBroadcastRecipients(badOrgId, "email", {
-      audienceType: "segment",
-      segmentId: unknownFieldSegmentId,
-    });
+    const count = await countBroadcastRecipients(
+      { organizationId: badOrgId, tenantId: null },
+      "email",
+      {
+        audienceType: "segment",
+        segmentId: unknownFieldSegmentId,
+      }
+    );
 
     expect(count).toBe(0);
   });
 
   it("counts nobody when a partition filter is out of range", async () => {
-    const count = await countBroadcastRecipients(badOrgId, "email", {
-      audienceType: "segment",
-      segmentId: badBucketSegmentId,
-    });
+    const count = await countBroadcastRecipients(
+      { organizationId: badOrgId, tenantId: null },
+      "email",
+      {
+        audienceType: "segment",
+        segmentId: badBucketSegmentId,
+      }
+    );
 
     expect(count).toBe(0);
   });
 
   it("counts nobody when the segment has been deleted", async () => {
-    const count = await countBroadcastRecipients(badOrgId, "email", {
-      audienceType: "segment",
-      segmentId: `repo-bc-seg-missing-${crypto.randomUUID().slice(0, 8)}`,
-    });
+    const count = await countBroadcastRecipients(
+      { organizationId: badOrgId, tenantId: null },
+      "email",
+      {
+        audienceType: "segment",
+        segmentId: `repo-bc-seg-missing-${crypto.randomUUID().slice(0, 8)}`,
+      }
+    );
 
     expect(count).toBe(0);
   });
@@ -283,39 +300,70 @@ describe("Repository: countBroadcastRecipients fails closed on bad segments", ()
     // buckets they can all hash into one. The invariant that holds regardless
     // of distribution is that the partitions sum to the whole audience.
     const [first, second] = await Promise.all([
-      countBroadcastRecipients(badOrgId, "email", {
-        audienceType: "segment",
-        segmentId: goodSegmentId,
-      }),
-      countBroadcastRecipients(badOrgId, "email", {
-        audienceType: "segment",
-        segmentId: goodSegmentIdB,
-      }),
+      countBroadcastRecipients(
+        { organizationId: badOrgId, tenantId: null },
+        "email",
+        {
+          audienceType: "segment",
+          segmentId: goodSegmentId,
+        }
+      ),
+      countBroadcastRecipients(
+        { organizationId: badOrgId, tenantId: null },
+        "email",
+        {
+          audienceType: "segment",
+          segmentId: goodSegmentIdB,
+        }
+      ),
     ]);
 
     expect(first + second).toBe(3);
   });
 
   it("reports why an unusable segment matched nobody", async () => {
-    expect(await checkSegmentUsable(badOrgId, unknownFieldSegmentId)).toBe(
-      "no-valid-filters"
-    );
-    expect(await checkSegmentUsable(badOrgId, badBucketSegmentId)).toBe(
-      "no-valid-filters"
-    );
-    expect(await checkSegmentUsable(badOrgId, goodSegmentId)).toBe("ok");
-    expect(await checkSegmentUsable(badOrgId, "no-such-segment")).toBe(
-      "missing"
-    );
+    expect(
+      await checkSegmentUsable(
+        { organizationId: badOrgId, tenantId: null },
+        unknownFieldSegmentId
+      )
+    ).toBe("no-valid-filters");
+    expect(
+      await checkSegmentUsable(
+        { organizationId: badOrgId, tenantId: null },
+        badBucketSegmentId
+      )
+    ).toBe("no-valid-filters");
+    expect(
+      await checkSegmentUsable(
+        { organizationId: badOrgId, tenantId: null },
+        goodSegmentId
+      )
+    ).toBe("ok");
+    expect(
+      await checkSegmentUsable(
+        { organizationId: badOrgId, tenantId: null },
+        "no-such-segment"
+      )
+    ).toBe("missing");
   });
 
   it("does not treat another org's segment as usable", async () => {
-    expect(await checkSegmentUsable(orgId, goodSegmentId)).toBe("missing");
+    expect(
+      await checkSegmentUsable(
+        { organizationId: orgId, tenantId: null },
+        goodSegmentId
+      )
+    ).toBe("missing");
 
-    const count = await countBroadcastRecipients(orgId, "email", {
-      audienceType: "segment",
-      segmentId: goodSegmentId,
-    });
+    const count = await countBroadcastRecipients(
+      { organizationId: orgId, tenantId: null },
+      "email",
+      {
+        audienceType: "segment",
+        segmentId: goodSegmentId,
+      }
+    );
 
     expect(count).toBe(0);
   });
@@ -491,7 +539,7 @@ describe("Repository: listBroadcastRecipients", () => {
   it("filters to failures", async () => {
     const { rows, total } = await listBroadcastRecipients(
       recipBatchId,
-      recipOrgId,
+      { organizationId: recipOrgId, tenantId: null },
       { status: "failed" }
     );
 
@@ -501,9 +549,13 @@ describe("Repository: listBroadcastRecipients", () => {
   });
 
   it("returns the error and bounce fields with their exact seeded values", async () => {
-    const { rows } = await listBroadcastRecipients(recipBatchId, recipOrgId, {
-      status: "failed",
-    });
+    const { rows } = await listBroadcastRecipients(
+      recipBatchId,
+      { organizationId: recipOrgId, tenantId: null },
+      {
+        status: "failed",
+      }
+    );
 
     const row = rows.find((r) => r.recipient === "failed1@example.com");
     expect(row).toBeDefined();
@@ -513,10 +565,10 @@ describe("Repository: listBroadcastRecipients", () => {
   });
 
   it("never returns another org's row for the same batchSendId (IDOR guard)", async () => {
-    const { rows, total } = await listBroadcastRecipients(
-      recipBatchId,
-      recipOrgId
-    );
+    const { rows, total } = await listBroadcastRecipients(recipBatchId, {
+      organizationId: recipOrgId,
+      tenantId: null,
+    });
 
     expect(total).toBe(5);
     expect(rows.some((r) => r.id === crossOrgRowId)).toBe(false);
@@ -533,14 +585,22 @@ describe("Repository: listBroadcastRecipients", () => {
   });
 
   it("paginates with limit/offset and a stable total", async () => {
-    const firstPage = await listBroadcastRecipients(recipBatchId, recipOrgId, {
-      limit: 2,
-      offset: 0,
-    });
-    const secondPage = await listBroadcastRecipients(recipBatchId, recipOrgId, {
-      limit: 2,
-      offset: 2,
-    });
+    const firstPage = await listBroadcastRecipients(
+      recipBatchId,
+      { organizationId: recipOrgId, tenantId: null },
+      {
+        limit: 2,
+        offset: 0,
+      }
+    );
+    const secondPage = await listBroadcastRecipients(
+      recipBatchId,
+      { organizationId: recipOrgId, tenantId: null },
+      {
+        limit: 2,
+        offset: 2,
+      }
+    );
 
     expect(secondPage.rows).toHaveLength(2);
     expect(secondPage.total).toBe(5);
@@ -553,10 +613,10 @@ describe("Repository: listBroadcastRecipients", () => {
   });
 
   it("returns everything for the batch when unfiltered", async () => {
-    const { rows, total } = await listBroadcastRecipients(
-      recipBatchId,
-      recipOrgId
-    );
+    const { rows, total } = await listBroadcastRecipients(recipBatchId, {
+      organizationId: recipOrgId,
+      tenantId: null,
+    });
 
     expect(total).toBe(5);
     expect(rows).toHaveLength(5);
@@ -714,18 +774,27 @@ describe("Repository: listBroadcasts", () => {
   });
 
   it("total is the unfiltered count, not the page size", async () => {
-    const { batches, total } = await listBroadcasts(listOrgId, {
-      page: 1,
-      pageSize: 2,
-    });
+    const { batches, total } = await listBroadcasts(
+      { organizationId: listOrgId, tenantId: null },
+      {
+        page: 1,
+        pageSize: 2,
+      }
+    );
 
     expect(batches).toHaveLength(2);
     expect(total).toBe(5);
   });
 
   it("page 2 returns different rows than page 1", async () => {
-    const page1 = await listBroadcasts(listOrgId, { page: 1, pageSize: 2 });
-    const page2 = await listBroadcasts(listOrgId, { page: 2, pageSize: 2 });
+    const page1 = await listBroadcasts(
+      { organizationId: listOrgId, tenantId: null },
+      { page: 1, pageSize: 2 }
+    );
+    const page2 = await listBroadcasts(
+      { organizationId: listOrgId, tenantId: null },
+      { page: 2, pageSize: 2 }
+    );
 
     const page1Ids = new Set(page1.batches.map((b) => b.id));
     for (const b of page2.batches) {
@@ -734,18 +803,24 @@ describe("Repository: listBroadcasts", () => {
   });
 
   it("search matches on name", async () => {
-    const { batches, total } = await listBroadcasts(listOrgId, {
-      search: "Spring Sale",
-    });
+    const { batches, total } = await listBroadcasts(
+      { organizationId: listOrgId, tenantId: null },
+      {
+        search: "Spring Sale",
+      }
+    );
 
     expect(total).toBe(1);
     expect(batches.map((b) => b.id)).toEqual([batch1Id]);
   });
 
   it("search matches on subject", async () => {
-    const { batches, total } = await listBroadcasts(listOrgId, {
-      search: "Announcing our",
-    });
+    const { batches, total } = await listBroadcasts(
+      { organizationId: listOrgId, tenantId: null },
+      {
+        search: "Announcing our",
+      }
+    );
 
     expect(total).toBe(1);
     expect(batches.map((b) => b.id)).toEqual([batch3Id]);
@@ -755,9 +830,12 @@ describe("Repository: listBroadcasts", () => {
     // "Product" matches batch3's and batch4's names only — asserting a count
     // strictly between 0 and the org's full 5 rows is the guard against a
     // count query that silently ignores the search filter.
-    const { batches, total } = await listBroadcasts(listOrgId, {
-      search: "Product",
-    });
+    const { batches, total } = await listBroadcasts(
+      { organizationId: listOrgId, tenantId: null },
+      {
+        search: "Product",
+      }
+    );
 
     expect(total).toBe(2);
     expect(batches).toHaveLength(2);
@@ -767,28 +845,37 @@ describe("Repository: listBroadcasts", () => {
   });
 
   it("status filter composes with search", async () => {
-    const { batches, total } = await listBroadcasts(listOrgId, {
-      search: "Product",
-      status: "draft",
-    });
+    const { batches, total } = await listBroadcasts(
+      { organizationId: listOrgId, tenantId: null },
+      {
+        search: "Product",
+        status: "draft",
+      }
+    );
 
     expect(total).toBe(1);
     expect(batches.map((b) => b.id)).toEqual([batch3Id]);
   });
 
   it("search is org-scoped — a matching row in another org is excluded", async () => {
-    const { batches, total } = await listBroadcasts(listOrgId, {
-      search: "Spring Sale",
-    });
+    const { batches, total } = await listBroadcasts(
+      { organizationId: listOrgId, tenantId: null },
+      {
+        search: "Spring Sale",
+      }
+    );
 
     expect(total).toBe(1);
     expect(batches.some((b) => b.id === crossRowId)).toBe(false);
   });
 
   it("escapes % and _ in the search term instead of treating them as SQL wildcards", async () => {
-    const { batches, total } = await listBroadcasts(listEscapeOrgId, {
-      search: "50%_off",
-    });
+    const { batches, total } = await listBroadcasts(
+      { organizationId: listEscapeOrgId, tenantId: null },
+      {
+        search: "50%_off",
+      }
+    );
 
     expect(total).toBe(1);
     expect(batches.map((b) => b.id)).toEqual([escTargetId]);
@@ -1034,7 +1121,7 @@ describe("Repository: cancelBroadcast org scope", () => {
   });
 
   it("cancelBroadcast with another org's id leaves that row unchanged", async () => {
-    await cancelBroadcast(batchB, orgA);
+    await cancelBroadcast(batchB, { organizationId: orgA, tenantId: null });
 
     const row = await readBatch(batchB);
     expect(row?.status).toBe("scheduled");
@@ -1042,7 +1129,7 @@ describe("Repository: cancelBroadcast org scope", () => {
   });
 
   it("cancelBroadcast cancels only the named row in the caller's org", async () => {
-    await cancelBroadcast(batchA, orgA);
+    await cancelBroadcast(batchA, { organizationId: orgA, tenantId: null });
 
     expect((await readBatch(batchA))?.status).toBe("cancelled");
     expect((await readBatch(batchA2))?.status).toBe("scheduled");
@@ -1211,7 +1298,7 @@ describe("Repository: broadcast send outcomes count skipped rows", () => {
   it("listBroadcastRecipients filters to skipped rows and returns their error", async () => {
     const { rows, total } = await listBroadcastRecipients(
       batchWithSkips,
-      outOrgId,
+      { organizationId: outOrgId, tenantId: null },
       { status: "skipped" }
     );
 

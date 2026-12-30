@@ -10,6 +10,7 @@ import {
   getTopContactEventNames,
   listContactEvents,
   listDistinctEventNames,
+  ownScope,
 } from "@wraps/db";
 import type {
   EventWithContact,
@@ -45,7 +46,7 @@ export const listEvents = orgAction(
   ): Promise<ListEventsResult> => {
     const { page = 1, pageSize = 50, ...filters } = options;
     const { events, total } = await listContactEvents(
-      organizationId,
+      ownScope(organizationId),
       filters as EventFilters,
       { page, pageSize }
     );
@@ -73,7 +74,7 @@ export const getEvent = orgAction(
     eventId: string,
     organizationId: string
   ): Promise<GetEventResult> => {
-    const event = await getContactEvent(eventId, organizationId);
+    const event = await getContactEvent(eventId, ownScope(organizationId));
 
     if (!event) {
       return { success: false, error: "Event not found" };
@@ -95,7 +96,7 @@ export const getEventNames = orgAction(
     onError: "Failed to fetch event names",
   },
   async (ctx, organizationId: string): Promise<GetEventNamesResult> => {
-    const eventNames = await listDistinctEventNames(organizationId);
+    const eventNames = await listDistinctEventNames(ownScope(organizationId));
 
     return { success: true, eventNames };
   }
@@ -157,11 +158,11 @@ export const getEventAnalytics = orgAction(
       dailyEventsData,
       topEventNamesData,
     ] = await Promise.all([
-      countAllContactEvents(organizationId),
-      countContactEventsInPeriod(organizationId, startStr, tz),
-      countActiveContactsWithEvents(organizationId, startStr, tz),
-      getDailyContactEventCounts(organizationId, startStr, tz),
-      getTopContactEventNames(organizationId, startStr, tz, 5),
+      countAllContactEvents(ownScope(organizationId)),
+      countContactEventsInPeriod(ownScope(organizationId), startStr, tz),
+      countActiveContactsWithEvents(ownScope(organizationId), startStr, tz),
+      getDailyContactEventCounts(ownScope(organizationId), startStr, tz),
+      getTopContactEventNames(ownScope(organizationId), startStr, tz, 5),
     ]);
 
     const avgEventsPerContact =

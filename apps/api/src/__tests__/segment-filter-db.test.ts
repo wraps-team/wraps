@@ -100,7 +100,7 @@ describe("contactIdsMatchingCondition — list operators (real DB)", () => {
     const matched = await contactIdsMatchingCondition(
       db,
       allIds,
-      fx.ids.org,
+      { organizationId: fx.ids.org, tenantId: null },
       condition("properties.tier", "inList", ["gold", "silver"])
     );
     expect(matched.sort()).toEqual([cId.gold, cId.silver].sort());
@@ -110,7 +110,7 @@ describe("contactIdsMatchingCondition — list operators (real DB)", () => {
     const matched = await contactIdsMatchingCondition(
       db,
       allIds,
-      fx.ids.org,
+      { organizationId: fx.ids.org, tenantId: null },
       condition("properties.tier", "notInList", ["gold"])
     );
     expect(matched.sort()).toEqual([cId.silver, cId.bronze].sort());
@@ -120,7 +120,7 @@ describe("contactIdsMatchingCondition — list operators (real DB)", () => {
     const matched = await contactIdsMatchingCondition(
       db,
       allIds,
-      fx.ids.org,
+      { organizationId: fx.ids.org, tenantId: null },
       condition("status", "inList", ["unsubscribed"])
     );
     expect(matched).toEqual([cId.bronze]);
@@ -130,7 +130,7 @@ describe("contactIdsMatchingCondition — list operators (real DB)", () => {
     const matched = await contactIdsMatchingCondition(
       db,
       allIds,
-      fx.ids.org,
+      { organizationId: fx.ids.org, tenantId: null },
       condition("status", "notInList", ["unsubscribed"])
     );
     expect(matched.sort()).toEqual([cId.gold, cId.silver].sort());
@@ -140,7 +140,7 @@ describe("contactIdsMatchingCondition — list operators (real DB)", () => {
     const matched = await contactIdsMatchingCondition(
       db,
       allIds,
-      fx.ids.org,
+      { organizationId: fx.ids.org, tenantId: null },
       condition("properties.tier", "inList", ["bronze"])
     );
     expect(matched).toEqual([cId.bronze]);

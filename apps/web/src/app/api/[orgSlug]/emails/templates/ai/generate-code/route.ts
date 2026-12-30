@@ -4,6 +4,7 @@ import {
   brandKit,
   db,
   findUnresolvedReference,
+  ownScope,
   template,
   templateVariable,
 } from "@wraps/db";
@@ -214,7 +215,7 @@ export async function POST(request: Request, context: RouteContext) {
         // doesn't have is left out of the log instead of refused.
         const unresolved = await findUnresolvedReference(
           [{ kind: "template", ids: [templateId] }],
-          orgWithMembership.id
+          ownScope(orgWithMembership.id)
         ).catch((err) => {
           log.error({ err }, "Failed to look up the template of an AI request");
           return "Template not found";

@@ -10,6 +10,7 @@ import {
   eq,
   findContactByEmailHash,
   hashContactValue,
+  ownScope,
   type ProblemSendRow,
   queryAddressProblemSends,
   queryAddressSendTotals,
@@ -306,7 +307,10 @@ export const getAddressDetail = orgAction(
       const [totals, problemRows, contactMatch] = await Promise.all([
         queryAddressSendTotals({ organizationId, address }),
         queryAddressProblemSends({ organizationId, address }),
-        findContactByEmailHash(hashContactValue(address), organizationId),
+        findContactByEmailHash(
+          hashContactValue(address),
+          ownScope(organizationId)
+        ),
       ]);
       const contactSummary = contactMatch
         ? await loadContact(organizationId, contactMatch.id)

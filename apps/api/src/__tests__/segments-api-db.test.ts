@@ -174,6 +174,7 @@ describe("cross-org 404", () => {
   it("GET /:id, PATCH /:id, and DELETE /:id all 404 for another org's segment", async () => {
     const foreign = await insertSegment({
       organizationId: ids.otherOrg,
+      tenantId: null,
       name: "Foreign Segment",
       condition: basicCondition,
     });
@@ -215,11 +216,13 @@ describe("GET /v1/segments — list", () => {
   it("returns only this org's segments", async () => {
     await insertSegment({
       organizationId: ids.org,
+      tenantId: null,
       name: "Mine",
       condition: basicCondition,
     });
     await insertSegment({
       organizationId: ids.otherOrg,
+      tenantId: null,
       name: "Not Mine",
       condition: basicCondition,
     });
@@ -240,6 +243,7 @@ describe("GET /v1/segments — list", () => {
   it("never returns createdBy on any response", async () => {
     const created = await insertSegment({
       organizationId: ids.org,
+      tenantId: null,
       name: "No CreatedBy Here",
       condition: basicCondition,
       createdBy: ids.user,
@@ -275,6 +279,7 @@ describe("GET /v1/segments — list", () => {
     // Deliberately wrong stored column — the response must not echo this.
     const created = await insertSegment({
       organizationId: ids.org,
+      tenantId: null,
       name: "Live Count Segment",
       condition: basicCondition,
       memberCount: 9999,
@@ -341,6 +346,7 @@ describe("DELETE /v1/segments/:id", () => {
   it("refuses with 409 when a scheduled/queued/processing batch targets it, and keeps the row", async () => {
     const created = await insertSegment({
       organizationId: ids.org,
+      tenantId: null,
       name: "Targeted By A Live Send",
       condition: basicCondition,
     });
@@ -369,6 +375,7 @@ describe("DELETE /v1/segments/:id", () => {
   it("succeeds when unreferenced, and the row is gone", async () => {
     const created = await insertSegment({
       organizationId: ids.org,
+      tenantId: null,
       name: "Safe To Delete",
       condition: basicCondition,
     });
@@ -393,6 +400,7 @@ describe("DELETE /v1/segments/:id", () => {
   it("still allows delete when the only referencing batch is completed", async () => {
     const created = await insertSegment({
       organizationId: ids.org,
+      tenantId: null,
       name: "Referenced By A Finished Send",
       condition: basicCondition,
     });

@@ -25,6 +25,7 @@ import {
   db,
   eq,
   hashContactValue,
+  ownScope,
   suppressContactByEmailWithChange,
   unsuppressContactByEmailWithChange,
   user,
@@ -203,7 +204,10 @@ async function addOne(
       current.address.reason === "COMPLAINT")
   ) {
     // SES already has it, but the contact may not. Idempotent.
-    const write = await suppressContactByEmailWithChange(organizationId, email);
+    const write = await suppressContactByEmailWithChange(
+      ownScope(organizationId),
+      email
+    );
     return {
       ok: true,
       email,
@@ -219,7 +223,10 @@ async function addOne(
   }
 
   // Broadcasts choose recipients from the contact's status, not the SES list.
-  const write = await suppressContactByEmailWithChange(organizationId, email);
+  const write = await suppressContactByEmailWithChange(
+    ownScope(organizationId),
+    email
+  );
   const contactSuppressed = write.changed;
 
   try {
@@ -677,7 +684,7 @@ export const suppressionsRoutes = createAuthenticatedRoutes("/v1/suppressions")
       let restored: ContactEmailStatusWrite;
       try {
         restored = await unsuppressContactByEmailWithChange(
-          organizationId,
+          ownScope(organizationId),
           email
         );
       } catch (error) {

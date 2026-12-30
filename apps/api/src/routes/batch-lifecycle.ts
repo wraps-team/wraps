@@ -19,6 +19,7 @@ import {
   findBroadcastStatus,
   findBroadcastWithMeta,
   findUnresolvedReference,
+  ownScope,
   updateDraftBroadcast,
 } from "@wraps/db";
 import { t } from "elysia";
@@ -200,7 +201,10 @@ export const batchLifecycleRoutes = createAuthenticatedRoutes("/v1/batch")
       const { params, set } = ctx;
       const authContext = getAuth(ctx);
 
-      const batch = await findBroadcast(params.id, authContext.organizationId);
+      const batch = await findBroadcast(
+        params.id,
+        ownScope(authContext.organizationId)
+      );
 
       if (!batch) {
         set.status = 404;
@@ -263,7 +267,7 @@ export const batchLifecycleRoutes = createAuthenticatedRoutes("/v1/batch")
 
       const source = await findBroadcastWithMeta(
         params.id,
-        authContext.organizationId
+        ownScope(authContext.organizationId)
       );
       if (!source) {
         set.status = 404;
@@ -280,7 +284,7 @@ export const batchLifecycleRoutes = createAuthenticatedRoutes("/v1/batch")
           async (tx) => {
             const inserted = await duplicateBroadcast(
               source,
-              authContext.organizationId,
+              ownScope(authContext.organizationId),
               gate.userId,
               tx
             );
@@ -337,7 +341,7 @@ export const batchLifecycleRoutes = createAuthenticatedRoutes("/v1/batch")
 
       const orgId = authContext.organizationId;
 
-      const existing = await findBroadcastStatus(params.id, orgId);
+      const existing = await findBroadcastStatus(params.id, ownScope(orgId));
       if (!existing) {
         set.status = 404;
         return { error: "Broadcast not found" };
@@ -380,7 +384,7 @@ export const batchLifecycleRoutes = createAuthenticatedRoutes("/v1/batch")
       // Audience or schedule is changing: apply the same entitlements as
       // create and promote, on the audience the draft will now target.
       if (body.audienceType !== undefined || body.scheduledFor !== undefined) {
-        const current = await findBroadcast(params.id, orgId);
+        const current = await findBroadcast(params.id, ownScope(orgId));
         const entitlement = checkBroadcastEntitlements(authContext.planId, {
           audienceType: (body.audienceType ?? current?.audienceType ?? "all") as
             | "all"
@@ -408,7 +412,7 @@ export const batchLifecycleRoutes = createAuthenticatedRoutes("/v1/batch")
           { kind: "topic", ids: [body.topicId] },
           { kind: "template", ids: [body.templateId] },
         ],
-        orgId
+        ownScope(orgId)
       );
       if (unresolved) {
         set.status = 404;
@@ -475,7 +479,7 @@ export const batchLifecycleRoutes = createAuthenticatedRoutes("/v1/batch")
       await withBatchAudit(
         orgId,
         { userId: gate.userId, request: ctx.request },
-        (tx) => updateDraftBroadcast(params.id, orgId, update, tx),
+        (tx) => updateDraftBroadcast(params.id, ownScope(orgId), update, tx),
         () => ({
           action: "broadcast.draft_updated",
           resourceId: params.id,
@@ -483,7 +487,7 @@ export const batchLifecycleRoutes = createAuthenticatedRoutes("/v1/batch")
         })
       );
 
-      const row = await findBroadcast(params.id, orgId);
+      const row = await findBroadcast(params.id, ownScope(orgId));
       if (!row) {
         set.status = 404;
         return { error: "Draft not found" };

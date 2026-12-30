@@ -46,7 +46,7 @@ describe("contactMatchesCondition", () => {
     const result = await contactMatchesCondition(
       mocks.db,
       "contact-1",
-      "org-1",
+      { organizationId: "org-1", tenantId: null },
       condition
     );
 
@@ -69,7 +69,7 @@ describe("contactMatchesCondition", () => {
     const result = await contactMatchesCondition(
       mocks.db,
       "contact-2",
-      "org-1",
+      { organizationId: "org-1", tenantId: null },
       condition
     );
 
@@ -85,7 +85,7 @@ describe("contactMatchesCondition", () => {
     const result = await contactMatchesCondition(
       mocks.db,
       "contact-1",
-      "org-1",
+      { organizationId: "org-1", tenantId: null },
       condition
     );
 
@@ -108,7 +108,7 @@ describe("contactMatchesCondition", () => {
     const result = await contactMatchesCondition(
       mocks.db,
       "contact-1",
-      "org-1",
+      { organizationId: "org-1", tenantId: null },
       condition
     );
 
@@ -142,7 +142,7 @@ describe("contactIdsMatchingCondition", () => {
     const result = await contactIdsMatchingCondition(
       mocks.db,
       ["contact-1", "contact-2", "contact-3"],
-      "org-1",
+      { organizationId: "org-1", tenantId: null },
       condition
     );
 
@@ -164,7 +164,7 @@ describe("contactIdsMatchingCondition", () => {
     const result = await contactIdsMatchingCondition(
       mocks.db,
       ["contact-1", "contact-2"],
-      "org-1",
+      { organizationId: "org-1", tenantId: null },
       condition
     );
 
@@ -180,7 +180,7 @@ describe("contactIdsMatchingCondition", () => {
     const result = await contactIdsMatchingCondition(
       mocks.db,
       ["contact-1", "contact-2", "contact-3"],
-      "org-1",
+      { organizationId: "org-1", tenantId: null },
       condition
     );
 
@@ -201,7 +201,7 @@ describe("contactIdsMatchingCondition", () => {
     const result = await contactIdsMatchingCondition(
       mocks.db,
       [],
-      "org-1",
+      { organizationId: "org-1", tenantId: null },
       condition
     );
 

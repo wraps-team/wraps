@@ -5,6 +5,7 @@ import {
   findContactByEmailHash,
   findContactsByEmailHashes,
   insertContact,
+  ownScope,
 } from "@wraps/db";
 import { trackContactsImported } from "@/lib/activation-tracking";
 import { checkContactLimit } from "@/lib/plan-limits";
@@ -82,7 +83,7 @@ export const bulkCreateContactsFromEmails = orgAction(
       const emailHashValue = hashEmail(email);
       const existing = await findContactByEmailHash(
         emailHashValue,
-        organizationId
+        ownScope(organizationId)
       );
       if (existing) {
         skipped++;
@@ -100,6 +101,7 @@ export const bulkCreateContactsFromEmails = orgAction(
             const result = await insertContact(
               {
                 organizationId,
+                tenantId: null,
                 email,
                 emailHash,
                 emailStatus: "active",
@@ -173,7 +175,7 @@ export const checkExistingContacts = orgAction(
 
     // Find existing contacts by email hash
     const existingContacts = await findContactsByEmailHashes(
-      organizationId,
+      ownScope(organizationId),
       emailHashes
     );
 
@@ -214,7 +216,7 @@ export const bulkDeleteContacts = orgAction(
     // Delete contacts + write audit log in one transaction
     await ctx.audited(
       async (tx) => {
-        await dbBulkDeleteContacts(contactIds, organizationId, tx);
+        await dbBulkDeleteContacts(contactIds, ownScope(organizationId), tx);
         return { count: contactIds.length };
       },
       (r) => ({

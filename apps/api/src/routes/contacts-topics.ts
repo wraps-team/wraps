@@ -10,6 +10,7 @@ import {
   db,
   eq,
   fetchTopicsForSubscription,
+  ownScope,
   resolveTopicSlugs,
   topic,
 } from "@wraps/db";
@@ -79,7 +80,7 @@ export const contactsTopicsRoutes = createAuthenticatedRoutes("/v1/contacts")
       if (body.topicSlugs && body.topicSlugs.length > 0) {
         const resolvedIds = await resolveTopicSlugs(
           body.topicSlugs,
-          authContext.organizationId
+          ownScope(authContext.organizationId)
         );
         topicIds = [...topicIds, ...resolvedIds];
       }
@@ -129,7 +130,7 @@ export const contactsTopicsRoutes = createAuthenticatedRoutes("/v1/contacts")
         // Get topic info to check for double opt-in (org-scoped helper)
         const topicInfos = await fetchTopicsForSubscription(
           topicIds,
-          authContext.organizationId
+          ownScope(authContext.organizationId)
         );
 
         const topicMap = new Map(topicInfos.map((t) => [t.id, t]));

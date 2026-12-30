@@ -6,6 +6,7 @@ import {
   CONTACT_UPDATED_FIELDS,
   type ContactSort,
   type ContactSortField,
+  type ContactUpdate,
   type ContactUpdatedField,
   deleteContact as dbDeleteContact,
   fetchTopicsForSubscription,
@@ -16,6 +17,7 @@ import {
   type InsertContactData,
   insertContact,
   listContactsWithRelations,
+  ownScope,
   subscribeContactToTopicsOnCreate,
   updateContactFields,
 } from "@wraps/db";
@@ -152,7 +154,7 @@ export const listContacts = orgAction(
     } = options;
 
     const { contacts, total } = await listContactsWithRelations(
-      organizationId,
+      ownScope(organizationId),
       { emailStatus, status, search },
       { page, pageSize },
       topicId,
@@ -237,7 +239,10 @@ export const getContact = orgAction(
     contactId: string,
     _organizationId: string
   ): Promise<GetContactResult> => {
-    const c = await findContactWithRelations(contactId, ctx.organizationId);
+    const c = await findContactWithRelations(
+      contactId,
+      ownScope(ctx.organizationId)
+    );
 
     if (!c) {
       return { success: false, error: "Contact not found" };
@@ -358,7 +363,7 @@ export const createContact = orgAction(
     if (emailHashValue) {
       const existingByEmail = await findContactByEmailHash(
         emailHashValue,
-        organizationId
+        ownScope(organizationId)
       );
       if (existingByEmail) {
         return {
@@ -372,7 +377,7 @@ export const createContact = orgAction(
     if (phoneHashValue) {
       const existingByPhone = await findContactByPhoneHash(
         phoneHashValue,
-        organizationId
+        ownScope(organizationId)
       );
       if (existingByPhone) {
         return {
@@ -395,7 +400,7 @@ export const createContact = orgAction(
     if (data.topicIds && data.topicIds.length > 0) {
       const ownedTopics = await fetchTopicsForSubscription(
         data.topicIds,
-        organizationId
+        ownScope(organizationId)
       );
       ownedTopicIds = ownedTopics.map((t) => t.id);
     }
@@ -407,6 +412,7 @@ export const createContact = orgAction(
         const inserted = await insertContact(
           {
             organizationId,
+            tenantId: null,
             // Email fields
             email: email || null,
             emailHash: emailHashValue,
@@ -493,14 +499,14 @@ export const updateContact = orgAction(
     data: UpdateContactData
   ): Promise<UpdateContactResult> => {
     // Verify contact exists
-    const existing = await findContactById(contactId, organizationId);
+    const existing = await findContactById(contactId, ownScope(organizationId));
 
     if (!existing) {
       return { success: false, error: "Contact not found" };
     }
 
     // Build update data
-    const updateData: Partial<InsertContactData> = {
+    const updateData: ContactUpdate = {
       updatedAt: new Date(),
     };
     // Fills a gap only: when an email is added to a contact that has no email
@@ -522,7 +528,7 @@ export const updateContact = orgAction(
         // Check for duplicate (excluding current contact)
         const duplicate = await findContactByEmailHash(
           emailHashValue,
-          organizationId
+          ownScope(organizationId)
         );
         if (duplicate && duplicate.id !== contactId) {
           return {
@@ -567,7 +573,7 @@ export const updateContact = orgAction(
         // Check for duplicate (excluding current contact)
         const duplicate = await findContactByPhoneHash(
           phoneHashValue,
-          organizationId
+          ownScope(organizationId)
         );
         if (duplicate && duplicate.id !== contactId) {
           return {
@@ -707,8 +713,8 @@ export const updateContact = orgAction(
       async (tx) => {
         await updateContactFields(
           contactId,
-          organizationId,
-          updateData as Partial<InsertContactData> & Record<string, unknown>,
+          ownScope(organizationId),
+          updateData,
           tx
         );
         return { contactId };
@@ -752,7 +758,7 @@ export const deleteContact = orgAction(
     organizationId: string
   ): Promise<DeleteContactResult> => {
     // Verify contact exists
-    const existing = await findContactById(contactId, organizationId);
+    const existing = await findContactById(contactId, ownScope(organizationId));
 
     if (!existing) {
       return { success: false, error: "Contact not found" };
@@ -761,7 +767,7 @@ export const deleteContact = orgAction(
     // Delete contact + write audit log in one transaction
     await ctx.audited(
       async (tx) => {
-        await dbDeleteContact(contactId, organizationId, tx);
+        await dbDeleteContact(contactId, ownScope(organizationId), tx);
         return { contactId };
       },
       () => ({

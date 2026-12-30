@@ -70,7 +70,7 @@ describe("Repository: contacts — listContactsWithRelations sort + tiebreaker",
 
   it("defaults to createdAt desc when no sort is given, unchanged from before", async () => {
     const { contacts: rows } = await listContactsWithRelations(
-      orgId,
+      { organizationId: orgId, tenantId: null },
       {},
       { page: 1, pageSize: 10 }
     );
@@ -79,7 +79,7 @@ describe("Repository: contacts — listContactsWithRelations sort + tiebreaker",
 
   it("sorts by email ascending", async () => {
     const { contacts: rows } = await listContactsWithRelations(
-      orgId,
+      { organizationId: orgId, tenantId: null },
       {},
       { page: 1, pageSize: 10 },
       undefined,
@@ -95,7 +95,7 @@ describe("Repository: contacts — listContactsWithRelations sort + tiebreaker",
 
   it("sorts by email descending", async () => {
     const { contacts: rows } = await listContactsWithRelations(
-      orgId,
+      { organizationId: orgId, tenantId: null },
       {},
       { page: 1, pageSize: 10 },
       undefined,
@@ -111,7 +111,7 @@ describe("Repository: contacts — listContactsWithRelations sort + tiebreaker",
 
   it("sorts by emailsSent", async () => {
     const { contacts: rows } = await listContactsWithRelations(
-      orgId,
+      { organizationId: orgId, tenantId: null },
       {},
       { page: 1, pageSize: 10 },
       undefined,
@@ -122,7 +122,7 @@ describe("Repository: contacts — listContactsWithRelations sort + tiebreaker",
 
   it("falls back to createdAt desc for an unrecognized sort field instead of throwing", async () => {
     const { contacts: rows } = await listContactsWithRelations(
-      orgId,
+      { organizationId: orgId, tenantId: null },
       {},
       { page: 1, pageSize: 10 },
       undefined,
@@ -137,7 +137,7 @@ describe("Repository: contacts — listContactsWithRelations sort + tiebreaker",
     const seen = new Set<string>();
     for (let page = 1; page <= contacts.length; page++) {
       const { contacts: rows } = await listContactsWithRelations(
-        orgId,
+        { organizationId: orgId, tenantId: null },
         {},
         { page, pageSize }
       );
@@ -158,7 +158,7 @@ describe("Repository: contacts — listContactsWithRelations sort + tiebreaker",
     const seen = new Set<string>();
     for (let page = 1; page <= contacts.length; page++) {
       const { contacts: rows } = await listContactsWithRelations(
-        orgId,
+        { organizationId: orgId, tenantId: null },
         {},
         { page, pageSize: 1 },
         undefined,

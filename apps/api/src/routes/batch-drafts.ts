@@ -22,6 +22,7 @@ import {
   findAwsAccountForOrg,
   findUnresolvedReference,
   insertDraftBroadcast,
+  ownScope,
   user,
 } from "@wraps/db";
 import { t } from "elysia";
@@ -280,7 +281,7 @@ export const batchDraftRoutes = createAuthenticatedRoutes("/v1/batch")
           { kind: "topic", ids: [body.recipientFilter?.topicId] },
           { kind: "template", ids: [body.templateId] },
         ],
-        orgId
+        ownScope(orgId)
       );
       if (unresolved) {
         set.status = 404;
@@ -298,6 +299,7 @@ export const batchDraftRoutes = createAuthenticatedRoutes("/v1/batch")
           const inserted = await insertDraftBroadcast(
             {
               organizationId: orgId,
+              tenantId: null,
               status: "draft",
               channel,
               name: body.name ?? null,

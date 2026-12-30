@@ -18,6 +18,7 @@ import {
   getContactEvent,
   listContactEvents,
   listDistinctEventNames,
+  ownScope,
 } from "@wraps/db";
 import { t } from "elysia";
 import { requirePermission } from "../lib/require-permission";
@@ -169,7 +170,7 @@ export const eventsReadRoutes = createAuthenticatedRoutes("/v1/events")
       const pageValue = page.ok ? page.value : 1;
       const pageSizeValue = pageSize.ok ? pageSize.value : 50;
       const { events, total } = await listContactEvents(
-        authContext.organizationId,
+        ownScope(authContext.organizationId),
         filters,
         { page: pageValue, pageSize: pageSizeValue }
       );
@@ -290,7 +291,7 @@ export const eventsReadRoutes = createAuthenticatedRoutes("/v1/events")
       }
 
       const eventNames = await listDistinctEventNames(
-        authContext.organizationId
+        ownScope(authContext.organizationId)
       );
       return { eventNames };
     },
@@ -324,7 +325,7 @@ export const eventsReadRoutes = createAuthenticatedRoutes("/v1/events")
 
       const event = await getContactEvent(
         params.id,
-        authContext.organizationId
+        ownScope(authContext.organizationId)
       );
       if (!event) {
         set.status = 404;

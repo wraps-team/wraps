@@ -6,6 +6,7 @@ import {
   awsAccount,
   db,
   eq,
+  ownScope,
   suppressContactByEmailWithChange,
   unsuppressContactByEmailWithChange,
 } from "@wraps/db";
@@ -134,7 +135,7 @@ export const removeSuppression = orgAction(
     // Broadcasts read the contact's status, not the SES list: put a contact
     // this address's suppression had parked back in the audience.
     const restored = await unsuppressContactByEmailWithChange(
-      organizationId,
+      ownScope(organizationId),
       email
     );
     const contactRestored = restored.changed;
@@ -257,7 +258,7 @@ async function suppressOne(
     // SES already has it, but the contact may not: a list entry SES added
     // itself, or one written before contacts were kept in step. Idempotent.
     const write = await suppressContactByEmailWithChange(
-      organizationId,
+      ownScope(organizationId),
       address
     );
     return {
@@ -282,7 +283,10 @@ async function suppressOne(
   // still sends to it. Outside the audit transaction, so a failed audit write
   // cannot roll it back; if this throws, the action reports failure and a
   // retry takes the already-present path above, which repeats it.
-  const write = await suppressContactByEmailWithChange(organizationId, address);
+  const write = await suppressContactByEmailWithChange(
+    ownScope(organizationId),
+    address
+  );
   const contactSuppressed = write.changed;
 
   try {

@@ -54,7 +54,25 @@ values never block another's. Real exceptions today:
 A tenant's unique index also includes `tenant_id`, e.g.
 `contact_unique_tenant_email_idx` on (`organizationId`, `tenantId`, `emailHash`).
 
-### 3. User FKs: set null for Authorship, cascade for Identity
+### 3. Tenant-Owned Tables Take a TenantScope
+
+`contact`, `topic`, `segment`, `batch_send` and `workflow` carry a nullable `tenant_id`:
+NULL is the organization's own row, a value belongs to one of its tenants. A query on one
+of them takes a `TenantScope` (`src/tenant-scope.ts`) and puts `inScope(table, scope)` in
+its WHERE, which adds both conditions. `contact_event` and `workflow_execution` have no
+`tenant_id`: keep their own `organization_id` condition and add `contactInScope(...)`, or
+`inScope(contact, scope)` in a join on `contact`. Use `contactInScope` in `db.select()`
+queries, not in a `db.query` where: Drizzle rewrites every column there to the queried table.
+
+`ownScopeForNow` is temporary: it marks a caller that doesn't know the row's tenant yet.
+Don't add a use.
+
+`tenant-scope-db.test.ts` lists every exported function of the eight modules it reads
+(`contacts`, `broadcasts`, `segments`, `events`, `template-delete-blockers`,
+`change-markers`, `references`, `segment-evaluator`). A new one fails there until you give it a case, or
+a reason why it takes no scope.
+
+### 4. User FKs: set null for Authorship, cascade for Identity
 
 Authorship and audit FKs (`createdBy`, `lastEditedBy`, `grantedBy`, `decidedBy`, and the
 `userId` on `audit_log`, `ai_usage_log`, `sso_provider`, `scim_provider`) use

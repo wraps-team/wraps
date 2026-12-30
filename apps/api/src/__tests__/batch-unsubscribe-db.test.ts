@@ -93,7 +93,11 @@ describe("one-click unsubscribe from an all-contacts broadcast", () => {
       [aliceId, bobId].sort()
     );
     expect(
-      await countBroadcastRecipients(ids.org, "email", { audienceType: "all" })
+      await countBroadcastRecipients(
+        { organizationId: ids.org, tenantId: null },
+        "email",
+        { audienceType: "all" }
+      )
     ).toBe(2);
   });
 
@@ -113,16 +117,24 @@ describe("one-click unsubscribe from an all-contacts broadcast", () => {
 
     expect(await allContactsAudience()).toEqual([bobId]);
     expect(
-      await countBroadcastRecipients(ids.org, "email", { audienceType: "all" })
+      await countBroadcastRecipients(
+        { organizationId: ids.org, tenantId: null },
+        "email",
+        { audienceType: "all" }
+      )
     ).toBe(1);
   });
 
   it("the count a user previews is the number the send selects", async () => {
     await oneClick(await generateUnsubscribeToken(bobId, ids.org));
 
-    const counted = await countBroadcastRecipients(ids.org, "email", {
-      audienceType: "all",
-    });
+    const counted = await countBroadcastRecipients(
+      { organizationId: ids.org, tenantId: null },
+      "email",
+      {
+        audienceType: "all",
+      }
+    );
     expect(counted).toBe((await allContactsAudience()).length);
   });
 

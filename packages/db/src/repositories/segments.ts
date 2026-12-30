@@ -2,13 +2,19 @@ import { and, desc, eq, sql } from "drizzle-orm";
 import { db, escapeIlike } from "../index";
 import { contact } from "../schema/contacts";
 import { segment } from "../schema/segments";
+import { inScope, type TenantScope } from "../tenant-scope";
 
 type DrizzleTransaction = Parameters<Parameters<typeof db.transaction>[0]>[0];
 export type DbClient = typeof db | DrizzleTransaction;
 
 export type SegmentRecord = typeof segment.$inferSelect;
-export type SegmentInsert = typeof segment.$inferInsert;
-export type SegmentUpdate = Partial<typeof segment.$inferInsert>;
+export type SegmentInsert = typeof segment.$inferInsert & {
+  tenantId: string | null;
+};
+export type SegmentUpdate = Partial<typeof segment.$inferInsert> & {
+  /** An update never moves a row to another tenant. */
+  tenantId?: never;
+};
 
 export type ListSegmentsOptions = {
   limit?: number;
@@ -33,18 +39,18 @@ export type ListSegmentsResult = {
  * for why the cached column must never reach a response unmodified.
  */
 export async function listSegmentsForOrg(
-  organizationId: string,
+  scope: TenantScope,
   options?: ListSegmentsOptions,
   dbClient: DbClient = db
 ): Promise<ListSegmentsResult> {
-  const conditions = [eq(segment.organizationId, organizationId)];
+  const conditions = [inScope(segment, scope)];
 
   if (options?.search) {
     const search = `%${escapeIlike(options.search)}%`;
     conditions.push(sql`${segment.name} ILIKE ${search}`);
   }
 
-  // biome-ignore lint/plugin: the org predicate built above is always the first entry in `conditions` — the plugin can't trace `organizationId` through the `...conditions` spread.
+  // biome-ignore lint/plugin: the org predicate built above is always the first entry in `conditions` — the plugin can't trace `inScope` through the `...conditions` spread.
   const [countResult] = await dbClient
     .select({ count: sql<number>`count(*)::int` })
     .from(segment)
@@ -52,7 +58,7 @@ export async function listSegmentsForOrg(
 
   const total = countResult?.count ?? 0;
 
-  // biome-ignore lint/plugin: the org predicate built above is always the first entry in `conditions` — the plugin can't trace `organizationId` through the `...conditions` spread.
+  // biome-ignore lint/plugin: the org predicate built above is always the first entry in `conditions` — the plugin can't trace `inScope` through the `...conditions` spread.
   const baseQuery = dbClient
     .select()
     .from(segment)
@@ -71,13 +77,13 @@ export async function listSegmentsForOrg(
 
 export async function findSegment(
   id: string,
-  organizationId: string,
+  scope: TenantScope,
   dbClient: DbClient = db
 ): Promise<SegmentRecord | null> {
   const [row] = await dbClient
     .select()
     .from(segment)
-    .where(and(eq(segment.id, id), eq(segment.organizationId, organizationId)))
+    .where(and(eq(segment.id, id), inScope(segment, scope)))
     .limit(1);
 
   return row ?? null;
@@ -98,14 +104,14 @@ export async function insertSegment(
 
 export async function updateSegmentFields(
   id: string,
-  organizationId: string,
+  scope: TenantScope,
   fields: Partial<SegmentUpdate>,
   dbClient: DbClient = db
 ): Promise<SegmentRecord | null> {
   const [row] = await dbClient
     .update(segment)
     .set(fields)
-    .where(and(eq(segment.id, id), eq(segment.organizationId, organizationId)))
+    .where(and(eq(segment.id, id), inScope(segment, scope)))
     .returning();
 
   return row ?? null;
@@ -113,12 +119,12 @@ export async function updateSegmentFields(
 
 export async function deleteSegmentRow(
   id: string,
-  organizationId: string,
+  scope: TenantScope,
   dbClient: DbClient = db
 ): Promise<boolean> {
   const result = await dbClient
     .delete(segment)
-    .where(and(eq(segment.id, id), eq(segment.organizationId, organizationId)))
+    .where(and(eq(segment.id, id), inScope(segment, scope)))
     .returning({ id: segment.id });
 
   return result.length > 0;
@@ -130,13 +136,13 @@ export async function deleteSegmentRow(
  * property registry.
  */
 export async function listContactPropertyKeys(
-  organizationId: string,
+  scope: TenantScope,
   dbClient: DbClient = db
 ): Promise<string[]> {
   const rows = await dbClient.execute<{ key: string }>(
     sql`SELECT DISTINCT json_object_keys(${contact.properties}) AS key
         FROM ${contact}
-        WHERE ${contact.organizationId} = ${organizationId}
+        WHERE ${inScope(contact, scope)}
           AND ${contact.properties} IS NOT NULL`
   );
 

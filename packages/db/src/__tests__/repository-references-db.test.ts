@@ -13,6 +13,7 @@ import {
   template,
   topic,
 } from "../schema";
+import type { TenantScope } from "../tenant-scope";
 
 const suffix = crypto.randomUUID().slice(0, 8);
 const orgA = `repo-references-org-a-${suffix}`;
@@ -24,6 +25,7 @@ const KINDS: [ReferenceKind, string][] = [
   ["segment", "Segment not found"],
   ["brandKit", "Brand kit not found"],
 ];
+const scopeA: TenantScope = { organizationId: orgA, tenantId: null };
 /** Each organization owns one row of every kind under this id. */
 const idOf = (kind: ReferenceKind, organizationId: string) =>
   `${organizationId}-${kind}`;
@@ -68,7 +70,7 @@ describe("Repository: references", () => {
     "resolves only the organization's own %s",
     async (kind, error) => {
       const check = (...ids: string[]) =>
-        findUnresolvedReference([{ kind, ids }], orgA);
+        findUnresolvedReference([{ kind, ids }], scopeA);
 
       expect(await check(idOf(kind, orgA))).toBeNull();
       expect(await check(idOf(kind, orgA), idOf(kind, orgA))).toBeNull();
@@ -78,19 +80,38 @@ describe("Repository: references", () => {
     }
   );
 
+  it("lets a tenant name the organization's rows only where a table has no tenants", async () => {
+    const tenantScope = { ...scopeA, tenantId: crypto.randomUUID() };
+    const actual: Record<string, string | null> = {};
+    for (const [kind] of KINDS) {
+      actual[kind] = await findUnresolvedReference(
+        [{ kind, ids: [idOf(kind, orgA)] }],
+        tenantScope
+      );
+    }
+
+    expect(actual).toEqual({
+      template: null,
+      awsAccount: null,
+      topic: "Topic not found",
+      segment: "Segment not found",
+      brandKit: null,
+    });
+  });
+
   it("reads null, undefined and an empty string as no id", async () => {
     const refs = KINDS.map(([kind]) => ({ kind, ids: [null, undefined, ""] }));
 
-    expect(await findUnresolvedReference(refs, orgA)).toBeNull();
+    expect(await findUnresolvedReference(refs, scopeA)).toBeNull();
   });
 
   it("reports the first unresolved reference in the caller's order", async () => {
     const refs = KINDS.map(([kind]) => ({ kind, ids: ["missing"] }));
 
-    expect(await findUnresolvedReference(refs, orgA)).toBe(
+    expect(await findUnresolvedReference(refs, scopeA)).toBe(
       "Template not found"
     );
-    expect(await findUnresolvedReference(refs.toReversed(), orgA)).toBe(
+    expect(await findUnresolvedReference(refs.toReversed(), scopeA)).toBe(
       "Brand kit not found"
     );
   });

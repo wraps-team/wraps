@@ -1,7 +1,8 @@
 language js
 
 // Require db.delete(<orgScopedTable>).where(...) chains to include a syntactic
-// `<table>.organizationId` reference inside the WHERE predicate.
+// `<table>.organizationId` reference inside the WHERE predicate, or
+// `inScope(<same table>, ...)`, which adds the organization condition.
 //
 // Cross-org IDOR defense on mass-delete operations — arguably the most
 // important scope check since an unbounded DELETE can wipe other orgs' data.
@@ -52,6 +53,9 @@ language js
     `messageUsageMonthly`,
     `eventUsageMonthly`
   },
-  ! $where <: contains `$table.organizationId`,
+  ! $where <: contains or {
+    `$table.organizationId`,
+    `inScope($table, $_)`
+  },
   register_diagnostic(span=$source, severity="error", message="db.delete(<orgScopedTable>) WHERE clause missing <table>.organizationId scope. Add eq(<table>.organizationId, ...) to the predicate, or add `// biome-ignore lint/plugin: <reason>` on the line above the statement.")
 }

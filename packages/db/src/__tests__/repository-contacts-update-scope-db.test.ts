@@ -67,9 +67,13 @@ describe("Repository: updateContactFields org scope", () => {
   });
 
   it("updateContactFields with another org's id changes nothing", async () => {
-    const result = await updateContactFields(cB, orgA, {
-      firstName: "Hijacked",
-    });
+    const result = await updateContactFields(
+      cB,
+      { organizationId: orgA, tenantId: null },
+      {
+        firstName: "Hijacked",
+      }
+    );
 
     expect(result).toBeUndefined();
     const row = await readContact(cB);
@@ -78,9 +82,13 @@ describe("Repository: updateContactFields org scope", () => {
   });
 
   it("updateContactFields updates only the named contact in the caller's org", async () => {
-    const result = await updateContactFields(cA, orgA, {
-      firstName: "Updated",
-    });
+    const result = await updateContactFields(
+      cA,
+      { organizationId: orgA, tenantId: null },
+      {
+        firstName: "Updated",
+      }
+    );
 
     expect(result.id).toBe(cA);
     expect(result.firstName).toBe("Updated");

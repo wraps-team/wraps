@@ -10,6 +10,7 @@ import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 import { contact } from "./schema/contacts";
 import { type FilterCondition, segment } from "./schema/segments";
 import { buildConditionSQL } from "./segment-filter";
+import { inScope, type TenantScope } from "./tenant-scope";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type DB = NodePgDatabase<any>;
@@ -29,7 +30,7 @@ type DB = NodePgDatabase<any>;
 export async function contactMatchesCondition(
   database: DB,
   contactId: string,
-  organizationId: string,
+  scope: TenantScope,
   condition: FilterCondition
 ): Promise<boolean> {
   const conditionSQL = buildConditionSQL(condition);
@@ -41,11 +42,11 @@ export async function contactMatchesCondition(
 
   const whereClause = and(
     eq(contact.id, contactId),
-    eq(contact.organizationId, organizationId),
+    inScope(contact, scope),
     conditionSQL as SQL
   );
 
-  // biome-ignore lint/plugin: `whereClause` above already includes eq(contact.organizationId, organizationId) — the plugin can't trace `organizationId` through the `whereClause` variable.
+  // biome-ignore lint/plugin: `whereClause` above already includes inScope(contact, scope) — the plugin can't trace `inScope` through the `whereClause` variable.
   const [row] = await database
     .select({ id: contact.id })
     .from(contact)
@@ -66,7 +67,7 @@ export async function contactMatchesCondition(
 export async function contactIdsMatchingCondition(
   database: DB,
   contactIds: string[],
-  organizationId: string,
+  scope: TenantScope,
   condition: FilterCondition
 ): Promise<string[]> {
   if (contactIds.length === 0) {
@@ -82,11 +83,11 @@ export async function contactIdsMatchingCondition(
 
   const whereClause = and(
     inArray(contact.id, contactIds),
-    eq(contact.organizationId, organizationId),
+    inScope(contact, scope),
     conditionSQL as SQL
   );
 
-  // biome-ignore lint/plugin: `whereClause` above already includes eq(contact.organizationId, organizationId) — the plugin can't trace `organizationId` through the `whereClause` variable.
+  // biome-ignore lint/plugin: `whereClause` above already includes inScope(contact, scope) — the plugin can't trace `inScope` through the `whereClause` variable.
   const rows = await database
     .select({ id: contact.id })
     .from(contact)
@@ -101,7 +102,7 @@ export async function contactIdsMatchingCondition(
 export async function getSegmentsByIds(
   database: DB,
   segmentIds: string[],
-  organizationId: string
+  scope: TenantScope
 ): Promise<Map<string, typeof segment.$inferSelect>> {
   const result = new Map<string, typeof segment.$inferSelect>();
   if (segmentIds.length === 0) {
@@ -111,12 +112,7 @@ export async function getSegmentsByIds(
   const segments = await database
     .select()
     .from(segment)
-    .where(
-      and(
-        inArray(segment.id, segmentIds),
-        eq(segment.organizationId, organizationId)
-      )
-    );
+    .where(and(inArray(segment.id, segmentIds), inScope(segment, scope)));
 
   for (const seg of segments) {
     result.set(seg.id, seg);

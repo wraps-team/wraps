@@ -5,7 +5,10 @@
  * authenticated organization, preventing cross-org AWS account usage.
  */
 
-import type { findUnresolvedReference as FindUnresolvedReference } from "@wraps/db";
+import type {
+  findUnresolvedReference as FindUnresolvedReference,
+  TenantScope,
+} from "@wraps/db";
 import { Elysia } from "elysia";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { FULL_ACCESS_PERMISSIONS } from "../services/api-keys";
@@ -30,7 +33,13 @@ const {
 
 type Refs = Parameters<typeof FindUnresolvedReference>[0];
 
-vi.mock("@wraps/db", () => ({
+vi.mock("@wraps/db", async () => ({
+  // The real helpers, so the code under test builds a real scope.
+  ownScope: (await vi.importActual<typeof import("@wraps/db")>("@wraps/db"))
+    .ownScope,
+  ownScopeForNow: (
+    await vi.importActual<typeof import("@wraps/db")>("@wraps/db")
+  ).ownScopeForNow,
   findAwsAccountForOrg: mockFindAwsAccountForOrg,
   countBroadcastRecipients: mockCountBroadcastRecipients,
   createBroadcast: mockCreateBroadcast,
@@ -39,24 +48,24 @@ vi.mock("@wraps/db", () => ({
   cancelBroadcast: vi.fn(),
   // A stand-in with the real helper's texts, checking in the caller's order.
   // The helper itself is tested in packages/db.
-  findUnresolvedReference: async (refs: Refs, orgId: string) => {
+  findUnresolvedReference: async (refs: Refs, scope: TenantScope) => {
     for (const { kind, ids } of refs) {
       for (const id of ids) {
         if (!id) {
           continue;
         }
-        if (kind === "segment" && !(await mockFindSegment(id, orgId))) {
+        if (kind === "segment" && !(await mockFindSegment(id, scope))) {
           return "Segment not found";
         }
         if (
           kind === "topic" &&
-          !(await mockFetchTopicsForSubscription([id], orgId)).length
+          !(await mockFetchTopicsForSubscription([id], scope)).length
         ) {
           return "Topic not found";
         }
         if (
           kind === "template" &&
-          !(await mockFindTemplateForValidation(id, orgId))
+          !(await mockFindTemplateForValidation(id, scope.organizationId))
         ) {
           return "Template not found";
         }
@@ -225,8 +234,9 @@ describe("Batch IDOR Prevention", () => {
       );
 
     it("rejects a segmentId owned by another org with 404 before anything is written", async () => {
-      mockFindSegment.mockImplementation(async (id: string, orgId: string) =>
-        ownedRow(id, orgId)
+      mockFindSegment.mockImplementation(
+        async (id: string, scope: TenantScope) =>
+          ownedRow(id, scope.organizationId)
       );
 
       const response = await post({
@@ -238,15 +248,19 @@ describe("Batch IDOR Prevention", () => {
 
       expect(response.status).toBe(404);
       expect(await response.json()).toEqual({ error: "Segment not found" });
-      expect(mockFindSegment).toHaveBeenCalledWith("seg-org-b", "org-123");
+      expect(mockFindSegment).toHaveBeenCalledWith("seg-org-b", {
+        organizationId: "org-123",
+        tenantId: null,
+      });
       expect(mockCountBroadcastRecipients).not.toHaveBeenCalled();
       expect(mockCreateBroadcast).not.toHaveBeenCalled();
       expect(mockEnqueueJob).not.toHaveBeenCalled();
     });
 
     it("still accepts a segmentId owned by the caller's org", async () => {
-      mockFindSegment.mockImplementation(async (id: string, orgId: string) =>
-        ownedRow(id, orgId)
+      mockFindSegment.mockImplementation(
+        async (id: string, scope: TenantScope) =>
+          ownedRow(id, scope.organizationId)
       );
       mockCountBroadcastRecipients.mockResolvedValueOnce(12);
       mockCreateBroadcast.mockResolvedValueOnce({
@@ -284,7 +298,7 @@ describe("Batch IDOR Prevention", () => {
       expect(await response.json()).toEqual({ error: "Topic not found" });
       expect(mockFetchTopicsForSubscription).toHaveBeenCalledWith(
         ["topic-org-b"],
-        "org-123"
+        { organizationId: "org-123", tenantId: null }
       );
       expect(mockCreateBroadcast).not.toHaveBeenCalled();
       expect(mockEnqueueJob).not.toHaveBeenCalled();

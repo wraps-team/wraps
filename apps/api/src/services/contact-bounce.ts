@@ -41,6 +41,7 @@ import {
   eq,
   findContactByEmailHash,
   hashContactValue,
+  ownScopeForNow,
 } from "@wraps/db";
 import { and, inArray, isNull, lt, or, sql } from "drizzle-orm";
 import { log } from "../lib/logger";
@@ -305,7 +306,7 @@ export async function findContactIdByRecipient({
   }
   const found = await findContactByEmailHash(
     hashContactValue(recipient),
-    organizationId,
+    ownScopeForNow(organizationId),
     client
   );
   return found?.id ?? null;

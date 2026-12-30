@@ -16,6 +16,7 @@ import {
   db,
   eq,
   segment,
+  type TenantScope,
   type TriggerConfig,
   type WorkflowDefinitionSnapshot,
   type WorkflowStep,
@@ -360,7 +361,10 @@ async function processScheduleTrigger(
   let contacts: { id: string }[];
 
   if (config.segmentId) {
-    contacts = await getSegmentContacts(config.segmentId, organizationId);
+    contacts = await getSegmentContacts(config.segmentId, {
+      organizationId,
+      tenantId: wf.tenantId,
+    });
   } else {
     // Get all active contacts in the organization
     contacts = await db
@@ -454,14 +458,17 @@ async function processScheduleTrigger(
  */
 async function getSegmentContacts(
   segmentId: string,
-  organizationId: string
+  scope: TenantScope
 ): Promise<{ id: string }[]> {
   // 1. Fetch segment condition
   const [seg] = await db
     .select({ condition: segment.condition })
     .from(segment)
     .where(
-      and(eq(segment.id, segmentId), eq(segment.organizationId, organizationId))
+      and(
+        eq(segment.id, segmentId),
+        eq(segment.organizationId, scope.organizationId)
+      )
     )
     .limit(1);
 
@@ -476,7 +483,7 @@ async function getSegmentContacts(
     .from(contact)
     .where(
       and(
-        eq(contact.organizationId, organizationId),
+        eq(contact.organizationId, scope.organizationId),
         eq(contact.status, "active")
       )
     )
@@ -495,7 +502,7 @@ async function getSegmentContacts(
   const matchingIds = await contactIdsMatchingCondition(
     db,
     allContacts.map((c) => c.id),
-    organizationId,
+    scope,
     seg.condition
   );
 

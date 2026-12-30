@@ -9,6 +9,7 @@ import {
   escapeIlike,
   exportContactEvents,
   listBroadcasts,
+  ownScope,
 } from "@wraps/db";
 import { and, desc, eq, gte, ilike, lt, sql } from "drizzle-orm";
 import type { AuditLogAction } from "@/lib/audit";
@@ -208,7 +209,7 @@ export const exportAllBroadcasts = orgAction(
       }
     | { success: false; error: string }
   > => {
-    const { batches, total } = await listBroadcasts(organizationId, {
+    const { batches, total } = await listBroadcasts(ownScope(organizationId), {
       search: options.search,
       status: options.status,
       page: 1,
@@ -274,7 +275,7 @@ export const exportAllEvents = orgAction(
     | { success: false; error: string }
   > => {
     const events = await exportContactEvents(
-      organizationId,
+      ownScope(organizationId),
       options as EventFilters,
       MAX_EXPORT_ROWS
     );

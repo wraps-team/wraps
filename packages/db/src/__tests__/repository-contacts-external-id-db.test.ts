@@ -99,33 +99,51 @@ describe("Repository: contacts — UUID-shaped externalId resolution", () => {
   });
 
   it("resolves a UUID-shaped externalId to the owning contact", async () => {
-    const resolved = await resolveContactId(uuidExternalId, orgA);
+    const resolved = await resolveContactId(uuidExternalId, {
+      organizationId: orgA,
+      tenantId: null,
+    });
     expect(resolved).toBe(uuidExtContact.id);
   });
 
   it("finds a contact by UUID-shaped externalId", async () => {
-    const found = await findContact(uuidExternalId, orgA);
+    const found = await findContact(uuidExternalId, {
+      organizationId: orgA,
+      tenantId: null,
+    });
     expect(found?.id).toBe(uuidExtContact.id);
   });
 
   it("resolves an email-shaped externalId when no contact has that email", async () => {
-    const resolved = await resolveContactId(emailExternalId, orgA);
+    const resolved = await resolveContactId(emailExternalId, {
+      organizationId: orgA,
+      tenantId: null,
+    });
     expect(resolved).toBe(emailExtContact.id);
   });
 
   it("prefers a native contact id over another contact's matching externalId", async () => {
-    const resolved = await resolveContactId(collidingExternalId, orgA);
+    const resolved = await resolveContactId(collidingExternalId, {
+      organizationId: orgA,
+      tenantId: null,
+    });
     expect(resolved).toBe(nativeIdContact.id);
     expect(resolved).not.toBe(shadowContact.id);
   });
 
   it("does not resolve an externalId belonging to another organization", async () => {
-    const resolved = await resolveContactId(foreignExternalId, orgA);
+    const resolved = await resolveContactId(foreignExternalId, {
+      organizationId: orgA,
+      tenantId: null,
+    });
     expect(resolved).toBeNull();
   });
 
   it("still resolves a plain contact UUID", async () => {
-    const resolved = await resolveContactId(uuidExtContact.id, orgA);
+    const resolved = await resolveContactId(uuidExtContact.id, {
+      organizationId: orgA,
+      tenantId: null,
+    });
     expect(resolved).toBe(uuidExtContact.id);
   });
 });
