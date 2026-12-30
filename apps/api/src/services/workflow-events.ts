@@ -7,17 +7,22 @@
 
 import {
   type ContactRecord,
-  contactEvent,
+  cancelExecutionsOfContact,
   contactMatchesCondition,
   db,
-  eq,
   findContactsByIdsInOrg,
   getSegmentsByIds,
-  ownScopeForNow,
+  insertContactEvent,
+  insertContactEventsBatch,
+  listEnabledSegmentWorkflows,
+  listEnabledWorkflowsForTrigger,
+  listTopicSubscribedWorkflows,
+  listUnfinishedExecutionsOfContact,
+  type TenantScope,
+  updateWorkflowFields,
   workflow,
-  workflowExecution,
 } from "@wraps/db";
-import { and, inArray, sql } from "drizzle-orm";
+import { sql } from "drizzle-orm";
 
 import { log } from "../lib/logger";
 import { orgHasFeature } from "../lib/org-features";
@@ -36,23 +41,21 @@ import {
 export async function emitWorkflowEvent(params: {
   eventName: string;
   contactId: string;
-  organizationId: string;
+  scope: TenantScope;
   eventData?: Record<string, unknown>;
   /** Skip recording to contact_event table (for internal events that are already tracked elsewhere) */
   skipEventRecord?: boolean;
 }): Promise<{ workflowsTriggered: number }> {
-  const { eventName, contactId, organizationId, eventData, skipEventRecord } =
-    params;
+  const { eventName, contactId, scope, eventData, skipEventRecord } = params;
+  const { organizationId } = scope;
 
   // Record the event to contact_event table (for segment evaluation)
   if (!skipEventRecord) {
     try {
-      await db.insert(contactEvent).values({
-        contactId,
-        organizationId,
-        eventName,
-        eventData,
-      });
+      await insertContactEvent(
+        { contactId, organizationId, eventName, eventData },
+        db
+      );
     } catch (error) {
       // Log but don't fail the event emission
       log.error("Failed to record workflow event", error, {
@@ -63,17 +66,11 @@ export async function emitWorkflowEvent(params: {
   }
 
   // Find matching workflows
-  const matchingWorkflows = await db
-    .select({ id: workflow.id })
-    .from(workflow)
-    .where(
-      and(
-        eq(workflow.organizationId, organizationId),
-        eq(workflow.status, "enabled"),
-        eq(workflow.triggerType, "event"),
-        sql`${workflow.triggerConfig}->>'eventName' = ${eventName}`
-      )
-    );
+  const matchingWorkflows = await listEnabledWorkflowsForTrigger(
+    scope,
+    { type: "event", eventName },
+    db
+  );
 
   // Trigger each matching workflow — batch to avoid N sequential SQS calls
   if (matchingWorkflows.length > 0) {
@@ -107,7 +104,7 @@ export async function emitWorkflowEvent(params: {
  */
 export async function emitContactCreated(params: {
   contactId: string;
-  organizationId: string;
+  scope: TenantScope;
   contactData?: Record<string, unknown>;
 }): Promise<{ workflowsTriggered: number }> {
   const eventData = {
@@ -119,28 +116,23 @@ export async function emitContactCreated(params: {
   const matchingByEvent = await emitWorkflowEvent({
     eventName: "contact_created",
     contactId: params.contactId,
-    organizationId: params.organizationId,
+    scope: params.scope,
     eventData,
   });
 
   // Match workflows with triggerType: "contact_created" (CLI-pushed format)
-  const matchingByTrigger = await db
-    .select({ id: workflow.id })
-    .from(workflow)
-    .where(
-      and(
-        eq(workflow.organizationId, params.organizationId),
-        eq(workflow.status, "enabled"),
-        eq(workflow.triggerType, "contact_created")
-      )
-    );
+  const matchingByTrigger = await listEnabledWorkflowsForTrigger(
+    params.scope,
+    { type: "contact_created" },
+    db
+  );
 
   if (matchingByTrigger.length > 0) {
     const jobs: WorkflowJob[] = matchingByTrigger.map((wf) => ({
       type: "trigger",
       workflowId: wf.id,
       contactId: params.contactId,
-      organizationId: params.organizationId,
+      organizationId: params.scope.organizationId,
       eventData,
     }));
     await enqueueWorkflowStepBatch(jobs);
@@ -165,7 +157,7 @@ export async function emitContactCreated(params: {
  */
 export async function emitContactUpdated(params: {
   contactId: string;
-  organizationId: string;
+  scope: TenantScope;
   updatedFields?: string[];
   contactData?: Record<string, unknown>;
   changeSource?: ContactChangeSource;
@@ -181,28 +173,23 @@ export async function emitContactUpdated(params: {
   const matchingByEvent = await emitWorkflowEvent({
     eventName: "contact_updated",
     contactId: params.contactId,
-    organizationId: params.organizationId,
+    scope: params.scope,
     eventData,
   });
 
   // Match workflows with triggerType: "contact_updated" (CLI-pushed format)
-  const matchingByTrigger = await db
-    .select({ id: workflow.id })
-    .from(workflow)
-    .where(
-      and(
-        eq(workflow.organizationId, params.organizationId),
-        eq(workflow.status, "enabled"),
-        eq(workflow.triggerType, "contact_updated")
-      )
-    );
+  const matchingByTrigger = await listEnabledWorkflowsForTrigger(
+    params.scope,
+    { type: "contact_updated" },
+    db
+  );
 
   if (matchingByTrigger.length > 0) {
     const jobs: WorkflowJob[] = matchingByTrigger.map((wf) => ({
       type: "trigger",
       workflowId: wf.id,
       contactId: params.contactId,
-      organizationId: params.organizationId,
+      organizationId: params.scope.organizationId,
       eventData,
     }));
     await enqueueWorkflowStepBatch(jobs);
@@ -258,9 +245,9 @@ function contactUpdatedData(row: ContactRecord): Record<string, unknown> {
 }
 
 /**
- * Emit contact_updated for many contacts of one org at once. Call it after the
+ * Emit contact_updated for many contacts of one scope at once. Call it after the
  * change is persisted: the event data is read from the stored rows, so callers
- * pass ids only. Ids not found in the org are dropped.
+ * pass ids only. Ids not found in the scope are dropped.
  *
  * However many contacts there are, this runs one contact lookup and one
  * workflow query per match form (`event` + eventName `contact_updated`, and
@@ -268,22 +255,19 @@ function contactUpdatedData(row: ContactRecord): Record<string, unknown> {
  * rows are written even when no workflow matches, since segments and the
  * timeline read them.
  *
- * `contactsFound` is how many of the distinct ids were found in the org.
+ * `contactsFound` is how many of the distinct ids were found in the scope.
  */
 export async function emitContactsUpdated(
-  organizationId: string,
+  scope: TenantScope,
   items: ContactUpdatedItem[]
 ): Promise<{ workflowsTriggered: number; contactsFound: number }> {
+  const { organizationId } = scope;
   if (items.length === 0) {
     return { workflowsTriggered: 0, contactsFound: 0 };
   }
 
   const contactIds = [...new Set(items.map((item) => item.contactId))];
-  const rows = await findContactsByIdsInOrg(
-    ownScopeForNow(organizationId),
-    contactIds,
-    db
-  );
+  const rows = await findContactsByIdsInOrg(scope, contactIds, db);
   const rowsById = new Map(rows.map((row) => [row.id, row]));
 
   const updatedAt = new Date().toISOString();
@@ -311,27 +295,12 @@ export async function emitContactsUpdated(
   await recordContactUpdatedEvents(organizationId, events);
 
   const [matchingByEvent, matchingByTrigger] = await Promise.all([
-    db
-      .select({ id: workflow.id })
-      .from(workflow)
-      .where(
-        and(
-          eq(workflow.organizationId, organizationId),
-          eq(workflow.status, "enabled"),
-          eq(workflow.triggerType, "event"),
-          sql`${workflow.triggerConfig}->>'eventName' = 'contact_updated'`
-        )
-      ),
-    db
-      .select({ id: workflow.id })
-      .from(workflow)
-      .where(
-        and(
-          eq(workflow.organizationId, organizationId),
-          eq(workflow.status, "enabled"),
-          eq(workflow.triggerType, "contact_updated")
-        )
-      ),
+    listEnabledWorkflowsForTrigger(
+      scope,
+      { type: "event", eventName: "contact_updated" },
+      db
+    ),
+    listEnabledWorkflowsForTrigger(scope, { type: "contact_updated" }, db),
   ]);
 
   // A workflow has one trigger type, so the two sets never overlap.
@@ -376,7 +345,7 @@ async function recordContactUpdatedEvents(
     eventData: event.eventData,
   }));
   try {
-    await db.insert(contactEvent).values(values);
+    await insertContactEventsBatch(values, db);
     return;
   } catch (error) {
     log.warn("Batch contact_updated event insert failed; retrying per row", {
@@ -387,7 +356,7 @@ async function recordContactUpdatedEvents(
   }
   for (const value of values) {
     try {
-      await db.insert(contactEvent).values(value);
+      await insertContactEvent(value, db);
     } catch (error) {
       log.error("Failed to record contact_updated event", error, {
         organizationId,
@@ -402,7 +371,7 @@ async function recordContactUpdatedEvents(
  */
 export async function emitTopicSubscribed(params: {
   contactId: string;
-  organizationId: string;
+  scope: TenantScope;
   topicId: string;
   topicName?: string;
 }): Promise<{ workflowsTriggered: number }> {
@@ -410,7 +379,7 @@ export async function emitTopicSubscribed(params: {
   const matchingByEvent = await emitWorkflowEvent({
     eventName: "topic_subscribed",
     contactId: params.contactId,
-    organizationId: params.organizationId,
+    scope: params.scope,
     eventData: {
       topicId: params.topicId,
       topicName: params.topicName,
@@ -419,17 +388,11 @@ export async function emitTopicSubscribed(params: {
   });
 
   // Check for workflows with topic_subscribed trigger type
-  const matchingByTrigger = await db
-    .select({ id: workflow.id })
-    .from(workflow)
-    .where(
-      and(
-        eq(workflow.organizationId, params.organizationId),
-        eq(workflow.status, "enabled"),
-        eq(workflow.triggerType, "topic_subscribed"),
-        sql`${workflow.triggerConfig}->>'topicId' = ${params.topicId}`
-      )
-    );
+  const matchingByTrigger = await listEnabledWorkflowsForTrigger(
+    params.scope,
+    { type: "topic_subscribed", topicId: params.topicId },
+    db
+  );
 
   if (matchingByTrigger.length > 0) {
     const topicEventData = {
@@ -441,7 +404,7 @@ export async function emitTopicSubscribed(params: {
       type: "trigger",
       workflowId: wf.id,
       contactId: params.contactId,
-      organizationId: params.organizationId,
+      organizationId: params.scope.organizationId,
       eventData: topicEventData,
     }));
     await enqueueWorkflowStepBatch(jobs);
@@ -464,14 +427,14 @@ export async function emitTopicSubscribed(params: {
  */
 export async function emitTopicUnsubscribed(params: {
   contactId: string;
-  organizationId: string;
+  scope: TenantScope;
   topicId: string;
   topicName?: string;
 }): Promise<{ workflowsTriggered: number; executionsCancelled: number }> {
   // Cancel any active executions for topic_subscribed workflows
   const { executionsCancelled } = await cancelExecutionsForTopicUnsubscribe({
     contactId: params.contactId,
-    organizationId: params.organizationId,
+    scope: params.scope,
     topicId: params.topicId,
   });
 
@@ -479,7 +442,7 @@ export async function emitTopicUnsubscribed(params: {
   const matchingByEvent = await emitWorkflowEvent({
     eventName: "topic_unsubscribed",
     contactId: params.contactId,
-    organizationId: params.organizationId,
+    scope: params.scope,
     eventData: {
       topicId: params.topicId,
       topicName: params.topicName,
@@ -488,17 +451,11 @@ export async function emitTopicUnsubscribed(params: {
   });
 
   // Check for workflows with topic_unsubscribed trigger type
-  const matchingByTrigger = await db
-    .select({ id: workflow.id })
-    .from(workflow)
-    .where(
-      and(
-        eq(workflow.organizationId, params.organizationId),
-        eq(workflow.status, "enabled"),
-        eq(workflow.triggerType, "topic_unsubscribed"),
-        sql`${workflow.triggerConfig}->>'topicId' = ${params.topicId}`
-      )
-    );
+  const matchingByTrigger = await listEnabledWorkflowsForTrigger(
+    params.scope,
+    { type: "topic_unsubscribed", topicId: params.topicId },
+    db
+  );
 
   if (matchingByTrigger.length > 0) {
     const topicEventData = {
@@ -510,7 +467,7 @@ export async function emitTopicUnsubscribed(params: {
       type: "trigger",
       workflowId: wf.id,
       contactId: params.contactId,
-      organizationId: params.organizationId,
+      organizationId: params.scope.organizationId,
       eventData: topicEventData,
     }));
     await enqueueWorkflowStepBatch(jobs);
@@ -537,22 +494,13 @@ export async function emitTopicUnsubscribed(params: {
  */
 export async function getSegmentMembership(params: {
   contactId: string;
-  organizationId: string;
+  scope: TenantScope;
 }): Promise<string[]> {
-  const segmentWorkflows = await db
-    .select({ triggerConfig: workflow.triggerConfig })
-    .from(workflow)
-    .where(
-      and(
-        eq(workflow.organizationId, params.organizationId),
-        eq(workflow.status, "enabled"),
-        inArray(workflow.triggerType, ["segment_entry", "segment_exit"])
-      )
-    );
+  const segmentWorkflows = await listEnabledSegmentWorkflows(params.scope, db);
 
   if (
     segmentWorkflows.length === 0 ||
-    !(await orgHasFeature(params.organizationId, "segments"))
+    !(await orgHasFeature(params.scope.organizationId, "segments"))
   ) {
     return [];
   }
@@ -570,11 +518,7 @@ export async function getSegmentMembership(params: {
     return [];
   }
 
-  const segmentsMap = await getSegmentsByIds(
-    db,
-    segmentIds,
-    ownScopeForNow(params.organizationId)
-  );
+  const segmentsMap = await getSegmentsByIds(db, segmentIds, params.scope);
 
   const memberOf: string[] = [];
   for (const [segmentId, seg] of segmentsMap) {
@@ -582,7 +526,7 @@ export async function getSegmentMembership(params: {
       await contactMatchesCondition(
         db,
         params.contactId,
-        ownScopeForNow(params.organizationId),
+        params.scope,
         seg.condition
       )
     ) {
@@ -602,23 +546,15 @@ export async function getSegmentMembership(params: {
  */
 export async function checkSegmentEntry(params: {
   contactId: string;
-  organizationId: string;
+  scope: TenantScope;
   previousSegmentIds: string[];
 }): Promise<{ workflowsTriggered: number }> {
   // 1. Get workflows with segment_entry trigger
-  const segmentWorkflows = await db
-    .select({
-      id: workflow.id,
-      triggerConfig: workflow.triggerConfig,
-    })
-    .from(workflow)
-    .where(
-      and(
-        eq(workflow.organizationId, params.organizationId),
-        eq(workflow.status, "enabled"),
-        eq(workflow.triggerType, "segment_entry")
-      )
-    );
+  const segmentWorkflows = await listEnabledWorkflowsForTrigger(
+    params.scope,
+    { type: "segment_entry" },
+    db
+  );
 
   if (segmentWorkflows.length === 0) {
     return { workflowsTriggered: 0 };
@@ -626,9 +562,9 @@ export async function checkSegmentEntry(params: {
 
   // Segment triggers need the segments feature (Pro and up). An org that
   // no longer has it keeps its workflows but they stop firing on membership.
-  if (!(await orgHasFeature(params.organizationId, "segments"))) {
+  if (!(await orgHasFeature(params.scope.organizationId, "segments"))) {
     log.warn("Skipping segment trigger: plan does not include segments", {
-      organizationId: params.organizationId,
+      organizationId: params.scope.organizationId,
       workflows: segmentWorkflows.length,
     });
     return { workflowsTriggered: 0 };
@@ -651,12 +587,8 @@ export async function checkSegmentEntry(params: {
     return { workflowsTriggered: 0 };
   }
 
-  // 3. Batch-fetch all segments (1 query, org-scoped to prevent cross-org IDOR)
-  const segmentsMap = await getSegmentsByIds(
-    db,
-    segmentIds,
-    ownScopeForNow(params.organizationId)
-  );
+  // 3. Batch-fetch all segments (1 query, only those of the scope)
+  const segmentsMap = await getSegmentsByIds(db, segmentIds, params.scope);
 
   // 4. Evaluate via SQL and collect trigger jobs
   const jobs: WorkflowJob[] = [];
@@ -681,7 +613,7 @@ export async function checkSegmentEntry(params: {
       const matches = await contactMatchesCondition(
         db,
         params.contactId,
-        ownScopeForNow(params.organizationId),
+        params.scope,
         seg.condition
       );
 
@@ -690,7 +622,7 @@ export async function checkSegmentEntry(params: {
           type: "trigger",
           workflowId: wf.id,
           contactId: params.contactId,
-          organizationId: params.organizationId,
+          organizationId: params.scope.organizationId,
           eventData: {
             segmentId: config.segmentId,
             segmentName: seg.name,
@@ -729,23 +661,15 @@ export async function checkSegmentEntry(params: {
  */
 export async function checkSegmentExit(params: {
   contactId: string;
-  organizationId: string;
+  scope: TenantScope;
   previousSegmentIds: string[];
 }): Promise<{ workflowsTriggered: number }> {
   // 1. Get workflows with segment_exit trigger
-  const segmentWorkflows = await db
-    .select({
-      id: workflow.id,
-      triggerConfig: workflow.triggerConfig,
-    })
-    .from(workflow)
-    .where(
-      and(
-        eq(workflow.organizationId, params.organizationId),
-        eq(workflow.status, "enabled"),
-        eq(workflow.triggerType, "segment_exit")
-      )
-    );
+  const segmentWorkflows = await listEnabledWorkflowsForTrigger(
+    params.scope,
+    { type: "segment_exit" },
+    db
+  );
 
   if (segmentWorkflows.length === 0) {
     return { workflowsTriggered: 0 };
@@ -753,9 +677,9 @@ export async function checkSegmentExit(params: {
 
   // Segment triggers need the segments feature (Pro and up). An org that
   // no longer has it keeps its workflows but they stop firing on membership.
-  if (!(await orgHasFeature(params.organizationId, "segments"))) {
+  if (!(await orgHasFeature(params.scope.organizationId, "segments"))) {
     log.warn("Skipping segment trigger: plan does not include segments", {
-      organizationId: params.organizationId,
+      organizationId: params.scope.organizationId,
       workflows: segmentWorkflows.length,
     });
     return { workflowsTriggered: 0 };
@@ -784,12 +708,8 @@ export async function checkSegmentExit(params: {
     return { workflowsTriggered: 0 };
   }
 
-  // 3. Batch-fetch all segments (1 query, org-scoped to prevent cross-org IDOR)
-  const segmentsMap = await getSegmentsByIds(
-    db,
-    segmentIds,
-    ownScopeForNow(params.organizationId)
-  );
+  // 3. Batch-fetch all segments (1 query, only those of the scope)
+  const segmentsMap = await getSegmentsByIds(db, segmentIds, params.scope);
 
   // 4. Evaluate via SQL and collect trigger jobs
   const jobs: WorkflowJob[] = [];
@@ -815,7 +735,7 @@ export async function checkSegmentExit(params: {
       const matches = await contactMatchesCondition(
         db,
         params.contactId,
-        ownScopeForNow(params.organizationId),
+        params.scope,
         seg.condition
       );
 
@@ -824,7 +744,7 @@ export async function checkSegmentExit(params: {
           type: "trigger",
           workflowId: wf.id,
           contactId: params.contactId,
-          organizationId: params.organizationId,
+          organizationId: params.scope.organizationId,
           eventData: {
             segmentId: config.segmentId,
             segmentName: seg.name,
@@ -861,22 +781,17 @@ export async function checkSegmentExit(params: {
  */
 export async function cancelExecutionsForTopicUnsubscribe(params: {
   contactId: string;
-  organizationId: string;
+  scope: TenantScope;
   topicId: string;
 }): Promise<{ executionsCancelled: number }> {
-  const { contactId, organizationId, topicId } = params;
+  const { contactId, scope, topicId } = params;
 
   // Find workflows triggered by topic_subscribed for this topic
-  const matchingWorkflows = await db
-    .select({ id: workflow.id })
-    .from(workflow)
-    .where(
-      and(
-        eq(workflow.organizationId, organizationId),
-        eq(workflow.triggerType, "topic_subscribed"),
-        sql`${workflow.triggerConfig}->>'topicId' = ${topicId}`
-      )
-    );
+  const matchingWorkflows = await listTopicSubscribedWorkflows(
+    topicId,
+    scope,
+    db
+  );
 
   if (matchingWorkflows.length === 0) {
     return { executionsCancelled: 0 };
@@ -884,23 +799,13 @@ export async function cancelExecutionsForTopicUnsubscribe(params: {
 
   const workflowIds = matchingWorkflows.map((w) => w.id);
 
-  // Find active executions for this contact in these workflows (org-scoped for defense-in-depth)
-  const activeExecutions = await db
-    .select({
-      id: workflowExecution.id,
-      workflowId: workflowExecution.workflowId,
-      delaySchedulerName: workflowExecution.delaySchedulerName,
-      waitTimeoutSchedulerName: workflowExecution.waitTimeoutSchedulerName,
-    })
-    .from(workflowExecution)
-    .where(
-      and(
-        eq(workflowExecution.organizationId, organizationId),
-        eq(workflowExecution.contactId, contactId),
-        inArray(workflowExecution.workflowId, workflowIds),
-        sql`${workflowExecution.status} IN ('pending', 'active', 'paused', 'waiting')`
-      )
-    );
+  // Find active executions for this contact in these workflows
+  const activeExecutions = await listUnfinishedExecutionsOfContact(
+    contactId,
+    workflowIds,
+    scope,
+    db
+  );
 
   if (activeExecutions.length === 0) {
     return { executionsCancelled: 0 };
@@ -933,15 +838,7 @@ export async function cancelExecutionsForTopicUnsubscribe(params: {
 
   // Batch cancel all executions
   const executionIds = activeExecutions.map((e) => e.id);
-  // biome-ignore lint/plugin: executionIds all come from the activeExecutions query above, which is already scoped by eq(workflowExecution.organizationId, organizationId).
-  await db
-    .update(workflowExecution)
-    .set({
-      status: "cancelled",
-      completedAt: new Date(),
-      updatedAt: new Date(),
-    })
-    .where(inArray(workflowExecution.id, executionIds));
+  await cancelExecutionsOfContact(contactId, executionIds, scope, db);
 
   // Decrement active execution counts per workflow
   const countsByWorkflow = new Map<string, number>();
@@ -953,13 +850,14 @@ export async function cancelExecutionsForTopicUnsubscribe(params: {
   }
   await Promise.all(
     [...countsByWorkflow.entries()].map(([wfId, count]) =>
-      // biome-ignore lint/plugin: wfId values come from countsByWorkflow, built from activeExecutions.workflowId, which is itself drawn from matchingWorkflows above — already scoped by eq(workflow.organizationId, organizationId).
-      db
-        .update(workflow)
-        .set({
+      updateWorkflowFields(
+        wfId,
+        scope,
+        {
           activeExecutions: sql`GREATEST(0, ${workflow.activeExecutions} - ${count})`,
-        })
-        .where(eq(workflow.id, wfId))
+        },
+        db
+      )
     )
   );
 

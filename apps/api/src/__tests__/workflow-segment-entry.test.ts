@@ -43,7 +43,7 @@ function selectChainNoLimit(rows: unknown[]) {
 
 const BASE_PARAMS = {
   contactId: "contact-1",
-  organizationId: "org-1",
+  scope: { organizationId: "org-1", tenantId: null },
   previousSegmentIds: [] as string[],
 };
 

@@ -47,7 +47,7 @@ function updateChain() {
 
 const BASE_PARAMS = {
   contactId: "contact-1",
-  organizationId: "org-1",
+  scope: { organizationId: "org-1", tenantId: null },
   topicId: "topic-1",
 };
 

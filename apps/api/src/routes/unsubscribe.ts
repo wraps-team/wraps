@@ -13,6 +13,7 @@ import {
   eq,
   findContactWithTenant,
   findTopic,
+  type TenantScope,
 } from "@wraps/db";
 import { and, ne } from "drizzle-orm";
 import { Elysia, t } from "elysia";
@@ -76,11 +77,12 @@ export const unsubscribeRoutes = new Elysia({ prefix: "/unsubscribe" })
 
       if (topicId) {
         // Topic-specific unsubscribe
-        // Get topic name for event
-        const topicRecord = await findTopic(topicId, {
+        const scope: TenantScope = {
           organizationId,
           tenantId: existingContact.tenantId,
-        });
+        };
+        // Get topic name for event
+        const topicRecord = await findTopic(topicId, scope);
 
         // Only the token's own topic, and only a row that is not already
         // unsubscribed: a repeat of the link, or a topic of another scope,
@@ -107,7 +109,7 @@ export const unsubscribeRoutes = new Elysia({ prefix: "/unsubscribe" })
         if (moved.length > 0) {
           await emitTopicUnsubscribed({
             contactId,
-            organizationId,
+            scope,
             topicId,
             topicName: topicRecord?.name,
           }).catch((err) => {

@@ -22,7 +22,7 @@ vi.mock("../lib/subscription-gate", () => ({
   hasActiveSubscription: vi.fn().mockResolvedValue(true),
 }));
 
-vi.mock("@wraps/db", () => {
+vi.mock("@wraps/db", async () => {
   const makeWhereResult = (impl: () => unknown) => ({
     limit: vi.fn(() => impl()),
     // biome-ignore lint/suspicious/noThenProperty: intentional thenable mock
@@ -32,6 +32,10 @@ vi.mock("@wraps/db", () => {
   });
 
   return {
+    // The real helper, so the route builds a real scope.
+    ownScopeForNow: (
+      await vi.importActual<typeof import("@wraps/db")>("@wraps/db")
+    ).ownScopeForNow,
     db: {
       // Runs the callback against this same fake so call recording and order are unchanged.
       transaction: vi.fn(async function (

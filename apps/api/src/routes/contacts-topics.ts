@@ -59,7 +59,7 @@ export const contactsTopicsRoutes = createAuthenticatedRoutes("/v1/contacts")
       // only. null = snapshot failed: skip segment triggers rather than guess.
       const previousSegmentIds = await getSegmentMembership({
         contactId: params.id,
-        organizationId: authContext.organizationId,
+        scope,
       }).catch((err) => {
         log.error("Failed to snapshot segment membership", err, {
           organizationId: authContext.organizationId,
@@ -184,7 +184,7 @@ export const contactsTopicsRoutes = createAuthenticatedRoutes("/v1/contacts")
             const topicInfo = topicMap.get(topicId);
             return emitTopicSubscribed({
               contactId: params.id,
-              organizationId: authContext.organizationId,
+              scope,
               topicId,
               topicName: topicInfo?.name,
             }).catch((err) => {
@@ -213,7 +213,7 @@ export const contactsTopicsRoutes = createAuthenticatedRoutes("/v1/contacts")
           removedTopics.map((t) =>
             emitTopicUnsubscribed({
               contactId: params.id,
-              organizationId: authContext.organizationId,
+              scope,
               topicId: t.topicId,
               topicName: t.topicName,
             }).catch((err) => {
@@ -230,7 +230,7 @@ export const contactsTopicsRoutes = createAuthenticatedRoutes("/v1/contacts")
         await Promise.all([
           checkSegmentEntry({
             contactId: params.id,
-            organizationId: authContext.organizationId,
+            scope,
             previousSegmentIds,
           }).catch((err) => {
             log.error("Failed to check segment entry", err, {
@@ -239,7 +239,7 @@ export const contactsTopicsRoutes = createAuthenticatedRoutes("/v1/contacts")
           }),
           checkSegmentExit({
             contactId: params.id,
-            organizationId: authContext.organizationId,
+            scope,
             previousSegmentIds,
           }).catch((err) => {
             log.error("Failed to check segment exit", err, {

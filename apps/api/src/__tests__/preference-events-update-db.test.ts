@@ -289,7 +289,7 @@ describe("POST /v1/preference-events/update (real DB)", () => {
       expect(mockedSubscribed).toHaveBeenCalledTimes(1);
       expect(mockedSubscribed).toHaveBeenCalledWith({
         contactId: ids.contact,
-        organizationId: ids.org,
+        scope: { organizationId: ids.org, tenantId: null },
         topicId: PLAIN,
         topicName: "Newsletter",
       });
@@ -427,7 +427,7 @@ describe("POST /v1/preference-events/update (real DB)", () => {
       expect(mockedUnsubscribed).toHaveBeenCalledTimes(1);
       expect(mockedUnsubscribed).toHaveBeenCalledWith({
         contactId: ids.contact,
-        organizationId: ids.org,
+        scope: { organizationId: ids.org, tenantId: null },
         topicId: PLAIN,
         topicName: "Newsletter",
       });

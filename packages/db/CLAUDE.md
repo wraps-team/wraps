@@ -68,6 +68,10 @@ the selected columns, and adds `exists (select 1 from workflow where id = $workf
 <inScope(workflow, scope)>)`, which names no column of the outer query, so Postgres evaluates
 it once and not once per execution.
 
+The exception is a write to the one row that a row already loaded names, such as the contact
+of a message row: it takes the id and `organizationId`, keeps the `organization_id` condition,
+and is in the `exempt` list of `tenant-scope-db.test.ts` with that reason.
+
 `ownScopeForNow` is temporary: it marks a caller that doesn't know the row's tenant yet.
 Don't add a use.
 

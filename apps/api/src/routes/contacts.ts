@@ -589,7 +589,7 @@ export const contactsRoutes = createAuthenticatedRoutes("/v1/contacts")
       // Emit contact_created event to trigger workflows
       await emitContactCreated({
         contactId: newContact.id,
-        organizationId: authContext.organizationId,
+        scope: ownScope(authContext.organizationId),
         contactData: {
           email: newContact.email,
           phone: newContact.phone,
@@ -608,7 +608,7 @@ export const contactsRoutes = createAuthenticatedRoutes("/v1/contacts")
       // Check segment entry triggers
       await checkSegmentEntry({
         contactId: newContact.id,
-        organizationId: authContext.organizationId,
+        scope: ownScope(authContext.organizationId),
         previousSegmentIds: [],
       }).catch((err) => {
         log.error("Failed to check segment entry", err, {
@@ -625,7 +625,7 @@ export const contactsRoutes = createAuthenticatedRoutes("/v1/contacts")
           immediateTopics.map((topicId) =>
             emitTopicSubscribed({
               contactId: newContact.id,
-              organizationId: authContext.organizationId,
+              scope: ownScope(authContext.organizationId),
               topicId,
               topicName: immediateTopicNames.get(topicId),
             }).catch((err) => {
@@ -793,7 +793,7 @@ export const contactsRoutes = createAuthenticatedRoutes("/v1/contacts")
       // only. null = snapshot failed: skip segment triggers rather than guess.
       const previousSegmentIds = await getSegmentMembership({
         contactId,
-        organizationId: authContext.organizationId,
+        scope: ownScope(authContext.organizationId),
       }).catch((err) => {
         log.error("Failed to snapshot segment membership", err, {
           organizationId: authContext.organizationId,
@@ -900,7 +900,7 @@ export const contactsRoutes = createAuthenticatedRoutes("/v1/contacts")
             directResubscribeIds.map((topicId) =>
               emitTopicSubscribed({
                 contactId,
-                organizationId: authContext.organizationId,
+                scope: ownScope(authContext.organizationId),
                 topicId,
                 topicName: resubTopicMap.get(topicId)?.name,
               }).catch((err) => {
@@ -1026,7 +1026,7 @@ export const contactsRoutes = createAuthenticatedRoutes("/v1/contacts")
               const topicInfo = topicMap.get(topicId);
               return emitTopicSubscribed({
                 contactId,
-                organizationId: authContext.organizationId,
+                scope: ownScope(authContext.organizationId),
                 topicId,
                 topicName: topicInfo?.name,
               }).catch((err) => {
@@ -1045,7 +1045,7 @@ export const contactsRoutes = createAuthenticatedRoutes("/v1/contacts")
       );
       await emitContactUpdated({
         contactId,
-        organizationId: authContext.organizationId,
+        scope: ownScope(authContext.organizationId),
         updatedFields,
         contactData: {
           email: updated.email,
@@ -1068,7 +1068,7 @@ export const contactsRoutes = createAuthenticatedRoutes("/v1/contacts")
       if (previousSegmentIds) {
         await checkSegmentEntry({
           contactId,
-          organizationId: authContext.organizationId,
+          scope: ownScope(authContext.organizationId),
           previousSegmentIds,
         }).catch((err) => {
           log.error("Failed to check segment entry", err, {
@@ -1078,7 +1078,7 @@ export const contactsRoutes = createAuthenticatedRoutes("/v1/contacts")
 
         await checkSegmentExit({
           contactId,
-          organizationId: authContext.organizationId,
+          scope: ownScope(authContext.organizationId),
           previousSegmentIds,
         }).catch((err) => {
           log.error("Failed to check segment exit", err, {
@@ -1261,7 +1261,7 @@ export const contactsRoutes = createAuthenticatedRoutes("/v1/contacts")
 
       // Ids outside the caller's org are dropped by the emitter.
       const { contactsFound } = await emitContactsUpdated(
-        authContext.organizationId,
+        ownScope(authContext.organizationId),
         [...fieldsById].map(([contactId, fields]) => ({
           contactId,
           updatedFields: [...fields],

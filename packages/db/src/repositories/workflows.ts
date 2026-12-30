@@ -1,4 +1,4 @@
-import { and, count, desc, eq, ilike } from "drizzle-orm";
+import { and, count, desc, eq, ilike, inArray, sql } from "drizzle-orm";
 import type { PgUpdateSetSource } from "drizzle-orm/pg-core";
 import { db, escapeIlike } from "../index";
 import { workflow } from "../schema/workflows";
@@ -107,6 +107,95 @@ export function listPushedWorkflows(scope: TenantScope) {
     })
     .from(workflow)
     .where(and(inScope(workflow, scope), eq(workflow.pushedFromCli, true)));
+}
+
+/** What starts a workflow, with the value its trigger must name. */
+export type WorkflowTrigger =
+  | { type: "event"; eventName: string }
+  | {
+      type:
+        | "contact_created"
+        | "contact_updated"
+        | "segment_entry"
+        | "segment_exit";
+    }
+  | { type: "topic_subscribed" | "topic_unsubscribed"; topicId: string };
+
+function triggerMatches(trigger: WorkflowTrigger) {
+  const type = eq(workflow.triggerType, trigger.type);
+  if ("eventName" in trigger) {
+    return and(
+      type,
+      sql`${workflow.triggerConfig}->>'eventName' = ${trigger.eventName}`
+    );
+  }
+  if ("topicId" in trigger) {
+    return and(
+      type,
+      sql`${workflow.triggerConfig}->>'topicId' = ${trigger.topicId}`
+    );
+  }
+  return type;
+}
+
+const TRIGGERED_WORKFLOW = {
+  id: workflow.id,
+  triggerConfig: workflow.triggerConfig,
+};
+
+/** The scope's enabled workflows that `trigger` starts. */
+export async function listEnabledWorkflowsForTrigger(
+  scope: TenantScope,
+  trigger: WorkflowTrigger,
+  dbClient: DbClient = db
+) {
+  return dbClient
+    .select(TRIGGERED_WORKFLOW)
+    .from(workflow)
+    .where(
+      and(
+        inScope(workflow, scope),
+        eq(workflow.status, "enabled"),
+        triggerMatches(trigger)
+      )
+    );
+}
+
+/** The scope's enabled workflows that entering or leaving a segment starts. */
+export async function listEnabledSegmentWorkflows(
+  scope: TenantScope,
+  dbClient: DbClient = db
+) {
+  return dbClient
+    .select(TRIGGERED_WORKFLOW)
+    .from(workflow)
+    .where(
+      and(
+        inScope(workflow, scope),
+        eq(workflow.status, "enabled"),
+        inArray(workflow.triggerType, ["segment_entry", "segment_exit"])
+      )
+    );
+}
+
+/**
+ * The scope's workflows that a subscription to the topic starts, whatever their
+ * status: unsubscribing cancels the executions of a paused workflow too.
+ */
+export async function listTopicSubscribedWorkflows(
+  topicId: string,
+  scope: TenantScope,
+  dbClient: DbClient = db
+) {
+  return dbClient
+    .select({ id: workflow.id })
+    .from(workflow)
+    .where(
+      and(
+        inScope(workflow, scope),
+        triggerMatches({ type: "topic_subscribed", topicId })
+      )
+    );
 }
 
 /**

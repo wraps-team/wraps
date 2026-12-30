@@ -130,7 +130,7 @@ async function subscribeRow(
 }
 
 async function announce(params: {
-  organizationId: string;
+  scope: TenantScope;
   contactId: string;
   contactEmail: string;
   nowPending: TopicInfo[];
@@ -138,13 +138,14 @@ async function announce(params: {
   nowUnsubscribed: TopicInfo[];
 }): Promise<void> {
   const {
-    organizationId,
+    scope,
     contactId,
     contactEmail,
     nowPending,
     nowSubscribed,
     nowUnsubscribed,
   } = params;
+  const { organizationId } = scope;
   // One confirmation email per row that entered pending in this request, sent
   // together so a save that turns several topics pending stays well inside
   // the preference center's timeout.
@@ -173,7 +174,7 @@ async function announce(params: {
     ...nowSubscribed.map((t) =>
       emitTopicSubscribed({
         contactId,
-        organizationId,
+        scope,
         topicId: t.id,
         topicName: t.name,
       }).catch((err) => {
@@ -190,7 +191,7 @@ async function announce(params: {
     ...nowUnsubscribed.map((t) =>
       emitTopicUnsubscribed({
         contactId,
-        organizationId,
+        scope,
         topicId: t.id,
         topicName: t.name,
       }).catch((err) => {
@@ -261,7 +262,7 @@ export async function updateTopicSubscriptions(params: {
   }
 
   await announce({
-    organizationId,
+    scope,
     contactId,
     contactEmail: contactRecord.email,
     nowPending,

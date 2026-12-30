@@ -8,10 +8,12 @@ import {
   ilike,
   inArray,
   isNull,
+  lt,
   or,
   type SQL,
   sql,
 } from "drizzle-orm";
+import type { PgUpdateSetSource } from "drizzle-orm/pg-core";
 import { db, eq, escapeIlike } from "../index";
 import {
   contact,
@@ -399,6 +401,162 @@ export async function unsuppressContactByEmailWithChange(
     )
     .returning({ id: contact.id });
   return emailStatusWrite(rows);
+}
+
+/**
+ * All tenants: reads and locks the contact whatever tenant it belongs to, and
+ * returns that tenant. Only for an id from a message row of the organization,
+ * or from a scoped lookup in the same request, never for an id a request names.
+ *
+ * `FOR NO KEY UPDATE` is the lock an UPDATE of the row takes anyway (it sets no
+ * key column), so the read adds no new conflict: unlike `FOR UPDATE` it does
+ * not block the `FOR KEY SHARE` lock a foreign-key check takes when a row
+ * referencing the contact (contact_event, message_send, workflow_execution,
+ * contact_topic) is inserted. It still serializes concurrent writers. It lasts
+ * until `tx` ends, so the caller writes in the same transaction.
+ */
+export async function lockContactEmailStatus(
+  contactId: string,
+  organizationId: string,
+  tx: DrizzleTransaction
+): Promise<Pick<ContactRecord, "emailStatus" | "tenantId"> | null> {
+  const [row] = await tx
+    .select({ emailStatus: contact.emailStatus, tenantId: contact.tenantId })
+    .from(contact)
+    .where(
+      and(eq(contact.id, contactId), eq(contact.organizationId, organizationId))
+    )
+    .for("no key update");
+  return row ?? null;
+}
+
+export type ContactDeliverabilityValues = Pick<
+  PgUpdateSetSource<typeof contact>,
+  | "emailStatus"
+  | "emailBouncedAt"
+  | "emailComplainedAt"
+  | "emailSuppressedAt"
+  | "emailSoftBounceCount"
+  | "emailLastSoftBouncedAt"
+>;
+
+/**
+ * All tenants: writes the one contact the id names, whatever its tenant. Only
+ * for an id from a message row of the organization, or from a scoped lookup in
+ * the same request, never for an id a request names.
+ *
+ * With `onlyFrom`, a contact in another status is left alone; no status at all
+ * counts as in the list. Returns null when nothing was written.
+ */
+export async function updateContactDeliverability(
+  contactId: string,
+  organizationId: string,
+  write: { values: ContactDeliverabilityValues; onlyFrom?: EmailStatus[] },
+  dbClient: DbClient = db
+): Promise<Pick<ContactRecord, "emailStatus"> | null> {
+  const { values, onlyFrom } = write;
+  const [row] = await dbClient
+    .update(contact)
+    .set(values)
+    .where(
+      and(
+        eq(contact.id, contactId),
+        eq(contact.organizationId, organizationId),
+        onlyFrom
+          ? or(
+              isNull(contact.emailStatus),
+              inArray(contact.emailStatus, onlyFrom)
+            )
+          : undefined
+      )
+    )
+    .returning({ emailStatus: contact.emailStatus });
+  return row ?? null;
+}
+
+const SOFT_BOUNCE_CLEARED = {
+  emailStatus: "active",
+  emailSoftBounceCount: 0,
+  emailLastSoftBouncedAt: null,
+} as const;
+
+/**
+ * Soft-bounced, and not since `deliveredAt`: a stale or retried delivery of an
+ * older message can't clear a newer bounce.
+ */
+const softBouncedBefore = (deliveredAt: Date) =>
+  and(
+    eq(contact.emailStatus, "soft_bounced"),
+    or(
+      isNull(contact.emailLastSoftBouncedAt),
+      lt(contact.emailLastSoftBouncedAt, deliveredAt)
+    )
+  );
+
+/**
+ * All tenants: makes the one soft-bounced contact the id names `active` again,
+ * whatever its tenant. Only for an id from a message row of the organization,
+ * or from a scoped lookup in the same request, never for an id a request names.
+ */
+export async function clearContactSoftBounce(
+  contactId: string,
+  organizationId: string,
+  deliveredAt: Date,
+  dbClient: DbClient = db
+): Promise<void> {
+  await dbClient
+    .update(contact)
+    .set(SOFT_BOUNCE_CLEARED)
+    .where(
+      and(
+        eq(contact.id, contactId),
+        eq(contact.organizationId, organizationId),
+        softBouncedBefore(deliveredAt)
+      )
+    );
+}
+
+/** `clearContactSoftBounce` for the scope's contact with this email hash. */
+export async function clearContactSoftBounceByEmailHash(
+  emailHash: string,
+  scope: TenantScope,
+  deliveredAt: Date,
+  dbClient: DbClient = db
+): Promise<void> {
+  await dbClient
+    .update(contact)
+    .set(SOFT_BOUNCE_CLEARED)
+    .where(
+      and(
+        eq(contact.emailHash, emailHash),
+        inScope(contact, scope),
+        softBouncedBefore(deliveredAt)
+      )
+    );
+}
+
+export type ContactEngagementValues = Pick<
+  PgUpdateSetSource<typeof contact>,
+  "lastEmailOpenedAt" | "emailsOpened" | "lastEmailClickedAt" | "emailsClicked"
+>;
+
+/**
+ * All tenants: writes the one contact the id names, whatever its tenant. Only
+ * for an id from a message row of the organization, or from a scoped lookup in
+ * the same request, never for an id a request names.
+ */
+export async function updateContactEngagement(
+  contactId: string,
+  organizationId: string,
+  values: ContactEngagementValues,
+  dbClient: DbClient = db
+): Promise<void> {
+  await dbClient
+    .update(contact)
+    .set(values)
+    .where(
+      and(eq(contact.id, contactId), eq(contact.organizationId, organizationId))
+    );
 }
 
 export async function findContactByPhoneHash(
