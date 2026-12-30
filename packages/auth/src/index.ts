@@ -299,6 +299,7 @@ export async function writeLoginAuditLogs(
   sessionId: string,
   userEmail: string
 ): Promise<void> {
+  // biome-ignore lint/plugin: a login is recorded in every organization the user belongs to, so this reads the user's own memberships.
   const orgs = await db.query.member.findMany({
     where: eq(member.userId, userId),
     columns: { organizationId: true },
@@ -1430,6 +1431,7 @@ export const auth = betterAuth<BetterAuthOptions>({
       create: {
         before: async (session) => {
           // Auto-set active organization to first org user is a member of
+          // biome-ignore lint/plugin: picks the new session's organization from the user's own memberships.
           const memberRecord = await db.query.member.findFirst({
             where: (members, { eq: eqFn }) =>
               eqFn(members.userId, session.userId),

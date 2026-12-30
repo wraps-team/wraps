@@ -877,6 +877,7 @@ export async function exportContactsForOrg(
     .from(contact)
     .where(whereClause);
 
+  // biome-ignore lint/plugin: `whereClause` always spreads `conditions`, whose first entry is eq(contact.organizationId, organizationId).
   const rows = await db.query.contact.findMany({
     where: whereClause,
     with: {

@@ -45,6 +45,7 @@ export async function grantAccessAction(_prev: unknown, formData: FormData) {
     }
 
     // 3. Get AWS account to check organization
+    // biome-ignore lint/plugin: this lookup finds the account's organization; checkAWSAccountAccess then requires manage access in it.
     const awsAccountRecord = await db.query.awsAccount.findFirst({
       where: (a, { eq }) => eq(a.id, validatedData.awsAccountId),
     });
@@ -158,6 +159,7 @@ export async function revokeAccessAction(
     }
 
     // 2. Get AWS account to check organization
+    // biome-ignore lint/plugin: this lookup finds the account's organization; checkAWSAccountAccess then requires manage access in it.
     const awsAccountRecord = await db.query.awsAccount.findFirst({
       where: (a, { eq }) => eq(a.id, awsAccountId),
     });

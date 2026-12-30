@@ -50,8 +50,9 @@ export async function registerMarketplaceContact(
     };
   }
 
+  // biome-ignore lint/plugin: the buyer has no organization yet; the id comes from the httpOnly cookie that the registration route sets.
   const updated = await db
-    .update(awsMarketplaceSubscription)
+    .update(awsMarketplaceSubscription) // baseline:allow-unscoped
     .set({
       contactEmail: parsed.data.email,
       registeredAt: new Date(),

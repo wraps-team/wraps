@@ -1,0 +1,123 @@
+language js
+
+// The query forms that org-scoped-{select,update,delete}.grit don't match.
+// They share one file because Biome walks the whole repo once per plugin file:
+// as four files they cost four times the extra lint time.
+//
+// 1. or(...list): an empty list makes or() return undefined, and a `where`
+//    drops an undefined condition, so the query matches every row.
+// 2. db.update/db.delete on a child table, which has no organizationId column:
+//    the WHERE must limit the parent row to the organization.
+//    baseline/org-tables.ts names each child's parent.
+// 3. db.query.<table>.findFirst/findMany, on the client or a transaction: only
+//    the call's own `where` counts. organizationId in `columns`, `with` or
+//    `orderBy` doesn't limit which rows come back.
+// 4. db.select().from(<table>) with calls between `from` and `where` (joins,
+//    $dynamic): a join condition doesn't count. A left join doesn't filter the
+//    `from` table, and comparing two organization columns doesn't name the
+//    caller's organization.
+//
+// Escape hatch: use `// biome-ignore lint/plugin: <reason>` on the line above
+// the statement, with the reason the scope holds for that line.
+JsCallExpression() as $source where {
+  or {
+    and {
+      $source <: `or($..., ...$list, $...)`,
+      register_diagnostic(span=$source, severity="error", message="or() of an empty list is no condition at all. Use inArray(), which is false on an empty list.")
+    },
+    and {
+      $source <: or {
+        `$_.update($child).set($_).where($where)`,
+        `$_.delete($child).where($where)`
+      },
+      $child <: or {
+        `awsAccountPermission`,
+        `contactTopic`,
+        `templateLibraryFileVersion`,
+        `templateVersion`,
+        `workflowStepExecution`
+      },
+      ! $where <: contains or {
+        `organizationId`,
+        `inScope($_, $_)`,
+        `contactInScope($_, $_)`
+      },
+      register_diagnostic(span=$source, severity="error", message="update/delete on a table without organizationId: the WHERE must limit the parent row to the organization, for example inArray(<child>.<parentId>, <the organization's parent ids>). Or add `// biome-ignore lint/plugin: <reason>` on the line above the statement and say where the parent was checked.")
+    },
+    and {
+      or {
+        and {
+          $source <: `$_.query.$table.$find($...)`,
+          $find <: or {
+            `findFirst`,
+            `findMany`
+          },
+          ! $source <: `$_.query.$_.$_({ $..., where: $filter, $... })` where {
+            $filter <: contains or {
+              `organizationId`,
+              `inScope($table, $_)`
+            }
+          }
+        },
+        and {
+          $source <: `$chain.where($where)`,
+          $chain <: or {
+            `$_.from($table).$_($...)`,
+            `$_.from($table).$_($...).$_($...)`,
+            `$_.from($table).$_($...).$_($...).$_($...)`,
+            `$_.from($table).$_($...).$_($...).$_($...).$_($...)`,
+            `$_.from($table).$_($...).$_($...).$_($...).$_($...).$_($...)`,
+            `$_.from($table).$_($...).$_($...).$_($...).$_($...).$_($...).$_($...)`
+          },
+          ! $where <: contains or {
+            `organizationId`,
+            `inScope($table, $_)`
+          }
+        }
+      },
+      $table <: or {
+        `agent`,
+        `agentApprovalQueue`,
+        `aiConversation`,
+        `aiUsageLog`,
+        `aiUsageMonthly`,
+        `apiKey`,
+        `apiRateLimitWindow`,
+        `apiUsageDaily`,
+        `auditLog`,
+        `awsAccount`,
+        `awsMarketplaceSubscription`,
+        `batchSend`,
+        `brandKit`,
+        `contact`,
+        `contactEvent`,
+        `domainAuthCheck`,
+        `emailTemplate`,
+        `eventUsageMonthly`,
+        `invitation`,
+        `member`,
+        `messageSend`,
+        `messageSendDiagnostic`,
+        `messageUsageMonthly`,
+        `notification`,
+        `organizationExtension`,
+        `reusableBlock`,
+        `scimProvider`,
+        `segment`,
+        `sesTemplateClaim`,
+        `ssoProvider`,
+        `statement`,
+        `template`,
+        `templateDraft`,
+        `templateLibraryFile`,
+        `templateOp`,
+        `templateVariable`,
+        `topic`,
+        `topicSettings`,
+        `workflow`,
+        `workflowExecution`
+      },
+      register_diagnostic(span=$source, severity="error", message="Query on an organization's table: its own `where` must name organizationId. A join condition, `columns` or `with` doesn't count. Add eq(<table>.organizationId, ...) to the where, or add `// biome-ignore lint/plugin: <reason>` on the line above the statement with the reason the scope holds.")
+    }
+  }
+}

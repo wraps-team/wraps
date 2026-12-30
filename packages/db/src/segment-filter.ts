@@ -364,6 +364,7 @@ export function buildConditionSQL(condition: FilterCondition): SQL | null {
   }
 
   if (condition.logic === "OR") {
+    // biome-ignore lint/plugin: groupConditions is never empty here: the function returns null above when it is.
     return or(...groupConditions) ?? null;
   }
   return and(...groupConditions) ?? null;

@@ -746,6 +746,7 @@ export function keepDraft(
         currentBundleHash: null,
       };
     }
+    // biome-ignore lint/plugin: stagedOf() adds eq(templateOp.organizationId, org).
     const kept = await tx
       .update(templateOp)
       .set({ status: "kept" })
@@ -940,6 +941,7 @@ export function discardDraft(
     if (isNotIdle(draft, input.idleBefore)) {
       return { kind: "not_idle" };
     }
+    // biome-ignore lint/plugin: stagedOf() adds eq(templateOp.organizationId, org).
     await tx
       .update(templateOp)
       .set({ status: "discarded" })
@@ -1055,12 +1057,14 @@ export async function listTemplateOps(
     eq(templateOp.templateId, row.id)
   );
   // Sequential: ctx.db may be a transaction, which takes one query at a time.
+  // biome-ignore lint/plugin: `scope`, built above, has eq(templateOp.organizationId, org).
   const rows = await ctx.db
     .select(listedOpColumns())
     .from(templateOp)
     .where(and(scope, gt(templateOp.seq, input.after ?? 0)))
     .orderBy(asc(templateOp.seq))
     .limit(limit);
+  // biome-ignore lint/plugin: `scope`, built above, has eq(templateOp.organizationId, org).
   const [last] = await ctx.db
     .select({
       seq: sqlExpr<number>`coalesce(max(${templateOp.seq}), 0)`.mapWith(Number),

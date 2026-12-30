@@ -41,6 +41,7 @@ export type RegistrationError =
   | "persist_failed";
 
 export function findSubscriptionById(id: string) {
+  // biome-ignore lint/plugin: a purchase has no organization until it is linked; the id comes from the registration cookie or a verified link token.
   return db
     .select()
     .from(awsMarketplaceSubscription)

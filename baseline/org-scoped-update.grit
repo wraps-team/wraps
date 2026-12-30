@@ -11,6 +11,17 @@ language js
 // org-scoped lookup in the same function).
 `$prefix.update($table).set($set).where($where)` as $source where {
   $table <: or {
+    `agent`,
+    `agentApprovalQueue`,
+    `awsMarketplaceSubscription`,
+    `domainAuthCheck`,
+    `messageSendDiagnostic`,
+    `notification`,
+    `scimProvider`,
+    `sesTemplateClaim`,
+    `ssoProvider`,
+    `templateDraft`,
+    `templateOp`,
     `contact`,
     `topic`,
     `topicSettings`,

@@ -100,6 +100,7 @@ export default async function HomePage() {
   }
 
   // Authenticated - get user's organizations
+  // biome-ignore lint/plugin: lists the signed-in user's own memberships across organizations, by session.user.id.
   const userMemberships = await db.query.member.findMany({
     where: eq(member.userId, session.user.id),
     orderBy: (members, { asc }) => [asc(members.createdAt)],

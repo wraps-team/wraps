@@ -32,6 +32,7 @@ export async function hasRecentNotification(
       sql`${notification.data}->>${params.dataEquals.key} = ${params.dataEquals.value}`
     );
   }
+  // biome-ignore lint/plugin: the first entry in `conditions` is always eq(notification.organizationId, params.organizationId).
   const rows = await dbClient
     .select({ id: notification.id })
     .from(notification)
@@ -51,5 +52,6 @@ export async function deleteNotificationsForOrg(
   if (types?.length) {
     conditions.push(inArray(notification.type, types));
   }
+  // biome-ignore lint/plugin: the first entry in `conditions` is always eq(notification.organizationId, organizationId).
   await dbClient.delete(notification).where(and(...conditions));
 }

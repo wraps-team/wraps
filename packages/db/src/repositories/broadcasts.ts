@@ -444,6 +444,7 @@ export async function listBroadcasts(
 
   const total = totalResult?.count ?? 0;
 
+  // biome-ignore lint/plugin: the first entry in `conditions` is always eq(batchSend.organizationId, organizationId).
   const batches = await dbClient.query.batchSend.findMany({
     where: and(...conditions),
     with: {

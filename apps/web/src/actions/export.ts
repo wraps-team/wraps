@@ -102,6 +102,7 @@ export const exportAllContacts = orgAction(
       .where(whereClause);
 
     // Get contacts without pagination, with safety cap
+    // biome-ignore lint/plugin: `whereClause` always spreads `conditions`, whose first entry is eq(contact.organizationId, organizationId).
     const contacts = await db.query.contact.findMany({
       where: whereClause,
       with: {

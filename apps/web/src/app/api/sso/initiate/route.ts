@@ -83,6 +83,7 @@ export async function GET(req: Request) {
     return NextResponse.redirect(new URL("/sign-in", req.url));
   }
 
+  // biome-ignore lint/plugin: sign-in starts before any organization is known; the issuer is what finds the provider.
   const provider = await db.query.ssoProvider.findFirst({
     where: eq(ssoProvider.issuer, iss),
   });

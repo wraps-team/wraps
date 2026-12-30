@@ -84,9 +84,10 @@ export async function findSubscription(keys: {
 }) {
   if (keys.arn) {
     // Exact hit on the unique index covers the normal case.
+    // biome-ignore lint/plugin: an AWS Marketplace event names a license, not an organization; the unique license ARN finds the row.
     const [exact] = await db
       .select()
-      .from(awsMarketplaceSubscription)
+      .from(awsMarketplaceSubscription) // baseline:allow-unscoped
       .where(eq(awsMarketplaceSubscription.licenseArn, keys.arn))
       .limit(1);
     if (exact) {
@@ -97,9 +98,10 @@ export async function findSubscription(keys: {
     // LIMIT rather than loading the table into memory.
     const key = licenseKey(keys.arn);
     if (key?.startsWith("l-")) {
+      // biome-ignore lint/plugin: an AWS Marketplace event names a license, not an organization; the license id finds the row.
       const [suffix] = await db
         .select()
-        .from(awsMarketplaceSubscription)
+        .from(awsMarketplaceSubscription) // baseline:allow-unscoped
         .where(ilike(awsMarketplaceSubscription.licenseArn, `%${key}%`))
         .limit(1);
       if (suffix) {
@@ -109,9 +111,10 @@ export async function findSubscription(keys: {
   }
 
   if (keys.agreementId) {
+    // biome-ignore lint/plugin: an AWS Marketplace event names an agreement, not an organization; the agreement id finds the row.
     const [byAgreement] = await db
       .select()
-      .from(awsMarketplaceSubscription)
+      .from(awsMarketplaceSubscription) // baseline:allow-unscoped
       .where(eq(awsMarketplaceSubscription.agreementId, keys.agreementId))
       .limit(1);
     if (byAgreement) {
@@ -120,9 +123,10 @@ export async function findSubscription(keys: {
   }
 
   if (keys.accountId && keys.productCode) {
+    // biome-ignore lint/plugin: an AWS Marketplace event names an AWS account, not an organization; the account and product find the row.
     const [byAccount] = await db
       .select()
-      .from(awsMarketplaceSubscription)
+      .from(awsMarketplaceSubscription) // baseline:allow-unscoped
       .where(
         and(
           eq(awsMarketplaceSubscription.customerAwsAccountId, keys.accountId),

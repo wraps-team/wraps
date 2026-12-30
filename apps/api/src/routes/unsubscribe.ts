@@ -94,7 +94,8 @@ export const unsubscribeRoutes = new Elysia({ prefix: "/unsubscribe" })
         // writes nothing and fires nothing. `.returning()` because a
         // same-value update still counts as affected.
         const moved = topicRecord
-          ? await db
+          ? // biome-ignore lint/plugin: the contact and the topic were both found above by id and the token's organizationId.
+            await db
               .update(contactTopic)
               .set({
                 status: "unsubscribed",

@@ -7,7 +7,8 @@
     "./baseline/no-plaintext-lambda-secret.grit",
     "./baseline/org-scoped-update.grit",
     "./baseline/org-scoped-delete.grit",
-    "./baseline/org-scoped-select.grit"
+    "./baseline/org-scoped-select.grit",
+    "./baseline/org-scoped-query.grit"
   ],
   "files": {
     // versus.ts crossed Biome's 1 MiB default in Sep 2026 and was
