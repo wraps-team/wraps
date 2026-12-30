@@ -465,7 +465,10 @@ async function getSegmentContacts(
     .select({ condition: segment.condition })
     .from(segment)
     .where(
-      and(eq(segment.id, segmentId), eq(segment.organizationId, organizationId))
+      and(
+        eq(segment.id, segmentId),
+        eq(segment.organizationId, scope.organizationId)
+      )
     )
     .limit(1);
 
