@@ -637,3 +637,102 @@ describe("OpenAPI", () => {
     expect(op?.description).toContain("Creates a draft; nothing is sent.");
   });
 });
+
+describe("POST /v1/batch/:id/send references", () => {
+  const A_TEMPLATE = `${PREFIX}-tpl-a`;
+  const A_SEGMENT = `${PREFIX}-seg-a`;
+  const A_TOPIC = `${PREFIX}-top-a`;
+
+  async function insertADraft() {
+    const [row] = await db
+      .insert(batchSend)
+      .values({
+        organizationId: ids.org,
+        status: "draft",
+        channel: "email",
+        name: "A draft",
+        audienceType: "all",
+        awsAccountId: ids.awsAccount,
+        createdBy: ids.user,
+      })
+      .returning();
+    return row;
+  }
+
+  async function sendDraft(id: string, body: Record<string, unknown>) {
+    const res = await listApp(ids.org, ids.user).handle(
+      new Request(`http://localhost/v1/batch/${id}/send`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          awsAccountId: ids.awsAccount,
+          totalRecipients: 1,
+          ...body,
+        }),
+      })
+    );
+    return { status: res.status, body: await res.json() };
+  }
+
+  it.each([
+    ["template", { templateId: B_TEMPLATE }, "Template not found"],
+    ["topic", { audienceType: "topic", topicId: B_TOPIC }, "Topic not found"],
+    [
+      "segment",
+      { audienceType: "segment", segmentId: B_SEGMENT },
+      "Segment not found",
+    ],
+  ])(
+    "returns 404 for a %s outside the organization; the draft is unchanged and nothing is queued",
+    async (_kind, body, error) => {
+      await seedBReferences();
+      const draft = await insertADraft();
+
+      const res = await sendDraft(draft.id, body);
+
+      expect(res).toEqual({ status: 404, body: { error } });
+      expect(await readBatch(draft.id)).toEqual(draft);
+      expect(mockEnqueueJob).not.toHaveBeenCalled();
+    }
+  );
+
+  it("sends a draft with the organization's own template, topic and segment", async () => {
+    await db.insert(template).values({
+      id: A_TEMPLATE,
+      organizationId: ids.org,
+      name: "A template",
+      content: {},
+    });
+    await db.insert(segment).values({
+      id: A_SEGMENT,
+      organizationId: ids.org,
+      name: "A segment",
+      condition: { logic: "AND", groups: [] },
+    });
+    await db.insert(topic).values({
+      id: A_TOPIC,
+      organizationId: ids.org,
+      name: "A topic",
+      slug: A_TOPIC,
+    });
+    const draft = await insertADraft();
+
+    const res = await sendDraft(draft.id, {
+      templateId: A_TEMPLATE,
+      topicId: A_TOPIC,
+      segmentId: A_SEGMENT,
+    });
+
+    expect(res).toEqual({
+      status: 201,
+      body: { id: draft.id, status: "queued" },
+    });
+    expect(await readBatch(draft.id)).toMatchObject({
+      status: "queued",
+      emailTemplateId: A_TEMPLATE,
+      topicId: A_TOPIC,
+      segmentId: A_SEGMENT,
+    });
+    expect(mockEnqueueJob).toHaveBeenCalledTimes(1);
+  });
+});

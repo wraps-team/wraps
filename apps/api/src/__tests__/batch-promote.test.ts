@@ -38,6 +38,7 @@ const {
 vi.mock("@wraps/db", () => ({
   findBroadcast: mockFindBroadcast,
   findAwsAccountForOrg: mockFindAwsAccountForOrg,
+  findUnresolvedReference: vi.fn(async () => null),
   promoteBroadcast: mockPromoteBroadcast,
   countBroadcastRecipients: vi.fn(),
   createBroadcast: vi.fn(),

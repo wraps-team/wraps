@@ -51,6 +51,7 @@ const TEST_PREFIX = "wf-proc-trig-db";
 
 const mockEnqueueWorkflowStep = vi.fn().mockResolvedValue(undefined);
 const mockEnqueueWorkflowStepBatch = vi.fn().mockResolvedValue(undefined);
+const mockCreateNextWorkflowSchedule = vi.fn().mockResolvedValue(undefined);
 
 vi.mock("../../services/workflow-queue", () => ({
   enqueueWorkflowStep: mockEnqueueWorkflowStep,
@@ -61,7 +62,7 @@ vi.mock("../../services/workflow-queue", () => ({
 }));
 
 vi.mock("../services/workflow-scheduler", () => ({
-  createNextWorkflowSchedule: vi.fn().mockResolvedValue(undefined),
+  createNextWorkflowSchedule: mockCreateNextWorkflowSchedule,
 }));
 
 vi.mock("../../lib/logger", () => ({
@@ -266,6 +267,54 @@ describe("processScheduleTrigger — contact fan-out (real DB)", () => {
       [extraContactIds[0], extraContactIds[1]].sort()
     );
   });
+
+  // Same end for both: an empty fan-out, a stamped run and a chained schedule.
+  it.each([
+    ["does not exist", null],
+    ["belongs to another organization", "otherOrg"],
+  ] as const)(
+    "fans out to no contacts when the segment %s",
+    async (_case, owner) => {
+      await removeBaseContact();
+      await seedExtraContacts();
+      if (owner) {
+        await db.insert(segment).values({
+          id: SEGMENT_ID,
+          organizationId: fixture.ids[owner],
+          name: "Gold tier",
+          condition: {
+            logic: "AND",
+            groups: [
+              {
+                filters: [
+                  {
+                    field: "properties.tier",
+                    operator: "equals",
+                    value: "gold",
+                  },
+                ],
+              },
+            ],
+          },
+        } as typeof segment.$inferInsert);
+      }
+      await seedScheduleWorkflow({
+        triggerConfig: { schedule: "0 9 * * *", segmentId: SEGMENT_ID },
+      });
+
+      await handler(makeSQSEvent(scheduleJob()));
+
+      expect(mockEnqueueWorkflowStepBatch).toHaveBeenCalledTimes(1);
+      expect(mockEnqueueWorkflowStepBatch).toHaveBeenCalledWith([]);
+      expect(mockEnqueueWorkflowStep).not.toHaveBeenCalled();
+      expect(mockCreateNextWorkflowSchedule).toHaveBeenCalledTimes(1);
+      const [row] = await db
+        .select({ lastTriggeredAt: workflow.lastTriggeredAt })
+        .from(workflow)
+        .where(eq(workflow.id, WORKFLOW_ID));
+      expect(row.lastTriggeredAt).toBeInstanceOf(Date);
+    }
+  );
 
   it("persists lastTriggeredAt after the trigger fans out", async () => {
     await removeBaseContact();

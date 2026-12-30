@@ -52,6 +52,7 @@ export async function getInvitation(
 ): Promise<GetInvitationResult> {
   try {
     // Fetch invitation with organization and inviter details
+    // biome-ignore lint/plugin: the visitor isn't a member yet; the invitation id from the emailed link is what finds the organization.
     const inv = await db.query.invitation.findFirst({
       where: eq(invitation.id, invitationId),
     });
@@ -153,6 +154,7 @@ export async function getJoinedOrganizationSlug(
       return null;
     }
 
+    // biome-ignore lint/plugin: the invitation id is what finds the organization; the viewer's membership in it is checked next.
     const inv = await db.query.invitation.findFirst({
       where: eq(invitation.id, invitationId),
     });
@@ -213,6 +215,7 @@ export async function acceptInvitation(
     }
 
     // Fetch invitation
+    // biome-ignore lint/plugin: the invitee isn't a member yet; the invitation must be addressed to the signed-in email, checked below.
     const inv = await db.query.invitation.findFirst({
       where: eq(invitation.id, invitationId),
     });
@@ -399,6 +402,7 @@ export async function declineInvitation(
     }
 
     // Fetch invitation
+    // biome-ignore lint/plugin: the invitee isn't a member yet; the invitation must be addressed to the signed-in email, checked below.
     const inv = await db.query.invitation.findFirst({
       where: eq(invitation.id, invitationId),
     });

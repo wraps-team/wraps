@@ -105,12 +105,16 @@ async function handleDeadLettered(
     agreementId,
     accountId,
     productCode,
+    eventId: event.id,
+    detailType,
+    eventTime: event.time,
   });
 
   if (!row) {
     // No row to fail — the buyer subscribed but never completed (or never
     // reached) registration, so there is nothing to reconcile. Tracking this
-    // means the exhausted event is not lost without trace.
+    // means the exhausted event is not lost without trace. An event that fits
+    // several organizations also ends here; findSubscription reported it.
     log.warn("marketplace.dlq.unmatched", context);
     captureException(
       new Error(
@@ -126,6 +130,7 @@ async function handleDeadLettered(
 
   // Guarded in the WHERE, not on `row.status`, so a delivery that lands
   // between the select and the update cannot be overwritten either.
+  // biome-ignore lint/plugin: row is the subscription that findSubscription matched to this AWS event; it may not have an organization yet.
   const [failed] = await db
     .update(awsMarketplaceSubscription)
     .set({ status: "failed", updatedAt: new Date() })

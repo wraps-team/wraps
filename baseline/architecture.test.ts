@@ -1,7 +1,9 @@
 import { execSync } from "node:child_process";
 import { existsSync, globSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
+import ts from "typescript";
 import { describe, expect, test } from "vitest";
+import { child, global, orgScoped } from "./org-tables";
 
 const ROOT = resolve(import.meta.dirname, "..");
 
@@ -26,36 +28,7 @@ function findFiles(pattern: string): string[] {
 // ─────────────────────────────────────────────────────────
 
 // Tables that have an organizationId column and MUST be scoped in queries.
-const ORG_SCOPED_TABLES = new Set([
-  "contact",
-  "topic",
-  "topicSettings",
-  "template",
-  "reusableBlock",
-  "templateVariable",
-  "brandKit",
-  "aiConversation",
-  "workflow",
-  "workflowExecution",
-  "awsAccount",
-  "apiKey",
-  "auditLog",
-  "batchSend",
-  "messageSend",
-  "segment",
-  "contactEvent",
-  "emailTemplate",
-  "organizationExtension",
-  "member",
-  "invitation",
-  "statement",
-  "aiUsageMonthly",
-  "aiUsageLog",
-  "apiUsageDaily",
-  "apiRateLimitWindow",
-  "messageUsageMonthly",
-  "eventUsageMonthly",
-]);
+const ORG_SCOPED_TABLES = new Set<string>(orgScoped);
 
 // Files excluded from org-scope checks.
 // These validate org ownership through alternative mechanisms.
@@ -161,6 +134,352 @@ describe("org-scoped queries", () => {
   test("SELECT queries on org-scoped tables include organizationId", () => {
     const violations = findMissingScopeViolations("from", 80, 25);
     expect(violations, violations.join("\n")).toEqual([]);
+  });
+});
+
+// ─────────────────────────────────────────────────────────
+// Every table is in baseline/org-tables.ts, and the Grit rules match it
+// ─────────────────────────────────────────────────────────
+
+const SCHEMA_FILES = findFiles("packages/db/src/schema/*.ts");
+
+/** Schema export name → its column names, for every exported pgTable. */
+async function loadSchemaTables(): Promise<Map<string, string[]>> {
+  const tables = new Map<string, string[]>();
+  for (const file of SCHEMA_FILES) {
+    const exports: Record<string, unknown> = await import(resolve(ROOT, file));
+    for (const [name, value] of Object.entries(exports)) {
+      // The columns that drizzle-orm's getTableColumns() returns, or undefined
+      // for an export that isn't a table.
+      const columns = (value as Record<symbol, object> | null)?.[
+        Symbol.for("drizzle:Columns")
+      ];
+      if (columns) {
+        tables.set(name, Object.keys(columns));
+      }
+    }
+  }
+  return tables;
+}
+
+/** The names in each `$<variable> <: or { `a`, `b` }` list of a Grit rule. */
+function gritTableLists(file: string, variable: string): string[][] {
+  const list = new RegExp(`\\$${variable} <: or \\{([^}]*)\\}`, "g");
+  return [...readFile(file).matchAll(list)].map((match) =>
+    [...match[1].matchAll(/`(\w+)`/g)].map(([, name]) => name).sort()
+  );
+}
+
+describe("organization table list", () => {
+  test("every pgTable is in exactly one list of org-tables.ts", async () => {
+    const declared = SCHEMA_FILES.flatMap((file) => [
+      ...readFile(file).matchAll(/\bpgTable\(/g),
+    ]).length;
+    const tables = await loadSchemaTables();
+    expect(tables.size, "a pgTable isn't exported from its schema file").toBe(
+      declared
+    );
+
+    const listed = [
+      ...orgScoped,
+      ...Object.keys(child),
+      ...Object.keys(global),
+    ].sort();
+    expect(
+      listed,
+      "Add each schema table to orgScoped, child or global in baseline/org-tables.ts, and remove names that aren't tables."
+    ).toEqual([...tables.keys()].sort());
+  });
+
+  test("orgScoped is the tables with an organizationId column", async () => {
+    const tables = await loadSchemaTables();
+    const withColumn = [...tables]
+      .filter(([, columns]) => columns.includes("organizationId"))
+      .map(([name]) => name);
+    expect([...orgScoped].sort()).toEqual(withColumn.sort());
+  });
+
+  test("each child's parent is an org-scoped table", () => {
+    const wrong = Object.entries(child).filter(
+      ([, parent]) => !ORG_SCOPED_TABLES.has(parent)
+    );
+    expect(wrong).toEqual([]);
+  });
+
+  test("the Grit rules carry the same table names", () => {
+    const rules = findFiles("baseline/org-scoped-*.grit");
+    expect(rules.length).toBeGreaterThan(0);
+    for (const rule of rules) {
+      const lists = gritTableLists(rule, "table");
+      expect(lists.length, `${rule} has no $table list`).toBeGreaterThan(0);
+      for (const list of lists) {
+        expect(list, `${rule} differs from orgScoped`).toEqual(
+          [...orgScoped].sort()
+        );
+      }
+    }
+    expect(
+      gritTableLists("baseline/org-scoped-query.grit", "child"),
+      "org-scoped-query.grit differs from the keys of child"
+    ).toEqual([Object.keys(child).sort()]);
+  });
+});
+
+// ─────────────────────────────────────────────────────────
+// Queries without a WHERE
+// ─────────────────────────────────────────────────────────
+
+// Grit matches what a chain contains, not what it lacks, so a query that never
+// calls .where() is found with the TypeScript parser.
+
+/**
+ * Queries that may have no `.where()` in their chain, each with the reason.
+ * One entry allows one query.
+ */
+const NO_WHERE_EXCEPTIONS: { query: string; reason: string }[] = [
+  {
+    query: "apps/api/src/workers/audit-log-cleanup.ts from(auditLog)",
+    reason:
+      "lists the organizations that have audit logs; each delete is scoped to one of them",
+  },
+  {
+    query: "packages/db/src/repositories/address-review.ts from(messageSend)",
+    reason:
+      "an optional join splits the chain; the statement after it adds the organizationId WHERE",
+  },
+];
+
+type NoWhereQuery = { query: string; line: number };
+
+/** The identifier a call chain starts from: `q` in `q.leftJoin(…).where(…)`. */
+function chainRoot(node: ts.Expression): string | null {
+  let current = node;
+  while (
+    ts.isCallExpression(current) ||
+    ts.isPropertyAccessExpression(current)
+  ) {
+    current = current.expression;
+  }
+  return ts.isIdentifier(current) ? current.text : null;
+}
+
+/**
+ * Local name → table name, for every table the file imports, with
+ * `import { t }` or with `const { t } = await import(…)`.
+ */
+function importedTables(source: ts.SourceFile): Map<string, string> {
+  const tables = new Map<string, string>();
+  const add = (local: ts.Node, imported: ts.Node) => {
+    const table = imported.getText(source);
+    if (ORG_SCOPED_TABLES.has(table) || Object.hasOwn(child, table)) {
+      tables.set(local.getText(source), table);
+    }
+  };
+  const visit = (node: ts.Node) => {
+    if (ts.isImportSpecifier(node)) {
+      add(node.name, node.propertyName ?? node.name);
+    }
+    if (
+      ts.isVariableDeclaration(node) &&
+      ts.isObjectBindingPattern(node.name) &&
+      node.initializer &&
+      /^await import\(/.test(node.initializer.getText(source))
+    ) {
+      for (const element of node.name.elements) {
+        add(element.name, element.propertyName ?? element.name);
+      }
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(source);
+  return tables;
+}
+
+/**
+ * True when the function around a `$dynamic()` chain calls `.where()` on the
+ * chain's variable, or on a variable made from it.
+ */
+function whereAddedLater(chain: ts.Expression): boolean {
+  let scope: ts.Node = chain;
+  while (!(ts.isFunctionLike(scope) || ts.isSourceFile(scope))) {
+    scope = scope.parent;
+  }
+  const names = new Set<string>();
+  let found = false;
+  const mentions = (node: ts.Node): boolean =>
+    node === chain ||
+    (ts.isIdentifier(node) && names.has(node.text)) ||
+    (ts.forEachChild(node, mentions) ?? false);
+  const visit = (node: ts.Node) => {
+    if (
+      ts.isVariableDeclaration(node) &&
+      ts.isIdentifier(node.name) &&
+      node.initializer &&
+      mentions(node.initializer)
+    ) {
+      names.add(node.name.text);
+    }
+    if (
+      ts.isCallExpression(node) &&
+      ts.isPropertyAccessExpression(node.expression) &&
+      node.expression.name.text === "where"
+    ) {
+      const root = chainRoot(node.expression);
+      found ||= root !== null && names.has(root);
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(scope);
+  return found;
+}
+
+/**
+ * `.from(t)`, `.update(t)` and `.delete(t)` chains that never call `.where()`,
+ * on an org-scoped table, or for updates and deletes also on a child table.
+ */
+function findQueriesWithoutWhere(file: string, content: string) {
+  const source = ts.createSourceFile(
+    file,
+    content,
+    ts.ScriptTarget.Latest,
+    true
+  );
+  const tables = importedTables(source);
+  const queries: NoWhereQuery[] = [];
+
+  const check = (call: ts.CallExpression) => {
+    const [argument] = call.arguments;
+    if (
+      !(
+        ts.isPropertyAccessExpression(call.expression) &&
+        argument &&
+        ts.isIdentifier(argument)
+      )
+    ) {
+      return;
+    }
+    const operation = call.expression.name.text;
+    const table = tables.get(argument.text);
+    if (!(table && ["from", "update", "delete"].includes(operation))) {
+      return;
+    }
+    if (operation === "from" && !ORG_SCOPED_TABLES.has(table)) {
+      return;
+    }
+
+    const methods: string[] = [];
+    let chain: ts.Expression = call;
+    while (
+      ts.isPropertyAccessExpression(chain.parent) &&
+      ts.isCallExpression(chain.parent.parent)
+    ) {
+      methods.push(chain.parent.name.text);
+      chain = chain.parent.parent;
+    }
+    if (
+      methods.includes("where") ||
+      (methods.includes("$dynamic") && whereAddedLater(chain))
+    ) {
+      return;
+    }
+    const at = call.expression.name.getStart(source);
+    queries.push({
+      query: `${file} ${operation}(${table})`,
+      line: source.getLineAndCharacterOfPosition(at).line + 1,
+    });
+  };
+
+  const visit = (node: ts.Node) => {
+    if (ts.isCallExpression(node)) {
+      check(node);
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(source);
+  return queries;
+}
+
+describe("queries without a WHERE", () => {
+  const find = (body: string) =>
+    findQueriesWithoutWhere(
+      "sample.ts",
+      `import { contact, contact as people, contactTopic, user } from "@wraps/db";\n${body}`
+    ).map(({ query }) => query);
+
+  test.each([
+    ["select", "await db.select().from(contact);"],
+    ["select with a limit", "await db.select().from(contact).limit(10);"],
+    [
+      "select with a join",
+      "await db.select().from(contact).innerJoin(user, on);",
+    ],
+    ["renamed import", "await db.select().from(people);"],
+    [
+      "dynamic import",
+      'const { topic: topics } = await import("@wraps/db"); await db.delete(topics);',
+    ],
+    ["update", "await tx.update(contact).set({ status });"],
+    ["delete", "await db.delete(contact);"],
+    ["update of a child", "await db.update(contactTopic).set({ status });"],
+    ["delete of a child", "await db.delete(contactTopic).returning();"],
+    [
+      "$dynamic() without a where",
+      "function f() { const q = db.select().from(contact).$dynamic(); return q.limit(1); }",
+    ],
+    [
+      "$dynamic() with a where in another function",
+      "function f() { const q = db.select().from(contact).$dynamic(); return q; } function g(q) { return q.where(x); }",
+    ],
+  ])("finds: %s", (_name, body) => {
+    expect(find(body)).toHaveLength(1);
+  });
+
+  test.each([
+    ["select with a where", "await db.select().from(contact).where(x);"],
+    [
+      "select with a join and a where",
+      "await db.select().from(contact).innerJoin(user, on).where(x).limit(1);",
+    ],
+    [
+      "$dynamic() with a where in the same function",
+      "function f() { const q = db.select().from(contact).$dynamic(); const j = y ? q.leftJoin(user, on) : q; return j.where(x); }",
+    ],
+    ["read of a child", "await db.select().from(contactTopic);"],
+    ["table without an organization", "await db.delete(user);"],
+    ["a name that isn't a table", "seen.delete(topic); Array.from(segment);"],
+  ])("allows: %s", (_name, body) => {
+    expect(find(body)).toEqual([]);
+  });
+
+  test("every query on an organization's table has a where", () => {
+    const files = findFiles("{apps,packages}/*/src/**/*.{ts,tsx}").filter(
+      (f) => !(f.includes("__tests__") || f.includes(".test."))
+    );
+    expect(files.length).toBeGreaterThan(0);
+
+    const allowed = NO_WHERE_EXCEPTIONS.map(({ query }) => query);
+    const violations: string[] = [];
+    for (const file of files) {
+      const content = readFile(file);
+      if (!/\.(?:from|update|delete)\(/.test(content)) {
+        continue;
+      }
+      for (const { query, line } of findQueriesWithoutWhere(file, content)) {
+        const exception = allowed.indexOf(query);
+        if (exception === -1) {
+          violations.push(`${query} at line ${line}`);
+        } else {
+          allowed.splice(exception, 1);
+        }
+      }
+    }
+    expect(
+      violations,
+      "Add a .where() that names organizationId (or, for a child table, limits the parent), or an entry in NO_WHERE_EXCEPTIONS with the reason."
+    ).toEqual([]);
+    expect(allowed, "Remove these entries from NO_WHERE_EXCEPTIONS.").toEqual(
+      []
+    );
   });
 });
 

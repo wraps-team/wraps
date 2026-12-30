@@ -83,6 +83,7 @@ async function authenticateCallback(
 ): Promise<CallbackAuth> {
   // Not scoped by organization: it is not yet known. The agent's own secret
   // checked below is the identity proof, and the org then comes from this row.
+  // biome-ignore lint/plugin: the organization isn't known yet; it comes from this row once the agent's own secret matches.
   const [claimed] = await db
     .select()
     .from(agent)

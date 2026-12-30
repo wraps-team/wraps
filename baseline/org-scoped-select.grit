@@ -10,6 +10,17 @@ language js
 // above the statement when scope is guaranteed by context.
 `$prefix.from($table).where($where)` as $source where {
   $table <: or {
+    `agent`,
+    `agentApprovalQueue`,
+    `awsMarketplaceSubscription`,
+    `domainAuthCheck`,
+    `messageSendDiagnostic`,
+    `notification`,
+    `scimProvider`,
+    `sesTemplateClaim`,
+    `ssoProvider`,
+    `templateDraft`,
+    `templateOp`,
     `contact`,
     `topic`,
     `topicSettings`,
@@ -41,5 +52,5 @@ language js
     `eventUsageMonthly`
   },
   ! $where <: contains `organizationId`,
-  register_diagnostic(span=$source, severity="error", message="db.select().from(<orgScopedTable>) WHERE clause missing organizationId scope. Add eq(<table>.organizationId, ...) to the predicate, or add `// biome-ignore lint/plugin: <reason>` on the line above the statement if the scope is guaranteed via a JOINed org-scoped table.")
+  register_diagnostic(span=$source, severity="error", message="db.select().from(<orgScopedTable>): the WHERE must name organizationId. Add eq(<table>.organizationId, ...) to the predicate, or add `// biome-ignore lint/plugin: <reason>` on the line above the statement with the reason the scope holds.")
 }

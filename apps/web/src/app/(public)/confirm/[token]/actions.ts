@@ -81,6 +81,7 @@ export async function confirmSubscription(
   if (subscription) {
     // Update pending subscription to confirmed
     const now = new Date();
+    // biome-ignore lint/plugin: the contact and the topic were both found above by id and the token's organizationId.
     await db
       .update(contactTopic)
       .set({

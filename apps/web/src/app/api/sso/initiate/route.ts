@@ -1,7 +1,9 @@
 import { auth } from "@wraps/auth";
-import { db, ssoProvider } from "@wraps/db";
-import { eq } from "drizzle-orm";
+import { isOnProviderDomain } from "@wraps/auth/provider-domain";
+import { db, type SsoProvider, ssoProvider } from "@wraps/db";
+import { and, eq } from "drizzle-orm";
 import { NextResponse } from "next/server";
+import { z } from "zod";
 import { logger } from "@/lib/logger";
 
 type SsoInitiateApi = {
@@ -73,6 +75,38 @@ function isSafeRedirectUri(uri: string, req: Request): boolean {
   }
 }
 
+/**
+ * The provider a sign-in started by the identity provider uses. Organizations
+ * can share an issuer: Google Workspace has one for every customer. The only
+ * verified provider of an issuer is used whatever the `login_hint` says; among
+ * several, the one provider whose domain covers the hinted address. Otherwise
+ * null, and the user picks a sign-in method on /sign-in.
+ */
+async function findProvider(
+  issuer: string,
+  loginHint: string | null
+): Promise<SsoProvider | null> {
+  // biome-ignore lint/plugin: sign-in starts before any organization is known; the request names an issuer, which several organizations can share.
+  const providers = await db.query.ssoProvider.findMany({
+    where: and(
+      eq(ssoProvider.issuer, issuer),
+      eq(ssoProvider.domainVerified, true)
+    ),
+  });
+  if (providers.length <= 1) {
+    return providers[0] ?? null;
+  }
+
+  const email = z.email().safeParse(loginHint);
+  if (!email.success) {
+    return null;
+  }
+  const covering = providers.filter((provider) =>
+    isOnProviderDomain(email.data, provider.domain)
+  );
+  return covering.length === 1 ? covering[0] : null;
+}
+
 export async function GET(req: Request) {
   const { searchParams } = new URL(req.url);
   const iss = searchParams.get("iss");
@@ -83,11 +117,9 @@ export async function GET(req: Request) {
     return NextResponse.redirect(new URL("/sign-in", req.url));
   }
 
-  const provider = await db.query.ssoProvider.findFirst({
-    where: eq(ssoProvider.issuer, iss),
-  });
+  const provider = await findProvider(iss, loginHint);
 
-  if (!provider?.domainVerified) {
+  if (!provider) {
     return NextResponse.redirect(new URL("/sign-in", req.url));
   }
 

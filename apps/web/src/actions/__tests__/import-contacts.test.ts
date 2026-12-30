@@ -96,6 +96,16 @@ const foreignTopic = {
   createdBy: null,
 };
 
+// One topic per state a contact can already be in, plus one it has no row for.
+const keepTopics = (
+  ["unsubscribed", "pending", "subscribed", "fresh"] as const
+).map((state) => ({
+  ...ownTopic,
+  id: `import-sec-keep-${state}-topic-1`,
+  name: `Keep ${state}`,
+  slug: `import-sec-keep-${state}`,
+}));
+
 // ─── Mocks ─────────────────────────────────────────────────────────────────
 
 vi.mock("next/headers", () => ({
@@ -159,12 +169,19 @@ beforeAll(async () => {
     .insert(topic)
     .values(foreignTopic)
     .onConflictDoUpdate({ target: topic.id, set: { name: foreignTopic.name } });
+  await db.insert(topic).values(keepTopics).onConflictDoNothing();
 });
 
 afterAll(async () => {
   await db.delete(contact).where(eq(contact.organizationId, testOrg.id));
   await db.delete(topic).where(eq(topic.id, ownTopic.id));
   await db.delete(topic).where(eq(topic.id, foreignTopic.id));
+  await db.delete(topic).where(
+    inArray(
+      topic.id,
+      keepTopics.map((t) => t.id)
+    )
+  );
   await db.delete(member).where(eq(member.id, testMember.id));
   await db.delete(organization).where(eq(organization.id, testOrg.id));
   await db.delete(organization).where(eq(organization.id, foreignOrg.id));
@@ -284,6 +301,92 @@ describe("importContacts — topicId cross-org IDOR", () => {
       // Foreign topic is silently dropped
       expect(subscribedTopicIds).not.toContain(foreignTopic.id);
     }
+  });
+});
+
+describe("importContacts — existing topic rows", () => {
+  it("keeps an existing contact's unsubscribed, pending and subscribed topics, and subscribes new contacts", async () => {
+    const email = "keep-topics-1@example.com";
+    const [unsubscribed, pending, subscribed, fresh] = keepTopics;
+
+    const first = await importContacts(testOrg.id, {
+      contacts: [{ email }],
+      duplicateStrategy: "skip",
+    });
+    expect(first.success).toBe(true);
+    const [existing] = await db
+      .select({ id: contact.id })
+      .from(contact)
+      .where(
+        and(eq(contact.organizationId, testOrg.id), eq(contact.email, email))
+      );
+
+    const earlier = new Date("2026-01-15T10:00:00Z");
+    const later = new Date("2026-02-20T10:00:00Z");
+    await db.insert(contactTopic).values([
+      {
+        contactId: existing.id,
+        topicId: unsubscribed.id,
+        status: "unsubscribed",
+        subscribedAt: earlier,
+        unsubscribedAt: later,
+      },
+      {
+        contactId: existing.id,
+        topicId: pending.id,
+        status: "pending",
+        subscribedAt: earlier,
+      },
+      {
+        contactId: existing.id,
+        topicId: subscribed.id,
+        status: "subscribed",
+        subscribedAt: earlier,
+        confirmedAt: later,
+      },
+    ]);
+    const before = await db
+      .select()
+      .from(contactTopic)
+      .where(eq(contactTopic.contactId, existing.id));
+
+    const result = await importContacts(testOrg.id, {
+      contacts: [{ email }, { email: "keep-topics-2@example.com" }],
+      topicIds: keepTopics.map((t) => t.id),
+      duplicateStrategy: "update",
+    });
+    expect(result.success).toBe(true);
+    if (result.success) {
+      expect(result.created).toBe(1);
+      expect(result.updated).toBe(1);
+    }
+
+    const after = await db
+      .select()
+      .from(contactTopic)
+      .where(eq(contactTopic.contactId, existing.id));
+    const byTopic = new Map(after.map((r) => [r.topicId, r]));
+    for (const row of before) {
+      expect(byTopic.get(row.topicId)).toEqual(row);
+    }
+    expect(byTopic.get(fresh.id)?.status).toBe("subscribed");
+    expect(after).toHaveLength(4);
+
+    const [created] = await db
+      .select({ id: contact.id })
+      .from(contact)
+      .where(
+        and(
+          eq(contact.organizationId, testOrg.id),
+          eq(contact.email, "keep-topics-2@example.com")
+        )
+      );
+    const createdTopics = await db
+      .select()
+      .from(contactTopic)
+      .where(eq(contactTopic.contactId, created.id));
+    expect(createdTopics).toHaveLength(4);
+    expect(createdTopics.every((r) => r.status === "subscribed")).toBe(true);
   });
 });
 

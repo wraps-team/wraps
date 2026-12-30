@@ -1,7 +1,12 @@
 "use server";
 
-import { contactTopic, db, fetchTopicsForSubscription } from "@wraps/db";
-import { and, eq, inArray, or } from "drizzle-orm";
+import {
+  contact,
+  contactTopic,
+  db,
+  fetchTopicsForSubscription,
+} from "@wraps/db";
+import { and, eq, inArray } from "drizzle-orm";
 import { revalidateContacts } from "./contacts";
 import { orgAction } from "./shared/org-action";
 
@@ -43,30 +48,33 @@ export const subscribeContactToTopics = orgAction(
       return { success: false, error: "Contact not found" };
     }
 
-    // Get current subscriptions
-    const currentTopicIds = new Set(
-      existing.topics
-        .filter((t) => t.status === "subscribed")
-        .map((t) => t.topicId)
+    // Sort the chosen topics by what the contact already has for each. An
+    // unsubscribed row is a deliberate resubscribe here, a pending one is still
+    // waiting on the contact's confirmation and is left as it is.
+    const statusByTopic = new Map(
+      existing.topics.map((t) => [t.topicId, t.status])
+    );
+    const resubscribeIds = ownedTopicIds.filter(
+      (id) => statusByTopic.get(id) === "unsubscribed"
+    );
+    const newTopicIds = ownedTopicIds.filter((id) => !statusByTopic.has(id));
+    const hasPending = ownedTopicIds.some(
+      (id) => statusByTopic.get(id) === "pending"
     );
 
-    // Filter to only new subscriptions (from the org-owned list)
-    const newTopicIds = ownedTopicIds.filter((id) => !currentTopicIds.has(id));
-
-    if (newTopicIds.length === 0) {
-      return { success: true };
+    if (resubscribeIds.length === 0 && newTopicIds.length === 0) {
+      return hasPending
+        ? {
+            success: false,
+            error: "This contact hasn't confirmed their subscription yet",
+          }
+        : { success: true };
     }
-
-    // Check if any are resubscriptions (previously unsubscribed)
-    const previousSubscriptions = existing.topics
-      .filter(
-        (t) => t.status === "unsubscribed" && newTopicIds.includes(t.topicId)
-      )
-      .map((t) => t.topicId);
 
     await ctx.audited(
       async (tx) => {
-        if (previousSubscriptions.length > 0) {
+        if (resubscribeIds.length > 0) {
+          // biome-ignore lint/plugin: the contact was found by contactId and organizationId above, and resubscribeIds holds only the organization's topics.
           await tx
             .update(contactTopic)
             .set({
@@ -77,26 +85,24 @@ export const subscribeContactToTopics = orgAction(
             .where(
               and(
                 eq(contactTopic.contactId, contactId),
-                or(
-                  ...previousSubscriptions.map((id) =>
-                    eq(contactTopic.topicId, id)
-                  )
-                )
+                inArray(contactTopic.topicId, resubscribeIds)
               )
             );
         }
 
-        const trulyNewTopicIds = newTopicIds.filter(
-          (id) => !previousSubscriptions.includes(id)
-        );
-        if (trulyNewTopicIds.length > 0) {
-          await tx.insert(contactTopic).values(
-            trulyNewTopicIds.map((topicId) => ({
-              contactId,
-              topicId,
-              status: "subscribed",
-            }))
-          );
+        if (newTopicIds.length > 0) {
+          await tx
+            .insert(contactTopic)
+            .values(
+              newTopicIds.map((topicId) => ({
+                contactId,
+                topicId,
+                status: "subscribed",
+              }))
+            )
+            .onConflictDoNothing({
+              target: [contactTopic.contactId, contactTopic.topicId],
+            });
         }
 
         return { contactId, ownedTopicIds };
@@ -124,14 +130,27 @@ type BulkTopicResult =
   | { success: true; count: number; error?: never }
   | { success: false; error: string; count?: never };
 
+// `count` is the contacts that got at least one new subscription;
+// `keptUnsubscribed` is the contacts left alone for at least one topic because
+// they had unsubscribed from it.
+type BulkSubscribeResult =
+  | {
+      success: true;
+      count: number;
+      keptUnsubscribed: number;
+      error?: never;
+    }
+  | { success: false; error: string; count?: never; keptUnsubscribed?: never };
+
 /**
- * Bulk subscribe multiple contacts to topics
+ * Bulk subscribe multiple contacts to topics. Never resubscribes someone who
+ * unsubscribed, and never touches a pending (unconfirmed) subscription.
  */
 export const bulkSubscribeContactsToTopics: (
   organizationId: string,
   contactIds: string[],
   topicIds: string[]
-) => Promise<BulkTopicResult> = orgAction(
+) => Promise<BulkSubscribeResult> = orgAction(
   {
     name: "bulkSubscribeContactsToTopics",
     resource: "contacts",
@@ -148,7 +167,7 @@ export const bulkSubscribeContactsToTopics: (
     organizationId: string,
     contactIds: string[],
     topicIds: string[]
-  ): Promise<BulkTopicResult> => {
+  ): Promise<BulkSubscribeResult> => {
     // Filter topicIds to only those owned by this org (silently drop foreign topics)
     const ownedTopics = await fetchTopicsForSubscription(
       topicIds,
@@ -166,6 +185,7 @@ export const bulkSubscribeContactsToTopics: (
     const contactMap = new Map(existingContacts.map((c) => [c.id, c]));
 
     let subscribed = 0;
+    let keptUnsubscribed = 0;
 
     await ctx.audited(
       async (tx) => {
@@ -173,57 +193,39 @@ export const bulkSubscribeContactsToTopics: (
           const existing = contactMap.get(contactId);
           if (!existing) continue;
 
-          const currentTopicIds = new Set(
-            existing.topics
-              .filter((t) => t.status === "subscribed")
-              .map((t) => t.topicId)
+          const statusByTopic = new Map(
+            existing.topics.map((t) => [t.topicId, t.status])
           );
+          if (
+            ownedTopicIds.some((id) => statusByTopic.get(id) === "unsubscribed")
+          ) {
+            keptUnsubscribed++;
+          }
 
+          // Only topics the contact has no row for; any existing row, whatever
+          // its status, stays as it is.
           const newTopicIds = ownedTopicIds.filter(
-            (id) => !currentTopicIds.has(id)
+            (id) => !statusByTopic.has(id)
           );
           if (newTopicIds.length === 0) continue;
 
-          const previousSubs = existing.topics
-            .filter(
-              (t) =>
-                t.status === "unsubscribed" && newTopicIds.includes(t.topicId)
-            )
-            .map((t) => t.topicId);
-
-          if (previousSubs.length > 0) {
-            await tx
-              .update(contactTopic)
-              .set({
-                status: "subscribed",
-                subscribedAt: new Date(),
-                unsubscribedAt: null,
-              })
-              .where(
-                and(
-                  eq(contactTopic.contactId, contactId),
-                  or(...previousSubs.map((id) => eq(contactTopic.topicId, id)))
-                )
-              );
-          }
-
-          const trulyNew = newTopicIds.filter(
-            (id) => !previousSubs.includes(id)
-          );
-          if (trulyNew.length > 0) {
-            await tx.insert(contactTopic).values(
-              trulyNew.map((topicId) => ({
+          await tx
+            .insert(contactTopic)
+            .values(
+              newTopicIds.map((topicId) => ({
                 contactId,
                 topicId,
                 status: "subscribed",
               }))
-            );
-          }
+            )
+            .onConflictDoNothing({
+              target: [contactTopic.contactId, contactTopic.topicId],
+            });
 
           subscribed++;
         }
 
-        return { subscribed, ownedTopicIds };
+        return { subscribed, keptUnsubscribed, ownedTopicIds };
       },
       (r) => ({
         action: "contact.topics_bulk_subscribed" as const,
@@ -234,7 +236,7 @@ export const bulkSubscribeContactsToTopics: (
 
     revalidateContacts(ctx.access.orgSlug);
 
-    return { success: true, count: subscribed };
+    return { success: true, count: subscribed, keptUnsubscribed };
   }
 );
 
@@ -263,35 +265,46 @@ export const bulkUnsubscribeContactsFromTopics: (
     contactIds: string[],
     topicIds: string[]
   ): Promise<BulkTopicResult> => {
+    if (contactIds.length === 0 || topicIds.length === 0) {
+      return { success: true, count: 0 };
+    }
+
+    // contact_topic has no organization_id, so scope it through its contact
+    const subscriptionsToEnd = and(
+      eq(contactTopic.status, "subscribed"),
+      inArray(
+        contactTopic.contactId,
+        db
+          .select({ id: contact.id })
+          .from(contact)
+          .where(
+            and(
+              inArray(contact.id, contactIds),
+              eq(contact.organizationId, organizationId)
+            )
+          )
+      ),
+      inArray(contactTopic.topicId, topicIds)
+    );
+
     const existingSubscriptions = await db
       .selectDistinct({ contactId: contactTopic.contactId })
       .from(contactTopic)
-      .where(
-        and(
-          eq(contactTopic.status, "subscribed"),
-          or(...contactIds.map((id) => eq(contactTopic.contactId, id))),
-          or(...topicIds.map((id) => eq(contactTopic.topicId, id)))
-        )
-      );
+      .where(subscriptionsToEnd);
 
     const unsubscribedCount = existingSubscriptions.length;
 
     if (unsubscribedCount > 0) {
       await ctx.audited(
         async (tx) => {
+          // biome-ignore lint/plugin: subscriptionsToEnd limits contactId to the organization's contacts; the plugin can't trace it through the variable.
           await tx
             .update(contactTopic)
             .set({
               status: "unsubscribed",
               unsubscribedAt: new Date(),
             })
-            .where(
-              and(
-                eq(contactTopic.status, "subscribed"),
-                or(...contactIds.map((id) => eq(contactTopic.contactId, id))),
-                or(...topicIds.map((id) => eq(contactTopic.topicId, id)))
-              )
-            );
+            .where(subscriptionsToEnd);
 
           return { unsubscribedCount, topicIds };
         },
@@ -337,8 +350,13 @@ export const unsubscribeContactFromTopics = orgAction(
       return { success: false, error: "Contact not found" };
     }
 
+    if (topicIds.length === 0) {
+      return { success: true };
+    }
+
     await ctx.audited(
       async (tx) => {
+        // biome-ignore lint/plugin: the contact was found by contactId and organizationId above.
         await tx
           .update(contactTopic)
           .set({
@@ -349,7 +367,7 @@ export const unsubscribeContactFromTopics = orgAction(
             and(
               eq(contactTopic.contactId, contactId),
               eq(contactTopic.status, "subscribed"),
-              or(...topicIds.map((id) => eq(contactTopic.topicId, id)))
+              inArray(contactTopic.topicId, topicIds)
             )
           );
         return { contactId, topicIds };

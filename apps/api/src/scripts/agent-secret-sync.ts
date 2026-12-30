@@ -39,6 +39,7 @@ async function orgIdsToSync(filters: Filters): Promise<string[]> {
   }
   // The one cross-org read: it returns org ids only, and every agent read
   // below is scoped to one of them.
+  // biome-ignore lint/plugin: an operator script for all organizations; it returns organization ids only, and agentsToSync is scoped to one of them.
   const rows = await db
     .selectDistinct({ organizationId: agent.organizationId })
     .from(agent)

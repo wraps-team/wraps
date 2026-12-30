@@ -18,6 +18,7 @@ import {
   findTemplateContent,
   findTemplateForValidation,
   findTemplateVariables,
+  findUnresolvedReference,
   getBroadcastSendOutcomes,
   getBroadcastSendOutcomesForBatches,
   getSampleBroadcastRecipients,
@@ -31,6 +32,7 @@ import {
   MAX_RECIPIENT_EXPORT_ROWS,
   type MessageSendStatus,
   messageSendStatusEnum,
+  type StoredReference,
   sumInFlightBroadcastRecipients,
   updateDraftBroadcast,
 } from "@wraps/db";
@@ -1239,6 +1241,16 @@ export const createBatchSend = orgAction(
   }
 );
 
+/** The ids a draft stores, in the order their errors are reported. */
+function draftReferences(data: CreateDraftBatchInput): StoredReference[] {
+  return [
+    { kind: "template", ids: [data.templateId] },
+    { kind: "awsAccount", ids: [data.awsAccountId] },
+    { kind: "topic", ids: [data.recipientFilter?.topicId] },
+    { kind: "segment", ids: [data.recipientFilter?.segmentId] },
+  ];
+}
+
 /**
  * Save a broadcast as a draft.
  */
@@ -1267,6 +1279,14 @@ export const saveDraftBatchSend = orgAction(
           featureCheck.message ??
           "This broadcast is not available on your plan.",
       };
+    }
+
+    const unresolved = await findUnresolvedReference(
+      draftReferences(data),
+      organizationId
+    );
+    if (unresolved) {
+      return { success: false, error: unresolved };
     }
 
     const newBatch = await ctx.audited(
@@ -1431,6 +1451,14 @@ export const updateDraftBatchSend = orgAction(
             "This broadcast is not available on your plan.",
         };
       }
+    }
+
+    const unresolved = await findUnresolvedReference(
+      draftReferences(data),
+      organizationId
+    );
+    if (unresolved) {
+      return { success: false, error: unresolved };
     }
 
     const updateData: Parameters<typeof updateDraftBroadcast>[2] = {};

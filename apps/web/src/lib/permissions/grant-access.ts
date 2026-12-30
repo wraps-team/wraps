@@ -20,6 +20,7 @@ export async function grantAWSAccountAccess(
   });
 
   if (existing) {
+    // biome-ignore lint/plugin: each caller resolves the account's organization first: grantAccessAction checks manage access to it, and the connect action has just created the account.
     await dbOrTx
       .update(awsAccountPermission)
       .set({

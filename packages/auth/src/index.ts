@@ -56,6 +56,7 @@ import {
 import { sendLoginAlertSms } from "./login-alert-sms";
 import { notificationsOptions } from "./notifications-config";
 import { notifyUser } from "./notify";
+import { isOnProviderDomain } from "./provider-domain";
 import { findScimProviderByToken } from "./scim-token";
 import { stepUp } from "./step-up/plugin";
 import { safeReturnTo } from "./step-up/return-to";
@@ -299,6 +300,7 @@ export async function writeLoginAuditLogs(
   sessionId: string,
   userEmail: string
 ): Promise<void> {
+  // biome-ignore lint/plugin: a login is recorded in every organization the user belongs to, so this reads the user's own memberships.
   const orgs = await db.query.member.findMany({
     where: eq(member.userId, userId),
     columns: { organizationId: true },
@@ -549,23 +551,6 @@ export async function reconcileScimMembership(
     model: "member",
     where: [{ field: "id", value: row.id }],
   });
-}
-
-/**
- * Whether an address is on one of an SSO provider's domains: the provider's
- * comma-separated list, each matching itself and its subdomains, as the SSO
- * plugin's own trust check reads it.
- */
-function isOnProviderDomain(email: string, domains: string): boolean {
-  const host = email.split("@")[1]?.trim().toLowerCase();
-  if (!host) {
-    return false;
-  }
-  return domains
-    .split(",")
-    .map((d) => d.trim().toLowerCase())
-    .filter(Boolean)
-    .some((d) => host === d || host.endsWith(`.${d}`));
 }
 
 /**
@@ -1430,6 +1415,7 @@ export const auth = betterAuth<BetterAuthOptions>({
       create: {
         before: async (session) => {
           // Auto-set active organization to first org user is a member of
+          // biome-ignore lint/plugin: picks the new session's organization from the user's own memberships.
           const memberRecord = await db.query.member.findFirst({
             where: (members, { eq: eqFn }) =>
               eqFn(members.userId, session.userId),

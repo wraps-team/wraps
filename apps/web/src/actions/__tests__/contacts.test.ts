@@ -1,5 +1,6 @@
 import {
   contact,
+  contactTopic,
   db,
   member,
   organization,
@@ -820,6 +821,151 @@ describe("Contacts Server Actions", () => {
       if (getResult.success) {
         expect(getResult.contact.topics?.[0].status).toBe("subscribed");
       }
+    });
+  });
+
+  describe("keeping unsubscribes", () => {
+    const [unsubscribedTopic, pendingTopic, subscribedTopic, freshTopic] = (
+      ["unsubscribed", "pending", "subscribed", "fresh"] as const
+    ).map((state) => ({
+      ...testTopic,
+      id: `test-contacts-keep-${state}-topic`,
+      name: `Keep ${state}`,
+      slug: `keep-${state}`,
+    }));
+    const earlier = new Date("2026-01-15T10:00:00Z");
+    const later = new Date("2026-02-20T10:00:00Z");
+
+    beforeAll(async () => {
+      await db
+        .insert(topic)
+        .values([unsubscribedTopic, pendingTopic, subscribedTopic, freshTopic])
+        .onConflictDoNothing();
+    });
+
+    // A contact with one topic in each state, and none for freshTopic.
+    async function seedContact(email: string) {
+      const created = await createContact(testOrganization.id, { email });
+      if (!created.success) {
+        throw new Error("could not create the contact");
+      }
+      const contactId = created.contact.id;
+      await db.insert(contactTopic).values([
+        {
+          contactId,
+          topicId: unsubscribedTopic.id,
+          status: "unsubscribed",
+          subscribedAt: earlier,
+          unsubscribedAt: later,
+        },
+        {
+          contactId,
+          topicId: pendingTopic.id,
+          status: "pending",
+          subscribedAt: earlier,
+        },
+        {
+          contactId,
+          topicId: subscribedTopic.id,
+          status: "subscribed",
+          subscribedAt: earlier,
+          confirmedAt: later,
+        },
+      ]);
+      return contactId;
+    }
+
+    async function topicRows(contactId: string) {
+      const rows = await db
+        .select()
+        .from(contactTopic)
+        .where(eq(contactTopic.contactId, contactId));
+      return new Map(rows.map((r) => [r.topicId, r]));
+    }
+
+    const allTopicIds = () => [
+      unsubscribedTopic.id,
+      pendingTopic.id,
+      subscribedTopic.id,
+      freshTopic.id,
+    ];
+
+    it("bulk subscribe leaves unsubscribed and pending rows alone, adds only the missing one, and counts who was left alone", async () => {
+      const seeded = await seedContact("keep-bulk-1@example.com");
+      const untouched = await createContact(testOrganization.id, {
+        email: "keep-bulk-2@example.com",
+      });
+      if (!untouched.success) {
+        throw new Error("could not create the contact");
+      }
+      const before = await topicRows(seeded);
+
+      const result = await bulkSubscribeContactsToTopics(
+        testOrganization.id,
+        [seeded, untouched.contact.id],
+        allTopicIds()
+      );
+
+      expect(result).toEqual({ success: true, count: 2, keptUnsubscribed: 1 });
+      const after = await topicRows(seeded);
+      for (const [topicId, row] of before) {
+        expect(after.get(topicId)).toEqual(row);
+      }
+      expect(after.get(freshTopic.id)?.status).toBe("subscribed");
+      expect(after.size).toBe(4);
+      expect((await topicRows(untouched.contact.id)).size).toBe(4);
+    });
+
+    it("bulk subscribe to a topic the contact unsubscribed from changes nothing", async () => {
+      const seeded = await seedContact("keep-bulk-3@example.com");
+      const before = await topicRows(seeded);
+
+      const result = await bulkSubscribeContactsToTopics(
+        testOrganization.id,
+        [seeded],
+        [unsubscribedTopic.id, pendingTopic.id]
+      );
+
+      expect(result).toEqual({ success: true, count: 0, keptUnsubscribed: 1 });
+      expect(await topicRows(seeded)).toEqual(before);
+    });
+
+    it("subscribing one contact resubscribes an unsubscribed topic, keeps a pending one pending and adds the missing one", async () => {
+      const seeded = await seedContact("keep-single-1@example.com");
+      const before = await topicRows(seeded);
+
+      const result = await subscribeContactToTopics(
+        seeded,
+        testOrganization.id,
+        allTopicIds()
+      );
+
+      expect(result).toEqual({ success: true });
+      const after = await topicRows(seeded);
+      expect(after.get(unsubscribedTopic.id)?.status).toBe("subscribed");
+      expect(after.get(unsubscribedTopic.id)?.unsubscribedAt).toBeNull();
+      expect(after.get(pendingTopic.id)).toEqual(before.get(pendingTopic.id));
+      expect(after.get(subscribedTopic.id)).toEqual(
+        before.get(subscribedTopic.id)
+      );
+      expect(after.get(freshTopic.id)?.status).toBe("subscribed");
+    });
+
+    it("subscribing one contact whose only open topics are pending reports that they have not confirmed", async () => {
+      const seeded = await seedContact("keep-single-2@example.com");
+      const before = await topicRows(seeded);
+
+      const result = await subscribeContactToTopics(
+        seeded,
+        testOrganization.id,
+        [pendingTopic.id, subscribedTopic.id]
+      );
+
+      expect(result).toEqual({
+        success: false,
+        error: "This contact hasn't confirmed their subscription yet",
+      });
+      expect(await topicRows(seeded)).toEqual(before);
     });
   });
 

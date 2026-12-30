@@ -728,16 +728,8 @@ export async function importContactsForOrg(
     await db.transaction(async (tx) => {
       const allContactIds = [...allCreatedContactIds, ...allUpdatedContactIds];
       if (validatedTopicIds.length > 0 && allContactIds.length > 0) {
-        if (allUpdatedContactIds.length > 0) {
-          await tx
-            .delete(contactTopic)
-            .where(
-              and(
-                inArray(contactTopic.contactId, allUpdatedContactIds),
-                inArray(contactTopic.topicId, validatedTopicIds)
-              )
-            );
-        }
+        // A contact who already has a row for a topic keeps it as it is,
+        // including one they unsubscribed from.
         const topicValues = allContactIds.flatMap((contactId) =>
           validatedTopicIds.map((topicId) => ({
             contactId,
@@ -749,7 +741,10 @@ export async function importContactsForOrg(
         for (let i = 0; i < topicValues.length; i += TOPIC_BATCH) {
           await tx
             .insert(contactTopic)
-            .values(topicValues.slice(i, i + TOPIC_BATCH));
+            .values(topicValues.slice(i, i + TOPIC_BATCH))
+            .onConflictDoNothing({
+              target: [contactTopic.contactId, contactTopic.topicId],
+            });
         }
       }
 
@@ -882,6 +877,7 @@ export async function exportContactsForOrg(
     .from(contact)
     .where(whereClause);
 
+  // biome-ignore lint/plugin: `whereClause` always spreads `conditions`, whose first entry is eq(contact.organizationId, organizationId).
   const rows = await db.query.contact.findMany({
     where: whereClause,
     with: {

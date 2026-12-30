@@ -641,6 +641,7 @@ export async function queryMessageAttributionRows(
   const key = attributionKey(query.by);
   const label = attributionLabel(query.by, key);
 
+  // biome-ignore lint/plugin: buildWhereConditions always starts with eq(messageSend.organizationId, query.organizationId).
   const rows = await dbClient
     .select({
       key,
@@ -835,6 +836,7 @@ export async function queryBounceReasonRows(
   dbClient: DbClient = db
 ): Promise<BounceReasonRow[]> {
   const domain = receiverDomainExpr();
+  // biome-ignore lint/plugin: reasonConditions starts from buildWhereConditions, whose first entry is eq(messageSend.organizationId, query.organizationId).
   const rows = await dbClient
     .select({
       receiverDomain: domain,
@@ -885,6 +887,7 @@ export async function queryComplaintReasonRows(
   dbClient: DbClient = db
 ): Promise<ComplaintReasonRow[]> {
   const domain = receiverDomainExpr();
+  // biome-ignore lint/plugin: reasonConditions starts from buildWhereConditions, whose first entry is eq(messageSend.organizationId, query.organizationId).
   const rows = await dbClient
     .select({
       receiverDomain: domain,
@@ -919,6 +922,7 @@ export async function queryReasonTotals(
   metric: ReasonsMetric,
   dbClient: DbClient = db
 ): Promise<ReasonTotals> {
+  // biome-ignore lint/plugin: reasonConditions starts from buildWhereConditions, whose first entry is eq(messageSend.organizationId, query.organizationId).
   const [row] = await dbClient
     .select({
       totalCount: sql<number>`count(*)::int`,
@@ -955,6 +959,7 @@ export async function queryReasonsFallbackSince(
     conditions.push(notSuppressionSubtype());
   }
 
+  // biome-ignore lint/plugin: the first entry in `conditions` is always eq(messageSend.organizationId, organizationId).
   const [row] = await dbClient
     .select({
       since: sql<Date | null>`min(${eventAt})`.mapWith(eventAt),

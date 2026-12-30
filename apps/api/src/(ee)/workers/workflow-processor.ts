@@ -147,6 +147,7 @@ async function triggerWorkflow(
     wf.reentryDelaySeconds > 0
   ) {
     const reentryCutoff = new Date(Date.now() - wf.reentryDelaySeconds * 1000);
+    // biome-ignore lint/plugin: the workflow was found by workflowId and organizationId above, so its executions are the organization's.
     const recentlyCompleted = await db.query.workflowExecution.findFirst({
       where: and(
         eq(workflowExecution.workflowId, workflowId),
@@ -456,11 +457,12 @@ async function getSegmentContacts(
   organizationId: string
 ): Promise<{ id: string }[]> {
   // 1. Fetch segment condition
-  // biome-ignore lint/plugin: segmentId comes from wf.triggerConfig on an already org-verified workflow; even so, step 2 below re-scopes every returned contact by organizationId, so a wrong segmentId could at most leak a filter shape, never cross-org contact data.
   const [seg] = await db
     .select({ condition: segment.condition })
     .from(segment)
-    .where(eq(segment.id, segmentId))
+    .where(
+      and(eq(segment.id, segmentId), eq(segment.organizationId, organizationId))
+    )
     .limit(1);
 
   if (!seg) {
@@ -513,6 +515,7 @@ async function getSegmentContacts(
  */
 async function processStep(executionId: string, stepId: string): Promise<void> {
   // Load execution with workflow and contact
+  // biome-ignore lint/plugin: executionId comes from the workflow queue, which only our own code writes; the workflow and contact below are loaded with the row's organizationId.
   const execution = await db.query.workflowExecution.findFirst({
     where: eq(workflowExecution.id, executionId),
   });
@@ -704,6 +707,7 @@ async function processStep(executionId: string, stepId: string): Promise<void> {
     );
 
     // Mark step as completed
+    // biome-ignore lint/plugin: stepExec is the row this function inserted above for the claimed execution.
     await db
       .update(workflowStepExecution)
       .set({
@@ -730,6 +734,7 @@ async function processStep(executionId: string, stepId: string): Promise<void> {
     const errorMessage = error instanceof Error ? error.message : String(error);
     log.error("Step failed", error, { stepId, executionId });
 
+    // biome-ignore lint/plugin: stepExec is the row this function inserted above for the claimed execution.
     await db
       .update(workflowStepExecution)
       .set({
@@ -991,6 +996,7 @@ async function resumeExecution(
   // Note: wait steps are already marked "completed" (with branch=null) when the
   // wait state is entered. This UPDATE overwrites the branch with the actual
   // resume reason. The atomic claim above is the real race-condition gate.
+  // biome-ignore lint/plugin: executionId is the execution claimed above, and its workflow was loaded with claimed.organizationId.
   await db
     .update(workflowStepExecution)
     .set({

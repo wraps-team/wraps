@@ -3,6 +3,7 @@ import {
   aiConversation,
   brandKit,
   db,
+  findUnresolvedReference,
   template,
   templateVariable,
 } from "@wraps/db";
@@ -209,6 +210,17 @@ export async function POST(request: Request, context: RouteContext) {
           },
         ];
 
+        // The answer has already streamed, so a template the organization
+        // doesn't have is left out of the log instead of refused.
+        const unresolved = await findUnresolvedReference(
+          [{ kind: "template", ids: [templateId] }],
+          orgWithMembership.id
+        ).catch((err) => {
+          log.error({ err }, "Failed to look up the template of an AI request");
+          return "Template not found";
+        });
+        const ownTemplateId = unresolved ? undefined : templateId;
+
         // Await both tracking operations to ensure they complete before the
         // serverless function terminates
         const results = await Promise.allSettled([
@@ -216,7 +228,7 @@ export async function POST(request: Request, context: RouteContext) {
             organizationId: orgWithMembership.id,
             userId,
             featureType: "ai_chat",
-            templateId,
+            templateId: ownTemplateId,
             inputTokens: usage?.inputTokens,
             cachedInputTokens: usage.inputTokenDetails.cacheReadTokens,
             outputTokens: usage?.outputTokens,
@@ -225,7 +237,7 @@ export async function POST(request: Request, context: RouteContext) {
           }),
           trackConversation({
             organizationId: orgWithMembership.id,
-            templateId,
+            templateId: ownTemplateId,
             conversationId,
             messages: messagesWithResponse,
             userId,

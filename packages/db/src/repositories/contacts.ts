@@ -493,6 +493,7 @@ export async function reactivateContactSubscriptions(
   dbClient: DbClient = db
 ): Promise<void> {
   if (topicIds.length === 0) return;
+  // biome-ignore lint/plugin: the caller, PATCH /v1/contacts/:id, resolves contactId and the topic ids by organizationId first.
   await dbClient
     .update(contactTopic)
     .set({ status: "subscribed", subscribedAt: now })
@@ -510,6 +511,7 @@ export async function setPendingContactSubscriptions(
   dbClient: DbClient = db
 ): Promise<void> {
   if (topicIds.length === 0) return;
+  // biome-ignore lint/plugin: the caller, PATCH /v1/contacts/:id, resolves contactId and the topic ids by organizationId first.
   await dbClient
     .update(contactTopic)
     .set({ status: "pending", subscribedAt: null })
@@ -703,6 +705,7 @@ export async function listContactsWithRelations(
 
   const total = countResult?.count ?? 0;
 
+  // biome-ignore lint/plugin: `where` is built from `conditions`, whose first entry is always eq(contact.organizationId, organizationId).
   const contacts = await db.query.contact.findMany({
     where,
     with: {

@@ -71,11 +71,11 @@ Trigger types:
 
 ### 2. send_email — Send an email
 Config: \`{ type: "send_email", templateId: string, from?: string, fromName?: string, replyTo?: string, subject?: string }\`
-- \`templateId\` is required — use an actual template ID from the Available Resources section when possible
+- \`templateId\` is required — use an actual template ID from the Available Resources section, or an empty string when none fits. Never invent an ID; the same goes for \`segmentId\` and \`topicId\`
 
 ### 3. send_sms — Send an SMS
-Config: \`{ type: "send_sms", templateId?: string, body?: string, senderId?: string }\`
-- Provide either \`templateId\` or \`body\` (inline message text)
+Config: \`{ type: "send_sms", body: string, senderId?: string }\`
+- Always write the message in \`body\`; SMS steps don't use a template
 
 ### 4. delay — Wait before next step
 Config: \`{ type: "delay", amount: number, unit: "minutes" | "hours" | "days" | "weeks" }\`
@@ -186,7 +186,7 @@ ${
     ? `**Email Templates:**
 ${templates.map((t) => `- ${t.name} (ID: ${t.id}, ${t.emailType})${t.description ? ` — ${t.description}` : ""}`).join("\n")}
 `
-    : "No email templates available yet. Use placeholder templateId values."
+    : "No email templates available yet. Set every templateId to an empty string; the user picks one later."
 }
 
 ${
@@ -194,7 +194,7 @@ ${
     ? `**Segments:**
 ${segments.map((s) => `- ${s.name} (ID: ${s.id})${s.memberCount ? ` — ${s.memberCount} contacts` : ""}${s.description ? ` — ${s.description}` : ""}`).join("\n")}
 `
-    : "No segments available yet."
+    : "No segments available yet. Set every segmentId to an empty string; the user picks one later."
 }
 
 ${
@@ -202,7 +202,7 @@ ${
     ? `**Topics:**
 ${topics.map((t) => `- ${t.name} (ID: ${t.id})${t.description ? ` — ${t.description}` : ""}`).join("\n")}
 `
-    : "No topics available yet."
+    : "No topics available yet. Set every topicId to an empty string; the user picks one later."
 }
 
 **Common Event Names:**

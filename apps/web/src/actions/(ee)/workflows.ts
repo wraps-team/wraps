@@ -8,6 +8,7 @@ import {
   contact,
   db,
   escapeIlike,
+  findUnresolvedReference,
   messageSend,
   type TriggerConfig,
   template,
@@ -26,6 +27,7 @@ import { and, asc, count, desc, eq, ilike, inArray, sql } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { headers } from "next/headers";
 import { z } from "zod";
+import { collectWorkflowReferences } from "@/lib/(ee)/workflow-references";
 import { trackWorkflowCreated } from "@/lib/activation-tracking";
 import { createActionLogger } from "@/lib/logger";
 import {
@@ -309,6 +311,7 @@ export const listWorkflows = orgAction(
     const total = totalResult?.count ?? 0;
 
     // Get workflows with pagination
+    // biome-ignore lint/plugin: the first entry in `conditions` is always eq(workflow.organizationId, organizationId).
     const workflows = await db.query.workflow.findMany({
       where: and(...conditions),
       with: {
@@ -427,6 +430,17 @@ export const createWorkflow = orgAction(
 
     if (!data.name?.trim()) {
       return { success: false, error: "Workflow name is required" };
+    }
+
+    const unresolved = await findUnresolvedReference(
+      [
+        { kind: "awsAccount", ids: [data.awsAccountId] },
+        { kind: "topic", ids: [data.topicId] },
+      ],
+      organizationId
+    );
+    if (unresolved) {
+      return { success: false, error: unresolved };
     }
 
     // Create default trigger step
@@ -710,6 +724,41 @@ export const updateWorkflow = orgAction(
       pushOwnedFields.some((f) => data[f] !== undefined)
     ) {
       updateData.lastEditedFrom = "dashboard";
+    }
+
+    // Check only the ids this save adds. A stored one may no longer resolve (a
+    // deleted template, a slug pushed ahead of its template), and the workflow
+    // must still save.
+    const stored = collectWorkflowReferences(
+      existing.steps as WorkflowStep[],
+      existing.triggerConfig as TriggerConfig
+    );
+    const sent = collectWorkflowReferences(data.steps, data.triggerConfig);
+    const added = (kind: keyof typeof sent) =>
+      [...sent[kind]].filter((id) => !stored[kind].has(id));
+    const unresolved = await findUnresolvedReference(
+      [
+        { kind: "template", ids: added("template") },
+        {
+          kind: "awsAccount",
+          ids:
+            data.awsAccountId === existing.awsAccountId
+              ? []
+              : [data.awsAccountId],
+        },
+        {
+          kind: "topic",
+          ids:
+            data.topicId === existing.topicId
+              ? added("topic")
+              : [data.topicId, ...added("topic")],
+        },
+        { kind: "segment", ids: added("segment") },
+      ],
+      organizationId
+    );
+    if (unresolved) {
+      return { success: false, error: unresolved };
     }
 
     // Update workflow + audit log in one transaction
@@ -1451,6 +1500,7 @@ export const listWorkflowExecutions = orgAction(
 
     const total = totalResult?.count ?? 0;
 
+    // biome-ignore lint/plugin: the second entry in `conditions` is always eq(workflowExecution.organizationId, organizationId).
     const executions = await db
       .select({
         execution: workflowExecution,

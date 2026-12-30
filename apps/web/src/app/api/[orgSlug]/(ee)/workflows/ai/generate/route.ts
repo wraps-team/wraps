@@ -1,7 +1,7 @@
 import { getAIModel, isProviderConfigError } from "@wraps/ai";
-import { db, segment, template, topic } from "@wraps/db";
+import { db, segment, template, topic, workflow } from "@wraps/db";
 import { convertToModelMessages, streamText, type UIMessage } from "ai";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { resolveAIRequest } from "@/app/api/shared/ai-request";
 import { buildWorkflowSystemPrompt } from "@/lib/ai/(ee)/workflow-system-prompt";
@@ -128,13 +128,32 @@ export async function POST(request: Request, context: RouteContext) {
       maxOutputTokens: 8000,
       providerOptions,
       onEnd: async ({ usage }) => {
+        // The answer has already streamed, so a workflow the organization
+        // doesn't have is left out of the log instead of refused.
+        const ownWorkflow = workflowId
+          ? await db.query.workflow
+              .findFirst({
+                where: and(
+                  eq(workflow.id, workflowId),
+                  eq(workflow.organizationId, orgWithMembership.id)
+                ),
+                columns: { id: true },
+              })
+              .catch((err) => {
+                log.error(
+                  { err },
+                  "Failed to look up the workflow of an AI request"
+                );
+              })
+          : undefined;
+
         // Awaited, not fire-and-forget: the serverless function can be frozen
         // the moment the stream ends, dropping an un-awaited write.
         await trackAiRequest({
           organizationId: orgWithMembership.id,
           userId,
           featureType: "workflow_ai",
-          templateId: workflowId, // Repurpose field for workflowId
+          templateId: ownWorkflow?.id, // Repurpose field for workflowId
           inputTokens: usage?.inputTokens,
           cachedInputTokens: usage.inputTokenDetails.cacheReadTokens,
           outputTokens: usage?.outputTokens,

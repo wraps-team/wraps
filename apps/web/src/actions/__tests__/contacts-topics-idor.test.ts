@@ -4,9 +4,13 @@
  * Verifies that subscribeContactToTopics and bulkSubscribeContactsToTopics
  * silently drop foreign-org topic UUIDs and never write contact_topic rows
  * for them. Mirrors the import-contacts IDOR test pattern.
+ *
+ * Also verifies that both unsubscribe actions change only the caller's
+ * contacts and do nothing for an empty list.
  */
 
 import {
+  auditLog,
   contact,
   contactTopic,
   db,
@@ -16,7 +20,7 @@ import {
   topic,
   user,
 } from "@wraps/db";
-import { and, eq } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import {
   afterAll,
   beforeAll,
@@ -28,7 +32,9 @@ import {
 } from "vitest";
 import {
   bulkSubscribeContactsToTopics,
+  bulkUnsubscribeContactsFromTopics,
   subscribeContactToTopics,
+  unsubscribeContactFromTopics,
 } from "../contacts-topics";
 
 // ─── Mocks ────────────────────────────────────────────────────────────────────
@@ -150,6 +156,19 @@ const testContact = {
   properties: {},
 };
 
+const runId = crypto.randomUUID();
+
+const foreignContact = {
+  id: `topics-idor-foreign-contact-${runId}`,
+  organizationId: foreignOrg.id,
+  email: `topics-idor-foreign-contact-${runId}@example.com`,
+  emailHash: `topics-idor-foreign-contact-hash-${runId}`,
+  emailStatus: "active" as const,
+  properties: {},
+};
+
+const fixtureContactIds = [testContact.id, foreignContact.id];
+
 // ─── DB Setup / Teardown ─────────────────────────────────────────────────────
 
 beforeAll(async () => {
@@ -204,20 +223,22 @@ beforeAll(async () => {
       target: contact.id,
       set: { emailStatus: testContact.emailStatus },
     });
+  await db.insert(contact).values(foreignContact);
 });
 
 beforeEach(async () => {
-  // Remove any contact_topic rows from prior tests
+  // Remove any contact_topic and audit rows from prior tests
   await db
     .delete(contactTopic)
-    .where(eq(contactTopic.contactId, testContact.id));
+    .where(inArray(contactTopic.contactId, fixtureContactIds));
+  await db.delete(auditLog).where(eq(auditLog.organizationId, testOrg.id));
 });
 
 afterAll(async () => {
   await db
     .delete(contactTopic)
-    .where(eq(contactTopic.contactId, testContact.id));
-  await db.delete(contact).where(eq(contact.id, testContact.id));
+    .where(inArray(contactTopic.contactId, fixtureContactIds));
+  await db.delete(contact).where(inArray(contact.id, fixtureContactIds));
   await db.delete(topic).where(eq(topic.id, ownTopic.id));
   await db.delete(topic).where(eq(topic.id, foreignTopic.id));
   await db.delete(member).where(eq(member.id, testMember.id));
@@ -300,5 +321,126 @@ describe("bulkSubscribeContactsToTopics — cross-org IDOR", () => {
         )
       );
     expect(foreignSubs).toHaveLength(0);
+  });
+});
+
+/** Subscribes each organization's contact to its own organization's topic. */
+async function subscribeBothContacts() {
+  await db.insert(contactTopic).values([
+    { contactId: testContact.id, topicId: ownTopic.id, status: "subscribed" },
+    {
+      contactId: foreignContact.id,
+      topicId: foreignTopic.id,
+      status: "subscribed",
+    },
+  ]);
+}
+
+async function readSubscription(contactId: string) {
+  const rows = await db
+    .select({
+      status: contactTopic.status,
+      unsubscribedAt: contactTopic.unsubscribedAt,
+    })
+    .from(contactTopic)
+    .where(eq(contactTopic.contactId, contactId));
+  expect(rows).toHaveLength(1);
+  return rows[0];
+}
+
+function readAuditRows() {
+  return db
+    .select({ action: auditLog.action, metadata: auditLog.metadata })
+    .from(auditLog)
+    .where(eq(auditLog.organizationId, testOrg.id));
+}
+
+const STILL_SUBSCRIBED = { status: "subscribed", unsubscribedAt: null };
+
+describe("bulkUnsubscribeContactsFromTopics — organization scope", () => {
+  beforeEach(subscribeBothContacts);
+
+  it("changes nothing for another organization's contact", async () => {
+    const result = await bulkUnsubscribeContactsFromTopics(
+      testOrg.id,
+      [foreignContact.id],
+      [foreignTopic.id]
+    );
+
+    expect.soft(result).toEqual({ success: true, count: 0 });
+    expect
+      .soft(await readSubscription(foreignContact.id))
+      .toEqual(STILL_SUBSCRIBED);
+    expect.soft(await readAuditRows()).toEqual([]);
+  });
+
+  it("changes only the organization's own contact in a mixed list", async () => {
+    const topicIds = [ownTopic.id, foreignTopic.id];
+    const result = await bulkUnsubscribeContactsFromTopics(
+      testOrg.id,
+      [testContact.id, foreignContact.id],
+      topicIds
+    );
+
+    expect.soft(result).toEqual({ success: true, count: 1 });
+    expect.soft(await readSubscription(testContact.id)).toEqual({
+      status: "unsubscribed",
+      unsubscribedAt: expect.any(Date),
+    });
+    expect
+      .soft(await readSubscription(foreignContact.id))
+      .toEqual(STILL_SUBSCRIBED);
+    expect.soft(await readAuditRows()).toEqual([
+      {
+        action: "contact.topics_bulk_unsubscribed",
+        metadata: { contactCount: 1, topicIds },
+      },
+    ]);
+  });
+
+  it.each([
+    {
+      name: "contacts",
+      contactIds: [],
+      topicIds: [ownTopic.id, foreignTopic.id],
+    },
+    { name: "topics", contactIds: fixtureContactIds, topicIds: [] },
+    { name: "contacts and topics", contactIds: [], topicIds: [] },
+  ])(
+    "changes nothing for an empty list of $name",
+    async ({ contactIds, topicIds }) => {
+      const result = await bulkUnsubscribeContactsFromTopics(
+        testOrg.id,
+        contactIds,
+        topicIds
+      );
+
+      expect.soft(result).toEqual({ success: true, count: 0 });
+      expect
+        .soft(await readSubscription(testContact.id))
+        .toEqual(STILL_SUBSCRIBED);
+      expect
+        .soft(await readSubscription(foreignContact.id))
+        .toEqual(STILL_SUBSCRIBED);
+      expect.soft(await readAuditRows()).toEqual([]);
+    }
+  );
+});
+
+describe("unsubscribeContactFromTopics — empty topic list", () => {
+  beforeEach(subscribeBothContacts);
+
+  it("changes nothing", async () => {
+    const result = await unsubscribeContactFromTopics(
+      testContact.id,
+      testOrg.id,
+      []
+    );
+
+    expect.soft(result).toEqual({ success: true });
+    expect
+      .soft(await readSubscription(testContact.id))
+      .toEqual(STILL_SUBSCRIBED);
+    expect.soft(await readAuditRows()).toEqual([]);
   });
 });

@@ -1,10 +1,12 @@
 "use server";
 
 import {
+  and,
   contact,
   db,
   eq,
   type PreferenceCenterTheme,
+  template,
   topicSettings,
 } from "@wraps/db";
 import { revalidatePath } from "next/cache";
@@ -117,32 +119,49 @@ export async function updateTopicSettings(
       };
     }
 
-    // Never trust client input: re-validate the whole theme object
-    // server-side before it can ever be persisted.
-    let sanitizedData = data;
-    if (data.preferenceCenterTheme !== undefined) {
-      const sanitized =
-        data.preferenceCenterTheme === null
-          ? null
-          : sanitizeTheme(data.preferenceCenterTheme);
-      if (data.preferenceCenterTheme !== null && sanitized === null) {
+    // `data` comes from the browser and its type isn't checked at run time, so
+    // only these fields are saved. Drizzle skips the undefined ones, which
+    // leaves them unchanged on a partial save.
+    const values = {
+      confirmationFromName: data.confirmationFromName,
+      confirmationFromEmail: data.confirmationFromEmail,
+      confirmationReplyToEmail: data.confirmationReplyToEmail,
+      confirmationTemplateId: data.confirmationTemplateId,
+      preferenceCenterTitle: data.preferenceCenterTitle,
+      preferenceCenterDescription: data.preferenceCenterDescription,
+      preferenceCenterLogo: data.preferenceCenterLogo,
+      preferenceCenterTheme: data.preferenceCenterTheme,
+    };
+
+    // Re-validate the whole theme object before it can ever be persisted.
+    if (values.preferenceCenterTheme != null) {
+      const sanitizedTheme = sanitizeTheme(values.preferenceCenterTheme);
+      if (sanitizedTheme === null) {
         return { success: false, error: "Invalid theme" };
       }
-      sanitizedData = { ...data, preferenceCenterTheme: sanitized };
+      values.preferenceCenterTheme = sanitizedTheme;
     }
 
     // Same rule for the logo: it ends up as an <img src> on a public page.
-    // Spread sanitizedData, not data — spreading data would discard the
-    // sanitized theme above.
-    if (data.preferenceCenterLogo !== undefined) {
-      const sanitizedLogo =
-        data.preferenceCenterLogo === null
-          ? null
-          : sanitizeLogoUrl(data.preferenceCenterLogo);
-      if (data.preferenceCenterLogo !== null && sanitizedLogo === null) {
+    if (values.preferenceCenterLogo != null) {
+      const sanitizedLogo = sanitizeLogoUrl(values.preferenceCenterLogo);
+      if (sanitizedLogo === null) {
         return { success: false, error: "Invalid logo URL" };
       }
-      sanitizedData = { ...sanitizedData, preferenceCenterLogo: sanitizedLogo };
+      values.preferenceCenterLogo = sanitizedLogo;
+    }
+
+    if (values.confirmationTemplateId) {
+      const ownTemplate = await db.query.template.findFirst({
+        columns: { id: true },
+        where: and(
+          eq(template.id, values.confirmationTemplateId),
+          eq(template.organizationId, organizationId)
+        ),
+      });
+      if (!ownTemplate) {
+        return { success: false, error: "Template not found" };
+      }
     }
 
     // Check if settings exist
@@ -155,15 +174,15 @@ export async function updateTopicSettings(
       await db
         .update(topicSettings)
         .set({
-          ...sanitizedData,
+          ...values,
           updatedAt: new Date(),
         })
         .where(eq(topicSettings.organizationId, organizationId));
     } else {
       // Insert new settings
       await db.insert(topicSettings).values({
+        ...values,
         organizationId,
-        ...sanitizedData,
       });
     }
 

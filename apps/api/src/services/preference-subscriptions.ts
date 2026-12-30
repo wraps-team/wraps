@@ -61,6 +61,7 @@ async function unsubscribeRow(
   if (!existing || existing.status === "unsubscribed") {
     return false;
   }
+  // biome-ignore lint/plugin: updateTopicSubscriptions, the only caller, finds the contact and the topics by organizationId first.
   const moved = await db
     .update(contactTopic)
     .set({ status: "unsubscribed", unsubscribedAt: now })
@@ -104,7 +105,8 @@ async function subscribeRow(
       } as const);
 
   const moved = existing
-    ? await db
+    ? // biome-ignore lint/plugin: updateTopicSubscriptions, the only caller, finds the contact and the topics by organizationId first.
+      await db
         .update(contactTopic)
         .set({ ...values, unsubscribedAt: null })
         .where(

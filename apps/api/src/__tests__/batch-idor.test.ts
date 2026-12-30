@@ -5,6 +5,7 @@
  * authenticated organization, preventing cross-org AWS account usage.
  */
 
+import type { findUnresolvedReference as FindUnresolvedReference } from "@wraps/db";
 import { Elysia } from "elysia";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { FULL_ACCESS_PERMISSIONS } from "../services/api-keys";
@@ -27,6 +28,8 @@ const {
   mockFindTemplateForValidation: vi.fn(),
 }));
 
+type Refs = Parameters<typeof FindUnresolvedReference>[0];
+
 vi.mock("@wraps/db", () => ({
   findAwsAccountForOrg: mockFindAwsAccountForOrg,
   countBroadcastRecipients: mockCountBroadcastRecipients,
@@ -34,9 +37,33 @@ vi.mock("@wraps/db", () => ({
   findBroadcast: vi.fn(),
   promoteBroadcast: vi.fn(),
   cancelBroadcast: vi.fn(),
-  findSegment: mockFindSegment,
-  fetchTopicsForSubscription: mockFetchTopicsForSubscription,
-  findTemplateForValidation: mockFindTemplateForValidation,
+  // A stand-in with the real helper's texts, checking in the caller's order.
+  // The helper itself is tested in packages/db.
+  findUnresolvedReference: async (refs: Refs, orgId: string) => {
+    for (const { kind, ids } of refs) {
+      for (const id of ids) {
+        if (!id) {
+          continue;
+        }
+        if (kind === "segment" && !(await mockFindSegment(id, orgId))) {
+          return "Segment not found";
+        }
+        if (
+          kind === "topic" &&
+          !(await mockFetchTopicsForSubscription([id], orgId)).length
+        ) {
+          return "Topic not found";
+        }
+        if (
+          kind === "template" &&
+          !(await mockFindTemplateForValidation(id, orgId))
+        ) {
+          return "Template not found";
+        }
+      }
+    }
+    return null;
+  },
 }));
 
 vi.mock("../middleware/auth", () => ({
