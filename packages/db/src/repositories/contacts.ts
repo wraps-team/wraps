@@ -690,9 +690,7 @@ export async function listContactsWithRelations(
           eq(contactTopic.status, "subscribed")
         )
       );
-    // With `IS TRUE` Postgres reads the subscribers once. A plain `IN` became
-    // a join that read them again for every contact when statistics were old.
-    where = and(...conditions, sql`(${contact.id} IN (${subquery})) IS TRUE`);
+    where = and(...conditions, sql`${contact.id} IN (${subquery})`);
   } else {
     where = and(...conditions);
   }
