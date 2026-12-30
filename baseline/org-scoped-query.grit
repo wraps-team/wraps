@@ -108,6 +108,7 @@ JsCallExpression() as $source where {
         `sesTemplateClaim`,
         `ssoProvider`,
         `statement`,
+        `tenant`,
         `template`,
         `templateDraft`,
         `templateLibraryFile`,
