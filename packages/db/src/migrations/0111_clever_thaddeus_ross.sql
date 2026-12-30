@@ -13,6 +13,17 @@
 -- brief lock and scans nothing. `db:migrate-indexes` validates them afterwards
 -- (CONSTRAINT_VALIDATIONS in the same manifest), holding only SHARE UPDATE
 -- EXCLUSIVE while it scans. Added by hand after drizzle-kit generate.
+--
+-- Bound every lock wait. drizzle-kit migrate applies pending migrations in one
+-- transaction, so the ACCESS EXCLUSIVE locks the ADD COLUMN statements take on
+-- batch_send, message_send, contact, topic, segment and workflow are held until
+-- commit. Behind a long open transaction on any of them, an ALTER without a
+-- timeout would queue every query on that table behind it; with one, a lock
+-- wait that exceeds 5 s fails the migration, the whole transaction rolls back
+-- (the journal row too) and a rerun is safe. SET LOCAL ends with the
+-- transaction.
+SET LOCAL lock_timeout = '5s';
+--> statement-breakpoint
 CREATE TABLE "tenant" (
 	"id" text PRIMARY KEY NOT NULL,
 	"organization_id" text NOT NULL,

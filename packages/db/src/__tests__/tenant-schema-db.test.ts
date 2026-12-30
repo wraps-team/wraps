@@ -1,5 +1,6 @@
 import { eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { CONCURRENT_INDEXES } from "../../scripts/index-manifest";
 import { db } from "../index";
 import {
   batchSend,
@@ -187,7 +188,10 @@ describe("tenant schema", () => {
             .insert(contact)
             .values({ organizationId: orgA, tenantId: second, emailHash })
         );
-        expect(failure).toMatchObject({ code: "23505" });
+        expect(failure).toMatchObject({
+          code: "23505",
+          constraint: "contact_unique_org_email_idx",
+        });
       }
     );
 
@@ -263,34 +267,107 @@ describe("tenant schema", () => {
       expect(result.rows).toHaveLength(4);
     });
 
-    it("declares the per-tenant indexes, each unique, partial and led by organization_id", async () => {
+    // The test database is built from the schema (drizzle-kit push), production
+    // from the manifest. Both are checked against this one expected list.
+    const expectedIndexes: Record<string, string> = {
+      contact_unique_tenant_email_idx:
+        "CREATE UNIQUE INDEX contact_unique_tenant_email_idx ON public.contact USING btree (organization_id, tenant_id, email_hash) WHERE ((tenant_id IS NOT NULL) AND (email_hash IS NOT NULL))",
+      contact_unique_tenant_phone_idx:
+        "CREATE UNIQUE INDEX contact_unique_tenant_phone_idx ON public.contact USING btree (organization_id, tenant_id, phone_hash) WHERE ((tenant_id IS NOT NULL) AND (phone_hash IS NOT NULL))",
+      contact_unique_tenant_external_id_idx:
+        "CREATE UNIQUE INDEX contact_unique_tenant_external_id_idx ON public.contact USING btree (organization_id, tenant_id, external_id) WHERE ((tenant_id IS NOT NULL) AND (external_id IS NOT NULL))",
+      topic_unique_tenant_slug_idx:
+        "CREATE UNIQUE INDEX topic_unique_tenant_slug_idx ON public.topic USING btree (organization_id, tenant_id, slug) WHERE (tenant_id IS NOT NULL)",
+      contact_org_tenant_id_idx:
+        "CREATE INDEX contact_org_tenant_id_idx ON public.contact USING btree (organization_id, tenant_id, id)",
+      segment_org_tenant_idx:
+        "CREATE INDEX segment_org_tenant_idx ON public.segment USING btree (organization_id, tenant_id) WHERE (tenant_id IS NOT NULL)",
+      batch_send_org_tenant_idx:
+        "CREATE INDEX batch_send_org_tenant_idx ON public.batch_send USING btree (organization_id, tenant_id) WHERE (tenant_id IS NOT NULL)",
+      workflow_org_tenant_idx:
+        "CREATE INDEX workflow_org_tenant_idx ON public.workflow USING btree (organization_id, tenant_id) WHERE (tenant_id IS NOT NULL)",
+    };
+
+    it("builds each per-tenant index exactly as expected", async () => {
+      const names = Object.keys(expectedIndexes);
       const result = await db.execute(
-        sql`select c.relname as name, i.indisunique as is_unique,
-                   pg_get_indexdef(i.indexrelid) as def
+        sql`select c.relname as name, pg_get_indexdef(i.indexrelid) as def
             from pg_index i join pg_class c on c.oid = i.indexrelid
-            where c.relname in (
-              'contact_unique_tenant_email_idx',
-              'contact_unique_tenant_phone_idx',
-              'contact_unique_tenant_external_id_idx',
-              'topic_unique_tenant_slug_idx')
-            order by c.relname`
+            where c.relname = any(${sql.raw(`array[${names.map((n) => `'${n}'`).join(",")}]`)})`
       );
-      const rows = result.rows as Array<{
-        name: string;
-        is_unique: boolean;
-        def: string;
-      }>;
-      expect(rows.map((r) => r.name)).toEqual([
-        "contact_unique_tenant_email_idx",
-        "contact_unique_tenant_external_id_idx",
-        "contact_unique_tenant_phone_idx",
-        "topic_unique_tenant_slug_idx",
-      ]);
-      for (const row of rows) {
-        expect(row.is_unique).toBe(true);
-        expect(row.def).toContain("(organization_id, tenant_id,");
-        expect(row.def).toMatch(/WHERE .*tenant_id IS NOT NULL/);
-      }
+      const actual = Object.fromEntries(
+        (result.rows as Array<{ name: string; def: string }>).map((r) => [
+          r.name,
+          r.def,
+        ])
+      );
+      expect(actual).toEqual(expectedIndexes);
+    });
+
+    it("has a manifest entry for each, defining the same index", async () => {
+      // Production builds these from the manifest's DDL. Build each one on a
+      // temp copy of its table inside a transaction that is rolled back, and
+      // compare what Postgres makes of it with the schema-built index.
+      const entries = CONCURRENT_INDEXES.filter(
+        (entry) => entry.name in expectedIndexes
+      );
+      expect(entries.map((entry) => entry.name).sort()).toEqual(
+        Object.keys(expectedIndexes).sort()
+      );
+
+      const fromManifest: Record<string, string> = {};
+      await db
+        .transaction(async (tx) => {
+          for (const entry of entries) {
+            const table = /ON "(\w+)"/.exec(entry.ddl)?.[1];
+            if (!table) {
+              throw new Error(`no table in the DDL of ${entry.name}`);
+            }
+            const copy = `cmp_${table}`;
+            await tx.execute(
+              sql.raw(
+                `create temp table if not exists ${copy} (like "${table}")`
+              )
+            );
+            const ddl = entry.ddl
+              .replace(" CONCURRENTLY", "")
+              .replace(" IF NOT EXISTS", "")
+              .replace(`"${entry.name}"`, `"cmp_${entry.name}"`)
+              .replace(`ON "${table}"`, `ON ${copy}`);
+            await tx.execute(sql.raw(ddl));
+            const result = await tx.execute(
+              sql`select pg_get_indexdef(('cmp_' || ${entry.name})::regclass) as def`
+            );
+            fromManifest[entry.name] = (result.rows[0] as { def: string }).def;
+          }
+          tx.rollback();
+        })
+        .catch((error: unknown) => {
+          if ((error as Error).message !== "Rollback") {
+            throw error;
+          }
+        });
+
+      // Only the table's schema and the index's name differ.
+      const normalize = (def: string) =>
+        def
+          .replace(/ ON \S+ USING /, " ON <table> USING ")
+          .replace(/INDEX \S+ ON/, "INDEX <name> ON");
+      expect(
+        Object.fromEntries(
+          Object.entries(fromManifest).map(([name, def]) => [
+            name,
+            normalize(def),
+          ])
+        )
+      ).toEqual(
+        Object.fromEntries(
+          Object.entries(expectedIndexes).map(([name, def]) => [
+            name,
+            normalize(def),
+          ])
+        )
+      );
     });
   });
 
@@ -361,6 +438,23 @@ describe("tenant schema", () => {
         await insert(tenantA2);
       }
     );
+
+    it("uses no action as the delete rule on all five foreign keys", async () => {
+      const result = await db.execute(
+        sql`select conname, confdeltype from pg_constraint
+            where contype = 'f' and conname like '%\_org\_tenant\_fk'
+            order by conname`
+      );
+      expect(result.rows).toEqual(
+        [
+          "batch_send_org_tenant_fk",
+          "contact_org_tenant_fk",
+          "segment_org_tenant_fk",
+          "topic_org_tenant_fk",
+          "workflow_org_tenant_fk",
+        ].map((conname) => ({ conname, confdeltype: "a" }))
+      );
+    });
 
     it("refuses to delete a tenant that has a contact", async () => {
       await db
