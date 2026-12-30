@@ -456,11 +456,12 @@ async function getSegmentContacts(
   organizationId: string
 ): Promise<{ id: string }[]> {
   // 1. Fetch segment condition
-  // biome-ignore lint/plugin: segmentId comes from wf.triggerConfig on an already org-verified workflow; even so, step 2 below re-scopes every returned contact by organizationId, so a wrong segmentId could at most leak a filter shape, never cross-org contact data.
   const [seg] = await db
     .select({ condition: segment.condition })
     .from(segment)
-    .where(eq(segment.id, segmentId))
+    .where(
+      and(eq(segment.id, segmentId), eq(segment.organizationId, organizationId))
+    )
     .limit(1);
 
   if (!seg) {

@@ -7,11 +7,13 @@ import {
   messageSend,
   organization,
   organizationExtension,
+  segment,
   subscription,
   template,
+  topic,
   user,
 } from "@wraps/db";
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import {
   afterAll,
   beforeAll,
@@ -23,6 +25,7 @@ import {
 } from "vitest";
 import { exportAllBroadcasts } from "@/actions/export";
 import { publishTemplateToSES } from "@/actions/templates";
+import type { CreateDraftBatchInput, UpdateDraftBatchInput } from "@/lib/batch";
 import { checkBroadcastAccess } from "@/lib/plan-limits";
 import {
   deleteDraftBatchSend,
@@ -571,6 +574,240 @@ describe("updateDraftBatchSend", () => {
     expect(after?.from).toBe(before?.from);
     expect(after?.status).toBe("queued");
   });
+});
+
+describe("draft references belong to the organization", () => {
+  const REF_PREFIX = "test-batch-drafts-ref";
+
+  const condition = { logic: "AND" as const, groups: [] };
+
+  const own = {
+    templateId: testTemplate.id,
+    awsAccountId: testAwsAccount.id,
+    topicId: `${REF_PREFIX}-topic-own`,
+    segmentId: `${REF_PREFIX}-segment-own`,
+  };
+  const other = {
+    templateId: `${REF_PREFIX}-template-other`,
+    awsAccountId: `${REF_PREFIX}-aws-other`,
+    topicId: `${REF_PREFIX}-topic-other`,
+    segmentId: `${REF_PREFIX}-segment-other`,
+  };
+
+  async function deleteReferences() {
+    await db
+      .delete(topic)
+      .where(inArray(topic.id, [own.topicId, other.topicId]));
+    await db
+      .delete(segment)
+      .where(inArray(segment.id, [own.segmentId, other.segmentId]));
+    await db.delete(template).where(eq(template.id, other.templateId));
+    await db.delete(awsAccount).where(eq(awsAccount.id, other.awsAccountId));
+  }
+
+  beforeAll(async () => {
+    await deleteReferences();
+    await db.insert(topic).values([
+      {
+        id: own.topicId,
+        organizationId: testOrganization.id,
+        name: "Own topic",
+        slug: own.topicId,
+      },
+      {
+        id: other.topicId,
+        organizationId: testSecondaryOrganization.id,
+        name: "Other topic",
+        slug: other.topicId,
+      },
+    ]);
+    await db.insert(segment).values([
+      {
+        id: own.segmentId,
+        organizationId: testOrganization.id,
+        name: "Own segment",
+        condition,
+      },
+      {
+        id: other.segmentId,
+        organizationId: testSecondaryOrganization.id,
+        name: "Other segment",
+        condition,
+      },
+    ]);
+    await db.insert(template).values({
+      ...testTemplate,
+      id: other.templateId,
+      organizationId: testSecondaryOrganization.id,
+      name: "Other template",
+    });
+    await db.insert(awsAccount).values({
+      ...testAwsAccount,
+      id: other.awsAccountId,
+      organizationId: testSecondaryOrganization.id,
+      externalId: `${REF_PREFIX}-ext-other`,
+      name: "Other AWS account",
+    });
+  });
+
+  afterAll(deleteReferences);
+
+  const otherOrgReferences: [string, CreateDraftBatchInput, string][] = [
+    ["template", { templateId: other.templateId }, "Template not found"],
+    [
+      "AWS account",
+      { awsAccountId: other.awsAccountId },
+      "AWS account not found",
+    ],
+    [
+      "topic",
+      { recipientFilter: { audienceType: "topic", topicId: other.topicId } },
+      "Topic not found",
+    ],
+    [
+      "segment",
+      {
+        recipientFilter: {
+          audienceType: "segment",
+          segmentId: other.segmentId,
+        },
+      },
+      "Segment not found",
+    ],
+  ];
+
+  function readDrafts() {
+    return db
+      .select()
+      .from(batchSend)
+      .where(eq(batchSend.organizationId, testOrganization.id));
+  }
+
+  async function seedDraft() {
+    const created = await saveDraftBatchSend(testOrganization.id, {
+      subject: "Original subject",
+      templateId: own.templateId,
+      awsAccountId: own.awsAccountId,
+      recipientFilter: { audienceType: "topic", topicId: own.topicId },
+    });
+    if (!created.success) throw new Error(created.error);
+    return created.batch.id;
+  }
+
+  it.each(otherOrgReferences)(
+    "save answers not found for a %s outside the organization and writes nothing",
+    async (_kind, input, error) => {
+      const result = await saveDraftBatchSend(testOrganization.id, input);
+
+      expect(result).toEqual({ success: false, error });
+      expect(await readDrafts()).toEqual([]);
+    }
+  );
+
+  it.each(otherOrgReferences)(
+    "update answers not found for a %s outside the organization and writes nothing",
+    async (_kind, input, error) => {
+      const id = await seedDraft();
+      const before = await readDrafts();
+
+      const result = await updateDraftBatchSend(id, testOrganization.id, {
+        ...input,
+        subject: "New subject",
+      });
+
+      expect(result).toEqual({ success: false, error });
+      expect(await readDrafts()).toEqual(before);
+    }
+  );
+
+  it("save and update store the organization's own references", async () => {
+    const id = await seedDraft();
+
+    const [saved] = await readDrafts();
+    expect(saved).toMatchObject({
+      id,
+      emailTemplateId: own.templateId,
+      awsAccountId: own.awsAccountId,
+      audienceType: "topic",
+      topicId: own.topicId,
+      segmentId: null,
+    });
+
+    const result = await updateDraftBatchSend(id, testOrganization.id, {
+      templateId: own.templateId,
+      awsAccountId: own.awsAccountId,
+      recipientFilter: { audienceType: "segment", segmentId: own.segmentId },
+    });
+
+    expect(result.success).toBe(true);
+    const [updated] = await readDrafts();
+    expect(updated).toMatchObject({
+      emailTemplateId: own.templateId,
+      awsAccountId: own.awsAccountId,
+      audienceType: "segment",
+      topicId: null,
+      segmentId: own.segmentId,
+    });
+  });
+
+  it("update keeps references that are left out and clears the ones set to null", async () => {
+    const id = await seedDraft();
+
+    const kept = await updateDraftBatchSend(id, testOrganization.id, {
+      subject: "New subject",
+    });
+
+    expect(kept.success).toBe(true);
+    const [afterOmit] = await readDrafts();
+    expect(afterOmit).toMatchObject({
+      subject: "New subject",
+      emailTemplateId: own.templateId,
+      awsAccountId: own.awsAccountId,
+      topicId: own.topicId,
+    });
+
+    const cleared = await updateDraftBatchSend(id, testOrganization.id, {
+      templateId: null,
+      awsAccountId: null,
+      recipientFilter: { audienceType: "all", topicId: null, segmentId: null },
+    } as unknown as UpdateDraftBatchInput);
+
+    expect(cleared.success).toBe(true);
+    const [afterNull] = await readDrafts();
+    expect(afterNull).toMatchObject({
+      emailTemplateId: null,
+      awsAccountId: null,
+      audienceType: "all",
+      topicId: null,
+      segmentId: null,
+    });
+  });
+
+  // The form sends an empty id for a topic or segment audience with nothing
+  // picked yet, and an unfinished draft has to be savable.
+  it.each([
+    { audienceType: "topic" as const, topicId: "" },
+    { audienceType: "segment" as const, segmentId: "" },
+  ])(
+    "save and update accept a $audienceType audience with nothing picked",
+    async (recipientFilter) => {
+      const saved = await saveDraftBatchSend(testOrganization.id, {
+        recipientFilter,
+      });
+      expect(saved.success).toBe(true);
+      if (!saved.success) return;
+
+      const updated = await updateDraftBatchSend(
+        saved.batch.id,
+        testOrganization.id,
+        { recipientFilter }
+      );
+      expect(updated.success).toBe(true);
+
+      const [row] = await readDrafts();
+      expect(row).toMatchObject(recipientFilter);
+    }
+  );
 });
 
 describe("promoteDraftToSend", () => {
