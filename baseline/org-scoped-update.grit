@@ -1,7 +1,8 @@
 language js
 
 // Require db.update(<orgScopedTable>).set(...).where(...) chains to include a
-// syntactic `<table>.organizationId` reference inside the WHERE predicate.
+// syntactic `<table>.organizationId` reference inside the WHERE predicate, or
+// `inScope(<same table>, ...)`, which adds the organization condition.
 //
 // Cross-org IDOR defense: the mutation itself must carry the scope so the
 // protection survives refactors, even if a caller validated ownership earlier.
@@ -53,6 +54,9 @@ language js
     `messageUsageMonthly`,
     `eventUsageMonthly`
   },
-  ! $where <: contains `$table.organizationId`,
+  ! $where <: contains or {
+    `$table.organizationId`,
+    `inScope($table, $_)`
+  },
   register_diagnostic(span=$source, severity="error", message="db.update(<orgScopedTable>) WHERE clause missing <table>.organizationId scope. Add eq(<table>.organizationId, ...) to the predicate, or add `// biome-ignore lint/plugin: <reason>` on the line above the statement if the id is guaranteed org-scoped in this context.")
 }

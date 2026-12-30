@@ -1,7 +1,8 @@
 language js
 
 // Require db.select().from(<orgScopedTable>).where(...) chains to include a
-// syntactic organizationId reference inside the WHERE predicate.
+// syntactic organizationId reference inside the WHERE predicate, or
+// `inScope(<same table>, ...)`, which adds the organization condition.
 //
 // Cross-org IDOR defense on reads — prevents returning another org's rows
 // even when a caller passes a valid-looking id.
@@ -52,6 +53,9 @@ language js
     `messageUsageMonthly`,
     `eventUsageMonthly`
   },
-  ! $where <: contains `organizationId`,
+  ! $where <: contains or {
+    `organizationId`,
+    `inScope($table, $_)`
+  },
   register_diagnostic(span=$source, severity="error", message="db.select().from(<orgScopedTable>): the WHERE must name organizationId. Add eq(<table>.organizationId, ...) to the predicate, or add `// biome-ignore lint/plugin: <reason>` on the line above the statement with the reason the scope holds.")
 }
