@@ -72,6 +72,7 @@ export function findIdleCanvasDrafts(
   limit: number,
   after?: IdleCursor
 ): Promise<IdleDraft[]> {
+  // biome-ignore lint/plugin: a job for all organizations; each draft it finds is then handled with the row's own organizationId.
   return db
     .select({
       id: templateDraft.id,

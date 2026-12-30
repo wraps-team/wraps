@@ -74,6 +74,7 @@ export const subscribeContactToTopics = orgAction(
     await ctx.audited(
       async (tx) => {
         if (resubscribeIds.length > 0) {
+          // biome-ignore lint/plugin: the contact was found by contactId and organizationId above, and resubscribeIds holds only the organization's topics.
           await tx
             .update(contactTopic)
             .set({
@@ -296,6 +297,7 @@ export const bulkUnsubscribeContactsFromTopics: (
     if (unsubscribedCount > 0) {
       await ctx.audited(
         async (tx) => {
+          // biome-ignore lint/plugin: subscriptionsToEnd limits contactId to the organization's contacts; the plugin can't trace it through the variable.
           await tx
             .update(contactTopic)
             .set({
@@ -354,6 +356,7 @@ export const unsubscribeContactFromTopics = orgAction(
 
     await ctx.audited(
       async (tx) => {
+        // biome-ignore lint/plugin: the contact was found by contactId and organizationId above.
         await tx
           .update(contactTopic)
           .set({

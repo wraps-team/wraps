@@ -10,6 +10,17 @@ language js
 // above the statement when scope is guaranteed by context.
 `$prefix.delete($table).where($where)` as $source where {
   $table <: or {
+    `agent`,
+    `agentApprovalQueue`,
+    `awsMarketplaceSubscription`,
+    `domainAuthCheck`,
+    `messageSendDiagnostic`,
+    `notification`,
+    `scimProvider`,
+    `sesTemplateClaim`,
+    `ssoProvider`,
+    `templateDraft`,
+    `templateOp`,
     `contact`,
     `topic`,
     `topicSettings`,

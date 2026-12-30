@@ -8,6 +8,7 @@ export async function revokeAWSAccountAccess(
   },
   dbOrTx: DbOrTx = db
 ) {
+  // biome-ignore lint/plugin: revokeAccessAction, the only caller, checks manage access in the account's organization first.
   await dbOrTx
     .delete(awsAccountPermission)
     .where(

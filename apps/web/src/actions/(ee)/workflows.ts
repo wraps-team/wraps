@@ -309,6 +309,7 @@ export const listWorkflows = orgAction(
     const total = totalResult?.count ?? 0;
 
     // Get workflows with pagination
+    // biome-ignore lint/plugin: the first entry in `conditions` is always eq(workflow.organizationId, organizationId).
     const workflows = await db.query.workflow.findMany({
       where: and(...conditions),
       with: {
@@ -1451,6 +1452,7 @@ export const listWorkflowExecutions = orgAction(
 
     const total = totalResult?.count ?? 0;
 
+    // biome-ignore lint/plugin: the second entry in `conditions` is always eq(workflowExecution.organizationId, organizationId).
     const executions = await db
       .select({
         execution: workflowExecution,

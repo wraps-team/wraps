@@ -51,6 +51,7 @@ export async function findApiKeyByHash(
   keyHash: string,
   dbClient: DbClient = db
 ) {
+  // biome-ignore lint/plugin: the key's hash is what identifies the organization, so it isn't known before this lookup.
   return dbClient.query.apiKey.findFirst({
     where: (k, { eq: eqOp }) => eqOp(k.keyHash, keyHash),
   });

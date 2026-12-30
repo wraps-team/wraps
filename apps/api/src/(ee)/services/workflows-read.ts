@@ -64,6 +64,7 @@ export async function listWorkflowsForOrg(
     .from(workflow)
     .where(where);
 
+  // biome-ignore lint/plugin: the first term of `where`, built above, is eq(workflow.organizationId, organizationId).
   const rows = await db.query.workflow.findMany({
     where,
     with: {
@@ -136,6 +137,7 @@ export async function listExecutionsForWorkflow(
     .from(workflowExecution)
     .where(where);
 
+  // biome-ignore lint/plugin: `where`, built above, always has eq(workflowExecution.organizationId, organizationId).
   const rows = await db
     .select({
       execution: workflowExecution,

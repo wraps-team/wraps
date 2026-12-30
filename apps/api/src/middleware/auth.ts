@@ -89,6 +89,7 @@ async function validateApiKey(key: string): Promise<AuthContext | null> {
   const keyHash = hashApiKey(key);
 
   // JOIN api_key + subscription in one query
+  // biome-ignore lint/plugin: the key's hash is what identifies the organization, so it isn't known before this lookup.
   const [result] = await db
     .select({
       id: apiKey.id,

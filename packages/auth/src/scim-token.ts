@@ -64,6 +64,7 @@ export async function hashScimToken(token: string): Promise<string> {
  */
 export async function findScimProviderByToken(token: string) {
   const digest = await hashScimToken(token);
+  // biome-ignore lint/plugin: the token's hash is what identifies the organization's SCIM provider.
   const row = await db.query.scimProvider.findFirst({
     where: eq(scimProvider.scimToken, digest),
   });

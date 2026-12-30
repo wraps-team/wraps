@@ -64,6 +64,7 @@ export async function GET(request: Request, context: RouteContext) {
       );
     }
 
+    // biome-ignore lint/plugin: the first entry in `conditions` is always eq(template.organizationId, orgWithMembership.id).
     const templates = await db.query.template.findMany({
       where: and(...conditions),
       orderBy: [desc(template.updatedAt)],

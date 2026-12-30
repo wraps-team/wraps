@@ -358,6 +358,7 @@ export async function syncAgentPolicy(agentRow: Agent): Promise<void> {
   const callbackSecret = randomBytes(32).toString("base64url");
   const secretHash = hashCallbackSecret(callbackSecret);
 
+  // biome-ignore lint/plugin: agentScope() adds eq(agent.organizationId, organizationId).
   const recorded = await db
     .update(agent)
     .set({
@@ -407,6 +408,7 @@ export async function syncAgentPolicy(agentRow: Agent): Promise<void> {
       );
       putDone = true;
 
+      // biome-ignore lint/plugin: agentScope() adds eq(agent.organizationId, organizationId).
       await tx
         .update(agent)
         .set({

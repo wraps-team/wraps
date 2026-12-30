@@ -144,6 +144,7 @@ async function handleEvent(event: MarketplaceEvent): Promise<void> {
     return;
   }
 
+  // biome-ignore lint/plugin: row is the subscription that findSubscription matched to this AWS event; it may not have an organization yet.
   await db
     .update(awsMarketplaceSubscription)
     .set({
@@ -198,6 +199,7 @@ async function sendWelcomeEmailOnce(row: {
   // update, the queue delivers batches of 10, and Lambda runs them
   // concurrently — two deliveries of one activation would both see null and
   // both email the buyer. Only the delivery whose UPDATE returns a row sends.
+  // biome-ignore lint/plugin: row is the subscription that the caller matched to this AWS event; it may not have an organization yet.
   const claimed = await db
     .update(awsMarketplaceSubscription)
     .set({ welcomeEmailSentAt: new Date(), updatedAt: new Date() })
@@ -225,6 +227,7 @@ async function sendWelcomeEmailOnce(row: {
     // duplicate window only for the moment a send is actually in flight,
     // which is the trade we want: a missed confirmation is recoverable, a
     // duplicate one to a customer is not.
+    // biome-ignore lint/plugin: row is the subscription that the caller matched to this AWS event; it may not have an organization yet.
     await db
       .update(awsMarketplaceSubscription)
       .set({ welcomeEmailSentAt: null, updatedAt: new Date() })

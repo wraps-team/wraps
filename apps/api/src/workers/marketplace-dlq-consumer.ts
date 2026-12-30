@@ -126,6 +126,7 @@ async function handleDeadLettered(
 
   // Guarded in the WHERE, not on `row.status`, so a delivery that lands
   // between the select and the update cannot be overwritten either.
+  // biome-ignore lint/plugin: row is the subscription that findSubscription matched to this AWS event; it may not have an organization yet.
   const [failed] = await db
     .update(awsMarketplaceSubscription)
     .set({ status: "failed", updatedAt: new Date() })
