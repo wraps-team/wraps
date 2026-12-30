@@ -720,6 +720,16 @@ export async function replyRotate(
     );
   }
 
+  // `inbound destroy` deletes the secrets and keeps the list of domains.
+  if (!metadata.services.email.config.inbound?.enabled) {
+    throw new WrapsError(
+      "Reply threading requires inbound email infrastructure",
+      "REPLY_REQUIRES_INBOUND",
+      `Set up inbound first:\n  wraps email inbound init --region ${region}`,
+      "https://wraps.dev/docs/guides/reply-threading"
+    );
+  }
+
   const rt = metadata.services.email.config.replyThreading;
   const entry = rt.domains.find((d) => d.domain === options.domain);
   if (!entry) {
@@ -793,8 +803,7 @@ export async function replyRotate(
     const newValue = JSON.stringify({
       kid: newKid,
       current: newSecret,
-      ...(previousSecret ? { previous: previousSecret } : {}),
-      ...(previousKid !== undefined ? { previousKid } : {}),
+      ...(previousSecret ? { previous: previousSecret, previousKid } : {}),
     });
 
     await ssm.send(
@@ -805,7 +814,10 @@ export async function replyRotate(
         Overwrite: true,
       })
     );
-    return { currentKid: newKid, previousKid: previousKid ?? currentKid };
+    return {
+      currentKid: newKid,
+      previousKid: previousSecret ? (previousKid ?? currentKid) : undefined,
+    };
   });
 
   // Update metadata.

@@ -1194,6 +1194,63 @@ describe("replyRotate", () => {
     }
   );
 
+  it.each(["not json", '{"kid":1}'])(
+    "stored value %s: names no previous key in SSM, the metadata or the output",
+    async (Value) => {
+      const { saveConnectionMetadata } = await import(
+        "../../utils/shared/metadata.js"
+      );
+      await withEntry({ currentKid: 3, previousKid: 2 });
+      ssmMock.on(GetParameterCommand).resolves({ Parameter: { Value } });
+
+      setJsonMode(true);
+      await replyRotate({ domain: DOMAIN });
+
+      const written = JSON.parse(
+        ssmMock.commandCalls(PutParameterCommand)[0].args[0].input
+          .Value as string
+      );
+      const saved = vi.mocked(saveConnectionMetadata).mock.calls[0][0].services
+        .email?.config.replyThreading?.domains[0];
+      const output = JSON.parse(consoleLogSpy.mock.calls[0][0] as string).data;
+      expect([written.kid, saved?.currentKid, output.currentKid]).toEqual([
+        4, 4, 4,
+      ]);
+      for (const place of [written, saved, output]) {
+        expect(place.previousKid).toBeUndefined();
+      }
+    }
+  );
+
+  it("without inbound, says to set it up and writes nothing", async () => {
+    const { loadConnectionMetadata } = await import(
+      "../../utils/shared/metadata.js"
+    );
+    vi.mocked(loadConnectionMetadata).mockResolvedValue(
+      cloneMetadata((m) => {
+        // biome-ignore lint/suspicious/noExplicitAny: test setup
+        const config = m.services.email.config as any;
+        // What `inbound destroy` leaves behind.
+        config.inbound = undefined;
+        config.replyThreading = {
+          enabled: true,
+          domains: [{ domain: DOMAIN, currentKid: 1 }],
+        };
+      })
+    );
+    ssmMock
+      .on(GetParameterCommand)
+      .rejects(Object.assign(new Error("gone"), { name: "ParameterNotFound" }));
+
+    const error = await replyRotate({ domain: DOMAIN }).catch((e) => e);
+
+    expect(error.code).toBe("REPLY_REQUIRES_INBOUND");
+    expect(error.suggestion).toContain(
+      "wraps email inbound init --region us-east-1"
+    );
+    expect(ssmMock.commandCalls(PutParameterCommand)).toHaveLength(0);
+  });
+
   it.each([
     {
       name: "finished domain: email config, because reply init refuses it",
