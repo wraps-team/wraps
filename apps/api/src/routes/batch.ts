@@ -22,6 +22,7 @@ import {
   listBroadcastRecipients,
   listBroadcasts,
   markBroadcastNotScheduled,
+  ownScope,
   promoteBroadcast,
   updateScheduledBroadcast,
 } from "@wraps/db";
@@ -191,7 +192,7 @@ async function markBroadcastScheduleUnconfigured(
 ): Promise<void> {
   await markBroadcastNotScheduled(
     batchId,
-    organizationId,
+    ownScope(organizationId),
     SCHEDULER_UNCONFIGURED_WARNING
   );
 }
@@ -292,7 +293,10 @@ export async function editScheduledBroadcast(
   const { params, set } = ctx;
   const authContext = getAuth(ctx);
 
-  const existing = await findBroadcast(params.id, authContext.organizationId);
+  const existing = await findBroadcast(
+    params.id,
+    ownScope(authContext.organizationId)
+  );
 
   if (!existing) {
     set.status = 404;
@@ -405,7 +409,7 @@ export async function editScheduledBroadcast(
 
   const batch = await updateScheduledBroadcast(
     params.id,
-    authContext.organizationId,
+    ownScope(authContext.organizationId),
     {
       awsAccountId,
       channel,
@@ -457,16 +461,20 @@ export async function editScheduledBroadcast(
         );
       } else if (existing.errorMessage === SCHEDULE_RECREATE_FAILED_MESSAGE) {
         // The schedule exists again; stop telling the detail page it won't send.
-        await updateScheduledBroadcast(batch.id, authContext.organizationId, {
-          errorMessage: null,
-        });
+        await updateScheduledBroadcast(
+          batch.id,
+          ownScope(authContext.organizationId),
+          {
+            errorMessage: null,
+          }
+        );
       }
     } catch (error) {
       // The old schedule is gone. Say so on the row instead of leaving a
       // broadcast that reads "scheduled" and never fires.
       await markBroadcastNotScheduled(
         batch.id,
-        authContext.organizationId,
+        ownScope(authContext.organizationId),
         SCHEDULE_RECREATE_FAILED_MESSAGE
       );
       throw error;
@@ -531,7 +539,7 @@ export const batchRoutes = createAuthenticatedRoutes("/v1/batch")
       const recipientCount =
         body.totalRecipients ??
         (await countBroadcastRecipients(
-          authContext.organizationId,
+          ownScope(authContext.organizationId),
           body.channel ?? "email",
           {
             audienceType: body.audienceType,
@@ -560,6 +568,7 @@ export const batchRoutes = createAuthenticatedRoutes("/v1/batch")
 
       const batch = await createBroadcast({
         organizationId: authContext.organizationId,
+        tenantId: null,
         awsAccountId: body.awsAccountId,
         channel: body.channel ?? "email",
         name: body.name ?? `Batch ${new Date().toISOString()}`,
@@ -645,7 +654,7 @@ export const batchRoutes = createAuthenticatedRoutes("/v1/batch")
       const authContext = getAuth(ctx);
 
       const { batches, total } = await listBroadcasts(
-        authContext.organizationId,
+        ownScope(authContext.organizationId),
         {
           page: query.page,
           pageSize: query.pageSize,
@@ -783,7 +792,10 @@ export const batchRoutes = createAuthenticatedRoutes("/v1/batch")
       const { params, set } = ctx;
       const authContext = getAuth(ctx);
 
-      const batch = await findBroadcast(params.id, authContext.organizationId);
+      const batch = await findBroadcast(
+        params.id,
+        ownScope(authContext.organizationId)
+      );
 
       if (!batch) {
         set.status = 404;
@@ -861,7 +873,10 @@ export const batchRoutes = createAuthenticatedRoutes("/v1/batch")
       const { params, query, set } = ctx;
       const authContext = getAuth(ctx);
 
-      const batch = await findBroadcast(params.id, authContext.organizationId);
+      const batch = await findBroadcast(
+        params.id,
+        ownScope(authContext.organizationId)
+      );
 
       if (!batch) {
         set.status = 404;
@@ -870,7 +885,7 @@ export const batchRoutes = createAuthenticatedRoutes("/v1/batch")
 
       const { rows, total } = await listBroadcastRecipients(
         params.id,
-        authContext.organizationId,
+        ownScope(authContext.organizationId),
         {
           status: query.status,
           limit: query.limit,
@@ -956,7 +971,10 @@ export const batchRoutes = createAuthenticatedRoutes("/v1/batch")
       const { params, set } = ctx;
       const authContext = getAuth(ctx);
 
-      const batch = await findBroadcast(params.id, authContext.organizationId);
+      const batch = await findBroadcast(
+        params.id,
+        ownScope(authContext.organizationId)
+      );
 
       if (!batch) {
         set.status = 404;
@@ -1016,7 +1034,7 @@ export const batchRoutes = createAuthenticatedRoutes("/v1/batch")
       // distinguish 404 (no row in org) from 400 (row exists but not draft).
       const existing = await findBroadcast(
         params.id,
-        authContext.organizationId
+        ownScope(authContext.organizationId)
       );
 
       if (!existing) {
@@ -1081,7 +1099,7 @@ export const batchRoutes = createAuthenticatedRoutes("/v1/batch")
       // Promote in-place: update the draft row, status-gated for concurrency.
       const batch = await promoteBroadcast(
         params.id,
-        authContext.organizationId,
+        ownScope(authContext.organizationId),
         {
           awsAccountId: body.awsAccountId,
           channel,
@@ -1219,7 +1237,10 @@ export const batchRoutes = createAuthenticatedRoutes("/v1/batch")
       }
 
       // Find the batch (scoped by organization)
-      const batch = await findBroadcast(params.id, authContext.organizationId);
+      const batch = await findBroadcast(
+        params.id,
+        ownScope(authContext.organizationId)
+      );
 
       if (!batch) {
         set.status = 404;
@@ -1239,7 +1260,7 @@ export const batchRoutes = createAuthenticatedRoutes("/v1/batch")
         await deleteBroadcastSchedule(batch.id);
       }
 
-      await cancelBroadcast(batch.id, authContext.organizationId);
+      await cancelBroadcast(batch.id, ownScope(authContext.organizationId));
 
       return { success: true, id: batch.id, status: "cancelled" };
     },

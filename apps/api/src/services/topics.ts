@@ -15,6 +15,7 @@ import {
   contactTopic,
   countTopicAudience,
   db,
+  ownScope,
   topic,
   user,
 } from "@wraps/db";
@@ -184,7 +185,7 @@ export async function listTopicsForOrg(
   });
 
   const audience = await countTopicAudience(
-    organizationId,
+    ownScope(organizationId),
     topics.map((t) => t.id)
   );
 
@@ -204,9 +205,9 @@ export async function getTopicForOrg(
     return null;
   }
 
-  const audience = (await countTopicAudience(organizationId, [topicId])).get(
-    topicId
-  );
+  const audience = (
+    await countTopicAudience(ownScope(organizationId), [topicId])
+  ).get(topicId);
   return toView(t, audience);
 }
 

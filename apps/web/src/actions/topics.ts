@@ -1,6 +1,12 @@
 "use server";
 
-import { contactTopic, countTopicAudience, db, topic } from "@wraps/db";
+import {
+  contactTopic,
+  countTopicAudience,
+  db,
+  ownScope,
+  topic,
+} from "@wraps/db";
 import { and, desc, eq, sql } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { checkFeatureAccess } from "@/lib/plan-limits";
@@ -103,7 +109,7 @@ export const listTopics = orgAction(
     // number: double opt-in parks people there, and before this nothing in the
     // product showed them at all.
     const audience = await countTopicAudience(
-      organizationId,
+      ownScope(organizationId),
       topics.map((t) => t.id)
     );
 
@@ -165,7 +171,7 @@ export const getTopic = orgAction(
     }
 
     const audience = (
-      await countTopicAudience(ctx.organizationId, [topicId])
+      await countTopicAudience(ownScope(ctx.organizationId), [topicId])
     ).get(topicId);
 
     return {

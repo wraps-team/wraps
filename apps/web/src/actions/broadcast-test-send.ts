@@ -6,6 +6,7 @@ import {
   findAwsAccountForOrg,
   findTemplateContent,
   getSampleRecipientsWithProperties,
+  ownScope,
 } from "@wraps/db";
 import { resolveConfigurationSetName, sendEmail } from "@wraps/email-send";
 import {
@@ -304,7 +305,7 @@ async function buildRenderData(
   caveats: string[]
 ): Promise<{ renderData: Record<string, unknown>; renderedAs: string | null }> {
   const { contacts } = await getSampleRecipientsWithProperties(
-    organizationId,
+    ownScope(organizationId),
     "email",
     input.recipientFilter
       ? {

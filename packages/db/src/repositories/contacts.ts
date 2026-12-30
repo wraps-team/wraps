@@ -505,7 +505,7 @@ export async function setPendingContactSubscriptions(
     );
 }
 
-export type UpdateContactData = Partial<typeof contact.$inferInsert> &
+export type ContactUpdate = Partial<typeof contact.$inferInsert> &
   Record<string, unknown> & {
     /** An update never moves a row to another tenant. */
     tenantId?: never;
@@ -514,7 +514,7 @@ export type UpdateContactData = Partial<typeof contact.$inferInsert> &
 export async function updateContactFields(
   contactId: string,
   scope: TenantScope,
-  updateValues: UpdateContactData,
+  updateValues: ContactUpdate,
   dbClient: DbClient = db
 ): Promise<ContactRecord> {
   const [updated] = await dbClient

@@ -13,6 +13,7 @@ import {
   countContactEventsInPeriod,
   getDailyContactEventCounts,
   getTopContactEventNames,
+  ownScope,
 } from "@wraps/db";
 
 export type EventAnalytics = {
@@ -57,11 +58,11 @@ export async function computeEventAnalytics(
     dailyEventsData,
     topEventNamesData,
   ] = await Promise.all([
-    countAllContactEvents(organizationId),
-    countContactEventsInPeriod(organizationId, startStr, tz),
-    countActiveContactsWithEvents(organizationId, startStr, tz),
-    getDailyContactEventCounts(organizationId, startStr, tz),
-    getTopContactEventNames(organizationId, startStr, tz, 5),
+    countAllContactEvents(ownScope(organizationId)),
+    countContactEventsInPeriod(ownScope(organizationId), startStr, tz),
+    countActiveContactsWithEvents(ownScope(organizationId), startStr, tz),
+    getDailyContactEventCounts(ownScope(organizationId), startStr, tz),
+    getTopContactEventNames(ownScope(organizationId), startStr, tz, 5),
   ]);
 
   const avgEventsPerContact =

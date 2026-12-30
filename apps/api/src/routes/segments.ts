@@ -26,6 +26,7 @@ import {
   findSegment,
   insertSegment,
   listSegmentsForOrg,
+  ownScope,
   previewConditionAudience,
   updateSegmentFields,
   validateCondition,
@@ -84,7 +85,11 @@ async function liveMemberCounts(
   organizationId: string,
   segmentIds: string[]
 ): Promise<Map<string, number>> {
-  return countRecipientsBySegment(organizationId, CHANNEL, segmentIds);
+  return countRecipientsBySegment(
+    ownScope(organizationId),
+    CHANNEL,
+    segmentIds
+  );
 }
 
 function toDetailResponse(
@@ -118,7 +123,7 @@ export const segmentsRoutes = createAuthenticatedRoutes("/v1/segments")
       const { limit, offset, search } = ctx.query;
 
       const { segments, total } = await listSegmentsForOrg(
-        authContext.organizationId,
+        ownScope(authContext.organizationId),
         { limit, offset, search }
       );
 
@@ -176,7 +181,10 @@ export const segmentsRoutes = createAuthenticatedRoutes("/v1/segments")
       const { params, set } = ctx;
       const authContext = getAuth(ctx);
 
-      const row = await findSegment(params.id, authContext.organizationId);
+      const row = await findSegment(
+        params.id,
+        ownScope(authContext.organizationId)
+      );
       if (!row) {
         set.status = 404;
         return { error: "Segment not found" };
@@ -222,7 +230,7 @@ export const segmentsRoutes = createAuthenticatedRoutes("/v1/segments")
       }
 
       const audience = await previewConditionAudience(
-        authContext.organizationId,
+        ownScope(authContext.organizationId),
         CHANNEL,
         body.condition
       );
@@ -233,6 +241,7 @@ export const segmentsRoutes = createAuthenticatedRoutes("/v1/segments")
 
       const row = await insertSegment({
         organizationId: authContext.organizationId,
+        tenantId: null,
         name,
         description: body.description?.trim() || null,
         condition: body.condition,
@@ -277,7 +286,10 @@ export const segmentsRoutes = createAuthenticatedRoutes("/v1/segments")
       const { params, body, set } = ctx;
       const authContext = getAuth(ctx);
 
-      const existing = await findSegment(params.id, authContext.organizationId);
+      const existing = await findSegment(
+        params.id,
+        ownScope(authContext.organizationId)
+      );
       if (!existing) {
         set.status = 404;
         return { error: "Segment not found" };
@@ -308,7 +320,7 @@ export const segmentsRoutes = createAuthenticatedRoutes("/v1/segments")
         }
 
         const audience = await previewConditionAudience(
-          authContext.organizationId,
+          ownScope(authContext.organizationId),
           CHANNEL,
           body.condition
         );
@@ -328,7 +340,7 @@ export const segmentsRoutes = createAuthenticatedRoutes("/v1/segments")
 
       const updated = await updateSegmentFields(
         params.id,
-        authContext.organizationId,
+        ownScope(authContext.organizationId),
         updateData
       );
       if (!updated) {
@@ -374,7 +386,10 @@ export const segmentsRoutes = createAuthenticatedRoutes("/v1/segments")
       const { params, set } = ctx;
       const authContext = getAuth(ctx);
 
-      const existing = await findSegment(params.id, authContext.organizationId);
+      const existing = await findSegment(
+        params.id,
+        ownScope(authContext.organizationId)
+      );
       if (!existing) {
         set.status = 404;
         return { error: "Segment not found" };
@@ -400,7 +415,7 @@ export const segmentsRoutes = createAuthenticatedRoutes("/v1/segments")
         };
       }
 
-      await deleteSegmentRow(params.id, authContext.organizationId);
+      await deleteSegmentRow(params.id, ownScope(authContext.organizationId));
 
       return { success: true };
     },
@@ -439,7 +454,7 @@ export const segmentsRoutes = createAuthenticatedRoutes("/v1/segments")
       const limit = Math.min(body.limit ?? 5, 100);
 
       const audience = await previewConditionAudience(
-        authContext.organizationId,
+        ownScope(authContext.organizationId),
         CHANNEL,
         body.condition,
         limit

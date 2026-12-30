@@ -32,6 +32,7 @@ import {
   insertContactTopics,
   isContactTopicConflict,
   listContacts,
+  ownScope,
   reactivateContactSubscriptions,
   resolveContactId,
   resolveTopicSlugs,
@@ -279,7 +280,7 @@ export const contactsRoutes = createAuthenticatedRoutes("/v1/contacts")
       );
 
       const { contacts, total } = await listContacts(
-        authContext.organizationId,
+        ownScope(authContext.organizationId),
         {
           emailStatus: query.emailStatus,
           smsStatus: query.smsStatus,
@@ -349,7 +350,10 @@ export const contactsRoutes = createAuthenticatedRoutes("/v1/contacts")
       const { params } = ctx;
       const authContext = getAuth(ctx);
 
-      const result = await findContact(params.id, authContext.organizationId);
+      const result = await findContact(
+        params.id,
+        ownScope(authContext.organizationId)
+      );
 
       if (!result) {
         ctx.set.status = 404;
@@ -431,7 +435,7 @@ export const contactsRoutes = createAuthenticatedRoutes("/v1/contacts")
       if (body.externalId) {
         const existing = await findContactByExternalId(
           body.externalId,
-          authContext.organizationId
+          ownScope(authContext.organizationId)
         );
         if (existing) {
           ctx.set.status = 409;
@@ -443,7 +447,7 @@ export const contactsRoutes = createAuthenticatedRoutes("/v1/contacts")
       if (body.email) {
         const existing = await findContactByEmailHash(
           hashContactValue(body.email),
-          authContext.organizationId
+          ownScope(authContext.organizationId)
         );
         if (existing) {
           ctx.set.status = 409;
@@ -455,7 +459,7 @@ export const contactsRoutes = createAuthenticatedRoutes("/v1/contacts")
       if (body.phone) {
         const existing = await findContactByPhoneHash(
           hashContactValue(body.phone),
-          authContext.organizationId
+          ownScope(authContext.organizationId)
         );
         if (existing) {
           ctx.set.status = 409;
@@ -476,6 +480,7 @@ export const contactsRoutes = createAuthenticatedRoutes("/v1/contacts")
 
       const newContact = await insertContact({
         organizationId: authContext.organizationId,
+        tenantId: null,
         externalId: body.externalId ?? null,
         email: body.email,
         emailHash: body.email ? hashContactValue(body.email) : null,
@@ -511,7 +516,7 @@ export const contactsRoutes = createAuthenticatedRoutes("/v1/contacts")
       if (body.topicSlugs && body.topicSlugs.length > 0) {
         const resolvedIds = await resolveTopicSlugs(
           body.topicSlugs,
-          authContext.organizationId
+          ownScope(authContext.organizationId)
         );
         topicIds = [...topicIds, ...resolvedIds];
       }
@@ -529,7 +534,7 @@ export const contactsRoutes = createAuthenticatedRoutes("/v1/contacts")
       if (topicIds.length > 0) {
         const topicInfos = await fetchTopicsForSubscription(
           topicIds,
-          authContext.organizationId
+          ownScope(authContext.organizationId)
         );
         const topicMap = new Map(topicInfos.map((t) => [t.id, t]));
         ownedTopicIds = topicIds.filter((id) => topicMap.has(id));
@@ -691,7 +696,7 @@ export const contactsRoutes = createAuthenticatedRoutes("/v1/contacts")
 
       const contactId = await resolveContactId(
         params.id,
-        authContext.organizationId
+        ownScope(authContext.organizationId)
       );
 
       if (!contactId) {
@@ -705,7 +710,7 @@ export const contactsRoutes = createAuthenticatedRoutes("/v1/contacts")
       if (body.externalId) {
         const holder = await findContactByExternalId(
           body.externalId,
-          authContext.organizationId
+          ownScope(authContext.organizationId)
         );
         if (holder && holder.id !== contactId) {
           ctx.set.status = 409;
@@ -801,7 +806,7 @@ export const contactsRoutes = createAuthenticatedRoutes("/v1/contacts")
       try {
         updated = await updateContactFields(
           contactId,
-          authContext.organizationId,
+          ownScope(authContext.organizationId),
           updateValues
         );
       } catch (err) {
@@ -823,7 +828,7 @@ export const contactsRoutes = createAuthenticatedRoutes("/v1/contacts")
         if (body.topicSlugs && body.topicSlugs.length > 0) {
           const resolvedIds = await resolveTopicSlugs(
             body.topicSlugs,
-            authContext.organizationId
+            ownScope(authContext.organizationId)
           );
           topicIds = [...topicIds, ...resolvedIds];
         }
@@ -860,7 +865,7 @@ export const contactsRoutes = createAuthenticatedRoutes("/v1/contacts")
           const now = new Date();
           const topicInfosForResub = await fetchTopicsForSubscription(
             resubscribeTopicIds,
-            authContext.organizationId
+            ownScope(authContext.organizationId)
           );
           const resubTopicMap = new Map(
             topicInfosForResub.map((t) => [t.id, t])
@@ -942,7 +947,7 @@ export const contactsRoutes = createAuthenticatedRoutes("/v1/contacts")
         if (newTopicIds.length > 0) {
           const topicInfos = await fetchTopicsForSubscription(
             newTopicIds,
-            authContext.organizationId
+            ownScope(authContext.organizationId)
           );
           const topicMap = new Map(topicInfos.map((t) => [t.id, t]));
           const ownedNewTopicIds = newTopicIds.filter((id) => topicMap.has(id));
@@ -1146,7 +1151,7 @@ export const contactsRoutes = createAuthenticatedRoutes("/v1/contacts")
 
       const resolvedId = await resolveContactId(
         params.id,
-        authContext.organizationId
+        ownScope(authContext.organizationId)
       );
 
       if (!resolvedId) {
@@ -1154,7 +1159,7 @@ export const contactsRoutes = createAuthenticatedRoutes("/v1/contacts")
         return { error: "Contact not found" };
       }
 
-      await deleteContact(resolvedId, authContext.organizationId);
+      await deleteContact(resolvedId, ownScope(authContext.organizationId));
 
       return { success: true };
     },
@@ -1202,7 +1207,7 @@ export const contactsRoutes = createAuthenticatedRoutes("/v1/contacts")
 
       const deleted = await bulkDeleteContacts(
         body.ids,
-        authContext.organizationId
+        ownScope(authContext.organizationId)
       );
 
       return { success: true, deleted };

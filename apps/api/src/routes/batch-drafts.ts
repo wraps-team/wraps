@@ -298,6 +298,7 @@ export const batchDraftRoutes = createAuthenticatedRoutes("/v1/batch")
           const inserted = await insertDraftBroadcast(
             {
               organizationId: orgId,
+              tenantId: null,
               status: "draft",
               channel,
               name: body.name ?? null,

@@ -27,6 +27,7 @@ import {
   insertContact,
   insertContactEvent,
   insertContactEventsBatch,
+  ownScope,
   touchContactLastActivity,
 } from "@wraps/db";
 import { t } from "elysia";
@@ -123,17 +124,20 @@ export const eventsRoutes = createAuthenticatedRoutes("/v1/events")
 
       if (contactId) {
         contactRecord =
-          (await findContactById(contactId, auth.organizationId)) ?? undefined;
+          (await findContactById(contactId, ownScope(auth.organizationId))) ??
+          undefined;
       } else if (contactExternalId) {
         contactRecord =
           (await findContactByExternalIdInOrg(
             contactExternalId,
-            auth.organizationId
+            ownScope(auth.organizationId)
           )) ?? undefined;
       } else if (contactEmail) {
         contactRecord =
-          (await findContactByEmailInOrg(contactEmail, auth.organizationId)) ??
-          undefined;
+          (await findContactByEmailInOrg(
+            contactEmail,
+            ownScope(auth.organizationId)
+          )) ?? undefined;
       }
 
       clock.lap("contactLookup");
@@ -144,6 +148,7 @@ export const eventsRoutes = createAuthenticatedRoutes("/v1/events")
         const emailHash = hashEmail(normalizedEmail);
         const newContact = await insertContact({
           organizationId: auth.organizationId,
+          tenantId: null,
           email: normalizedEmail,
           emailHash,
           emailStatus: "active",
@@ -158,12 +163,12 @@ export const eventsRoutes = createAuthenticatedRoutes("/v1/events")
           // Concurrent insert won the race — fetch the existing contact
           const existing = await findContactByEmailHash(
             emailHash,
-            auth.organizationId
+            ownScope(auth.organizationId)
           );
           if (existing) {
             const full = await findContactById(
               existing.id,
-              auth.organizationId
+              ownScope(auth.organizationId)
             );
             contactRecord = full ?? undefined;
           }
@@ -203,7 +208,7 @@ export const eventsRoutes = createAuthenticatedRoutes("/v1/events")
 
       // 3. Find and trigger matching workflows
       const matchingWorkflows = await findEventWorkflows(
-        auth.organizationId,
+        ownScope(auth.organizationId),
         name
       );
 
@@ -224,7 +229,7 @@ export const eventsRoutes = createAuthenticatedRoutes("/v1/events")
 
       // 4. Resume executions waiting for this event
       const waitingExecutions = await findWaitingExecutions(
-        auth.organizationId,
+        ownScope(auth.organizationId),
         contactRecord.id,
         name
       );
@@ -250,7 +255,10 @@ export const eventsRoutes = createAuthenticatedRoutes("/v1/events")
       clock.lap("resumeWaitingExecutions");
 
       // Update contact last activity
-      await touchContactLastActivity(contactRecord.id, auth.organizationId);
+      await touchContactLastActivity(
+        contactRecord.id,
+        ownScope(auth.organizationId)
+      );
 
       clock.lap("touchContactLastActivity");
 
@@ -381,7 +389,7 @@ export const eventsRoutes = createAuthenticatedRoutes("/v1/events")
           ...new Set(contactIdEvents.map((e) => e.contactId!)),
         ];
         const contactsById = await findContactsByIdsInOrg(
-          auth.organizationId,
+          ownScope(auth.organizationId),
           uniqueIds
         );
         for (const c of contactsById) {
@@ -394,7 +402,7 @@ export const eventsRoutes = createAuthenticatedRoutes("/v1/events")
           ...new Set(contactExternalIdEvents.map((e) => e.contactExternalId!)),
         ];
         const contactsByExternalId = await findContactsByExternalIdsInOrg(
-          auth.organizationId,
+          ownScope(auth.organizationId),
           uniqueExternalIds
         );
         for (const c of contactsByExternalId) {
@@ -409,7 +417,7 @@ export const eventsRoutes = createAuthenticatedRoutes("/v1/events")
           ...new Set(contactEmailEvents.map((e) => e.contactEmail!)),
         ];
         const contactsByEmail = await findContactsByEmailsInOrg(
-          auth.organizationId,
+          ownScope(auth.organizationId),
           uniqueEmails
         );
         for (const c of contactsByEmail) {
@@ -470,7 +478,7 @@ export const eventsRoutes = createAuthenticatedRoutes("/v1/events")
       // Phase 3: Batch workflow matching (1 query)
       const uniqueEventNames = [...new Set(resolvedEvents.map((e) => e.name))];
       const matchingWorkflows = await findEventWorkflowsBatch(
-        auth.organizationId,
+        ownScope(auth.organizationId),
         uniqueEventNames
       );
 
@@ -495,7 +503,7 @@ export const eventsRoutes = createAuthenticatedRoutes("/v1/events")
         ...new Set(resolvedEvents.map((e) => e.contactRecord.id)),
       ];
       const waitingExecutions = await findWaitingExecutionsBatch(
-        auth.organizationId,
+        ownScope(auth.organizationId),
         uniqueContactIds,
         uniqueEventNames
       );

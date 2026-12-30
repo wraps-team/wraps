@@ -5,6 +5,7 @@ import {
   contactTopic,
   db,
   fetchTopicsForSubscription,
+  ownScope,
 } from "@wraps/db";
 import { and, eq, inArray } from "drizzle-orm";
 import { revalidateContacts } from "./contacts";
@@ -31,7 +32,7 @@ export const subscribeContactToTopics = orgAction(
     // Filter topicIds to only those owned by this org (silently drop foreign topics)
     const ownedTopics = await fetchTopicsForSubscription(
       topicIds,
-      organizationId
+      ownScope(organizationId)
     );
     const ownedTopicIds = ownedTopics.map((t) => t.id);
 
@@ -171,7 +172,7 @@ export const bulkSubscribeContactsToTopics: (
     // Filter topicIds to only those owned by this org (silently drop foreign topics)
     const ownedTopics = await fetchTopicsForSubscription(
       topicIds,
-      organizationId
+      ownScope(organizationId)
     );
     const ownedTopicIds = ownedTopics.map((t) => t.id);
 

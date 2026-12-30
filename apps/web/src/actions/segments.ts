@@ -12,7 +12,9 @@ import {
   insertSegment,
   listContactPropertyKeys,
   listSegmentsForOrg,
+  ownScope,
   previewConditionAudience,
+  type SegmentUpdate,
   segment,
   updateSegmentFields,
 } from "@wraps/db";
@@ -84,12 +86,12 @@ export const listSegments = orgAction(
     onError: "Failed to fetch segments",
   },
   async (ctx, organizationId: string): Promise<ListSegmentsResult> => {
-    const { segments } = await listSegmentsForOrg(organizationId);
+    const { segments } = await listSegmentsForOrg(ownScope(organizationId));
 
     // One grouped scan for the whole list, so the table costs the same as it
     // did reading the cached column.
     const counts = await countRecipientsBySegment(
-      organizationId,
+      ownScope(organizationId),
       CHANNEL,
       segments.map((s) => s.id)
     );
@@ -128,15 +130,17 @@ export const getSegment = orgAction(
     segmentId: string,
     organizationId: string
   ): Promise<GetSegmentResult> => {
-    const s = await findSegment(segmentId, organizationId);
+    const s = await findSegment(segmentId, ownScope(organizationId));
 
     if (!s) {
       return { success: false, error: "Segment not found" };
     }
 
-    const counts = await countRecipientsBySegment(organizationId, CHANNEL, [
-      s.id,
-    ]);
+    const counts = await countRecipientsBySegment(
+      ownScope(organizationId),
+      CHANNEL,
+      [s.id]
+    );
 
     return {
       success: true,
@@ -208,7 +212,7 @@ export const createSegment = orgAction(
     // Snapshot the sendable count. Nothing renders it, but a stored number that
     // disagrees with the sender is how F3 happened.
     const audience = await previewConditionAudience(
-      organizationId,
+      ownScope(organizationId),
       CHANNEL,
       data.condition
     );
@@ -223,6 +227,7 @@ export const createSegment = orgAction(
         insertSegment(
           {
             organizationId,
+            tenantId: null,
             name: data.name.trim(),
             description: data.description?.trim() || null,
             condition: data.condition,
@@ -430,14 +435,14 @@ export const updateSegment = orgAction(
     }
   ): Promise<UpdateSegmentResult> => {
     // Verify segment exists
-    const existing = await findSegment(segmentId, organizationId);
+    const existing = await findSegment(segmentId, ownScope(organizationId));
 
     if (!existing) {
       return { success: false, error: "Segment not found" };
     }
 
     // Build update data
-    const updateData: Partial<typeof segment.$inferInsert> = {
+    const updateData: SegmentUpdate = {
       updatedAt: new Date(),
     };
 
@@ -459,7 +464,7 @@ export const updateSegment = orgAction(
       }
       // Recompute the snapshot count
       const audience = await previewConditionAudience(
-        organizationId,
+        ownScope(organizationId),
         CHANNEL,
         data.condition
       );
@@ -478,7 +483,13 @@ export const updateSegment = orgAction(
 
     // Update segment
     await ctx.audited(
-      (tx) => updateSegmentFields(segmentId, organizationId, updateData, tx),
+      (tx) =>
+        updateSegmentFields(
+          segmentId,
+          ownScope(organizationId),
+          updateData,
+          tx
+        ),
       () => ({
         action: "segment.updated" as const,
         resource: "segment",
@@ -512,7 +523,7 @@ export const deleteSegment = orgAction(
     organizationId: string
   ): Promise<DeleteSegmentResult> => {
     // Verify segment exists
-    const existing = await findSegment(segmentId, organizationId);
+    const existing = await findSegment(segmentId, ownScope(organizationId));
 
     if (!existing) {
       return { success: false, error: "Segment not found" };
@@ -520,7 +531,7 @@ export const deleteSegment = orgAction(
 
     // Delete segment
     await ctx.audited(
-      (tx) => deleteSegmentRow(segmentId, organizationId, tx),
+      (tx) => deleteSegmentRow(segmentId, ownScope(organizationId), tx),
       () => ({
         action: "segment.deleted" as const,
         resource: "segment",
@@ -563,7 +574,7 @@ export const previewSegment = orgAction(
       // The preview answers "who would this send to", not "how many rows match
       // the filters" — so it counts, and samples, through the send predicate.
       const audience = await previewConditionAudience(
-        organizationId,
+        ownScope(organizationId),
         CHANNEL,
         condition
       );
@@ -607,7 +618,7 @@ export const getPropertyKeys = orgAction(
     onError: "Failed to get property keys",
   },
   async (ctx, organizationId: string): Promise<GetPropertyKeysResult> => {
-    const keys = await listContactPropertyKeys(organizationId);
+    const keys = await listContactPropertyKeys(ownScope(organizationId));
 
     return { success: true, keys };
   }

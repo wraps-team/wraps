@@ -1170,7 +1170,7 @@ async function processJob(
     const startedAt = new Date();
     audienceSnapshotAt = audienceSnapshotAt ?? startedAt;
     const snapshotTotal = await countBroadcastRecipients(
-      organizationId,
+      { organizationId, tenantId: batch.tenantId },
       channel as Channel,
       {
         audienceType: batch.audienceType as
