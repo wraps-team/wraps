@@ -10,6 +10,7 @@ import {
   escapeIlike,
   findUnresolvedReference,
   messageSend,
+  ownScope,
   type TriggerConfig,
   template,
   type Workflow,
@@ -437,7 +438,7 @@ export const createWorkflow = orgAction(
         { kind: "awsAccount", ids: [data.awsAccountId] },
         { kind: "topic", ids: [data.topicId] },
       ],
-      organizationId
+      ownScope(organizationId)
     );
     if (unresolved) {
       return { success: false, error: unresolved };
@@ -755,7 +756,7 @@ export const updateWorkflow = orgAction(
         },
         { kind: "segment", ids: added("segment") },
       ],
-      organizationId
+      ownScope(organizationId)
     );
     if (unresolved) {
       return { success: false, error: unresolved };

@@ -1,5 +1,5 @@
 /**
- * Every exported function of the seven modules below is either called in four
+ * Every exported function of the eight modules below is either called in four
  * scopes here, or listed as exempt with a reason.
  */
 import { and, eq, inArray, sql } from "drizzle-orm";
@@ -10,6 +10,7 @@ import * as broadcasts from "../repositories/broadcasts";
 import * as changeMarkers from "../repositories/change-markers";
 import * as contacts from "../repositories/contacts";
 import * as events from "../repositories/events";
+import * as references from "../repositories/references";
 import * as segments from "../repositories/segments";
 import * as templateDeleteBlockers from "../repositories/template-delete-blockers";
 import {
@@ -41,6 +42,7 @@ const MODULES = [
   events,
   templateDeleteBlockers,
   changeMarkers,
+  references,
   segmentEvaluator,
 ];
 
@@ -756,6 +758,23 @@ const scoped: Record<string, PerScope | PerValue> = {
     ],
     finds: (row) => [row.segmentId],
     misses: [],
+  },
+
+  // references
+  findUnresolvedReference: {
+    call: (row, scope) =>
+      Promise.all([
+        references.findUnresolvedReference(
+          [{ kind: "topic", ids: [row.topicId] }],
+          scope
+        ),
+        references.findUnresolvedReference(
+          [{ kind: "segment", ids: [row.segmentId] }],
+          scope
+        ),
+      ]),
+    finds: () => [null, null],
+    misses: ["Topic not found", "Segment not found"],
   },
 };
 

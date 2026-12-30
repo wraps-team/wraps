@@ -48,8 +48,7 @@ vi.mock("@wraps/db", async () => ({
   cancelBroadcast: vi.fn(),
   // A stand-in with the real helper's texts, checking in the caller's order.
   // The helper itself is tested in packages/db.
-  findUnresolvedReference: async (refs: Refs, orgId: string) => {
-    const scope: TenantScope = { organizationId: orgId, tenantId: null };
+  findUnresolvedReference: async (refs: Refs, scope: TenantScope) => {
     for (const { kind, ids } of refs) {
       for (const id of ids) {
         if (!id) {
@@ -66,7 +65,7 @@ vi.mock("@wraps/db", async () => ({
         }
         if (
           kind === "template" &&
-          !(await mockFindTemplateForValidation(id, orgId))
+          !(await mockFindTemplateForValidation(id, scope.organizationId))
         ) {
           return "Template not found";
         }

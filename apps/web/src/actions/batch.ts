@@ -1287,7 +1287,7 @@ export const saveDraftBatchSend = orgAction(
 
     const unresolved = await findUnresolvedReference(
       draftReferences(data),
-      organizationId
+      ownScope(organizationId)
     );
     if (unresolved) {
       return { success: false, error: unresolved };
@@ -1463,7 +1463,7 @@ export const updateDraftBatchSend = orgAction(
 
     const unresolved = await findUnresolvedReference(
       draftReferences(data),
-      organizationId
+      ownScope(organizationId)
     );
     if (unresolved) {
       return { success: false, error: unresolved };

@@ -342,7 +342,7 @@ export async function editScheduledBroadcast(
       { kind: "topic", ids: [body.topicId] },
       { kind: "template", ids: [body.templateId] },
     ],
-    authContext.organizationId
+    ownScope(authContext.organizationId)
   );
   if (unresolved) {
     set.status = 404;
@@ -528,7 +528,7 @@ export const batchRoutes = createAuthenticatedRoutes("/v1/batch")
           { kind: "topic", ids: [body.topicId] },
           { kind: "template", ids: [body.templateId] },
         ],
-        authContext.organizationId
+        ownScope(authContext.organizationId)
       );
       if (unresolved) {
         set.status = 404;
@@ -1066,7 +1066,7 @@ export const batchRoutes = createAuthenticatedRoutes("/v1/batch")
           { kind: "topic", ids: [body.topicId] },
           { kind: "template", ids: [body.templateId] },
         ],
-        authContext.organizationId
+        ownScope(authContext.organizationId)
       );
       if (unresolved) {
         set.status = 404;

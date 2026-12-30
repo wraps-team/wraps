@@ -412,7 +412,7 @@ export const batchLifecycleRoutes = createAuthenticatedRoutes("/v1/batch")
           { kind: "topic", ids: [body.topicId] },
           { kind: "template", ids: [body.templateId] },
         ],
-        orgId
+        ownScope(orgId)
       );
       if (unresolved) {
         set.status = 404;

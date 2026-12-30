@@ -5,6 +5,7 @@ import {
   editsPushOwnedTemplateField,
   findTemplateDeleteBlockers,
   findUnresolvedReference,
+  ownScope,
   type TemplateBlocker,
   template,
   templateVersion,
@@ -180,7 +181,7 @@ export async function PUT(request: Request, context: RouteContext) {
 
     const unresolved = await findUnresolvedReference(
       [{ kind: "brandKit", ids: [brandKitId] }],
-      orgWithMembership.id
+      ownScope(orgWithMembership.id)
     );
     if (unresolved) {
       return NextResponse.json({ error: unresolved }, { status: 404 });

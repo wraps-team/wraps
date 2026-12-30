@@ -4,6 +4,7 @@ import { awsAccount } from "../schema/app";
 import { topic } from "../schema/contacts";
 import { segment } from "../schema/segments";
 import { brandKit, template } from "../schema/templates";
+import { inScope, type TenantScope } from "../tenant-scope";
 
 const REFERENCES = {
   template: { table: template, error: "Template not found" },
@@ -22,13 +23,14 @@ export type StoredReference = {
 
 /**
  * Check ids from a request before they are stored: each must be a row of the
- * organization. Returns the error for the first of `refs`, in the order given,
- * that names a row the organization doesn't have, or null. `null`, `undefined`
- * and "" are no id: an unfinished draft sends "" until something is picked.
+ * scope, or of its organization for a table that has no `tenant_id`. Returns the
+ * error for the first of `refs`, in the order given, that names another row, or
+ * null. `null`, `undefined` and "" are no id: an unfinished draft sends "" until
+ * something is picked.
  */
 export async function findUnresolvedReference(
   refs: readonly StoredReference[],
-  organizationId: string
+  scope: TenantScope
 ): Promise<string | null> {
   for (const { kind, ids } of refs) {
     const wanted = new Set(ids.filter((id): id is string => Boolean(id)));
@@ -41,7 +43,9 @@ export async function findUnresolvedReference(
       .from(table)
       .where(
         and(
-          eq(table.organizationId, organizationId),
+          "tenantId" in table
+            ? inScope(table, scope)
+            : eq(table.organizationId, scope.organizationId),
           inArray(table.id, [...wanted])
         )
       );
