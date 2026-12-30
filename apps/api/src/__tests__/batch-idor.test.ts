@@ -37,7 +37,8 @@ vi.mock("@wraps/db", () => ({
   findBroadcast: vi.fn(),
   promoteBroadcast: vi.fn(),
   cancelBroadcast: vi.fn(),
-  // The real helper over this file's per-kind lookups.
+  // A stand-in with the real helper's texts, checking in the caller's order.
+  // The helper itself is tested in packages/db.
   findUnresolvedReference: async (refs: Refs, orgId: string) => {
     for (const { kind, ids } of refs) {
       for (const id of ids) {

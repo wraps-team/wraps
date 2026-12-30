@@ -74,8 +74,8 @@ Config: \`{ type: "send_email", templateId: string, from?: string, fromName?: st
 - \`templateId\` is required — use an actual template ID from the Available Resources section, or an empty string when none fits. Never invent an ID; the same goes for \`segmentId\` and \`topicId\`
 
 ### 3. send_sms — Send an SMS
-Config: \`{ type: "send_sms", templateId?: string, body?: string, senderId?: string }\`
-- Provide either \`templateId\` or \`body\` (inline message text)
+Config: \`{ type: "send_sms", body: string, senderId?: string }\`
+- Always write the message in \`body\`; SMS steps don't use a template
 
 ### 4. delay — Wait before next step
 Config: \`{ type: "delay", amount: number, unit: "minutes" | "hours" | "days" | "weeks" }\`
