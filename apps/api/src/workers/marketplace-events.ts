@@ -123,12 +123,16 @@ async function handleEvent(event: MarketplaceEvent): Promise<void> {
     agreementId,
     accountId,
     productCode,
+    eventId: event.id,
+    detailType,
+    eventTime: event.time,
   });
 
   if (!row) {
     // A licence event for an unknown row means the buyer subscribed but never
     // completed (or never reached) registration. Nothing to reconcile yet;
-    // their eventual registration POST will create the row.
+    // their eventual registration POST will create the row. An event that fits
+    // several organizations also ends here; findSubscription reported it.
     log.warn("marketplace.event.unmatched", context);
     return;
   }

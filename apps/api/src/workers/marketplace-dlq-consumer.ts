@@ -105,12 +105,16 @@ async function handleDeadLettered(
     agreementId,
     accountId,
     productCode,
+    eventId: event.id,
+    detailType,
+    eventTime: event.time,
   });
 
   if (!row) {
     // No row to fail — the buyer subscribed but never completed (or never
     // reached) registration, so there is nothing to reconcile. Tracking this
-    // means the exhausted event is not lost without trace.
+    // means the exhausted event is not lost without trace. An event that fits
+    // several organizations also ends here; findSubscription reported it.
     log.warn("marketplace.dlq.unmatched", context);
     captureException(
       new Error(
