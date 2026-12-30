@@ -48,14 +48,26 @@ const { db } = schema;
 // ── What is mocked ─────────────────────────────────────────────────────────
 
 // Nothing leaves this file: AWS, the API, better-auth's own calls, email and
-// notifications. Each attempt is counted. Actions catch what they throw and log
-// it, so each logged error is kept too.
+// notifications. Each attempt is counted, kept with what it was given, and
+// refused, unless the row has an answer for it. Actions catch what they throw
+// and log it, so each logged error is kept too.
 const { outside, offline, refuse, logged, session, later } = vi.hoisted(() => {
-  const outside = { calls: 0 };
-  const refuse = () => {
-    outside.calls += 1;
-    return Promise.reject(new Error("nothing leaves this test"));
+  const outside = {
+    calls: 0,
+    given: [] as unknown[],
+    answers: {} as Record<string, unknown>,
   };
+  const attempt = (name: string, given: unknown) => {
+    outside.calls += 1;
+    outside.given.push(given);
+    return name in outside.answers
+      ? Promise.resolve(outside.answers[name])
+      : Promise.reject(new Error("nothing leaves this test"));
+  };
+  const refuse =
+    (name: string) =>
+    (...given: unknown[]) =>
+      attempt(name, given);
   const offline = async <T extends Record<string, unknown>>(
     load: () => Promise<T>
   ) => {
@@ -66,7 +78,8 @@ const { outside, offline, refuse, logged, session, later } = vi.hoisted(() => {
         /Client$/.test(value.name) &&
         value.prototype
       ) {
-        value.prototype.send = refuse;
+        value.prototype.send = (command: { input: unknown }) =>
+          attempt(command.constructor.name, command.input);
       }
     }
     return actual;
@@ -95,12 +108,12 @@ vi.mock("@aws-sdk/client-sts", (load) => offline(load));
 vi.mock("@aws-sdk/lib-dynamodb", (load) => offline(load));
 vi.mock("@/lib/aws/credential-cache", async (load) => ({
   ...(await load<object>()),
-  getOrAssumeRole: refuse,
+  getOrAssumeRole: refuse("getOrAssumeRole"),
 }));
 vi.mock("@/lib/aws/assume-role", async (load) => ({
   ...(await load<object>()),
-  assumeRole: refuse,
-  getCredentials: refuse,
+  assumeRole: refuse("assumeRole"),
+  getCredentials: refuse("getCredentials"),
 }));
 
 vi.mock("@wraps/auth", () => ({
@@ -115,7 +128,7 @@ vi.mock("@wraps/auth", () => ({
                 user: { ...session.user, name: "Real DB Test User" },
                 session: { id: "session", token: "session-token" },
               })
-            : refuse,
+            : refuse(String(method)),
       }
     ),
   },
@@ -124,8 +137,9 @@ vi.mock("@wraps/auth/step-up/session", async (load) => ({
   ...(await load<object>()),
   requireRecentAuth: async () => ({ ok: true }),
 }));
-const send = vi.hoisted(() => async () => {
+const send = vi.hoisted(() => async (...given: unknown[]) => {
   outside.calls += 1;
+  outside.given.push(given);
 });
 vi.mock("@wraps/auth/notify", async (load) => ({
   ...(await load<object>()),
@@ -142,7 +156,8 @@ vi.mock("@wraps/email/emails/mobile-rescue", async (load) => ({
 }));
 vi.mock("@wraps/email-send", async (load) => ({
   ...(await load<object>()),
-  sendEmail: refuse,
+  sendEmail: ({ client: _client, ...email }: { client: unknown }) =>
+    refuse("sendEmail")(email),
 }));
 vi.mock("@/lib/posthog-server", () => ({
   getPostHogClient: () => ({ capture: () => undefined }),
@@ -180,7 +195,7 @@ vi.mock("@/lib/logger", async (load) => {
   };
 });
 
-vi.stubGlobal("fetch", refuse);
+vi.stubGlobal("fetch", refuse("fetch"));
 // Unset, an action skips its call to the API, and an id that got past a lookup
 // would leave no trace.
 process.env.NEXT_PUBLIC_API_URL = "https://api.invalid";
@@ -206,6 +221,11 @@ const { A, B, base } = orgs;
 type Org = { id: string; slug: string };
 const ORG_A: Org = { id: base.org, slug: ids.org };
 const ORG_B: Org = { id: base.otherOrg, slug: ids.otherOrg };
+/** A second organization of A's owner's, with no rows. */
+const ORG_EMPTY: Org = {
+  id: uuidOf(`${PREFIX}-empty`),
+  slug: `${PREFIX}-empty`,
+};
 const OWNER = { id: base.user, email: emailOf(PREFIX) };
 
 /** The dashboard's own row types, next to the shared ones. */
@@ -382,7 +402,9 @@ type Row = {
   /** The type of row the action writes, when it isn't the first of `needs`. */
   writes?: Need;
   /** Gives a set of A's the state the action asks for, before the call. */
-  prepare?: (own: RowSet) => Promise<unknown>;
+  prepare?: (set: RowSet) => Promise<unknown>;
+  /** B's row needs that state too, or the action has nothing to change. */
+  preparesTheirs?: true;
   /**
    * The type of B's row whose email or slug the action names, or `true` for a
    * value that no row is seeded for. Names are per organization, so the answer
@@ -394,12 +416,16 @@ type Row = {
    * So the control may fail, but has to make that call.
    */
   needsAws?: true;
+  /** What the calls to AWS answer, by command, for code that runs after them. */
+  answers?: Record<string, unknown>;
   /**
    * With B's value and A's organization the action still makes its call, and
    * logs that it failed: the API it calls checks the id, or the call is for
    * A's own account. Every other rule holds.
    */
   forwards?: true;
+  /** With a field it doesn't take, the action may refuse: the row says why. */
+  refusesFields?: true;
   /** The control is signed in as the person A invited: A's owner is a member. */
   asInvitee?: true;
   /** The one value of B's that the answer shows, on purpose. */
@@ -417,6 +443,9 @@ const same = (a: unknown, b: unknown) =>
   JSON.stringify(a) === JSON.stringify(b);
 const exactly = (expected: unknown) => (answer: unknown) =>
   same(answer, expected);
+
+const sum = (values: Iterable<unknown>) =>
+  [...values].reduce<number>((total, value) => total + Number(value), 0);
 
 /** `(id, organizationId, …rest)`, with the other set's id. */
 const idFirst = (type: Need, ...rest: unknown[]) =>
@@ -439,6 +468,8 @@ const orgFirst = (type: Need, ...rest: unknown[]) =>
       ...rest,
     ],
   }) satisfies Row;
+
+const refusal = (error: string) => exactly({ success: false, error });
 
 const withAws = (row: Row): Row => ({ ...row, needsAws: true });
 const forwarding = (row: Row): Row => ({ ...row, forwards: true });
@@ -500,6 +531,7 @@ function broadcastRefs(
     {
       id: "templateId",
       needs: [...needs, "contact", "template"],
+      refused: refusal("Template not found"),
       args: (own, other, org) =>
         args(own, org, {
           ...base(own),
@@ -523,6 +555,9 @@ function broadcastRefs(
 }
 
 const nextWeek = () => new Date(Date.now() + 7 * 24 * 3_600_000);
+
+/** A segment in an answer. */
+type Sized = { memberCount: number };
 
 /** How many of A's contacts an email broadcast reaches: its segments' size. */
 async function reachable() {
@@ -554,6 +589,33 @@ const unsubscribes: Row["found"] = async (_answer, own) =>
     )
   )) === 1;
 
+const CREDENTIALS = {
+  accessKeyId: "id",
+  secretAccessKey: "secret",
+  sessionToken: "token",
+};
+/** SES's answer for an address on its suppression list. */
+const LISTED = { SuppressedDestination: { Reason: "BOUNCE" } };
+
+const contactOf = (set: RowSet) =>
+  and(
+    eq(schema.contact.organizationId, set.org.id),
+    eq(schema.contact.email, contactEmailOf(set))
+  );
+const suppressed = (set: RowSet) =>
+  db
+    .update(schema.contact)
+    .set({ emailStatus: "suppressed" })
+    .where(contactOf(set));
+/** The control left its contact with this status. */
+const hasStatus =
+  (status: "active" | "suppressed"): Row["found"] =>
+  async (_answer, own) =>
+    (await db.$count(
+      schema.contact,
+      and(contactOf(own), eq(schema.contact.emailStatus, status))
+    )) === 1;
+
 /** The control ended its person's access to the account. */
 const revokes: Row["found"] = async (_answer, own) =>
   (await db.$count(
@@ -561,6 +623,10 @@ const revokes: Row["found"] = async (_answer, own) =>
     // biome-ignore lint/plugin: the id is unique to one set of A's rows.
     eq(schema.awsAccountPermission.id, own.accountPermission)
   )) === 0;
+
+/** The import made a contact, and found none to update. */
+const createsOne = ({ created, updated }: Record<string, unknown>) =>
+  created === 1 && updated === 0;
 
 /** The variable that no contact has a value for: see `complete`. */
 const NO_COVERAGE = {
@@ -656,12 +722,19 @@ const ACTION_ROWS: Record<string, Row | Row[]> = {
         org.id,
         { address: contactEmailOf(other), suppressedAwsAccountId: null },
       ],
-      found: (answer, own) =>
-        (answer.contact as { id: string } | null)?.id === own.contact &&
-        (answer.problemSends as unknown[]).length === 1,
+      found: ({ contact, problemSends, totals }, own) =>
+        (contact as { id: string } | null)?.id === own.contact &&
+        (problemSends as unknown[]).length === 1 &&
+        same(totals, { sends: 1, bounces: 1, complaints: 0, suppressed: 0 }),
       refused: (answer) => {
-        const { contact, problemSends } = answer as Record<string, unknown>;
-        return contact === null && same(problemSends, []);
+        const { contact, problemSends, totals, lastProblemAt } =
+          answer as Record<string, unknown>;
+        return (
+          contact === null &&
+          lastProblemAt === null &&
+          same(problemSends, []) &&
+          same(totals, { sends: 0, bounces: 0, complaints: 0, suppressed: 0 })
+        );
       },
     },
     {
@@ -718,13 +791,16 @@ const ACTION_ROWS: Record<string, Row | Row[]> = {
 
   "actions/aws-accounts#connectAWSAccountAction": {
     // An AWS account can be connected to several organizations: each has a role
-    // of its own in it. So the call goes on to that role.
+    // of its own in it. So the call goes on to that role. What the action does
+    // once it has the role's credentials isn't run here. A form that names two
+    // organizations is refused.
     id: "accountId",
     needs: [],
     writes: "account",
     names: true,
     needsAws: true,
     forwards: true,
+    refusesFields: true,
     args: (_own, other, org) => [
       null,
       formOf({
@@ -745,6 +821,7 @@ const ACTION_ROWS: Record<string, Row | Row[]> = {
   },
   "actions/aws-accounts#renameAWSAccountAction": {
     needs: ["account"],
+    refused: refusal("AWS account not found"),
     args: (_own, other, org) => [other.account, "Changed", org.id],
   },
   "actions/aws-accounts#saveDailyQuotaReserveAction": {
@@ -815,6 +892,7 @@ const ACTION_ROWS: Record<string, Row | Row[]> = {
       ...withAws(idFirst("batch", { name: "Changed" })),
       id: "batchId",
       needs: ["batch", "contact"],
+      refused: refusal("Draft not found"),
     },
     ...broadcastRefs(["batch"], (own, org, data) => [
       own.batch,
@@ -878,11 +956,27 @@ const ACTION_ROWS: Record<string, Row | Row[]> = {
 
   "actions/broadcast-test-send#sendBroadcastTest": broadcastRefs(
     [],
-    (_own, org, data) => [org.id, { ...data, to: "to@example.com" }]
+    (_own, org, data) => [
+      org.id,
+      { ...data, subject: "{{email}}", to: "to@example.com" },
+    ]
   ).map((row) =>
-    // A test goes out for an empty audience too, with placeholder values.
+    // A test goes out for an empty audience too, with placeholder values. With
+    // contacts, it is rendered for one of them.
     row.id === "topicId" || row.id === "segmentId"
-      ? forwarding(withAws(row))
+      ? {
+          ...forwarding(withAws(row)),
+          answers: {
+            getOrAssumeRole: CREDENTIALS,
+            sendEmail: { messageId: "sent" },
+          },
+          found: ({ success, renderedAs }) =>
+            success === true && typeof renderedAs === "string",
+          refused: (answer) => {
+            const { success, renderedAs } = answer as Record<string, unknown>;
+            return success === true && renderedAs === null;
+          },
+        }
       : withAws(row)
   ),
 
@@ -894,6 +988,11 @@ const ACTION_ROWS: Record<string, Row | Row[]> = {
   "actions/contacts-analytics#getContactTimeline": {
     ...idFirst("contact", {}),
     needs: ["message", "event"],
+    found: (answer, own) =>
+      [own.message, own.event].every((id) =>
+        JSON.stringify(answer).includes(`"${id}"`)
+      ),
+    refused: refusal("Contact not found"),
   },
 
   "actions/contacts-bulk#bulkCreateContactsFromEmails": {
@@ -901,6 +1000,8 @@ const ACTION_ROWS: Record<string, Row | Row[]> = {
     needs: [],
     names: "contact",
     args: (_own, other, org) => [org.id, [contactEmailOf(other)]],
+    found: exactly({ success: true, created: 1, skipped: 0, errors: [] }),
+    refused: exactly({ success: true, created: 1, skipped: 0, errors: [] }),
   },
   "actions/contacts-bulk#checkExistingContacts": {
     id: "emails",
@@ -991,7 +1092,10 @@ const ACTION_ROWS: Record<string, Row | Row[]> = {
     args: (_own, other, org) => [org.id, { topicId: other.topic }],
     found: ({ contacts }, own) =>
       (contacts as { id: string }[]).map(({ id }) => id).join() === own.contact,
-    refused: (answer) => same((answer as Record<string, unknown>).contacts, []),
+    refused: (answer) => {
+      const { contacts, total } = answer as Record<string, unknown>;
+      return same(contacts, []) && total === 0;
+    },
   },
   "actions/contacts#getContact": idFirst("contact"),
   "actions/contacts#createContact": [
@@ -1126,8 +1230,14 @@ const ACTION_ROWS: Record<string, Row | Row[]> = {
       triggerConfig: { segmentId: other.segment },
     })),
   ],
-  "actions/(ee)/workflows#deleteWorkflow": idFirst("workflow"),
-  "actions/(ee)/workflows#enableWorkflow": idFirst("workflow"),
+  "actions/(ee)/workflows#deleteWorkflow": {
+    ...idFirst("workflow"),
+    refused: refusal("Workflow not found"),
+  },
+  "actions/(ee)/workflows#enableWorkflow": {
+    ...idFirst("workflow"),
+    refused: refusal("Workflow not found"),
+  },
   "actions/(ee)/workflows#disableWorkflow": idFirst("workflow"),
   "actions/(ee)/workflows#duplicateWorkflow": idFirst("workflow"),
   "actions/(ee)/workflows#getWorkflowStats": {
@@ -1177,7 +1287,10 @@ const ACTION_ROWS: Record<string, Row | Row[]> = {
     ],
     found: ({ events }, own) =>
       (events as { id: string }[]).map(({ id }) => id).join() === own.event,
-    refused: (answer) => same((answer as Record<string, unknown>).events, []),
+    refused: (answer) => {
+      const { events, total } = answer as Record<string, unknown>;
+      return same(events, []) && total === 0;
+    },
   },
   "actions/events#getEvent": idFirst("event"),
 
@@ -1228,6 +1341,8 @@ const ACTION_ROWS: Record<string, Row | Row[]> = {
           duplicateStrategy: "update",
         },
       ],
+      found: createsOne,
+      refused: (answer) => createsOne(answer as Record<string, unknown>),
     },
     {
       id: "topicIds",
@@ -1331,10 +1446,10 @@ const ACTION_ROWS: Record<string, Row | Row[]> = {
     {
       id: "awsAccountId",
       needs: ["member"],
-      args: (own, other) => [
+      args: (_own, other) => [
         null,
         formOf({
-          userId: own.memberUser,
+          userId: other.memberUser,
           awsAccountId: other.account,
           permissions: "ADMIN",
         }),
@@ -1371,13 +1486,33 @@ const ACTION_ROWS: Record<string, Row | Row[]> = {
   // A condition stores a topic id as sent, on purpose: it is only ever read
   // inside the organization's own contacts, which the preview row checks. So
   // these two send a condition without one.
-  "actions/segments#getSegment": idFirst("segment"),
+  "actions/search#universalSearch": {
+    id: "query",
+    needs: ["contact"],
+    args: (_own, other, org) => [org.id, contactEmailOf(other)],
+    found: (answer, own) => JSON.stringify(answer).includes(own.contact),
+    refused: (answer) =>
+      Object.values(
+        (answer as { results: Record<string, unknown[]> }).results
+      ).every((found) => found.length === 0),
+  },
+
+  "actions/segments#getSegment": {
+    ...idFirst("segment"),
+    found: async ({ segment }) =>
+      (segment as Sized).memberCount === (await reachable()),
+  },
   "actions/segments#createSegment": {
     needs: [],
     writes: "segment",
     args: (_own, _other, org) => [org.id, SEGMENT],
   },
-  "actions/segments#splitSegment": idFirst("segment", 2),
+  "actions/segments#splitSegment": {
+    ...idFirst("segment", 2),
+    found: async ({ segments }) =>
+      sum((segments as Sized[]).map(({ memberCount }) => memberCount)) ===
+      (await reachable()),
+  },
   "actions/segments#updateSegment": idFirst("segment", {
     ...SEGMENT,
     name: "Changed",
@@ -1411,6 +1546,7 @@ const ACTION_ROWS: Record<string, Row | Row[]> = {
       },
     ],
   },
+  // What the action does after its call to better-auth isn't run here.
   "actions/sso#deleteSsoProvider": withAws(orgFirst("ssoProvider")),
   "actions/sso#requestDomainVerification": withAws(orgFirst("ssoProvider")),
   "actions/sso#verifyDomain": withAws(orgFirst("ssoProvider")),
@@ -1434,8 +1570,17 @@ const ACTION_ROWS: Record<string, Row | Row[]> = {
     {
       id: "email",
       needs: ["contact"],
+      names: "contact",
       needsAws: true,
       forwards: true,
+      prepare: suppressed,
+      preparesTheirs: true,
+      answers: {
+        getOrAssumeRole: CREDENTIALS,
+        GetSuppressedDestinationCommand: LISTED,
+        DeleteSuppressedDestinationCommand: {},
+      },
+      found: hasStatus("active"),
       args: (own, other, org) => [
         org.id,
         own.account,
@@ -1459,8 +1604,15 @@ const ACTION_ROWS: Record<string, Row | Row[]> = {
     {
       id: "email",
       needs: ["contact"],
+      names: "contact",
       needsAws: true,
       forwards: true,
+      // SES has the address already.
+      answers: {
+        getOrAssumeRole: CREDENTIALS,
+        GetSuppressedDestinationCommand: LISTED,
+      },
+      found: hasStatus("suppressed"),
       args: (own, other, org) => [
         org.id,
         own.account,
@@ -1488,8 +1640,16 @@ const ACTION_ROWS: Record<string, Row | Row[]> = {
     {
       id: "email",
       needs: ["contact"],
+      names: "contact",
       needsAws: true,
       forwards: true,
+      // SES doesn't have the address yet.
+      answers: {
+        getOrAssumeRole: CREDENTIALS,
+        GetSuppressedDestinationCommand: {},
+        PutSuppressedDestinationCommand: {},
+      },
+      found: hasStatus("suppressed"),
       args: (own, other, org) => [
         org.id,
         [
@@ -1608,7 +1768,10 @@ const ACTION_ROWS: Record<string, Row | Row[]> = {
     },
   ],
   "app/(public)/preferences/[token]/actions#updatePreferences": [
-    ...byToken(["contact"], {}, "email"),
+    // Each field is a topic's id, and the API checks those.
+    ...byToken(["contact"], {}, "email").map(
+      (row): Row => ({ ...row, refusesFields: true })
+    ),
     {
       // The API checks the topic.
       id: "topic",
@@ -1633,6 +1796,9 @@ const ACTION_ROWS: Record<string, Row | Row[]> = {
         needs: ["subscription"],
         needsAws: true,
         prepare: doubleOptIn,
+        refused: refusal(
+          id === "topicId" ? "Topic not found" : "Invalid token"
+        ),
         args: async (_own, other, org, mine) => [
           await tokenOf(mine),
           id === "contactId" ? other.contact : mine.contact,
@@ -1658,8 +1824,8 @@ async function templateOf(own: RowSet) {
 }
 
 /**
- * Actions that name no row, only the organization. They show A's rows, or
- * exactly A's numbers, and nothing of B's.
+ * Actions that name no row, only the organization. They show A's rows, or A's
+ * numbers where the answer has any, and nothing of B's.
  */
 type List = {
   args: (org: Org) => unknown[];
@@ -1668,8 +1834,14 @@ type List = {
     | string
     | ((answer: Record<string, unknown>) => boolean | Promise<boolean>);
   needsAws?: true;
+  /**
+   * The answer for an organization with no rows, for a list that picks an AWS
+   * account by the organization alone. It makes no call to AWS.
+   */
+  empty?: Record<string, unknown>;
 };
 
+const NO_ACCOUNT = { success: false, error: "No AWS account connected" };
 const PAGE = { pageSize: 100 };
 const succeeds = () => true;
 const rowsOf = (table: string) =>
@@ -1677,6 +1849,16 @@ const rowsOf = (table: string) =>
 const showsRow = (answer: unknown, table: string) => {
   const text = JSON.stringify(answer);
   return rowsOf(table).some(({ id }) => text.includes(`"${id}"`));
+};
+/** A's segments all hold every contact of A's that a broadcast reaches. */
+const showsSegments = async (answer: Record<string, unknown>) => {
+  const size = await reachable();
+  return (
+    showsRow(answer, "segment") &&
+    (answer.segments as Sized[]).every(
+      ({ memberCount }) => memberCount === size
+    )
+  );
 };
 const list = (shows: List["shows"], ...rest: unknown[]): List => ({
   args: (org) => [org.id, ...rest],
@@ -1694,6 +1876,7 @@ const LISTS: Record<string, List> = {
     },
     { days: 30, day: null, tz: "UTC" }
   ),
+  // One send of A's names no account, so every account of A's is asked.
   "actions/address-review#listAddressesToReview": {
     ...list(
       ({ rows, counts }) =>
@@ -1702,6 +1885,13 @@ const LISTS: Record<string, List> = {
       { list: "hard", days: 30, tz: "UTC" }
     ),
     needsAws: true,
+    empty: {
+      success: true,
+      list: "hard",
+      rows: [],
+      hasMore: false,
+      counts: { soft: 0, hard: 0, complaint: 0 },
+    },
   },
   "actions/agents#listAgents": list("agent"),
   "actions/agents#listApprovals": list("agentApprovalQueue"),
@@ -1722,16 +1912,42 @@ const LISTS: Record<string, List> = {
   "actions/batch#listBatchSends": list("batchSend", PAGE),
   "actions/batch#listTemplatesForBatch": list("template"),
   "actions/batch#listTopicsForBatch": list("topic"),
-  "actions/batch#listSegmentsForBatch": list("segment"),
-  "actions/contacts-analytics#getContactAnalytics": list(
-    ({ analytics }) =>
-      (analytics as { totalContacts: number }).totalContacts ===
-      rowsOf("contact").length
-  ),
+  "actions/batch#listSegmentsForBatch": list(showsSegments),
+  // All of A's contacts are new, and none was sent an email. B's older contact
+  // was, so B's would change the growth and the rates.
+  "actions/contacts-analytics#getContactAnalytics": list(({ analytics }) => {
+    const {
+      totalContacts,
+      newContactsThisPeriod,
+      growthPercent,
+      avgOpenRate,
+      avgClickRate,
+      dailyGrowth,
+      listHealth,
+    } = analytics as Record<string, unknown>;
+    return same(
+      [
+        totalContacts,
+        newContactsThisPeriod,
+        sum((dailyGrowth as { count: number }[]).map(({ count }) => count)),
+        sum(Object.values(listHealth as object)),
+        growthPercent,
+        avgOpenRate,
+        avgClickRate,
+      ],
+      [...Array(4).fill(rowsOf("contact").length), 100, 0, 0]
+    );
+  }),
   "actions/contacts#listContacts": list("contact", PAGE),
   "actions/domains#listSendingDomains": {
     ...list(succeeds),
     needsAws: true,
+    empty: {
+      success: true,
+      domains: [],
+      unreachableAccountIds: [],
+      truncatedAccountIds: [],
+    },
   },
   "actions/(ee)/workflows#listWorkflows": list("workflow", PAGE),
   "actions/events#listEvents": list("contactEvent", PAGE),
@@ -1740,14 +1956,20 @@ const LISTS: Record<string, List> = {
   ),
   "actions/events#getEventAnalytics": list(({ analytics }) => {
     const count = rowsOf("contactEvent").length;
-    const { totalEvents, activeContacts, topEventNames } = analytics as Record<
-      string,
-      unknown
-    >;
+    const {
+      totalEvents,
+      eventsThisPeriod,
+      activeContacts,
+      dailyEvents,
+      topEventNames,
+    } = analytics as Record<string, unknown>;
     return (
       count > 0 &&
       totalEvents === count &&
+      eventsThisPeriod === count &&
       activeContacts === count &&
+      sum((dailyEvents as { count: number }[]).map((day) => day.count)) ===
+        count &&
       same(topEventNames, [{ name: OWN_TEXT, count }])
     );
   }),
@@ -1765,25 +1987,27 @@ const LISTS: Record<string, List> = {
     shows: ({ defaults }) =>
       (defaults as { defaultFromName: string }).defaultFromName === OWN_TEXT,
   },
-  // Every text of B's holds the prefix; of A's, only ids and addresses do.
-  "actions/search#universalSearch": list("contact", PREFIX),
-  "actions/segments#listSegments": list("segment"),
+  "actions/segments#listSegments": list(showsSegments),
   "actions/segments#getPropertyKeys": list(({ keys }) => same(keys, ["note"])),
   "actions/ses-onboarding#getOwnEmailVerificationStatus": {
     ...list(succeeds),
     needsAws: true,
+    empty: NO_ACCOUNT,
   },
   "actions/ses-onboarding#verifyOwnEmailIdentity": {
     ...list(succeeds),
     needsAws: true,
+    empty: NO_ACCOUNT,
   },
   "actions/ses-onboarding#sendSimulatorTestEmail": {
     ...list(succeeds),
     needsAws: true,
+    empty: NO_ACCOUNT,
   },
   "actions/ses-onboarding#sendWelcomeTestEmail": {
     ...list(succeeds),
     needsAws: true,
+    empty: NO_ACCOUNT,
   },
   "actions/subscriptions#createFreeSubscription": list("subscription"),
   "actions/subscriptions#getOrganizationSubscription": list("subscription"),
@@ -1793,6 +2017,15 @@ const LISTS: Record<string, List> = {
   "actions/suppressions#listSuppressions": {
     ...list(succeeds),
     needsAws: true,
+    empty: {
+      success: true,
+      page: {
+        entries: [],
+        hasMore: false,
+        deniedAccountIds: [],
+        unreachableAccountIds: [],
+      },
+    },
   },
   "actions/topics#listTopics": list("topic"),
   "actions/validate-emails#getSesValidationAccounts": list("awsAccount"),
@@ -1842,6 +2075,33 @@ const WITHOUT_ORG = new Set([
   "app/(public)/confirm/[token]/actions#confirmSubscription",
 ]);
 
+const ORG_NOT_FOUND = { success: false, error: "Organization not found" };
+const BAD_TOKEN = { success: false, error: "Invalid token" };
+/** What an action answers to someone outside the organization it is sent. */
+const NO_ACCESS = {
+  success: false,
+  error: "You don't have access to this organization",
+};
+/** The same, for the actions that say it otherwise. */
+const OTHER_NO_ACCESS: Record<string, unknown> = {
+  // The chart's refresh button only needs a reason.
+  "actions/analytics#refreshEmailChart": { ok: false, reason: "unauthorized" },
+  "actions/analytics#refreshAnalyticsCache": {
+    ok: false,
+    reason: "unauthorized",
+  },
+  // These look the organization up by its slug, among the user's own.
+  "actions/organizations#getSenderDefaultsAction": ORG_NOT_FOUND,
+  "actions/organizations#updateOrganizationAction": ORG_NOT_FOUND,
+  "actions/organizations#updateSenderDefaultsAction": ORG_NOT_FOUND,
+  // It answers with a token or nothing.
+  "actions/sso#getExistingVerificationToken": null,
+  // These take a token instead of a session, and it names one organization.
+  "app/(public)/preferences/[token]/actions#updatePreferences": BAD_TOKEN,
+  "app/(public)/preferences/[token]/actions#unsubscribeGlobally": BAD_TOKEN,
+  "app/(public)/preferences/[token]/actions#resendConfirmation": BAD_TOKEN,
+};
+
 /** Values in A's audit rows that name what was asked for, not a row found. */
 const RECORDED: Recorded[] = [
   EXPORT_FILTER,
@@ -1854,13 +2114,20 @@ const RECORDED: Recorded[] = [
 const SRC = path.resolve(import.meta.dirname, "../..");
 type Action = (...args: unknown[]) => Promise<unknown>;
 
+/** Files with the directive where `collectActions` doesn't look for it. */
+const misplaced: string[] = [];
+
 /** Every export of every file that starts with "use server". */
 async function collectActions(): Promise<Map<string, Action>> {
   const actions = new Map<string, Action>();
   for (const file of readdirSync(SRC, { recursive: true, encoding: "utf8" })) {
-    if (!/\.tsx?$/.test(file)) continue;
+    if (!/\.tsx?$/.test(file) || file.includes("__tests__")) continue;
     const full = path.join(SRC, file);
-    if (!/^\s*["']use server["']/.test(readFileSync(full, "utf8"))) continue;
+    const source = readFileSync(full, "utf8");
+    if (!/^["']use server["']/.test(source)) {
+      if (/["']use server["']\s*(;|$)/m.test(source)) misplaced.push(file);
+      continue;
+    }
     const exports: Record<string, Action> = await import(full);
     for (const [name, action] of Object.entries(exports)) {
       actions.set(`${file.replace(/\.tsx?$/, "")}#${name}`, action);
@@ -1940,6 +2207,48 @@ async function complete() {
       })
       .where(eq(schema.workflow.organizationId, org.id));
   }
+  // A send that names no account: see `listAddressesToReview`.
+  const withSend = CASES.find(({ row }) => row.needs.includes("message"));
+  if (!withSend) throw new Error("no row needs a message");
+  await db
+    .update(schema.messageSend)
+    .set({ awsAccountId: null })
+    .where(
+      and(
+        eq(schema.messageSend.organizationId, base.org),
+        eq(
+          schema.messageSend.id,
+          ownSet(`${withSend.set}c`, withSend.row.needs).message
+        )
+      )
+    );
+  // One of B's contacts is from the period before, and was sent emails.
+  await db
+    .update(schema.contact)
+    .set({
+      createdAt: new Date(now.getTime() - 40 * 24 * 3_600_000),
+      emailsSent: 10,
+      emailsOpened: 5,
+      emailsClicked: 2,
+    })
+    .where(
+      and(
+        eq(schema.contact.id, base.otherContact),
+        eq(schema.contact.organizationId, base.otherOrg)
+      )
+    );
+  await db.insert(schema.organization).values({
+    ...ORG_EMPTY,
+    name: OWN_TEXT,
+    createdAt: now,
+  });
+  await db.insert(schema.member).values({
+    id: `${ORG_EMPTY.slug}-member`,
+    organizationId: ORG_EMPTY.id,
+    userId: OWNER.id,
+    role: "owner",
+    createdAt: now,
+  });
   // B's topic has two subscribers and its workflow two steps, A's have one.
   const theirs = theirSet("");
   await db
@@ -1993,7 +2302,8 @@ afterAll(async () => {
   await db
     .delete(schema.verification)
     .where(like(schema.verification.identifier, `${verificationOf(PREFIX)}%`));
-  // The organizations the control created.
+  // Every organization of this run: A, B, the empty one and those the control
+  // created.
   await db
     .delete(schema.organization)
     .where(like(schema.organization.slug, `${PREFIX}-%`));
@@ -2014,9 +2324,12 @@ afterAll(async () => {
 const isObject = (value: unknown): value is Record<string, unknown> =>
   Object.prototype.toString.call(value) === "[object Object]";
 
-/** What was sent, with the entries of a form as an array. */
+/** What was sent, with the entries of a form or an object as an array. */
 const plain = (args: unknown[]) =>
-  args.map((arg) => (arg instanceof FormData ? [...arg.entries()] : arg));
+  args.map((arg) => {
+    if (arg instanceof FormData) return [...arg.entries()];
+    return isObject(arg) ? Object.entries(arg) : arg;
+  });
 
 function isRefusal(answer: unknown): boolean {
   if (answer === null) return true;
@@ -2034,6 +2347,8 @@ function isRefusal(answer: unknown): boolean {
 type Result = {
   answer: Answer;
   calls: number;
+  /** What those calls were given. */
+  given: unknown[];
   errors: unknown[][];
   says: string;
 };
@@ -2042,26 +2357,56 @@ type Result = {
 async function call(
   key: string,
   args: unknown[],
-  user: { id: string; email: string } = OWNER
+  {
+    user = OWNER,
+    answers = {},
+  }: {
+    user?: { id: string; email: string };
+    answers?: Record<string, unknown>;
+  } = {}
 ): Promise<Result> {
   session.user = user;
-  const callsBefore = outside.calls;
+  outside.calls = 0;
+  outside.given = [];
+  outside.answers = answers;
   logged.length = 0;
   const answer = (await actionOf(key)(...args)) as Answer;
   await Promise.all(later.splice(0));
   const errors = [...logged];
   const says = `answered ${JSON.stringify(answer)?.slice(0, 1000)}, logged ${errors.map((entry) => String((entry[0] as { err?: unknown })?.err ?? entry[1])).join("; ") || "no error"}`;
-  return { answer, calls: outside.calls - callsBefore, errors, says };
+  const { calls, given } = outside;
+  return { answer, calls, given, errors, says };
 }
 
-/** B's rows are as they were, and the answer holds nothing of B's. */
-async function expectUntouched(
-  { answer, says }: Result,
-  sent: unknown[]
-): Promise<void> {
+/** The answer and the calls hold nothing of B's beyond what was sent. */
+function expectNothingShown({ answer, given, says }: Result, sent: unknown[]) {
+  expect(orgs.shownOf({ answer, given }, plain(sent)), says).toEqual([]);
+}
+
+/** B's rows are as they were, and nothing of B's is shown. */
+async function expectUntouched(result: Result, sent: unknown[]) {
   const theirs = await orgs.rereadTheirs();
-  expect(theirs.after, says).toEqual(theirs.before);
-  expect(orgs.shownOf(answer, plain(sent)), says).toEqual([]);
+  expect(theirs.after, result.says).toEqual(theirs.before);
+  expectNothingShown(result, sent);
+}
+
+/** The action got as far as it can with A's own value. */
+function expectControl({ needsAws }: Row, { answer, calls, says }: Result) {
+  if (needsAws) {
+    expect(calls, `${says}, AWS calls`).toBeGreaterThan(0);
+  } else {
+    expect(isRefusal(answer), says).toBe(false);
+  }
+}
+
+/** With B's organization, access refuses it before anything else can. */
+async function expectNoAccess(key: string, args: unknown[]) {
+  const result = await call(key, args);
+  await expectUntouched(result, args);
+  expectQuiet(result);
+  expect(result.answer, result.says).toEqual(
+    key in OTHER_NO_ACCESS ? OTHER_NO_ACCESS[key] : NO_ACCESS
+  );
 }
 
 /** Nothing was attempted past the lookup. */
@@ -2078,9 +2423,13 @@ describe("the rows", () => {
     expect([...named].sort()).toEqual([...actions.keys()].sort());
   });
 
+  it("miss no action: the directive is always a file's first line", () => {
+    expect(misplaced).toEqual([]);
+  });
+
   it("send the organization wherever the action takes one", () => {
     const without = Object.entries(ACTION_ROWS)
-      .filter(([, rows]) => [rows].flat().every((row) => row.args.length < 3))
+      .filter(([, rows]) => [rows].flat().some((row) => row.args.length < 3))
       .map(([key]) => key);
     expect(without.sort()).toEqual([...WITHOUT_ORG].sort());
   });
@@ -2091,7 +2440,7 @@ describe("a list of organization A's", () => {
   it.each(Object.entries(LISTS))("%s", async (key, row) => {
     const result = await call(key, row.args(ORG_A));
     const { answer, calls, says } = result;
-    expect(orgs.shownOf(answer, []), says).toEqual([]);
+    expectNothingShown(result, []);
     if (row.needsAws) {
       expect(calls, `${says}, AWS calls`).toBeGreaterThan(0);
     }
@@ -2105,11 +2454,13 @@ describe("a list of organization A's", () => {
       expect(showsOurs, says).toBe(true);
     }
 
-    const args = row.args(ORG_B);
-    const theirs = await call(key, args);
-    await expectUntouched(theirs, args);
-    expectQuiet(theirs);
-    expect(isRefusal(theirs.answer), theirs.says).toBe(true);
+    if (row.empty) {
+      const empty = await call(key, row.args(ORG_EMPTY));
+      expect(empty.answer, empty.says).toEqual(row.empty);
+      expectQuiet(empty);
+    }
+
+    await expectNoAccess(key, row.args(ORG_B));
   });
 });
 
@@ -2122,18 +2473,20 @@ describe("organization A with organization B's ids", () => {
       const other = theirSet(set, row.names === true ? undefined : row.names);
       await row.prepare?.(mine);
       await row.prepare?.(spare);
-
-      const control = await call(
-        key,
-        await row.args(mine, mine, ORG_A, mine),
-        row.asInvitee ? mine.invitee : OWNER
-      );
-      const says = `the control ${control.says}`;
-      if (row.needsAws) {
-        expect(control.calls, `${says}, AWS calls`).toBeGreaterThan(0);
-      } else {
-        expect(isRefusal(control.answer), says).toBe(false);
+      if (row.preparesTheirs) {
+        await row.prepare?.(other);
+        await orgs.rereadTheirs();
       }
+
+      const ownArgs = await row.args(mine, mine, ORG_A, mine);
+      const control = await call(key, ownArgs, {
+        user: row.asInvitee ? mine.invitee : OWNER,
+        answers: row.answers,
+      });
+      const says = `the control ${control.says}`;
+      expectControl(row, control);
+      // Its answer may show what an audit row of A's records: see `RECORDED`.
+      expectNothingShown({ ...control, answer: null }, ownArgs);
       if (row.found) {
         const answer = control.answer as Record<string, unknown>;
         expect(await row.found(answer, mine), says).toBe(true);
@@ -2141,7 +2494,7 @@ describe("organization A with organization B's ids", () => {
 
       const args = await row.args(spare, other, ORG_A, spare);
       const shown = row.shows ? [other.invitee.email] : [];
-      const result = await call(key, args);
+      const result = await call(key, args, { answers: row.answers });
       await expectUntouched(result, [...args, ...shown]);
       if (!row.forwards) {
         expectQuiet(result);
@@ -2162,11 +2515,7 @@ describe("organization A with organization B's ids", () => {
       if (row.args.length > 2) {
         // B has its own names already, so A's: only access may refuse them.
         const named = row.names ? mine : other;
-        const theirArgs = await row.args(other, named, ORG_B, spare);
-        const theirs = await call(key, theirArgs);
-        await expectUntouched(theirs, theirArgs);
-        expectQuiet(theirs);
-        expect(isRefusal(theirs.answer), theirs.says).toBe(true);
+        await expectNoAccess(key, await row.args(other, named, ORG_B, spare));
       }
     }
   );
@@ -2200,6 +2549,8 @@ for (const entry of CASES) {
 }
 
 // After the scan above: a field that isn't used may be stored as it was sent.
+// This doesn't see a field inside a nested object, such as a workflow's step,
+// or an `id` that an insert takes: B's row has that id, so the insert fails.
 describe("a field of organization B's that the action doesn't take", () => {
   it.each(TAKE_FIELDS.map((entry) => [entry.name, entry] as const))(
     "%s",
@@ -2218,7 +2569,11 @@ describe("a field of organization B's that the action doesn't take", () => {
           field,
           value
         );
-        await call(key, args);
+        const result = await call(key, args, {
+          user: row.asInvitee ? own.invitee : OWNER,
+          answers: row.answers,
+        });
+        if (!row.refusesFields) expectControl(row, result);
       }
       const { before, after } = await orgs.rereadTheirs();
       expect(after).toEqual(before);
