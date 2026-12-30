@@ -61,7 +61,8 @@ NULL is the organization's own row, a value belongs to one of its tenants. A que
 of them takes a `TenantScope` (`src/tenant-scope.ts`) and puts `inScope(table, scope)` in
 its WHERE, which adds both conditions. `contact_event` and `workflow_execution` have no
 `tenant_id`: keep their own `organization_id` condition and add `contactInScope(...)`, or
-`inScope(contact, scope)` in a join on `contact`.
+`inScope(contact, scope)` in a join on `contact`. Use `contactInScope` in `db.select()`
+queries, not in a `db.query` where: Drizzle rewrites every column there to the queried table.
 
 `ownScopeForNow` is temporary: it marks a caller that doesn't know the row's tenant yet.
 Don't add a use.
