@@ -32,55 +32,10 @@ const mockContact = {
 
 const XSS_TOPIC_NAME = '<script>alert("XSS")</script>';
 
-vi.mock("@wraps/db", () => {
-  const selectHandlers: Record<string, () => unknown[]> = {
-    contact: () => [mockContact],
-    topic: () => [{ name: XSS_TOPIC_NAME }],
-  };
-
-  let currentTable = "";
-
-  return {
-    db: {
-      select: vi.fn(() => ({
-        from: vi.fn((table: { toString: () => string } | string) => {
-          // Determine which table is being queried
-          const tableName = typeof table === "string" ? table : String(table);
-          if (tableName.includes("topic") || table === "name") {
-            currentTable = "topic";
-          } else {
-            currentTable = "contact";
-          }
-          return {
-            where: vi.fn(() => ({
-              limit: vi.fn(() => selectHandlers[currentTable]?.() ?? []),
-            })),
-            innerJoin: vi.fn(() => ({
-              where: vi.fn(() => ({
-                limit: vi.fn(() => []),
-              })),
-            })),
-          };
-        }),
-      })),
-      update: vi.fn(() => ({
-        set: vi.fn(() => ({
-          where: vi.fn(),
-        })),
-      })),
-      insert: vi.fn(() => ({
-        values: vi.fn(() => ({
-          returning: vi.fn(() => []),
-        })),
-      })),
-    },
-    contact: "contact",
-    contactTopic: "contact_topic",
-    topic: "topic",
-    eq: vi.fn(),
-    and: vi.fn(),
-  };
-});
+vi.mock("@wraps/db", () => ({
+  findContactWithTenant: vi.fn(async () => mockContact),
+  findTopic: vi.fn(async () => ({ name: XSS_TOPIC_NAME })),
+}));
 
 vi.mock("drizzle-orm", () => ({
   and: vi.fn(),

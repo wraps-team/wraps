@@ -10,76 +10,26 @@ import { Elysia } from "elysia";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { FULL_ACCESS_PERMISSIONS } from "../services/api-keys";
 
-const { mockSelectLimit, mockUpdateWhere, mockEnqueueJob } = vi.hoisted(() => ({
-  mockSelectLimit: vi.fn(),
-  mockUpdateWhere: vi.fn(),
+const { mockFindBroadcast, mockEnqueueJob } = vi.hoisted(() => ({
+  mockFindBroadcast: vi.fn(),
   mockEnqueueJob: vi.fn(),
 }));
 
 const updateSetCalls: Record<string, unknown>[] = [];
 
-vi.mock("@wraps/db", () => {
-  const makeWhereResult = () => ({
-    limit: mockSelectLimit,
-    then(resolve: (v: unknown) => void, reject?: (e: unknown) => void) {
-      return Promise.resolve(mockSelectLimit()).then(resolve, reject);
-    },
-  });
-
+vi.mock("@wraps/db", async () => {
+  const { ownScope } =
+    await vi.importActual<typeof import("@wraps/db")>("@wraps/db");
   return {
-    db: {
-      select: vi.fn(() => ({
-        from: vi.fn(() => ({
-          where: vi.fn(() => makeWhereResult()),
-        })),
-      })),
-      update: vi.fn(() => ({
-        set: vi.fn((values: Record<string, unknown>) => {
-          updateSetCalls.push(values);
-          return { where: mockUpdateWhere };
-        }),
-      })),
-    },
-    batchSend: {
-      id: "id",
-      organizationId: "organization_id",
-      awsAccountId: "aws_account_id",
-      channel: "channel",
-      status: "status",
-      lastChunkIndex: "last_chunk_index",
-      lastCursor: "last_cursor",
-      lastChunkAt: "last_chunk_at",
-      errorDetails: "error_details",
-      updatedAt: "updated_at",
-    },
-    awsAccount: {
-      id: "id",
-      organizationId: "organization_id",
-    },
-    contact: {
-      id: "id",
-      organizationId: "organization_id",
-      email: "email",
-      emailStatus: "email_status",
-      phone: "phone",
-      smsStatus: "sms_status",
-    },
-    contactTopic: {
-      contactId: "contact_id",
-      topicId: "topic_id",
-      status: "status",
-    },
-    eq: vi.fn((a, b) => ({ eq: [a, b] })),
-    and: vi.fn((...args) => ({ and: args })),
+    ownScope,
+    findBroadcast: mockFindBroadcast,
+    updateBroadcastFields: vi.fn(
+      async (_id: string, _scope: unknown, values: Record<string, unknown>) => {
+        updateSetCalls.push(values);
+      }
+    ),
   };
 });
-
-vi.mock("drizzle-orm", () => ({
-  and: vi.fn((...args) => ({ and: args })),
-  exists: vi.fn(),
-  isNotNull: vi.fn(),
-  sql: vi.fn(),
-}));
 
 vi.mock("../middleware/auth", () => ({
   getAuth: (ctx: { auth: unknown }) => ctx.auth,
@@ -147,8 +97,7 @@ function makeBatch(overrides: Record<string, unknown> = {}) {
 }
 
 beforeEach(() => {
-  mockSelectLimit.mockReset();
-  mockUpdateWhere.mockReset().mockResolvedValue(undefined);
+  mockFindBroadcast.mockReset();
   mockEnqueueJob.mockReset().mockResolvedValue(undefined);
   updateSetCalls.length = 0;
   delete process.env.BROADCAST_RESUME_ENABLED;
@@ -156,7 +105,7 @@ beforeEach(() => {
 
 describe("POST /v1/batch/:id/resume", () => {
   it("resumes a failed batch from the durable heartbeat pointer (tracer)", async () => {
-    mockSelectLimit.mockResolvedValueOnce([makeBatch()]);
+    mockFindBroadcast.mockResolvedValueOnce(makeBatch());
 
     const response = await createApp().handle(resumeRequest("batch-1"));
 
@@ -176,9 +125,9 @@ describe("POST /v1/batch/:id/resume", () => {
   });
 
   it("starts at chunk 0 with no cursor when no chunk has completed", async () => {
-    mockSelectLimit.mockResolvedValueOnce([
-      makeBatch({ lastChunkIndex: null, lastCursor: null }),
-    ]);
+    mockFindBroadcast.mockResolvedValueOnce(
+      makeBatch({ lastChunkIndex: null, lastCursor: null })
+    );
 
     const response = await createApp().handle(resumeRequest("batch-1"));
 
@@ -192,7 +141,7 @@ describe("POST /v1/batch/:id/resume", () => {
   });
 
   it("operator override: body.fromChunkIndex forces cursor=undefined", async () => {
-    mockSelectLimit.mockResolvedValueOnce([makeBatch()]);
+    mockFindBroadcast.mockResolvedValueOnce(makeBatch());
 
     await createApp().handle(resumeRequest("batch-1", { fromChunkIndex: 2 }));
 
@@ -202,11 +151,11 @@ describe("POST /v1/batch/:id/resume", () => {
   });
 
   it("flips status to processing and appends a resumes entry to errorDetails", async () => {
-    mockSelectLimit.mockResolvedValueOnce([
+    mockFindBroadcast.mockResolvedValueOnce(
       makeBatch({
         errorDetails: { chunksFailed: [{ failedChunkIndex: 3, at: "t0" }] },
-      }),
-    ]);
+      })
+    );
 
     await createApp().handle(resumeRequest("batch-1"));
 
@@ -232,7 +181,7 @@ describe("POST /v1/batch/:id/resume", () => {
   });
 
   it("returns 404 when the batch does not exist in this org", async () => {
-    mockSelectLimit.mockResolvedValueOnce([]);
+    mockFindBroadcast.mockResolvedValueOnce(null);
 
     const response = await createApp().handle(resumeRequest("missing"));
 
@@ -248,9 +197,9 @@ describe("POST /v1/batch/:id/resume", () => {
       "completed",
       "cancelled",
     ] as const) {
-      mockSelectLimit.mockReset();
+      mockFindBroadcast.mockReset();
       mockEnqueueJob.mockClear();
-      mockSelectLimit.mockResolvedValueOnce([makeBatch({ status })]);
+      mockFindBroadcast.mockResolvedValueOnce(makeBatch({ status }));
 
       const response = await createApp().handle(resumeRequest("batch-1"));
       expect(response.status, `status=${status}`).toBe(409);
@@ -259,9 +208,9 @@ describe("POST /v1/batch/:id/resume", () => {
   });
 
   it("returns 409 for SMS-channel batches (resume is email-only)", async () => {
-    mockSelectLimit.mockResolvedValueOnce([
-      makeBatch({ channel: "sms", status: "failed" }),
-    ]);
+    mockFindBroadcast.mockResolvedValueOnce(
+      makeBatch({ channel: "sms", status: "failed" })
+    );
 
     const response = await createApp().handle(resumeRequest("batch-1"));
 
@@ -270,7 +219,7 @@ describe("POST /v1/batch/:id/resume", () => {
   });
 
   it("returns 409 when awsAccountId is null (AWS account was disconnected)", async () => {
-    mockSelectLimit.mockResolvedValueOnce([makeBatch({ awsAccountId: null })]);
+    mockFindBroadcast.mockResolvedValueOnce(makeBatch({ awsAccountId: null }));
 
     const response = await createApp().handle(resumeRequest("batch-1"));
 
@@ -280,7 +229,7 @@ describe("POST /v1/batch/:id/resume", () => {
 
   it("returns 503 when BROADCAST_RESUME_ENABLED=false (kill switch)", async () => {
     process.env.BROADCAST_RESUME_ENABLED = "false";
-    mockSelectLimit.mockResolvedValueOnce([makeBatch()]);
+    mockFindBroadcast.mockResolvedValueOnce(makeBatch());
 
     const response = await createApp().handle(resumeRequest("batch-1"));
 

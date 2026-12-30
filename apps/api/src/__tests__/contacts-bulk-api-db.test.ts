@@ -789,6 +789,78 @@ describe("GET /v1/contacts/export", () => {
       `ex2-${PREFIX}@example.com`,
     ]);
   });
+
+  it("exports every topic of a contact, whatever its status, in the JSON and in the CSV", async () => {
+    const withTopics = `topics-${PREFIX}@example.com`;
+    const withoutTopics = `no-topics-${PREFIX}@example.com`;
+    await db.insert(contact).values([
+      {
+        id: `${PREFIX}-ex-topics`,
+        organizationId: ids.org,
+        email: withTopics,
+        createdAt: new Date("2026-02-02T00:00:00.000Z"),
+      },
+      {
+        id: `${PREFIX}-ex-bare`,
+        organizationId: ids.org,
+        email: withoutTopics,
+        createdAt: new Date("2026-02-01T00:00:00.000Z"),
+      },
+    ]);
+    await db.insert(contactTopic).values([
+      {
+        contactId: `${PREFIX}-ex-topics`,
+        topicId: A_TOPIC,
+        status: "subscribed",
+        subscribedAt: new Date("2026-02-03T00:00:00.000Z"),
+      },
+      {
+        contactId: `${PREFIX}-ex-topics`,
+        topicId: KEEP_TOPICS.fresh,
+        status: "unsubscribed",
+        subscribedAt: new Date("2026-02-04T00:00:00.000Z"),
+      },
+    ]);
+    const app = appFor(ids.org, ids.user);
+
+    const body = await (await getExport(app)).json();
+    const topicsByEmail = Object.fromEntries(
+      body.contacts.map(
+        (c: { email: string; topics: { topicName: string }[] }) => [
+          c.email,
+          // The export puts a contact's topics in no particular order.
+          c.topics.sort((a, b) => a.topicName.localeCompare(b.topicName)),
+        ]
+      )
+    );
+    expect(topicsByEmail).toEqual({
+      [withTopics]: [
+        {
+          topicId: KEEP_TOPICS.fresh,
+          topicName: "Keep fresh",
+          status: "unsubscribed",
+          subscribedAt: "2026-02-04T00:00:00.000Z",
+        },
+        {
+          topicId: A_TOPIC,
+          topicName: "Topic A",
+          status: "subscribed",
+          subscribedAt: "2026-02-03T00:00:00.000Z",
+        },
+      ],
+      [withoutTopics]: [],
+    });
+
+    const csv = await (await getExport(app, "?format=csv")).text();
+    const [, withTopicsRow = "", withoutTopicsRow = ""] = csv.split("\n");
+    // The Topics cell is the last but one, quoted because it holds a comma.
+    expect(withTopicsRow).toMatch(
+      /^topics-.*,"(Keep fresh, Topic A|Topic A, Keep fresh)",2026-02-02T00:00:00\.000Z$/
+    );
+    expect(withoutTopicsRow).toMatch(
+      /^no-topics-.*,0,,2026-02-01T00:00:00\.000Z$/
+    );
+  });
 });
 
 describe("org isolation", () => {

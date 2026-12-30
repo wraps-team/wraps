@@ -23,14 +23,16 @@
  */
 
 import {
-  contact,
   contactTopic,
   db,
   eq,
   fetchTopicsForSubscription,
+  findContactWithTenant,
+  listContactTopics,
+  type TenantScope,
 } from "@wraps/db";
 import { sendTopicConfirmationEmail } from "@wraps/email";
-import { and, inArray, ne } from "drizzle-orm";
+import { and, ne } from "drizzle-orm";
 import { log } from "../lib/logger";
 import { emitTopicSubscribed, emitTopicUnsubscribed } from "./workflow-events";
 
@@ -209,42 +211,28 @@ export async function updateTopicSubscriptions(params: {
 }): Promise<TopicSubscriptionResult> {
   const { organizationId, contactId, subscriptions } = params;
 
-  const [contactRecord] = await db
-    .select({ email: contact.email, tenantId: contact.tenantId })
-    .from(contact)
-    .where(
-      and(eq(contact.id, contactId), eq(contact.organizationId, organizationId))
-    )
-    .limit(1);
+  const contactRecord = await findContactWithTenant(contactId, organizationId);
   if (!contactRecord?.email) {
     return { found: false };
   }
 
-  // Topics outside the org are dropped here, so nothing below can name them.
-  const topics = await fetchTopicsForSubscription(Object.keys(subscriptions), {
+  const scope: TenantScope = {
     organizationId,
     tenantId: contactRecord.tenantId,
-  });
+  };
+
+  // Topics outside the scope are dropped here, so nothing below can name them.
+  const topics = await fetchTopicsForSubscription(
+    Object.keys(subscriptions),
+    scope
+  );
   if (topics.length === 0) {
     return { found: true, pendingTopics: [], subscribed: 0, unsubscribed: 0 };
   }
 
-  const existingRows = await db
-    .select({
-      topicId: contactTopic.topicId,
-      status: contactTopic.status,
-      confirmedAt: contactTopic.confirmedAt,
-    })
-    .from(contactTopic)
-    .where(
-      and(
-        eq(contactTopic.contactId, contactId),
-        inArray(
-          contactTopic.topicId,
-          topics.map((t) => t.id)
-        )
-      )
-    );
+  const existingRows = await listContactTopics(contactId, scope, {
+    topicIds: topics.map((t) => t.id),
+  });
   const existingByTopic = new Map(existingRows.map((r) => [r.topicId, r]));
 
   const now = new Date();

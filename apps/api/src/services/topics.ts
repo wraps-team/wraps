@@ -6,20 +6,27 @@
  * so the query and audit logic is copied here instead of imported. Behaviour
  * (validation text, slug rules, audit actions, count joins) matches the action.
  *
- * Every query is scoped by `organizationId`, including lookups by id.
+ * Every query on topics and contacts takes the caller's tenant scope, including
+ * lookups by id.
  */
 
 import {
   auditLog,
-  contact,
-  contactTopic,
   countTopicAudience,
   db,
-  ownScope,
-  topic,
+  deleteTopic,
+  findTopic,
+  findTopicBySlug,
+  findTopicWithCreator,
+  insertTopic,
+  listTopicSubscribers,
+  listTopicsWithCreator,
+  type TenantScope,
+  type TopicUpdate,
+  updateTopicFields,
   user,
 } from "@wraps/db";
-import { and, asc, desc, eq, ne, sql } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 
 export type ServiceFailure = {
   ok: false;
@@ -79,8 +86,6 @@ export type TopicActor = {
 };
 
 type DbTransaction = Parameters<Parameters<typeof db.transaction>[0]>[0];
-
-const CREATOR_COLUMNS = { id: true, name: true, email: true } as const;
 
 function fail(status: ServiceFailure["status"], error: string): ServiceFailure {
   return { ok: false, status, error };
@@ -176,16 +181,12 @@ async function audited<T>(
 }
 
 export async function listTopicsForOrg(
-  organizationId: string
+  scope: TenantScope
 ): Promise<TopicView[]> {
-  const topics = await db.query.topic.findMany({
-    where: (t, { eq }) => eq(t.organizationId, organizationId),
-    with: { createdByUser: { columns: CREATOR_COLUMNS } },
-    orderBy: [desc(topic.createdAt)],
-  });
+  const topics = await listTopicsWithCreator(scope);
 
   const audience = await countTopicAudience(
-    ownScope(organizationId),
+    scope,
     topics.map((t) => t.id)
   );
 
@@ -193,26 +194,20 @@ export async function listTopicsForOrg(
 }
 
 export async function getTopicForOrg(
-  organizationId: string,
+  scope: TenantScope,
   topicId: string
 ): Promise<TopicView | null> {
-  const t = await db.query.topic.findFirst({
-    where: (tp, { and, eq }) =>
-      and(eq(tp.id, topicId), eq(tp.organizationId, organizationId)),
-    with: { createdByUser: { columns: CREATOR_COLUMNS } },
-  });
+  const t = await findTopicWithCreator(topicId, scope);
   if (!t) {
     return null;
   }
 
-  const audience = (
-    await countTopicAudience(ownScope(organizationId), [topicId])
-  ).get(topicId);
+  const audience = (await countTopicAudience(scope, [topicId])).get(topicId);
   return toView(t, audience);
 }
 
 export async function createTopicForOrg(
-  organizationId: string,
+  scope: TenantScope,
   actor: TopicActor,
   data: CreateTopicInput
 ): Promise<ServiceResult<TopicView>> {
@@ -227,32 +222,28 @@ export async function createTopicForOrg(
     return fail(400, "Invalid topic slug");
   }
 
-  const existing = await db.query.topic.findFirst({
-    where: (t, { and, eq }) =>
-      and(eq(t.organizationId, organizationId), eq(t.slug, slug)),
-  });
+  const existing = await findTopicBySlug(slug, scope);
   if (existing) {
     return fail(409, "A topic with this slug already exists");
   }
 
   const created = await audited(
-    organizationId,
+    scope.organizationId,
     actor,
-    async (tx) => {
-      const [r] = await tx
-        .insert(topic)
-        .values({
-          organizationId,
+    (tx) =>
+      insertTopic(
+        {
+          organizationId: scope.organizationId,
+          tenantId: scope.tenantId,
           name: data.name.trim(),
           slug,
           description: data.description?.trim() || null,
           public: data.public ?? true,
           doubleOptIn: data.doubleOptIn ?? false,
           createdBy: actor.userId,
-        })
-        .returning();
-      return r;
-    },
+        },
+        tx
+      ),
     (r) => ({
       action: "topic.created",
       resource: "topic",
@@ -261,7 +252,7 @@ export async function createTopicForOrg(
     })
   );
 
-  const view = await getTopicForOrg(organizationId, created.id);
+  const view = await getTopicForOrg(scope, created.id);
   if (!view) {
     return fail(404, "Topic not found");
   }
@@ -269,20 +260,17 @@ export async function createTopicForOrg(
 }
 
 export async function updateTopicForOrg(
-  organizationId: string,
+  scope: TenantScope,
   actor: TopicActor,
   topicId: string,
   data: UpdateTopicInput
 ): Promise<ServiceResult<TopicView>> {
-  const existing = await db.query.topic.findFirst({
-    where: (t, { and, eq }) =>
-      and(eq(t.id, topicId), eq(t.organizationId, organizationId)),
-  });
+  const existing = await findTopic(topicId, scope);
   if (!existing) {
     return fail(404, "Topic not found");
   }
 
-  const updateData: Partial<typeof topic.$inferInsert> = {
+  const updateData: TopicUpdate = {
     updatedAt: new Date(),
   };
 
@@ -299,14 +287,7 @@ export async function updateTopicForOrg(
       return fail(400, "Invalid topic slug");
     }
 
-    const duplicate = await db.query.topic.findFirst({
-      where: (t, { and, eq }) =>
-        and(
-          eq(t.organizationId, organizationId),
-          eq(t.slug, slug),
-          ne(t.id, topicId)
-        ),
-    });
+    const duplicate = await findTopicBySlug(slug, scope, topicId);
     if (duplicate) {
       return fail(409, "A topic with this slug already exists");
     }
@@ -325,16 +306,9 @@ export async function updateTopicForOrg(
   }
 
   await audited(
-    organizationId,
+    scope.organizationId,
     actor,
-    async (tx) => {
-      await tx
-        .update(topic)
-        .set(updateData)
-        .where(
-          and(eq(topic.id, topicId), eq(topic.organizationId, organizationId))
-        );
-    },
+    (tx) => updateTopicFields(topicId, scope, updateData, tx),
     () => ({
       action: "topic.updated",
       resource: "topic",
@@ -343,7 +317,7 @@ export async function updateTopicForOrg(
     })
   );
 
-  const view = await getTopicForOrg(organizationId, topicId);
+  const view = await getTopicForOrg(scope, topicId);
   if (!view) {
     return fail(404, "Topic not found");
   }
@@ -355,28 +329,19 @@ export async function updateTopicForOrg(
  * responsible for the `confirm=true` gate; this function does not check it.
  */
 export async function deleteTopicForOrg(
-  organizationId: string,
+  scope: TenantScope,
   actor: TopicActor,
   topicId: string
 ): Promise<ServiceResult<{ success: true }>> {
-  const existing = await db.query.topic.findFirst({
-    where: (t, { and, eq }) =>
-      and(eq(t.id, topicId), eq(t.organizationId, organizationId)),
-  });
+  const existing = await findTopic(topicId, scope);
   if (!existing) {
     return fail(404, "Topic not found");
   }
 
   await audited(
-    organizationId,
+    scope.organizationId,
     actor,
-    async (tx) => {
-      await tx
-        .delete(topic)
-        .where(
-          and(eq(topic.id, topicId), eq(topic.organizationId, organizationId))
-        );
-    },
+    (tx) => deleteTopic(topicId, scope, tx),
     () => ({
       action: "topic.deleted",
       resource: "topic",
@@ -389,7 +354,7 @@ export async function deleteTopicForOrg(
 }
 
 export async function listTopicSubscribersForOrg(
-  organizationId: string,
+  scope: TenantScope,
   topicId: string,
   options: { page: number; pageSize: number; status?: SubscriberStatus }
 ): Promise<
@@ -400,62 +365,23 @@ export async function listTopicSubscribersForOrg(
     pageSize: number;
   }>
 > {
-  const { page, pageSize, status } = options;
-  const offset = (page - 1) * pageSize;
+  const { page, pageSize } = options;
 
-  const topicExists = await db.query.topic.findFirst({
-    where: (t, { and, eq }) =>
-      and(eq(t.id, topicId), eq(t.organizationId, organizationId)),
-  });
+  const topicExists = await findTopic(topicId, scope);
   if (!topicExists) {
     return fail(404, "Topic not found");
   }
 
-  // The contact join carries the org filter as well as the topic check above,
-  // so a subscription row can never surface a contact from another org.
-  const conditions = [
-    eq(contactTopic.topicId, topicId),
-    eq(contact.organizationId, organizationId),
-  ];
-  if (status) {
-    conditions.push(eq(contactTopic.status, status));
-  }
-
-  const [totalResult] = await db
-    .select({ count: sql<number>`count(*)::int` })
-    .from(contactTopic)
-    .innerJoin(contact, eq(contact.id, contactTopic.contactId))
-    .where(and(...conditions));
-  const total = totalResult?.count ?? 0;
-
-  const rows = await db
-    .select({
-      contactId: contact.id,
-      email: contact.email,
-      status: contactTopic.status,
-      subscribedAt: contactTopic.subscribedAt,
-      unsubscribedAt: contactTopic.unsubscribedAt,
-    })
-    .from(contactTopic)
-    .innerJoin(contact, eq(contact.id, contactTopic.contactId))
-    .where(and(...conditions))
-    // Deterministic page order: subscribe time, then contact id as the
-    // tie-break (the (contactId, topicId) primary key makes contactId unique
-    // within one topic). Without this, rows can repeat or be skipped across pages.
-    .orderBy(asc(contactTopic.subscribedAt), asc(contactTopic.contactId))
-    .limit(pageSize)
-    .offset(offset);
+  const { subscribers, total } = await listTopicSubscribers(
+    topicId,
+    scope,
+    options
+  );
 
   return {
     ok: true,
     value: {
-      subscribers: rows.map((r) => ({
-        contactId: r.contactId,
-        email: r.email || "",
-        status: r.status,
-        subscribedAt: r.subscribedAt,
-        unsubscribedAt: r.unsubscribedAt,
-      })),
+      subscribers: subscribers.map((r) => ({ ...r, email: r.email || "" })),
       total,
       page,
       pageSize,

@@ -115,6 +115,26 @@ export async function findBroadcastStatus(
   return result ?? null;
 }
 
+/** Whether a broadcast in one of `statuses` targets the segment. */
+export async function hasBroadcastForSegment(
+  segmentId: string,
+  scope: TenantScope,
+  statuses: BroadcastRecord["status"][]
+): Promise<boolean> {
+  const rows = await db
+    .select({ id: batchSend.id })
+    .from(batchSend)
+    .where(
+      and(
+        inScope(batchSend, scope),
+        eq(batchSend.segmentId, segmentId),
+        inArray(batchSend.status, statuses)
+      )
+    )
+    .limit(1);
+  return rows.length > 0;
+}
+
 export async function findDraftBroadcast(
   id: string,
   scope: TenantScope,
@@ -532,6 +552,19 @@ export async function updateScheduledBroadcast(
     )
     .returning();
   return result ?? null;
+}
+
+/** Edit a broadcast whatever its status: the caller checks that first. */
+export async function updateBroadcastFields(
+  id: string,
+  scope: TenantScope,
+  data: BroadcastUpdate,
+  dbClient: DbClient = db
+): Promise<void> {
+  await dbClient
+    .update(batchSend)
+    .set({ ...data, updatedAt: new Date() })
+    .where(and(eq(batchSend.id, id), inScope(batchSend, scope)));
 }
 
 /**

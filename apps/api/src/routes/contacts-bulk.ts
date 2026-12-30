@@ -1,4 +1,4 @@
-import { EMAIL_STATUSES } from "@wraps/db";
+import { EMAIL_STATUSES, ownScope } from "@wraps/db";
 import { t } from "elysia";
 import { auditIp } from "../lib/audit-ip";
 import { requirePermission } from "../lib/require-permission";
@@ -108,11 +108,14 @@ export const contactsBulkRoutes = createAuthenticatedRoutes("/v1/contacts")
       }
 
       const authContext = getAuth(ctx);
-      const result = await exportContactsForOrg(authContext.organizationId, {
-        search: query.search || undefined,
-        emailStatus: query.emailStatus,
-        topicId: query.topicId || undefined,
-      });
+      const result = await exportContactsForOrg(
+        ownScope(authContext.organizationId),
+        {
+          search: query.search || undefined,
+          emailStatus: query.emailStatus,
+          topicId: query.topicId || undefined,
+        }
+      );
 
       set.headers["x-export-total"] = String(result.total);
       set.headers["x-export-truncated"] = String(result.truncated);
@@ -166,7 +169,7 @@ export const contactsBulkRoutes = createAuthenticatedRoutes("/v1/contacts")
       }
 
       const result = await importContactsForOrg({
-        organizationId: getAuth(ctx).organizationId,
+        scope: ownScope(getAuth(ctx).organizationId),
         userId: gate.userId,
         contacts: body.contacts,
         topicIds: body.topicIds,

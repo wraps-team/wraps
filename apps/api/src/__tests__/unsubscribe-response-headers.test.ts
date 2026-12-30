@@ -21,24 +21,9 @@ const contactRow = {
   email: "person@example.com",
   emailStatus: "active",
 };
-const selectFromMock = vi.fn();
+const findContactMock = vi.fn();
 vi.mock("@wraps/db", () => ({
-  db: {
-    select: vi.fn(() => ({
-      from: selectFromMock,
-    })),
-    update: vi.fn(() => ({
-      set: vi.fn(() => ({ where: vi.fn() })),
-    })),
-    insert: vi.fn(() => ({
-      values: vi.fn(() => ({ returning: vi.fn(() => []) })),
-    })),
-  },
-  contact: "contact",
-  contactTopic: "contact_topic",
-  topic: "topic",
-  eq: vi.fn(),
-  and: vi.fn(),
+  findContactWithTenant: (...args: unknown[]) => findContactMock(...args),
 }));
 
 vi.mock("drizzle-orm", () => ({ and: vi.fn() }));
@@ -53,20 +38,13 @@ const loadRoutes = async () => {
 };
 
 const setContactQuery = (rows: unknown[]) => {
-  selectFromMock.mockImplementation(() => ({
-    where: vi.fn(() => ({
-      limit: vi.fn(() => rows),
-    })),
-    innerJoin: vi.fn(() => ({
-      where: vi.fn(() => ({ limit: vi.fn(() => []) })),
-    })),
-  }));
+  findContactMock.mockResolvedValue(rows[0] ?? null);
 };
 
 describe("Unsubscribe GET response headers", () => {
   beforeEach(() => {
     jwtVerifyMock.mockReset();
-    selectFromMock.mockReset();
+    findContactMock.mockReset();
   });
 
   it("serves the 200 confirmation page as text/html with security headers", async () => {

@@ -7,14 +7,10 @@
  */
 
 import {
-  and,
-  batchSend,
   cancelBroadcast,
   countBroadcastRecipients,
   countBroadcastSkipped,
   createBroadcast,
-  db,
-  eq,
   findAwsAccountForOrg,
   findBroadcast,
   findUnresolvedReference,
@@ -24,6 +20,7 @@ import {
   markBroadcastNotScheduled,
   ownScope,
   promoteBroadcast,
+  updateBroadcastFields,
   updateScheduledBroadcast,
 } from "@wraps/db";
 import { type Static, t } from "elysia";
@@ -1301,16 +1298,8 @@ export const batchRoutes = createAuthenticatedRoutes("/v1/batch")
         return { error: "Broadcast resume is temporarily disabled" };
       }
 
-      const [batch] = await db
-        .select()
-        .from(batchSend)
-        .where(
-          and(
-            eq(batchSend.id, params.id),
-            eq(batchSend.organizationId, authContext.organizationId)
-          )
-        )
-        .limit(1);
+      const scope = ownScope(authContext.organizationId);
+      const batch = await findBroadcast(params.id, scope);
 
       if (!batch) {
         set.status = 404;
@@ -1376,20 +1365,11 @@ export const batchRoutes = createAuthenticatedRoutes("/v1/batch")
         ],
       };
 
-      await db
-        .update(batchSend)
-        .set({
-          status: "processing",
-          lastChunkAt: new Date(),
-          errorDetails: nextDetails,
-          updatedAt: new Date(),
-        })
-        .where(
-          and(
-            eq(batchSend.id, batch.id),
-            eq(batchSend.organizationId, authContext.organizationId)
-          )
-        );
+      await updateBroadcastFields(batch.id, scope, {
+        status: "processing",
+        lastChunkAt: new Date(),
+        errorDetails: nextDetails,
+      });
 
       await enqueueJob({
         batchId: batch.id,

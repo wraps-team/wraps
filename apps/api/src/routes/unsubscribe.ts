@@ -7,7 +7,13 @@
  * GET /unsubscribe/:token - Unsubscribe confirmation page
  */
 
-import { contact, contactTopic, db, eq, topic } from "@wraps/db";
+import {
+  contactTopic,
+  db,
+  eq,
+  findContactWithTenant,
+  findTopic,
+} from "@wraps/db";
 import { and, ne } from "drizzle-orm";
 import { Elysia, t } from "elysia";
 import { log } from "../lib/logger";
@@ -42,20 +48,10 @@ export const unsubscribeRoutes = new Elysia({ prefix: "/unsubscribe" })
       const { cid: contactId, oid: organizationId, tid: topicId } = payload;
 
       // 2. Verify the contact exists and belongs to the organization
-      const [existingContact] = await db
-        .select({
-          id: contact.id,
-          email: contact.email,
-          emailStatus: contact.emailStatus,
-        })
-        .from(contact)
-        .where(
-          and(
-            eq(contact.id, contactId),
-            eq(contact.organizationId, organizationId)
-          )
-        )
-        .limit(1);
+      const existingContact = await findContactWithTenant(
+        contactId,
+        organizationId
+      );
 
       if (!existingContact) {
         set.status = 404;
@@ -81,20 +77,17 @@ export const unsubscribeRoutes = new Elysia({ prefix: "/unsubscribe" })
       if (topicId) {
         // Topic-specific unsubscribe
         // Get topic name for event
-        const [topicRecord] = await db
-          .select({ name: topic.name })
-          .from(topic)
-          .where(
-            and(eq(topic.id, topicId), eq(topic.organizationId, organizationId))
-          )
-          .limit(1);
+        const topicRecord = await findTopic(topicId, {
+          organizationId,
+          tenantId: existingContact.tenantId,
+        });
 
         // Only the token's own topic, and only a row that is not already
-        // unsubscribed: a repeat of the link, or a topic of another org,
+        // unsubscribed: a repeat of the link, or a topic of another scope,
         // writes nothing and fires nothing. `.returning()` because a
         // same-value update still counts as affected.
         const moved = topicRecord
-          ? // biome-ignore lint/plugin: the contact and the topic were both found above by id and the token's organizationId.
+          ? // biome-ignore lint/plugin: the contact was found above by id and the token's organizationId, and the topic in the contact's scope.
             await db
               .update(contactTopic)
               .set({
@@ -222,20 +215,10 @@ export const unsubscribeRoutes = new Elysia({ prefix: "/unsubscribe" })
       const { cid: contactId, oid: organizationId, tid: topicId } = payload;
 
       // 2. Get contact info
-      const [existingContact] = await db
-        .select({
-          id: contact.id,
-          email: contact.email,
-          emailStatus: contact.emailStatus,
-        })
-        .from(contact)
-        .where(
-          and(
-            eq(contact.id, contactId),
-            eq(contact.organizationId, organizationId)
-          )
-        )
-        .limit(1);
+      const existingContact = await findContactWithTenant(
+        contactId,
+        organizationId
+      );
 
       if (!existingContact) {
         return htmlResponse(
@@ -265,13 +248,10 @@ export const unsubscribeRoutes = new Elysia({ prefix: "/unsubscribe" })
       // 3. Get topic name if topic-specific
       let topicName = "";
       if (topicId) {
-        const [topicRecord] = await db
-          .select({ name: topic.name })
-          .from(topic)
-          .where(
-            and(eq(topic.id, topicId), eq(topic.organizationId, organizationId))
-          )
-          .limit(1);
+        const topicRecord = await findTopic(topicId, {
+          organizationId,
+          tenantId: existingContact.tenantId,
+        });
         topicName = topicRecord?.name || "this topic";
       }
 

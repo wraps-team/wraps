@@ -1,5 +1,5 @@
 /**
- * Every exported function of the eight modules below is either called in four
+ * Every exported function of the ten modules below is either called in four
  * scopes here, or listed as exempt with a reason.
  */
 import { and, eq, inArray, sql } from "drizzle-orm";
@@ -8,11 +8,13 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { type DbOrTx, db } from "../index";
 import * as broadcasts from "../repositories/broadcasts";
 import * as changeMarkers from "../repositories/change-markers";
+import * as contactTopics from "../repositories/contact-topics";
 import * as contacts from "../repositories/contacts";
 import * as events from "../repositories/events";
 import * as references from "../repositories/references";
 import * as segments from "../repositories/segments";
 import * as templateDeleteBlockers from "../repositories/template-delete-blockers";
+import * as topics from "../repositories/topics";
 import {
   batchSend,
   contact,
@@ -37,6 +39,8 @@ import {
 
 const MODULES = [
   contacts,
+  contactTopics,
+  topics,
   broadcasts,
   segments,
   events,
@@ -153,7 +157,13 @@ async function insertRows({ scope, rows }: Owner): Promise<void> {
   });
   await db.insert(batchSend).values([
     { ...scope, id: rows.draftId, name: rows.name, status: "draft" },
-    { ...scope, id: rows.scheduledId, name: rows.name, status: "scheduled" },
+    {
+      ...scope,
+      id: rows.scheduledId,
+      name: rows.name,
+      status: "scheduled",
+      segmentId: rows.segmentId,
+    },
   ]);
   await db.insert(messageSend).values({
     id: rows.messageId,
@@ -352,6 +362,30 @@ const scoped: Record<string, PerScope | PerValue> = {
     finds: (row) => row.contactId,
     misses: null,
   },
+  unsubscribeContactFromEmail: {
+    call: (row, scope, client) =>
+      contacts.unsubscribeContactFromEmail(
+        row.contactId,
+        scope,
+        new Date(),
+        client
+      ),
+    finds: () => true,
+    misses: false,
+    changes: (row) => row.contactId,
+  },
+  findContactIdsByEmailHashes: {
+    call: (row, scope) =>
+      contacts.findContactIdsByEmailHashes(scope, [row.emailHash]),
+    finds: (row) => [{ id: row.contactId, emailHash: row.emailHash }],
+    misses: [],
+  },
+  findContactIdsByPhoneHashes: {
+    call: (row, scope) =>
+      contacts.findContactIdsByPhoneHashes(scope, [row.phoneHash]),
+    finds: (row) => [{ id: row.contactId, phoneHash: row.phoneHash }],
+    misses: [],
+  },
   findContactsByEmailHashes: {
     call: (row, scope) =>
       contacts.findContactsByEmailHashes(scope, [row.emailHash]),
@@ -365,6 +399,13 @@ const scoped: Record<string, PerScope | PerValue> = {
     },
     returns: (own) => ({ ids: bothContacts(own), total: 2 }),
   },
+  listContactsForExport: {
+    read: async (scope) => {
+      const result = await contacts.listContactsForExport(scope, {}, 50);
+      return { ids: ids(result.contacts), total: result.total };
+    },
+    returns: (own) => ({ ids: bothContacts(own), total: 2 }),
+  },
   findContactWithRelations: {
     call: async (row, scope) =>
       idOf(await contacts.findContactWithRelations(row.contactId, scope)),
@@ -372,7 +413,90 @@ const scoped: Record<string, PerScope | PerValue> = {
     misses: null,
   },
 
+  // contact-topics
+  listContactTopics: {
+    call: async (row, scope) => {
+      const links = await contactTopics.listContactTopics(row.contactId, scope);
+      return links.map((link) => link.topicId);
+    },
+    finds: (row) => [row.topicId],
+    misses: [],
+  },
+  listTopicSubscribers: {
+    call: async (row, scope) => {
+      const result = await contactTopics.listTopicSubscribers(
+        row.topicId,
+        scope,
+        PAGE
+      );
+      return {
+        ids: result.subscribers.map((s) => s.contactId),
+        total: result.total,
+      };
+    },
+    finds: (row) => ({ ids: [row.contactId], total: 1 }),
+    misses: { ids: [], total: 0 },
+  },
+
+  // topics
+  listTopicsWithCreator: {
+    read: async (scope) => ids(await topics.listTopicsWithCreator(scope)),
+    returns: (own) => [own.topicId],
+  },
+  findTopicWithCreator: {
+    call: async (row, scope) =>
+      idOf(await topics.findTopicWithCreator(row.topicId, scope)),
+    finds: (row) => row.topicId,
+    misses: null,
+  },
+  findTopic: {
+    call: async (row, scope) =>
+      idOf(await topics.findTopic(row.topicId, scope)),
+    finds: (row) => row.topicId,
+    misses: null,
+  },
+  findTopicBySlug: {
+    call: async (row, scope) => [
+      idOf(await topics.findTopicBySlug(row.topicSlug, scope)),
+      idOf(await topics.findTopicBySlug(row.topicSlug, scope, row.topicId)),
+    ],
+    finds: (row) => [row.topicId, null],
+    misses: [null, null],
+  },
+  updateTopicFields: {
+    call: (row, scope, client) =>
+      topics.updateTopicFields(row.topicId, scope, { name: "Changed" }, client),
+    finds: () => undefined,
+    misses: undefined,
+    changes: (row) => row.topicId,
+  },
+  deleteTopic: {
+    call: (row, scope, client) =>
+      topics.deleteTopic(row.topicId, scope, client),
+    finds: () => undefined,
+    misses: undefined,
+    changes: (row) => row.topicId,
+  },
+
   // broadcasts
+  hasBroadcastForSegment: {
+    call: (row, scope) =>
+      broadcasts.hasBroadcastForSegment(row.segmentId, scope, ["scheduled"]),
+    finds: () => true,
+    misses: false,
+  },
+  updateBroadcastFields: {
+    call: (row, scope, client) =>
+      broadcasts.updateBroadcastFields(
+        row.scheduledId,
+        scope,
+        { status: "processing" },
+        client
+      ),
+    finds: () => undefined,
+    misses: undefined,
+    changes: (row) => row.scheduledId,
+  },
   findBroadcast: {
     call: async (row, scope) =>
       idOf(await broadcasts.findBroadcast(row.draftId, scope)),
@@ -791,10 +915,14 @@ const NO_QUERY = "runs no query";
 
 const exempt: Record<string, string> = {
   insertContact: REQUIRED_FIELD,
+  insertContacts: REQUIRED_FIELD,
+  insertTopic: REQUIRED_FIELD,
   createBroadcast: REQUIRED_FIELD,
   insertDraftBroadcast: REQUIRED_FIELD,
   insertSegment: REQUIRED_FIELD,
 
+  findContactWithTenant:
+    "returns the row's tenant, so the caller can build the scope",
   sumInFlightBroadcastRecipients: "SES's sending limit is per AWS account",
   findBlockingBroadcasts: TEMPLATE_IN_USE,
   findBlockingWorkflows: TEMPLATE_IN_USE,
@@ -1050,6 +1178,16 @@ describe("a contact linked to another scope's topic", () => {
       );
       return found?.topics.map((t) => t.topic.name);
     },
+    listContactTopics: async (row, scope) => {
+      const found = await contactTopics.listContactTopics(row.contactId, scope);
+      return found.map((t) => t.topicName);
+    },
+    listContactsForExport: async (row, scope) => {
+      const found = await contacts.listContactsForExport(scope, {}, 50);
+      return found.contacts
+        .find((c) => c.id === row.contactId)
+        ?.topics.map((t) => t.topic.name);
+    },
     listContactsWithRelations: async (row, scope) => {
       const page = await contacts.listContactsWithRelations(scope, {}, PAGE);
       const found = page.contacts.find((c) => c.id === row.contactId);
@@ -1077,56 +1215,92 @@ describe("a contact linked to another scope's topic", () => {
     }
   );
 
-  const listByTopic = async (topicId: string, scope: TenantScope) => {
-    const page = await contacts.listContactsWithRelations(
-      scope,
-      {},
-      PAGE,
-      topicId
-    );
-    return { ids: ids(page.contacts), total: page.total };
+  it("listContactTopics returns nothing for another scope's contact, though its topic is in the scope", async () => {
+    const actual: Record<string, unknown> = {};
+    const expected: Record<string, unknown> = {};
+    for (const { label, scope, rows } of OWNERS) {
+      const linked = links.find((link) => link.topicId === rows.topicId);
+      actual[label] = await contactTopics.listContactTopics(
+        linked?.contactId ?? "",
+        scope
+      );
+      expected[label] = [];
+    }
+    expect(actual).toEqual(expected);
+  });
+
+  /** Take a topic id and return its contacts. */
+  const contactReads: Record<
+    string,
+    (
+      topicId: string,
+      scope: TenantScope
+    ) => Promise<{ ids: string[]; total: number }>
+  > = {
+    listTopicSubscribers: async (topicId, scope) => {
+      const { subscribers, total } = await contactTopics.listTopicSubscribers(
+        topicId,
+        scope,
+        { ...PAGE, status: "subscribed" }
+      );
+      return { ids: subscribers.map((s) => s.contactId), total };
+    },
+    listContactsForExport: async (topicId, scope) => {
+      const found = await contacts.listContactsForExport(
+        scope,
+        { topicId },
+        50
+      );
+      return { ids: ids(found.contacts), total: found.total };
+    },
+    listContactsWithRelations: async (topicId, scope) => {
+      const found = await contacts.listContactsWithRelations(
+        scope,
+        {},
+        PAGE,
+        topicId
+      );
+      return { ids: ids(found.contacts), total: found.total };
+    },
   };
 
-  it("the topic filter returns only the scope's subscribed contacts", async () => {
-    // Each topic also has an unsubscribed contact of its own scope, and a
-    // subscribed contact of another one.
-    const unsubscribed = OWNERS.map(({ rows }) => ({
-      contactId: rows.suppressedId,
-      topicId: rows.topicId,
-      status: "unsubscribed",
-    }));
-    await db.insert(contactTopic).values(unsubscribed);
+  it.each(Object.entries(contactReads))(
+    "%s returns only subscribed links whose contact and topic are both in its scope",
+    async (_name, read) => {
+      const unsubscribed = OWNERS.map(({ rows }) => ({
+        contactId: rows.suppressedId,
+        topicId: rows.topicId,
+        status: "unsubscribed",
+      }));
+      await db.insert(contactTopic).values(unsubscribed);
 
-    const actual: Record<string, unknown> = {};
-    const expected: Record<string, unknown> = {};
-    for (const { label, scope, rows } of OWNERS) {
-      actual[label] = await listByTopic(rows.topicId, scope);
-      expected[label] = { ids: [rows.contactId], total: 1 };
-    }
-    for (const { contactId, topicId } of unsubscribed) {
-      await db
-        .delete(contactTopic)
-        .where(
-          and(
-            eq(contactTopic.contactId, contactId),
-            eq(contactTopic.topicId, topicId)
-          )
-        );
-    }
+      const actual: Record<string, unknown> = {};
+      const expected: Record<string, unknown> = {};
+      for (const { label, scope, rows } of OWNERS) {
+        const linked = links.find((link) => link.contactId === rows.contactId);
+        actual[label] = {
+          ownTopic: await read(rows.topicId, scope),
+          linkedTopic: await read(linked?.topicId ?? "", scope),
+        };
+        expected[label] = {
+          ownTopic: { ids: [rows.contactId], total: 1 },
+          linkedTopic: { ids: [], total: 0 },
+        };
+      }
+      for (const { contactId, topicId } of unsubscribed) {
+        await db
+          .delete(contactTopic)
+          .where(
+            and(
+              eq(contactTopic.contactId, contactId),
+              eq(contactTopic.topicId, topicId)
+            )
+          );
+      }
 
-    expect(actual).toEqual(expected);
-  });
-
-  it("the topic filter with another scope's topic returns only the scope's contacts", async () => {
-    const actual: Record<string, unknown> = {};
-    const expected: Record<string, unknown> = {};
-    for (const { label, scope, rows } of OWNERS) {
-      const linked = links.find((link) => link.contactId === rows.contactId);
-      actual[label] = await listByTopic(linked?.topicId ?? "", scope);
-      expected[label] = { ids: [rows.contactId], total: 1 };
+      expect(actual).toEqual(expected);
     }
-    expect(actual).toEqual(expected);
-  });
+  );
 });
 
 describe("tenant scope", () => {

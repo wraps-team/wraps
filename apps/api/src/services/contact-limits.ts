@@ -35,6 +35,7 @@ export async function checkContactLimitForOrg(
   planId: string | null
 ): Promise<ContactLimitCheck> {
   const plan: PlanId = isPlanId(planId) ? planId : "free";
+  // All tenants: counts every contact of the organization.
   const [row] = await db
     .select({ count: count() })
     .from(contact)

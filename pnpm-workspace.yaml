@@ -184,7 +184,9 @@ allowBuilds:
 # message_send_org_recipient_lower_idx and the five composite *_org_tenant_fk
 # foreign keys, re-add the message_send_diagnostic primary key, and re-create
 # tenant_org_id_idx (which fails 42P07), although nothing changed. The patch
-# fixes all four in bin.cjs:
+# fixes all four in the copy of the queries that push runs (bin.cjs); 3 and 4
+# also in the copy that pull runs. api.js/api.mjs carry the same queries
+# unpatched, and nothing here imports drizzle-kit/api:
 #   1. an index column counts as an expression only when it is one
 #      (indkey entry 0), not whenever the index has any expression;
 #   2. constraint columns are read in key order (key_column_usage.ordinal_position);
