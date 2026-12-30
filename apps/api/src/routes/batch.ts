@@ -15,11 +15,9 @@ import {
   createBroadcast,
   db,
   eq,
-  fetchTopicsForSubscription,
   findAwsAccountForOrg,
   findBroadcast,
-  findSegment,
-  findTemplateForValidation,
+  findUnresolvedReference,
   getBroadcastClickBreakdown,
   listBroadcastRecipients,
   listBroadcasts,
@@ -224,47 +222,6 @@ function resolveSchedule(
   return { ok: true, scheduledFor, isScheduled: true };
 }
 
-/**
- * The body can name a segment, topic or template by id. Each id is stored on
- * the broadcast and read back at send time, so it must belong to the caller's
- * organization: an id from another org, or a deleted one, would otherwise be
- * accepted and produce a broadcast that targets nothing. Every lookup is
- * org-scoped, so a foreign id comes back empty and is reported as not found,
- * the same 404 the segments routes return. Returns the error message for the
- * first reference that does not resolve, or null when all of them do.
- */
-async function findUnresolvedReference(
-  body: { segmentId?: string; topicId?: string; templateId?: string },
-  organizationId: string
-): Promise<string | null> {
-  if (body.segmentId) {
-    const row = await findSegment(body.segmentId, organizationId);
-    if (!row) {
-      return "Segment not found";
-    }
-  }
-  if (body.topicId) {
-    // Org-scoped topic lookup by id; there is no single-row finder for topics.
-    const [row] = await fetchTopicsForSubscription(
-      [body.topicId],
-      organizationId
-    );
-    if (!row) {
-      return "Topic not found";
-    }
-  }
-  if (body.templateId) {
-    const row = await findTemplateForValidation(
-      body.templateId,
-      organizationId
-    );
-    if (!row) {
-      return "Template not found";
-    }
-  }
-  return null;
-}
-
 /** The fields an edit to a scheduled broadcast takes. */
 export const scheduledEditBodySchema = t.Object({
   channel: t.Optional(t.Union([t.Literal("email"), t.Literal("sms")])),
@@ -376,11 +333,11 @@ export async function editScheduledBroadcast(
   }
 
   const unresolved = await findUnresolvedReference(
-    {
-      segmentId: body.segmentId ?? undefined,
-      topicId: body.topicId ?? undefined,
-      templateId: body.templateId ?? undefined,
-    },
+    [
+      { kind: "segment", ids: [body.segmentId] },
+      { kind: "topic", ids: [body.topicId] },
+      { kind: "template", ids: [body.templateId] },
+    ],
     authContext.organizationId
   );
   if (unresolved) {
@@ -558,7 +515,11 @@ export const batchRoutes = createAuthenticatedRoutes("/v1/batch")
 
       // Reject foreign or unknown ids before anything is counted or written.
       const unresolved = await findUnresolvedReference(
-        body,
+        [
+          { kind: "segment", ids: [body.segmentId] },
+          { kind: "topic", ids: [body.topicId] },
+          { kind: "template", ids: [body.templateId] },
+        ],
         authContext.organizationId
       );
       if (unresolved) {
@@ -1082,7 +1043,11 @@ export const batchRoutes = createAuthenticatedRoutes("/v1/batch")
       }
 
       const unresolved = await findUnresolvedReference(
-        body,
+        [
+          { kind: "segment", ids: [body.segmentId] },
+          { kind: "topic", ids: [body.topicId] },
+          { kind: "template", ids: [body.templateId] },
+        ],
         authContext.organizationId
       );
       if (unresolved) {

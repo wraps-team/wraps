@@ -19,10 +19,8 @@ import {
   auditLog,
   db,
   eq,
-  fetchTopicsForSubscription,
   findAwsAccountForOrg,
-  findSegment,
-  findTemplateForValidation,
+  findUnresolvedReference,
   insertDraftBroadcast,
   user,
 } from "@wraps/db";
@@ -145,44 +143,6 @@ function resolveDraftSchedule(raw: string | undefined): ScheduleResult {
     return { ok: true, scheduledFor: null, isScheduled: false };
   }
   return { ok: true, scheduledFor, isScheduled: true };
-}
-
-/**
- * A segment, topic or template id stored on the draft must belong to the
- * caller's org. Every lookup is org-scoped, so a foreign id comes back empty
- * and is reported as not found. Returns the message for the first reference
- * that does not resolve, or null. Same checks as `findUnresolvedReference` in
- * batch.ts and batch-lifecycle.ts (not exported from either).
- */
-async function findUnresolvedReference(
-  body: { segmentId?: string; topicId?: string; templateId?: string },
-  organizationId: string
-): Promise<string | null> {
-  if (body.segmentId) {
-    const row = await findSegment(body.segmentId, organizationId);
-    if (!row) {
-      return "Segment not found";
-    }
-  }
-  if (body.topicId) {
-    const [row] = await fetchTopicsForSubscription(
-      [body.topicId],
-      organizationId
-    );
-    if (!row) {
-      return "Topic not found";
-    }
-  }
-  if (body.templateId) {
-    const row = await findTemplateForValidation(
-      body.templateId,
-      organizationId
-    );
-    if (!row) {
-      return "Template not found";
-    }
-  }
-  return null;
 }
 
 type DbTransaction = Parameters<Parameters<typeof db.transaction>[0]>[0];
@@ -315,11 +275,11 @@ export const batchDraftRoutes = createAuthenticatedRoutes("/v1/batch")
       }
 
       const unresolved = await findUnresolvedReference(
-        {
-          segmentId: body.recipientFilter?.segmentId,
-          topicId: body.recipientFilter?.topicId,
-          templateId: body.templateId,
-        },
+        [
+          { kind: "segment", ids: [body.recipientFilter?.segmentId] },
+          { kind: "topic", ids: [body.recipientFilter?.topicId] },
+          { kind: "template", ids: [body.templateId] },
+        ],
         orgId
       );
       if (unresolved) {

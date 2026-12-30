@@ -10,16 +10,15 @@ import {
   db,
   deleteDraftBroadcast,
   duplicateBroadcast,
-  fetchTopicsForSubscription,
   findAwsAccountForOrg,
   findBroadcast,
   findBroadcastStatus,
   findBroadcastWithMeta,
   findDraftBroadcast,
-  findSegment,
   findTemplateContent,
   findTemplateForValidation,
   findTemplateVariables,
+  findUnresolvedReference,
   getBroadcastSendOutcomes,
   getBroadcastSendOutcomesForBatches,
   getSampleBroadcastRecipients,
@@ -33,6 +32,7 @@ import {
   MAX_RECIPIENT_EXPORT_ROWS,
   type MessageSendStatus,
   messageSendStatusEnum,
+  type StoredReference,
   sumInFlightBroadcastRecipients,
   updateDraftBroadcast,
 } from "@wraps/db";
@@ -1241,41 +1241,14 @@ export const createBatchSend = orgAction(
   }
 );
 
-/**
- * Error for the first template, AWS account, topic or segment on a draft that
- * isn't the organization's own, or null. An empty id is an unfinished draft:
- * the form sends one until a topic or segment is picked.
- */
-async function findUnresolvedReference(
-  data: CreateDraftBatchInput,
-  organizationId: string
-): Promise<string | null> {
-  const { templateId, awsAccountId, recipientFilter } = data;
-  const topicId = recipientFilter?.topicId;
-  const segmentId = recipientFilter?.segmentId;
-
-  if (
-    templateId &&
-    !(await findTemplateForValidation(templateId, organizationId))
-  ) {
-    return "Template not found";
-  }
-  if (
-    awsAccountId &&
-    !(await findAwsAccountForOrg(awsAccountId, organizationId))
-  ) {
-    return "AWS account not found";
-  }
-  if (topicId) {
-    const [row] = await fetchTopicsForSubscription([topicId], organizationId);
-    if (!row) {
-      return "Topic not found";
-    }
-  }
-  if (segmentId && !(await findSegment(segmentId, organizationId))) {
-    return "Segment not found";
-  }
-  return null;
+/** The ids a draft stores, in the order their errors are reported. */
+function draftReferences(data: CreateDraftBatchInput): StoredReference[] {
+  return [
+    { kind: "template", ids: [data.templateId] },
+    { kind: "awsAccount", ids: [data.awsAccountId] },
+    { kind: "topic", ids: [data.recipientFilter?.topicId] },
+    { kind: "segment", ids: [data.recipientFilter?.segmentId] },
+  ];
 }
 
 /**
@@ -1308,7 +1281,10 @@ export const saveDraftBatchSend = orgAction(
       };
     }
 
-    const unresolved = await findUnresolvedReference(data, organizationId);
+    const unresolved = await findUnresolvedReference(
+      draftReferences(data),
+      organizationId
+    );
     if (unresolved) {
       return { success: false, error: unresolved };
     }
@@ -1477,7 +1453,10 @@ export const updateDraftBatchSend = orgAction(
       }
     }
 
-    const unresolved = await findUnresolvedReference(data, organizationId);
+    const unresolved = await findUnresolvedReference(
+      draftReferences(data),
+      organizationId
+    );
     if (unresolved) {
       return { success: false, error: unresolved };
     }

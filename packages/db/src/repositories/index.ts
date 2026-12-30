@@ -13,6 +13,7 @@ export * from "./message-metrics";
 export * from "./message-send-diagnostics";
 export * from "./message-sends";
 export * from "./notifications";
+export * from "./references";
 export * from "./segments";
 export * from "./ses-template-claims";
 export * from "./subscriptions";

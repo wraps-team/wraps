@@ -7,6 +7,7 @@ import {
   messageSend,
   organization,
   organizationExtension,
+  segment,
   subscription,
   template,
   user,
@@ -700,20 +701,27 @@ describe("Workflows Server Actions", () => {
       if (!createResult.success) {
         return;
       }
+      const segmentId = crypto.randomUUID();
+      await db.insert(segment).values({
+        id: segmentId,
+        organizationId: testOrganization.id,
+        name: "Trigger segment",
+        condition: { logic: "AND", groups: [] },
+      });
 
       const result = await updateWorkflow(
         createResult.workflow.id,
         testOrganization.id,
         {
           triggerType: "segment_entry",
-          triggerConfig: { segmentId: "seg-123" },
+          triggerConfig: { segmentId },
         }
       );
 
       expect(result.success).toBe(true);
       if (result.success) {
         expect(result.workflow.triggerType).toBe("segment_entry");
-        expect(result.workflow.triggerConfig).toEqual({ segmentId: "seg-123" });
+        expect(result.workflow.triggerConfig).toEqual({ segmentId });
       }
     });
 
@@ -739,7 +747,7 @@ describe("Workflows Server Actions", () => {
           type: "send_email",
           name: "Welcome",
           position: { x: 100, y: 200 },
-          config: { type: "send_email", templateId: "tmpl-1" },
+          config: { type: "send_email", templateId: testTemplate.id },
         },
       ];
 
@@ -803,7 +811,7 @@ describe("Workflows Server Actions", () => {
           type: "send_email",
           name: "Email",
           position: { x: 100, y: 100 },
-          config: { type: "send_email", templateId: "tmpl-1" },
+          config: { type: "send_email", templateId: testTemplate.id },
         },
       ];
 
@@ -1012,7 +1020,7 @@ describe("Workflows Server Actions", () => {
             type: "send_email",
             name: "Email",
             position: { x: 100, y: 200 },
-            config: { type: "send_email", templateId: "tmpl-1" },
+            config: { type: "send_email", templateId: testTemplate.id },
           },
         ],
         transitions: [
@@ -1073,7 +1081,7 @@ describe("Workflows Server Actions", () => {
             type: "send_email",
             name: "Email",
             position: { x: 100, y: 200 },
-            config: { type: "send_email", templateId: "tmpl-1" },
+            config: { type: "send_email", templateId: testTemplate.id },
           },
         ],
         transitions: [
@@ -1300,7 +1308,7 @@ describe("Workflows Server Actions", () => {
             type: "send_email",
             name: "Email",
             position: { x: 100, y: 200 },
-            config: { type: "send_email", templateId: "tmpl-1" },
+            config: { type: "send_email", templateId: testTemplate.id },
           },
         ],
         transitions: [
