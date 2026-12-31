@@ -141,4 +141,16 @@ describe("splitRepeats", () => {
     expect(kept.map((k) => k.row)).toEqual([1, 3, 4]);
     expect(duplicates[0].row).toBe(2);
   });
+
+  it("reports a phone written two ways as a repeat, showing the value as the file has it", () => {
+    const { kept, duplicates } = splitRepeats([
+      { phone: "+1 555 123 4567" },
+      { phone: " (1) 555-123-4567 " },
+    ]);
+
+    expect(kept).toHaveLength(1);
+    expect(duplicates).toEqual([
+      { row: 2, firstRow: 1, field: "phone", value: "(1) 555-123-4567" },
+    ]);
+  });
 });

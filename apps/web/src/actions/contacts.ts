@@ -14,6 +14,8 @@ import {
   findContactById,
   findContactByPhoneHash,
   findContactWithRelations,
+  hashContactValue,
+  hashPhone,
   type InsertContactData,
   insertContact,
   insertContactTopics,
@@ -36,7 +38,6 @@ import type {
   UpdateContactResult,
 } from "@/lib/contacts";
 import { checkContactLimit } from "@/lib/plan-limits";
-import { hashEmail, hashPhone } from "./shared/hash";
 import { orgAction } from "./shared/org-action";
 
 // Re-export types for convenience
@@ -356,7 +357,7 @@ export const createContact = orgAction(
       };
     }
 
-    const emailHashValue = email ? hashEmail(email) : null;
+    const emailHashValue = email ? hashContactValue(email) : null;
     const phoneHashValue = phone ? hashPhone(phone) : null;
 
     // Check for duplicate by email
@@ -528,7 +529,7 @@ export const updateContact = orgAction(
       }
 
       if (email) {
-        const emailHashValue = hashEmail(email);
+        const emailHashValue = hashContactValue(email);
 
         // Check for duplicate (excluding current contact)
         const duplicate = await findContactByEmailHash(
@@ -576,10 +577,12 @@ export const updateContact = orgAction(
         const phoneHashValue = hashPhone(phone);
 
         // Check for duplicate (excluding current contact)
-        const duplicate = await findContactByPhoneHash(
-          phoneHashValue,
-          ownScope(organizationId)
-        );
+        const duplicate = phoneHashValue
+          ? await findContactByPhoneHash(
+              phoneHashValue,
+              ownScope(organizationId)
+            )
+          : null;
         if (duplicate && duplicate.id !== contactId) {
           return {
             success: false,

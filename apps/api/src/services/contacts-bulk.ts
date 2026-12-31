@@ -14,7 +14,6 @@
  * Permission gating happens in the route (`requirePermission`), before this.
  */
 
-import { createHash } from "node:crypto";
 import { SESv2Client } from "@aws-sdk/client-sesv2";
 import { notifyUser } from "@wraps/auth/notify";
 import {
@@ -26,6 +25,8 @@ import {
   fetchTopicsForSubscription,
   findContactIdsByEmailHashes,
   findContactIdsByPhoneHashes,
+  hashContactValue,
+  hashPhone,
   insertContacts,
   insertContactTopics,
   listContactsForExport,
@@ -67,20 +68,6 @@ export type ServiceFailure = {
   status: 400 | 402 | 403 | 404 | 409 | 429;
   error: string;
 };
-
-// ───────────────────────────────────────────────────────────────────────────
-// Hashing: must match apps/web/src/actions/shared/hash.ts exactly, because
-// dedupe compares these hashes against rows the dashboard wrote.
-// ───────────────────────────────────────────────────────────────────────────
-
-function hashEmail(email: string): string {
-  return createHash("sha256").update(email.toLowerCase().trim()).digest("hex");
-}
-
-function hashPhone(phone: string): string {
-  const normalized = phone.replace(/\D/g, "");
-  return createHash("sha256").update(normalized).digest("hex");
-}
 
 function isValidEmail(email: string): boolean {
   return EMAIL_REGEX.test(email);
@@ -472,7 +459,7 @@ export async function importContactsForOrg(
           smsConsentedAt = new Date();
         }
 
-        const emailHash = email ? hashEmail(email) : null;
+        const emailHash = email ? hashContactValue(email) : null;
         const phoneHash = phone ? hashPhone(phone) : null;
 
         const firstEmailRow = emailHash

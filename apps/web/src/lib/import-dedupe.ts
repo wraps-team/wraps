@@ -10,7 +10,7 @@
  * at all.
  *
  * Normalization mirrors actions/import-contacts.ts: email lowercased and
- * trimmed, phone trimmed, empty treated as absent.
+ * trimmed, phone by its digits, empty treated as absent.
  */
 
 import type { ImportContactInput } from "@/actions/import-contacts";
@@ -33,7 +33,8 @@ function normalizeEmail(value: string | undefined): string | null {
 }
 
 function normalizePhone(value: string | undefined): string | null {
-  return value?.trim() || null;
+  const digits = value?.replace(/\D/g, "");
+  return digits ? digits : null;
 }
 
 /**
@@ -75,7 +76,7 @@ export function splitRepeats(contacts: ImportContactInput[]): DedupeResult {
         row,
         firstRow: firstPhoneRow,
         field: "phone",
-        value: phone as string,
+        value: contact.phone?.trim() as string,
       });
       continue;
     }

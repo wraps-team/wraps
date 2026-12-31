@@ -61,6 +61,19 @@ export function hashContactValue(value: string): string {
   return createHash("sha256").update(value.toLowerCase().trim()).digest("hex");
 }
 
+/**
+ * Hash of a phone number's digits, so every spelling of one number
+ * ("+1 555 123 4567", "1-555-123-4567") gives the same hash. Returns null when
+ * no digit is left: such values are not a number and must not collide.
+ */
+export function hashPhone(phone: string): string | null {
+  const digits = phone.replace(/\D/g, "");
+  if (!digits) {
+    return null;
+  }
+  return createHash("sha256").update(digits).digest("hex");
+}
+
 const UUID_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 

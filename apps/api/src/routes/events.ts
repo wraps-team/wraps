@@ -10,7 +10,6 @@
  * not email sends, which are never metered.
  */
 
-import { createHash } from "node:crypto";
 import {
   type contact,
   findContactByEmailHash,
@@ -24,6 +23,7 @@ import {
   findEventWorkflowsBatch,
   findWaitingExecutions,
   findWaitingExecutionsBatch,
+  hashContactValue,
   insertContact,
   insertContactEvent,
   insertContactEventsBatch,
@@ -31,11 +31,6 @@ import {
   touchContactLastActivity,
 } from "@wraps/db";
 import { t } from "elysia";
-
-// Hash email for deduplication
-function hashEmail(email: string): string {
-  return createHash("sha256").update(email.toLowerCase().trim()).digest("hex");
-}
 
 import { log } from "../lib/logger";
 import { requirePermission } from "../lib/require-permission";
@@ -145,7 +140,7 @@ export const eventsRoutes = createAuthenticatedRoutes("/v1/events")
       // Auto-create contact if missing and flag is set
       if (!contactRecord && createIfMissing && contactEmail) {
         const normalizedEmail = contactEmail.toLowerCase().trim();
-        const emailHash = hashEmail(normalizedEmail);
+        const emailHash = hashContactValue(normalizedEmail);
         const newContact = await insertContact({
           organizationId: auth.organizationId,
           tenantId: null,

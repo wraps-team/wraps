@@ -14,10 +14,10 @@
  *   CONTACT_COUNT - Number of contacts to create (default: 200)
  */
 
-import { createHash } from "node:crypto";
 import { neon } from "@neondatabase/serverless";
 import dotenv from "dotenv";
 import { drizzle } from "drizzle-orm/neon-http";
+import { hashContactValue, hashPhone } from "../src/repositories/contacts";
 // biome-ignore lint/performance/noNamespaceImport: drizzle relational query builder needs full schema
 import * as schema from "../src/schema";
 import type { EmailStatus, SmsStatus } from "../src/schema/contacts";
@@ -246,14 +246,6 @@ function growthDate(daysBack: number): Date {
   const t = Math.random() ** 1.8;
   const msBack = t * daysBack * 24 * 60 * 60 * 1000;
   return new Date(now.getTime() - msBack);
-}
-
-function hashEmail(email: string): string {
-  return createHash("sha256").update(email.toLowerCase()).digest("hex");
-}
-
-function hashPhone(phone: string): string {
-  return createHash("sha256").update(phone).digest("hex");
 }
 
 function randomPhone(): string {
@@ -505,7 +497,7 @@ async function main() {
 
         // Email
         email,
-        emailHash: email ? hashEmail(email) : null,
+        emailHash: email ? hashContactValue(email) : null,
         emailStatus: emailResult?.status ?? null,
         emailVerifiedAt: emailResult?.timestamps.emailVerifiedAt,
         emailUnsubscribedAt: emailResult?.timestamps.emailUnsubscribedAt,

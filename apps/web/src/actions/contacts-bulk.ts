@@ -4,13 +4,13 @@ import {
   bulkDeleteContacts as dbBulkDeleteContacts,
   findContactByEmailHash,
   findContactsByEmailHashes,
+  hashContactValue,
   insertContact,
   ownScope,
 } from "@wraps/db";
 import { trackContactsImported } from "@/lib/activation-tracking";
 import { checkContactLimit } from "@/lib/plan-limits";
 import { revalidateContacts } from "./contacts";
-import { hashEmail } from "./shared/hash";
 import { orgAction } from "./shared/org-action";
 
 /**
@@ -80,7 +80,7 @@ export const bulkCreateContactsFromEmails = orgAction(
         continue;
       }
 
-      const emailHashValue = hashEmail(email);
+      const emailHashValue = hashContactValue(email);
       const existing = await findContactByEmailHash(
         emailHashValue,
         ownScope(organizationId)
@@ -171,7 +171,7 @@ export const checkExistingContacts = orgAction(
 
     // Normalize emails and compute hashes
     const normalizedEmails = emails.map((e) => e.toLowerCase().trim());
-    const emailHashes = normalizedEmails.map((e) => hashEmail(e));
+    const emailHashes = normalizedEmails.map((e) => hashContactValue(e));
 
     // Find existing contacts by email hash
     const existingContacts = await findContactsByEmailHashes(

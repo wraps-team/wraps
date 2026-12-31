@@ -1839,6 +1839,7 @@ const exempt: Record<string, string> = {
   encodeCursor: NO_QUERY,
   decodeCursor: NO_QUERY,
   hashContactValue: NO_QUERY,
+  hashPhone: NO_QUERY,
   contactUniqueViolationField: NO_QUERY,
   isContactTopicConflict: NO_QUERY,
   detectContactIdType: NO_QUERY,
