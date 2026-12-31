@@ -633,15 +633,24 @@ const CLI_ERROR_SECTIONS: ErrorSection[] = [
     rows: [
       {
         code: "REPLY_SECRET_PARAMETER_MISSING",
-        message: "SSM parameter for <domain> was not created",
-        solution: "Run wraps email reply status to diagnose, or retry the init",
+        message:
+          "SSM parameter for <domain> was not created, or SSM parameter <name> not found",
+        solution:
+          "The signing secret isn't in SSM. Run the command the error prints: wraps email config creates a new secret, and wraps email reply init --domain <domain> finishes a setup that stopped partway. Reply addresses signed with a deleted secret stop verifying.",
       },
       {
         code: "REPLY_SECRET_UNMANAGED",
         message:
           "A reply-threading secret exists in SSM, but the email stack doesn't manage it",
         solution:
-          "The deploy stopped to protect a signing key that may be in use. The error prints the commands: save the value to a file, delete the parameter, deploy again, then put the value back.",
+          "The deploy stopped to protect a signing key that may be in use. A deploy takes over an existing secret, but it couldn't read this one. Allow ssm:GetParameter on it for the AWS identity that deploys (and kms:Decrypt if it uses your own KMS key; wraps-email-role and wraps-inbound-lambda-role need it too, because they read the secret later), then deploy again. If the identity already has the permission, the read failed for another reason, such as throttling: deploy again.",
+      },
+      {
+        code: "REPLY_SECRET_INVALID",
+        message:
+          "The SSM parameter <name> doesn't hold a reply-threading secret",
+        solution:
+          "The deploy stopped and left the parameter as it is. Find out what wrote the value first: the error prints a command that shows when it was changed and by whom. If the parameter held a signing key before, put that value back. Otherwise write a new key with wraps email reply rotate --domain <domain>, then deploy again. If wraps email reply init stopped here, run it again to finish the setup: it keeps the new key.",
       },
       {
         code: "REPLY_DOMAIN_NAME_CLASH",

@@ -1163,6 +1163,8 @@ if (email.inbox) {
 }
 ```
 
+Reply threading (`wraps email reply init --domain <domain>`, after inbound is set up) stores one signing secret per domain in SSM at `/wraps/email/reply-secret/{domain}`. The email SDK reads it when `send()` gets a `conversationId`, so the credentials your app sends with need `ssm:GetParameter` on `arn:aws:ssm:*:*:parameter/wraps/email/reply-secret/*`. `wraps-email-role` gets that permission from CLI v3.26.0 or later. If reply threading was enabled with an older CLI, update the CLI first, then run `wraps email config`: older versions delete existing signing secrets when they redeploy. A role or user you manage yourself needs the statement added by hand. Guide: https://wraps.dev/docs/guides/reply-threading
+
 ## Compare Wraps to Other Providers
 
 | Feature | Wraps | Resend | SendGrid | Postmark |

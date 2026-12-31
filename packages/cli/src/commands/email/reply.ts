@@ -135,12 +135,18 @@ function findInboundEntry(
   );
 }
 
+/**
+ * An entry that still has its `initialSecret` is an init that didn't finish
+ * (its deploy failed, for example), so `reply init` can run again for it.
+ */
 function isReplyEnabledFor(
   metadata: NonNullable<Awaited<ReturnType<typeof loadConnectionMetadata>>>,
   domain: string
 ): boolean {
   const rt = metadata.services.email?.config.replyThreading;
-  return Boolean(rt?.domains?.some((d) => d.domain === domain));
+  return Boolean(
+    rt?.domains?.some((d) => d.domain === domain && !d.initialSecret)
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -191,12 +197,16 @@ async function replyInitForSingleDomain(params: {
     domains: [],
   };
   const filtered = replyThreading.domains.filter((d) => d.domain !== domain);
-  filtered.push({
-    domain,
-    initialSecret,
+  // An unfinished init may have been rotated since: keep its key numbers, or a
+  // later rotation reuses one.
+  const pendingEntry: ReplyDomainEntry = {
     currentKid: 1,
     createdAt: new Date().toISOString(),
-  });
+    ...replyThreading.domains.find((d) => d.domain === domain),
+    domain,
+    initialSecret,
+  };
+  filtered.push(pendingEntry);
 
   emailConfig.replyThreading = {
     enabled: true,
@@ -232,18 +242,19 @@ async function replyInitForSingleDomain(params: {
     throw new WrapsError(
       `SSM parameter for ${domain} was not created`,
       "REPLY_SECRET_PARAMETER_MISSING",
-      `The Pulumi deploy completed but the SSM parameter ${ssmParameterName(domain)} was not found. Run:\n  wraps email reply status\nto diagnose, or retry the init.`,
+      // The stack's state still lists the parameter, so another init changes
+      // nothing. `email config` refreshes the state first.
+      `The deploy completed, but ${ssmParameterName(domain)} is not in SSM. It may have been deleted outside Wraps. Create it again:\n  wraps email config --region ${region}\n\nThen finish the setup:\n  wraps email reply init --domain ${domain} --region ${region}`,
       "https://wraps.dev/docs/guides/reply-threading"
     );
   }
 
   // Strip initialSecret; persist ARN/name.
+  const { initialSecret: _deployed, ...savedEntry } = pendingEntry;
   const finalEntry: ReplyDomainEntry = {
-    domain,
+    ...savedEntry,
     parameterArn: paramInfo.parameterArn,
     parameterName: paramInfo.parameterName,
-    currentKid: 1,
-    createdAt: filtered.find((d) => d.domain === domain)?.createdAt,
   };
   emailConfig.replyThreading = {
     enabled: true,
@@ -508,7 +519,11 @@ export async function replyInit(options: EmailReplyInitOptions): Promise<void> {
         "REPLY_DOMAIN_NAME_CLASH",
         `Their names differ only in dots and dashes, and the stack can hold one of them. ${
           enabledDomains.includes(clash)
-            ? `To use ${target} instead, first remove the other:\n  wraps email reply destroy --domain ${clash}`
+            ? `To use ${target} instead, first remove the other:\n  wraps email reply destroy --domain ${clash}${
+                options.all
+                  ? `\n\nOr keep ${clash} and enable the other inbound domains one at a time:\n  wraps email reply init --domain <domain>`
+                  : ""
+              }`
             : `Enable the one you need:\n  wraps email reply init --domain ${target}`
         }`,
         "https://wraps.dev/docs/guides/reply-threading"
@@ -705,6 +720,16 @@ export async function replyRotate(
     );
   }
 
+  // `inbound destroy` deletes the secrets and keeps the list of domains.
+  if (!metadata.services.email.config.inbound?.enabled) {
+    throw new WrapsError(
+      "Reply threading requires inbound email infrastructure",
+      "REPLY_REQUIRES_INBOUND",
+      `Set up inbound first:\n  wraps email inbound init --region ${region}`,
+      "https://wraps.dev/docs/guides/reply-threading"
+    );
+  }
+
   const rt = metadata.services.email.config.replyThreading;
   const entry = rt.domains.find((d) => d.domain === options.domain);
   if (!entry) {
@@ -718,13 +743,12 @@ export async function replyRotate(
 
   const parameterName = entry.parameterName || ssmParameterName(options.domain);
   const currentKid = entry.currentKid ?? 1;
-  const newKid = currentKid + 1;
 
   // Generate new secret.
   const newSecret = randomBytes(32).toString("base64");
 
   // Fetch the current parameter value to carry forward "current" → "previous".
-  await progress.execute("Reading current secret", async () => {
+  const written = await progress.execute("Reading current secret", async () => {
     const ssm = new SSMClient({ region });
     let currentValue = "";
     try {
@@ -743,7 +767,9 @@ export async function replyRotate(
         throw new WrapsError(
           `SSM parameter ${parameterName} not found`,
           "REPLY_SECRET_PARAMETER_MISSING",
-          `The signing secret for ${options.domain} has not been created yet. Run:\n  wraps email reply init --domain ${options.domain}`,
+          entry.initialSecret
+            ? `Reply threading for ${options.domain} is not set up completely. Finish it:\n  wraps email reply init --domain ${options.domain} --region ${region}`
+            : `The signing secret for ${options.domain} is gone. Create a new one:\n  wraps email config --region ${region}\n\nReply addresses signed with the old secret stop verifying. The new secret is ready to use, so you don't need to rotate it.`,
           "https://wraps.dev/docs/guides/reply-threading"
         );
       }
@@ -754,16 +780,18 @@ export async function replyRotate(
     let previousKid: number | undefined;
     try {
       const parsed = JSON.parse(currentValue) as {
-        kid: number;
-        current: string;
-        previous?: string;
-      };
-      previousSecret = parsed.current;
-      previousKid = parsed.kid;
+        kid?: unknown;
+        current?: unknown;
+      } | null;
+      // Any other value holds no key to keep.
+      if (typeof parsed?.current === "string" && parsed.current !== "") {
+        previousSecret = parsed.current;
+        previousKid = typeof parsed.kid === "number" ? parsed.kid : undefined;
+      }
     } catch (err) {
-      // JSON.parse failure on stored SSM value is a non-actionable edge case —
-      // we write a fresh blob regardless. Re-throw anything that isn't a parse
-      // error so unexpected failures don't get silently swallowed.
+      // A stored value that isn't JSON holds no key to keep, so we write a
+      // fresh blob. Re-throw anything that isn't a parse error so unexpected
+      // failures don't get silently swallowed.
       if (!(err instanceof SyntaxError)) {
         throw err;
       }
@@ -771,11 +799,13 @@ export async function replyRotate(
       previousKid = undefined;
     }
 
+    // The stored key can be ahead of the metadata (a value put back by hand).
+    // Two keys with one kid would make the Lambda reject the new one.
+    const newKid = Math.max(currentKid, previousKid ?? 0) + 1;
     const newValue = JSON.stringify({
       kid: newKid,
       current: newSecret,
-      ...(previousSecret ? { previous: previousSecret } : {}),
-      ...(previousKid !== undefined ? { previousKid } : {}),
+      ...(previousSecret ? { previous: previousSecret, previousKid } : {}),
     });
 
     await ssm.send(
@@ -786,14 +816,17 @@ export async function replyRotate(
         Overwrite: true,
       })
     );
+    return {
+      currentKid: newKid,
+      previousKid: previousSecret ? (previousKid ?? currentKid) : undefined,
+    };
   });
 
   // Update metadata.
   const now = new Date().toISOString();
   const updated: ReplyDomainEntry = {
     ...entry,
-    previousKid: currentKid,
-    currentKid: newKid,
+    ...written,
     rotatedAt: now,
   };
   metadata.services.email.config.replyThreading = {
@@ -806,8 +839,7 @@ export async function replyRotate(
   if (isJsonMode()) {
     jsonSuccess("email.reply.rotate", {
       domain: options.domain,
-      currentKid: newKid,
-      previousKid: currentKid,
+      ...written,
       rotatedAt: now,
     });
     return;
@@ -1157,7 +1189,7 @@ export async function replyDestroy(
   // Confirm (skip in JSON mode, --force, or --preview).
   if (!(options.force || options.preview || isJsonMode())) {
     const confirmed = await clack.confirm({
-      message: `Remove reply threading for ${targets.join(", ")}?`,
+      message: `Remove reply threading for ${targets.join(", ")}? This deletes the signing key. Reply addresses already sent stop verifying for good.`,
       initialValue: false,
     });
     if (clack.isCancel(confirmed) || !confirmed) {

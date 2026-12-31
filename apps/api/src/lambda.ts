@@ -27,6 +27,19 @@ import { getPostHogClient } from "./lib/posthog";
 /** PostHog may retry for ~49 s when down; telemetry gets at most this long per response. */
 const POSTHOG_FLUSH_BUDGET_MS = 500;
 
+const ABOVE_LATIN1 = /[\u0100-\uffff]/;
+
+/**
+ * API Gateway hands us decoded header strings, but `Headers` only takes
+ * characters up to U+00FF and throws on the rest. Write such a value as its
+ * UTF-8 bytes, one character per byte.
+ */
+function toHeaderValue(value: string): string {
+  return ABOVE_LATIN1.test(value)
+    ? Buffer.from(value, "utf8").toString("latin1")
+    : value;
+}
+
 async function flushPostHogWithin(ms: number): Promise<void> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
@@ -62,7 +75,7 @@ export const handler = wrapHandler(async function handler(
     const filteredHeaders: Record<string, string> = {};
     for (const [key, value] of Object.entries(httpEvent.headers)) {
       if (value !== undefined) {
-        filteredHeaders[key] = value;
+        filteredHeaders[key] = toHeaderValue(value);
       }
     }
 

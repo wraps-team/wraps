@@ -5,6 +5,7 @@ import { join } from "node:path";
 import * as clack from "@clack/prompts";
 import pc from "picocolors";
 import { trackCommand } from "../../../telemetry/events.js";
+import { tailwindVariantsPlugin } from "../../../utils/email/tailwind-variants.js";
 import {
   discoverTemplates,
   findCliNodeModules,
@@ -152,6 +153,10 @@ export async function templatesPush(options: TemplatesPushOptions) {
   const unchanged: string[] = [];
   const compileErrors: Array<{ slug: string; error: string }> = [];
   const dashboardConfigured = checkApiTarget(target).ok;
+  let tailwindWarning: string | undefined;
+  const tailwind = tailwindVariantsPlugin((message) => {
+    tailwindWarning = message;
+  });
 
   for (const file of templateFiles) {
     const slug = file.replace(/\.tsx?$/, "");
@@ -186,7 +191,8 @@ export async function templatesPush(options: TemplatesPushOptions) {
         slug,
         source,
         sourceHash,
-        wrapsDir
+        wrapsDir,
+        tailwind
       );
       compiled.push({
         ...result,
@@ -200,6 +206,11 @@ export async function templatesPush(options: TemplatesPushOptions) {
       compileErrors.push({ slug, error: errMsg });
       progress.fail(`Failed to compile ${pc.cyan(slug)}: ${errMsg}`);
     }
+  }
+
+  // After the loop, so it never lands in the middle of a spinner.
+  if (tailwindWarning && !isJsonMode()) {
+    clack.log.warn(tailwindWarning);
   }
 
   // Library files are compared and uploaded whether or not any template
@@ -561,7 +572,8 @@ async function compileTemplate(
   slug: string,
   source: string,
   sourceHash: string,
-  wrapsDir: string
+  wrapsDir: string,
+  tailwind: import("esbuild").Plugin
 ): Promise<CompiledTemplate> {
   const { build } = await import("esbuild");
 
@@ -579,6 +591,7 @@ async function compileTemplate(
     target: "node24",
     jsx: "automatic",
     nodePaths: cliNodeModules,
+    plugins: [tailwind],
     // Provide require() for CJS dependencies bundled into ESM output
     banner: {
       js: 'import { createRequire as __createRequire } from "node:module";\nconst require = __createRequire(import.meta.url);\n',

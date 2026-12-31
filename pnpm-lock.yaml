@@ -1336,6 +1336,9 @@ importers:
         specifier: ^11.1.1
         version: 11.1.1
     devDependencies:
+      '@react-email/tailwind':
+        specifier: 2.0.7
+        version: 2.0.7(patch_hash=6c7f56a9a7a520f666144e19a3d66587cce8522554e9502c6bee788341138cb0)(@react-email/body@0.3.0(react@19.2.8))(@react-email/button@0.2.1(react@19.2.8))(@react-email/code-block@0.2.1(react@19.2.8))(@react-email/code-inline@0.0.6(react@19.2.8))(@react-email/container@0.0.16(react@19.2.8))(@react-email/heading@0.0.16(react@19.2.8))(@react-email/hr@0.0.12(react@19.2.8))(@react-email/img@0.0.12(react@19.2.8))(@react-email/link@0.0.13(react@19.2.8))(@react-email/preview@0.0.14(react@19.2.8))(@react-email/text@0.1.6(react@19.2.8))(react@19.2.8)
       '@types/express':
         specifier: ^4.17.23
         version: 4.17.25

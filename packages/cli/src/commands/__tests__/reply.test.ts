@@ -18,6 +18,7 @@ import {
   replyDecode,
   replyDestroy,
   replyInit,
+  replyRotate,
 } from "../email/reply.js";
 
 const ssmMock = mockClient(SSMClient);
@@ -406,6 +407,13 @@ describe("replyInit", () => {
       command: "wraps email reply destroy --domain my-app.foo.com",
     },
     {
+      label: "an enabled domain, with --all",
+      options: { all: true, yes: true },
+      enabled: ["my-app.foo.com"],
+      command:
+        "Or keep my-app.foo.com and enable the other inbound domains one at a time:\n  wraps email reply init --domain <domain>",
+    },
+    {
       label: "another target of --all",
       options: { all: true, yes: true },
       enabled: [],
@@ -509,6 +517,149 @@ describe("replyInit", () => {
     );
     expect(salesEntry).toBeDefined();
     expect(salesEntry.initialSecret).toBeUndefined();
+  });
+
+  describe("continues an init that didn't finish", () => {
+    // biome-ignore lint/suspicious/noExplicitAny: replyThreading isn't on the fixture's type
+    type Entry = Record<string, any>;
+
+    /** Metadata on disk: what a command saves is what the next one loads. */
+    async function metadataOnDisk(entries: Entry[], parents: string[]) {
+      const { loadConnectionMetadata, saveConnectionMetadata } = await import(
+        "../../utils/shared/metadata.js"
+      );
+      let disk = JSON.stringify(
+        cloneMetadata((m) => {
+          // biome-ignore lint/suspicious/noExplicitAny: test setup
+          (m.services.email as any).dnsProvider = "cloudflare";
+          m.services.email.config.inboundDomains = parents.map((domain) => ({
+            subdomain: "inbound",
+            receivingDomain: domain,
+            parentDomain: domain,
+            addedAt: "2024-01-01T00:00:00.000Z",
+          }));
+          // biome-ignore lint/suspicious/noExplicitAny: test setup
+          (m.services.email.config as any).replyThreading = {
+            enabled: entries.length > 0,
+            domains: entries,
+          };
+        })
+      );
+      vi.mocked(loadConnectionMetadata).mockImplementation(async () =>
+        JSON.parse(disk)
+      );
+      vi.mocked(saveConnectionMetadata).mockImplementation(async (m) => {
+        disk = JSON.stringify(m);
+      });
+      return (domain: string): Entry | undefined =>
+        JSON.parse(disk).services.email.config.replyThreading.domains.find(
+          (d: Entry) => d.domain === domain
+        );
+    }
+
+    const FINISHED = {
+      domain: "sales.foo.com",
+      parameterName: "/wraps/email/reply-secret/sales.foo.com",
+      currentKid: 1,
+      createdAt: "2024-01-02T00:00:00.000Z",
+    };
+    const UNFINISHED = {
+      domain: "support.foo.com",
+      initialSecret: "AAAA",
+      currentKid: 1,
+      createdAt: "2024-01-02T00:00:00.000Z",
+    };
+
+    it("a second run after a failed deploy deploys, adds the receipt rule and DNS, and drops initialSecret", async () => {
+      const { addDomainToReceiptRule } = await import(
+        "../../utils/email/receipt-rules.js"
+      );
+      const { createInboundDNSRecordsForProvider } = await import(
+        "../../utils/dns/index.js"
+      );
+      const entryOf = await metadataOnDisk([], ["support.foo.com"]);
+      const run = () => replyInit({ domain: "support.foo.com", yes: true });
+
+      deployHooks.deploy = vi
+        .fn()
+        .mockRejectedValueOnce(new Error("pulumi up failed"))
+        .mockResolvedValue(undefined);
+      await expect(run()).rejects.toThrow("pulumi up failed");
+      expect(entryOf("support.foo.com")?.initialSecret).toBeDefined();
+      expect(vi.mocked(addDomainToReceiptRule)).not.toHaveBeenCalled();
+
+      await run();
+      expect(deployHooks.deploy).toHaveBeenCalledTimes(2);
+      expect(vi.mocked(addDomainToReceiptRule).mock.calls[0][2]).toBe(
+        "r.mail.support.foo.com"
+      );
+      expect(
+        vi.mocked(createInboundDNSRecordsForProvider).mock.calls[0]
+      ).toContain("r.mail.support.foo.com");
+      expect(entryOf("support.foo.com")).not.toHaveProperty("initialSecret");
+      expect(entryOf("support.foo.com")?.parameterArn).toBeDefined();
+
+      await expect(run()).rejects.toMatchObject({
+        code: "REPLY_ALREADY_ENABLED",
+      });
+    });
+
+    it("--all picks up the unfinished domain and skips the finished one", async () => {
+      const entryOf = await metadataOnDisk(
+        [FINISHED, UNFINISHED],
+        ["sales.foo.com", "support.foo.com"]
+      );
+
+      await replyInit({ all: true, yes: true });
+
+      expect(deployHooks.deploy).toHaveBeenCalledTimes(1);
+      expect(entryOf("support.foo.com")).not.toHaveProperty("initialSecret");
+      expect(entryOf("sales.foo.com")).toEqual(FINISHED);
+    });
+
+    it("keeps the key numbers and dates of an entry that was rotated in between", async () => {
+      const rotated = {
+        currentKid: 3,
+        previousKid: 2,
+        rotatedAt: "2024-02-01T00:00:00.000Z",
+        createdAt: UNFINISHED.createdAt,
+      };
+      const entryOf = await metadataOnDisk(
+        [{ ...UNFINISHED, ...rotated }],
+        ["support.foo.com"]
+      );
+      let atDeploy: Entry | undefined;
+      deployHooks.deploy = vi.fn().mockImplementation(async () => {
+        atDeploy = entryOf("support.foo.com");
+      });
+
+      await replyInit({ domain: "support.foo.com", yes: true });
+
+      expect(atDeploy).toMatchObject(rotated);
+      expect(entryOf("support.foo.com")).toMatchObject(rotated);
+      expect(entryOf("support.foo.com")).not.toHaveProperty("initialSecret");
+    });
+
+    it("the deploy succeeds but the secret isn't in SSM: says to run email config, then the init again", async () => {
+      const entryOf = await metadataOnDisk([], ["support.foo.com"]);
+      ssmMock
+        .on(GetParameterCommand)
+        .rejects(
+          Object.assign(new Error("gone"), { name: "ParameterNotFound" })
+        );
+
+      const error = await replyInit({
+        domain: "support.foo.com",
+        yes: true,
+      }).catch((e) => e);
+
+      expect(error.code).toBe("REPLY_SECRET_PARAMETER_MISSING");
+      expect(error.suggestion).toMatch(
+        /wraps email config --region us-east-1[\s\S]*wraps email reply init --domain support\.foo\.com --region us-east-1/
+      );
+      // Still unfinished, so the second init isn't refused.
+      expect(entryOf("support.foo.com")?.initialSecret).toBeDefined();
+    });
   });
 
   it("noops with a friendly message when --all and everything is already enabled", async () => {
@@ -968,6 +1119,189 @@ describe("replyInit", () => {
   });
 });
 
+describe("replyRotate", () => {
+  const DOMAIN = "support.foo.com";
+  let consoleLogSpy: ReturnType<typeof vi.spyOn>;
+
+  beforeEach(() => {
+    ssmMock.reset();
+    vi.clearAllMocks();
+    ssmMock.on(PutParameterCommand).resolves({ Version: 2 });
+    consoleLogSpy = vi.spyOn(console, "log").mockImplementation(() => {});
+  });
+
+  afterEach(() => {
+    setJsonMode(false);
+    consoleLogSpy.mockRestore();
+  });
+
+  async function withEntry(entry: Record<string, unknown>) {
+    const { loadConnectionMetadata } = await import(
+      "../../utils/shared/metadata.js"
+    );
+    vi.mocked(loadConnectionMetadata).mockResolvedValue(
+      cloneMetadata((m) => {
+        // biome-ignore lint/suspicious/noExplicitAny: test setup
+        (m.services.email.config as any).replyThreading = {
+          enabled: true,
+          domains: [{ domain: DOMAIN, ...entry }],
+        };
+      })
+    );
+  }
+
+  it.each([
+    { name: "the same number", metadata: 1, stored: 1, kid: 2, previous: 1 },
+    {
+      name: "the stored key ahead",
+      metadata: 1,
+      stored: 2,
+      kid: 3,
+      previous: 2,
+    },
+    { name: "the metadata ahead", metadata: 3, stored: 1, kid: 4, previous: 1 },
+  ])(
+    "$name: writes, saves and reports kid $kid with previous kid $previous",
+    async ({ metadata, stored, kid, previous }) => {
+      const { saveConnectionMetadata } = await import(
+        "../../utils/shared/metadata.js"
+      );
+      await withEntry({ currentKid: metadata });
+      ssmMock.on(GetParameterCommand).resolves({
+        Parameter: { Value: JSON.stringify({ kid: stored, current: "AAAA" }) },
+      });
+
+      setJsonMode(true);
+      await replyRotate({ domain: DOMAIN });
+
+      const written = JSON.parse(
+        ssmMock.commandCalls(PutParameterCommand)[0].args[0].input
+          .Value as string
+      );
+      expect(written).toMatchObject({
+        kid,
+        previous: "AAAA",
+        previousKid: previous,
+      });
+      const numbers = { currentKid: kid, previousKid: previous };
+      expect(
+        vi.mocked(saveConnectionMetadata).mock.calls[0][0].services.email
+          ?.config.replyThreading?.domains[0]
+      ).toMatchObject(numbers);
+      expect(
+        JSON.parse(consoleLogSpy.mock.calls[0][0] as string).data
+      ).toMatchObject(numbers);
+    }
+  );
+
+  it.each(["not json", "null", '{"kid":1}', '{"kid":1,"current":7}'])(
+    "stored value %s: names no previous key in SSM, the metadata or the output",
+    async (Value) => {
+      const { saveConnectionMetadata } = await import(
+        "../../utils/shared/metadata.js"
+      );
+      await withEntry({ currentKid: 3, previousKid: 2 });
+      ssmMock.on(GetParameterCommand).resolves({ Parameter: { Value } });
+
+      setJsonMode(true);
+      await replyRotate({ domain: DOMAIN });
+
+      const written = JSON.parse(
+        ssmMock.commandCalls(PutParameterCommand)[0].args[0].input
+          .Value as string
+      );
+      const saved = vi.mocked(saveConnectionMetadata).mock.calls[0][0].services
+        .email?.config.replyThreading?.domains[0];
+      const output = JSON.parse(consoleLogSpy.mock.calls[0][0] as string).data;
+      expect([written.kid, saved?.currentKid, output.currentKid]).toEqual([
+        4, 4, 4,
+      ]);
+      expect(written.previous).toBeUndefined();
+      for (const place of [written, saved, output]) {
+        expect(place.previousKid).toBeUndefined();
+      }
+    }
+  );
+
+  it("a stored key with a text kid: the new number isn't NaN", async () => {
+    const { saveConnectionMetadata } = await import(
+      "../../utils/shared/metadata.js"
+    );
+    await withEntry({ currentKid: 3 });
+    ssmMock.on(GetParameterCommand).resolves({
+      Parameter: { Value: JSON.stringify({ kid: "two", current: "AAAA" }) },
+    });
+
+    setJsonMode(true);
+    await replyRotate({ domain: DOMAIN });
+
+    const written = JSON.parse(
+      ssmMock.commandCalls(PutParameterCommand)[0].args[0].input.Value as string
+    );
+    expect(written).toMatchObject({ kid: 4, previous: "AAAA" });
+    expect(
+      vi.mocked(saveConnectionMetadata).mock.calls[0][0].services.email?.config
+        .replyThreading?.domains[0]
+    ).toMatchObject({ currentKid: 4, previousKid: 3 });
+  });
+
+  it("without inbound, says to set it up and writes nothing", async () => {
+    const { loadConnectionMetadata } = await import(
+      "../../utils/shared/metadata.js"
+    );
+    vi.mocked(loadConnectionMetadata).mockResolvedValue(
+      cloneMetadata((m) => {
+        // biome-ignore lint/suspicious/noExplicitAny: test setup
+        const config = m.services.email.config as any;
+        // What `inbound destroy` leaves behind.
+        config.inbound = undefined;
+        config.replyThreading = {
+          enabled: true,
+          domains: [{ domain: DOMAIN, currentKid: 1 }],
+        };
+      })
+    );
+    ssmMock
+      .on(GetParameterCommand)
+      .rejects(Object.assign(new Error("gone"), { name: "ParameterNotFound" }));
+
+    const error = await replyRotate({ domain: DOMAIN }).catch((e) => e);
+
+    expect(error.code).toBe("REPLY_REQUIRES_INBOUND");
+    expect(error.suggestion).toContain(
+      "wraps email inbound init --region us-east-1"
+    );
+    expect(ssmMock.commandCalls(PutParameterCommand)).toHaveLength(0);
+  });
+
+  it.each([
+    {
+      name: "finished domain: email config, because reply init refuses it",
+      entry: { currentKid: 1 },
+      run: "wraps email config --region us-east-1",
+      notRun: "reply init",
+    },
+    {
+      name: "unfinished init: reply init",
+      entry: { currentKid: 1, initialSecret: "AAAA" },
+      run: `wraps email reply init --domain ${DOMAIN} --region us-east-1`,
+      notRun: "email config",
+    },
+  ])("secret missing in SSM, $name", async ({ entry, run, notRun }) => {
+    await withEntry(entry);
+    ssmMock
+      .on(GetParameterCommand)
+      .rejects(Object.assign(new Error("gone"), { name: "ParameterNotFound" }));
+
+    const error = await replyRotate({ domain: DOMAIN }).catch((e) => e);
+
+    expect(error.code).toBe("REPLY_SECRET_PARAMETER_MISSING");
+    expect(error.suggestion).toContain(run);
+    expect(error.suggestion).not.toContain(notRun);
+    expect(ssmMock.commandCalls(PutParameterCommand)).toHaveLength(0);
+  });
+});
+
 describe("replyDestroy", () => {
   let exitSpy: ReturnType<typeof vi.spyOn>;
   let consoleLogSpy: ReturnType<typeof vi.spyOn>;
@@ -1113,6 +1447,40 @@ describe("replyDestroy", () => {
     const saved = vi.mocked(saveConnectionMetadata).mock.calls[0][0];
     expect(Date.parse(saved.timestamp)).toBeGreaterThan(
       Date.parse(baseMetadata.timestamp)
+    );
+  });
+
+  it("tells the user at the prompt that the signing key is deleted", async () => {
+    const { loadConnectionMetadata } = await import(
+      "../../utils/shared/metadata.js"
+    );
+    const clack = await import("@clack/prompts");
+    vi.mocked(loadConnectionMetadata).mockResolvedValue(
+      cloneMetadata((m) => {
+        // biome-ignore lint/suspicious/noExplicitAny: test setup
+        (m.services.email.config as any).replyThreading = {
+          enabled: true,
+          domains: [
+            {
+              domain: "support.foo.com",
+              parameterName: "/wraps/email/reply-secret/support.foo.com",
+              currentKid: 1,
+              createdAt: "2024-01-02T00:00:00.000Z",
+            },
+          ],
+        };
+      })
+    );
+    vi.mocked(clack.confirm).mockResolvedValueOnce(false);
+
+    await replyDestroy({ domain: "support.foo.com" });
+
+    expect(vi.mocked(clack.confirm)).toHaveBeenCalledWith(
+      expect.objectContaining({
+        message: expect.stringContaining(
+          "This deletes the signing key. Reply addresses already sent stop verifying for good."
+        ),
+      })
     );
   });
 
