@@ -649,6 +649,17 @@ const scoped: Record<string, PerScope | PerValue> = {
       ids(await contacts.searchContacts(scope, suffix, PAGE.pageSize, client)),
     returns: bothContacts,
   },
+  findAnyContactId: {
+    // Which of the two it is depends on the database.
+    read: async (scope) => {
+      const id = await contacts.findAnyContactId(scope);
+      const owner = OWNERS.find(({ rows }) =>
+        bothContacts(rows).includes(id ?? "")
+      );
+      return owner?.rows.name;
+    },
+    returns: (own) => own.name,
+  },
   // contact-topics
   listContactTopics: {
     call: async (row, scope) => {

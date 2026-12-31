@@ -1027,6 +1027,19 @@ export async function searchContacts(
     .limit(limit);
 }
 
+/** The id of any contact in the scope, whatever its status, or `null`. */
+export async function findAnyContactId(
+  scope: TenantScope,
+  dbClient: DbClient = db
+): Promise<string | null> {
+  const [row] = await dbClient
+    .select({ id: contact.id })
+    .from(contact)
+    .where(inScope(contact, scope))
+    .limit(1);
+  return row?.id ?? null;
+}
+
 /**
  * The scope's contacts that match the filters, newest first, at most `limit`
  * of them. `total` counts every match.
