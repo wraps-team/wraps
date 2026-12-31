@@ -56,8 +56,9 @@ export function inScope(
 }
 
 /**
- * The scope of a `contact_event` or `workflow_execution` row, which has no
- * `tenant_id` of its own: the scope of its contact. The query keeps its own
+ * The scope of a `contact_event` or `workflow_execution` row, or of a
+ * `message_send` row that is read for one contact. They have no `tenant_id` of
+ * their own: their scope is their contact's. The query keeps its own
  * `organization_id` condition as well.
  *
  * A query that already joins `contact` can put `inScope(contact, scope)` in the

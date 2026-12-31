@@ -168,6 +168,9 @@ export async function getEmailLogByMessageId(
 /**
  * The contact's emails and SMS, newest first, each with the name of its
  * broadcast. Nothing for a contact outside the scope.
+ *
+ * A send's scope is its contact's. The scope of the broadcast it names isn't
+ * checked, because a broadcast only sends to contacts of its own scope.
  */
 export async function listContactSends(
   contactId: string,

@@ -61,8 +61,10 @@ NULL is the organization's own row, a value belongs to one of its tenants. A que
 of them takes a `TenantScope` (`src/tenant-scope.ts`) and puts `inScope(table, scope)` in
 its WHERE, which adds both conditions. `contact_event` and `workflow_execution` have no
 `tenant_id`: keep their own `organization_id` condition and add `contactInScope(...)`, or
-`inScope(contact, scope)` in a join on `contact`. Use `contactInScope` in `db.select()`
-queries, not in a `db.query` where: Drizzle rewrites every column there to the queried table.
+`inScope(contact, scope)` in a join on `contact`. The same goes for `message_send` when it is
+read for one contact. For one contact, pass its id instead of the column. Use `contactInScope`
+in `db.select()` queries, not in a `db.query` where: Drizzle rewrites every column there to the
+queried table.
 A list of one workflow's executions instead joins the contact by id alone, checks its scope in
 the selected columns, and adds `exists (select 1 from workflow where id = $workflowId and
 <inScope(workflow, scope)>)`, which names no column of the outer query, so Postgres evaluates

@@ -305,6 +305,9 @@ export async function listRecentWorkflowExecutions(
 /**
  * The contact's runs of every workflow, newest first, each with its workflow's
  * name and trigger. Nothing for a contact outside the scope.
+ *
+ * A run's scope is its contact's. The scope of the workflow it names isn't
+ * checked, because a run only starts with a contact of the workflow's scope.
  */
 export async function listContactWorkflowExecutions(
   contactId: string,
