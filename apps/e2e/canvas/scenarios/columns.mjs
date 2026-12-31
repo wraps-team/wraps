@@ -1,5 +1,5 @@
 // The grips on the edges between a Row's columns: what a drag writes and shows, which Rows have them, and how they sit
-// with the padding grips and the keyboard.
+// with the padding grips and the keyboard. And the Row's "Stack on phones" switch, which the two preview widths show.
 
 import { runCases } from "../lib/cases.mjs";
 import { check } from "../lib/checks.mjs";
@@ -111,9 +111,9 @@ async function up(locator = grips()) {
   return there;
 }
 
-async function fresh(name) {
+async function fresh(name, fixtureName = "columns-tailwind", block = "intro") {
   const id = await createTemplate(scenario, {
-    fixtureName: "columns-tailwind",
+    fixtureName,
     name: `Columns ${name} ${ENGINE} ${Date.now().toString(36)}`,
     subject: "Columns",
   });
@@ -125,7 +125,7 @@ async function fresh(name) {
     .getByRole("treeitem", { name: "Html", exact: true })
     .waitFor({ timeout: 120_000 });
   await inCanvas(() =>
-    canvas.getByText("intro", { exact: true }).waitFor({ timeout: 60_000 })
+    canvas.getByText(block, { exact: true }).waitFor({ timeout: 60_000 })
   );
   await sleep(2000);
   ops.length = 0;
@@ -271,6 +271,29 @@ async function undone(name, before, reselect) {
 }
 
 const widthField = (i) => page.getByLabel(`Column ${i} width`);
+const stackSwitch = () => page.getByRole("switch", { name: "Stack on phones" });
+/** Each cell under the one before it, and as wide. */
+const stacked = (list) =>
+  list.every(
+    (c, i) =>
+      i === 0 ||
+      (c.y >= list[i - 1].y + list[i - 1].height - 1 &&
+        Math.abs(c.x - list[0].x) <= 1 &&
+        Math.abs(c.width - list[0].width) <= 1)
+  );
+const sideBySide = (list) =>
+  list.every(
+    (c, i) =>
+      i === 0 ||
+      (c.x >= rightOf(list[i - 1]) - 1 && Math.abs(c.y - list[0].y) <= 1)
+  );
+const boxes = (list) =>
+  list
+    .map(
+      (c) =>
+        `${c.width.toFixed(0)}x${c.height.toFixed(0)}@${c.x.toFixed(0)},${c.y.toFixed(0)}`
+    )
+    .join(" ");
 const inside = (box, frame) =>
   box.x >= frame.x - 0.5 &&
   box.y >= frame.y - 0.5 &&
@@ -278,6 +301,102 @@ const inside = (box, frame) =>
   box.y + box.height <= frame.y + frame.height + 0.5;
 
 const cases = {
+  async stack() {
+    await fresh("stack", "columns-stack");
+    const rows = item("Row");
+    /** Shows the preview at `width`, with the `nth` Row selected. */
+    const at = async (width, nth) => {
+      await button(width).click();
+      await sleep(1500);
+      await rows.nth(nth).click();
+      await up(padGrips());
+    };
+    await rows.nth(0).click();
+    check(
+      "stack: an existing Row starts off",
+      (await shows(stackSwitch())) &&
+        !(await stackSwitch().isChecked()) &&
+        (await stackSwitch().isEnabled()),
+      `checked ${await stackSwitch().isChecked()}`
+    );
+
+    await item("Text below").click();
+    await writing(async () => {
+      await button("Insert below").click();
+      await page.getByRole("menuitem", { name: "2 columns" }).click();
+    });
+    await rows.nth(1).waitFor();
+    await rows.nth(1).click();
+    check(
+      "stack: a new two-column insert is on",
+      ops.at(-1)?.node?.palette === "Columns" &&
+        (await stackSwitch().isChecked()),
+      `${ops.at(-1)?.op}, checked ${await stackSwitch().isChecked()}`
+    );
+
+    await at("Mobile", 1);
+    const phone = await cells();
+    check(
+      "stack: the new Row is stacked at 375px, with no grip",
+      phone.length === 2 && stacked(phone) && (await grips().count()) === 0,
+      `${boxes(phone)}, ${await grips().count()} grip(s)`
+    );
+    await shot("stack-375");
+
+    await at("Desktop", 1);
+    await up();
+    const desktop = await cells();
+    check(
+      "stack: and side by side at 600px",
+      desktop.length === 2 && sideBySide(desktop),
+      boxes(desktop)
+    );
+    await shot("stack-600");
+    await moveEdge("stack", 0, 10);
+
+    await at("Mobile", 1);
+    const sent = requests;
+    const before = ops.length;
+    await writing(() => stackSwitch().click());
+    const off = await cells();
+    const written = ops.slice(before);
+    check(
+      "stack: switched off in one edit, side by side at 375px",
+      requests === sent + 1 &&
+        written.length === 2 &&
+        written.every((o) => o.op === "setProp" && o.value === null) &&
+        !(await stackSwitch().isChecked()) &&
+        sideBySide(off),
+      `${requests - sent} request(s), ${written.map((o) => `${o.op} ${o.value}`)}, ${boxes(off)}`
+    );
+    await writing(() => undo(scenario));
+    await rows.nth(1).click();
+    await up(padGrips());
+    const back = await cells();
+    check(
+      "stack: one Undo brings the stacking back",
+      stacked(back) && (await stackSwitch().isChecked()),
+      boxes(back)
+    );
+    await button("Desktop").click();
+  },
+
+  async unstackable() {
+    await fresh("unstackable", "outline-tailwind", "alpha");
+    await item("Row").click();
+    const reason =
+      "Move <Head /> inside <Tailwind> in the Code view to use this.";
+    check(
+      "unstackable: with <Head /> outside <Tailwind> the switch is off, disabled and says why",
+      (await shows(stackSwitch())) &&
+        !(await stackSwitch().isChecked()) &&
+        (await stackSwitch().isDisabled()) &&
+        (await page.getByText(reason, { exact: true }).isVisible()),
+      `checked ${await stackSwitch().isChecked()}, disabled ${await stackSwitch().isDisabled()}`
+    );
+    await shot("unstackable");
+  },
+
   async row() {
     await fresh("row");
     await selectRow("two");

@@ -32,6 +32,12 @@ import {
   propProblem,
   URL_PROPS,
 } from "./props";
+import {
+  placeCanStack,
+  STACK_CLASS_NAME,
+  type StackNode,
+  stackState,
+} from "./stack";
 import { tailwindRewrite } from "./tailwind-style";
 import type { ModuleSet } from "./types";
 import { LIMITS } from "./values";
@@ -670,6 +676,36 @@ function openingTagOutcome(
   };
 }
 
+/**
+ * `setProp` `className` `null`: the literal attribute goes, with the whitespace
+ * before it. `null` when this case is the ordinary write.
+ */
+function removeClassName(s: Session, n: IElement): OpOutcome | null {
+  const p = n.props.find((x) => x.name === "className");
+  if (!p) {
+    return { file: s.entry, patches: [], inverse: () => [] };
+  }
+  if (p.kind !== "literal") {
+    return null;
+  }
+  const src = s.source;
+  const [from, end] = p.attrRange;
+  let start = from;
+  while (/[ \t\r\n]/.test(src[start - 1] as string)) {
+    start -= 1;
+  }
+  // After a `//` comment the line break is what ends it, so it stays.
+  if (src.slice(lineStart(src, start), start).includes("//")) {
+    start = from;
+  }
+  return openingTagOutcome(
+    s,
+    n,
+    [{ start, end, text: "" }],
+    (el) => !el.props.some((x) => x.name === "className")
+  );
+}
+
 function setPropOn(
   s: Session,
   n: IElement,
@@ -1129,8 +1165,11 @@ function insert(s: Session, op: Extract<Op, { op: "insert" }>): OpOutcome {
       const count = op.node.count;
       snippet = rowSource(
         Array.from({ length: count }, () => `${equalWidth(count)}%`),
-        columnsUseClassWidth(s),
-        textCls
+        {
+          asClass: columnsUseClassWidth(s),
+          stack: canStackIn(s, parent),
+          textCls,
+        }
       );
       extra = ensureImports(s.cur.tree, ["Row", "Column", "Text"]);
     } else {
@@ -1239,19 +1278,60 @@ function columnsUseClassWidth(s: Session): boolean {
   return false;
 }
 
+type StackView = StackNode & { node: INode };
+
+/** `n` as the stack rules read it: a renamed React Email element isn't one to them. */
+function stackView(s: Session, n: INode): StackView {
+  if (!isElement(n)) {
+    return { node: n, kind: n.kind };
+  }
+  const renamed = allowlistTag(s, n) !== n.tag;
+  return {
+    node: n,
+    kind: n.kind,
+    tag: n.tag,
+    origin: renamed ? "unknown" : n.origin,
+  };
+}
+
+/** Whether Columns inside `parent` can take the stack-on-phones classes. */
+function canStackIn(s: Session, parent: IElement): boolean {
+  const ancestors: StackView[] = [];
+  for (let n: IElement | undefined = parent; n; n = s.cur.parent.get(n)) {
+    ancestors.push(stackView(s, n));
+  }
+  return placeCanStack(ancestors, (v) =>
+    v.node.children.map((c) => stackView(s, c))
+  ).ok;
+}
+
+type ColumnStyle = {
+  /** The width is written as a class, else inline. */
+  asClass: boolean;
+  /** The Column stacks on phones. */
+  stack: boolean;
+  textCls?: string;
+};
+
 /** A `<Column>` holding one palette Text, its width written as a class or inline. */
-function columnSource(width: string, asClass: boolean, textCls?: string) {
-  const attr = asClass
-    ? `className="w-[${width}]"`
-    : `style={{ width: "${width}" }}`;
-  return `<Column ${attr}>\n  ${paletteText(textCls)}\n</Column>`;
+function columnSource(width: string, how: ColumnStyle) {
+  const { asClass, stack, textCls } = how;
+  const classes = [
+    ...(asClass ? [`w-[${width}]`] : []),
+    ...(stack ? [STACK_CLASS_NAME] : []),
+  ].join(" ");
+  const attrs = [
+    ...(classes ? [`className="${classes}"`] : []),
+    ...(asClass ? [] : [`style={{ width: "${width}" }}`]),
+  ].join(" ");
+  return `<Column ${attrs}>\n  ${paletteText(textCls)}\n</Column>`;
 }
 
 /** A `<Row>` of Columns with the given widths (percent strings). */
-function rowSource(widths: string[], asClass: boolean, textCls?: string) {
+function rowSource(widths: string[], how: ColumnStyle) {
   const cols = widths
     .map((w) =>
-      columnSource(w, asClass, textCls)
+      columnSource(w, how)
         .split("\n")
         .map((l) => `  ${l}`)
         .join("\n")
@@ -1329,6 +1409,12 @@ function setColumns(
     }
   }
   const asClass = columnsUseClassWidth(s);
+  // Added Columns stack with their Row; an empty Row goes by what an insert does.
+  const stack =
+    have.length === 0
+      ? canStackIn(s, row0)
+      : stackState(have.map((c) => ({ kind: c.kind, props: c.props }))) ===
+        "on";
   const pct = (i: number) => `${widths[i]}%`;
   for (let i = 0; i < Math.min(have.length, widths.length); i++) {
     const col = (columnsOf() as IElement[])[i] as IElement;
@@ -1363,7 +1449,7 @@ function setColumns(
         row.children,
         row.children.length
       );
-      const snippet = columnSource(pct(i), asClass, textCls);
+      const snippet = columnSource(pct(i), { asClass, stack, textCls });
       const body = plan.indent
         ? snippet
             .split("\n")
@@ -1780,7 +1866,11 @@ function runOp(s: Session, op: AnyOp): InternalOp[] {
           `<${n.tag}> is a library component; use setComponentProp`
         );
       }
-      return s.commit(setPropOn(s, n, op.name, op.value));
+      const removed =
+        op.name === "className" && op.value === null
+          ? removeClassName(s, n)
+          : null;
+      return s.commit(removed ?? setPropOn(s, n, op.name, op.value));
     }
     case "setComponentProp": {
       const n = s.resolveElement(op.id);

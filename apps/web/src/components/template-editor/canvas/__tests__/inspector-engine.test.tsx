@@ -12,7 +12,7 @@ import {
   screen,
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import type { ModuleSet } from "@wraps/template-engine";
+import { apply, bundleHash, type ModuleSet } from "@wraps/template-engine";
 import { readStyle } from "@wraps/template-engine/style-read";
 import { useRef, useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -227,6 +227,203 @@ describe("columns", () => {
       "a Column that would be removed has content"
     );
     expect(sourceOf(session.ms)).toBe(sourceOf(initial));
+  });
+});
+
+describe("stack on phones", () => {
+  const PAIR = "max-[480px]:block max-[480px]:w-auto";
+  const col = (attrs = "") =>
+    `<Column${attrs ? ` ${attrs}` : ""}><Text>a</Text></Column>`;
+  const stacked = col(`className="${PAIR}"`);
+  const jsx = (...columns: string[]) => `<Row>\n${columns.join("\n")}\n</Row>`;
+  /** `<Head />` inside `<Tailwind>`: the shape that can stack. */
+  const can = (...columns: string[]) => template(jsx(...columns));
+  const shell = (ms: ModuleSet, from: string, to: string): ModuleSet => ({
+    ...ms,
+    files: { [ms.entry]: sourceOf(ms).replace(from, to) },
+  });
+  const headOutside = (...columns: string[]) =>
+    shell(can(...columns), "<Tailwind><Head />", "<Head /><Tailwind>");
+
+  const selectRow: Pick = (tree) => byTag(tree, "Row");
+  const toggle = () => screen.getByRole("switch", { name: "Stack on phones" });
+  const isOn = () => toggle().getAttribute("aria-checked") === "true";
+  const isDisabled = () =>
+    toggle().getAttribute("aria-disabled") === "true" ||
+    toggle().hasAttribute("disabled") ||
+    toggle().hasAttribute("data-disabled");
+  const press = () =>
+    act(async () => {
+      fireEvent.click(toggle());
+    });
+  const HINT =
+    "Columns go one above the other on screens up to 480px wide. Some email apps, such as classic Outlook, keep them side by side.";
+  const described = (description: string) =>
+    screen.queryByRole("switch", {
+      name: "Stack on phones",
+      description,
+    }) !== null;
+
+  it("is off for an existing Row, and says what it does", () => {
+    inspect(can(col(), col()), selectRow);
+    expect(isOn()).toBe(false);
+    expect(isDisabled()).toBe(false);
+    expect(described(HINT)).toBe(true);
+  });
+
+  it("writes the pair on every Column in one edit, then takes it back", async () => {
+    const initial = can(col('className="p-2"'), col());
+    const session = inspect(initial, selectRow);
+    await press();
+    expect(isOn()).toBe(true);
+    expect(session.edits).toHaveLength(1);
+    expect(session.edits[0]?.ops).toMatchObject([
+      { op: "setProp", name: "className", value: `p-2 ${PAIR}` },
+      { op: "setProp", name: "className", value: PAIR },
+    ]);
+    await press();
+    expect(isOn()).toBe(false);
+    expect(session.edits).toHaveLength(2);
+    expect(session.edits[1]?.ops).toMatchObject([
+      { op: "setProp", name: "className", value: "p-2" },
+      { op: "setProp", name: "className", value: null },
+    ]);
+    expect(sourceOf(session.ms)).not.toContain("max-[480px]");
+  });
+
+  it("is one apply, whose inverse (the one Undo) restores the source", () => {
+    const initial = can(col(), col());
+    const session = inspect(initial, selectRow);
+    fireEvent.click(toggle());
+    expect(session.edits).toHaveLength(1);
+    const result = applyTo(initial, session.edits[0]?.ops ?? []);
+    const back = apply(result.moduleSet, result.inverse, {
+      bundleHash: bundleHash(result.moduleSet),
+      allowInternal: true,
+    });
+    expect(sourceOf(back.moduleSet)).toBe(sourceOf(initial));
+  });
+
+  it("works from the keyboard", async () => {
+    const session = inspect(can(col(), col()), selectRow);
+    const user = userEvent.setup();
+    act(() => toggle().focus());
+    await user.keyboard(" ");
+    expect(session.edits).toHaveLength(1);
+    expect(isOn()).toBe(true);
+  });
+
+  it("shows a half-stacked Row as off, and pressing it completes the pair", async () => {
+    const session = inspect(can(stacked, col()), selectRow);
+    expect(isOn()).toBe(false);
+    await press();
+    expect(session.edits[0]?.ops).toHaveLength(1);
+    expect(sourceOf(session.ms).split(PAIR)).toHaveLength(3);
+    expect(isOn()).toBe(true);
+  });
+
+  it("is there from a selected Column too, which stays selected", async () => {
+    const session = inspect(can(col(), col()), (t) => byTag(t, "Column", 1));
+    const column = byTag(canvasTree(can(col(), col())), "Column", 1);
+    await press();
+    expect(session.edits[0]?.select).toEqual({
+      kind: "path",
+      path: pathOf(column.id),
+    });
+    expect(isOn()).toBe(true);
+  });
+
+  it("isn't shown for a Row with one Column", () => {
+    inspect(can(col()), selectRow);
+    expect(screen.queryByRole("switch")).toBeNull();
+  });
+
+  const CODE = "Set in code";
+  const NO_TAILWIND =
+    "This template doesn't use Tailwind classes, which stacking needs.";
+  const MOVE_HEAD =
+    "Move <Head /> inside <Tailwind> in the Code view to use this.";
+  const ADD_HEAD =
+    "Add <Head /> inside <Tailwind> in the Code view to use this.";
+
+  it.each([
+    [
+      "a template without Tailwind",
+      template(jsx(col(), col()), false),
+      NO_TAILWIND,
+    ],
+    ["<Head /> outside <Tailwind>", headOutside(col(), col()), MOVE_HEAD],
+    ["no <Head />", shell(can(col(), col()), "<Head />", ""), ADD_HEAD],
+    [
+      "<Head /> in a condition",
+      shell(can(col(), col()), "<Head />", "{x && <Head />}"),
+      CODE,
+    ],
+    ["a hidden Column", can(col('className="max-sm:hidden"'), col()), CODE],
+    ["a Text in the Row", can(col(), col(), "<Text>b</Text>"), CODE],
+    [
+      "a hidden Column in a template without Tailwind",
+      template(jsx(col('style={{ display: "none" }}'), col()), false),
+      CODE,
+    ],
+  ])("is off and disabled, and says why, for %s", async (_name, ms, reason) => {
+    const session = inspect(ms, selectRow);
+    expect(isOn()).toBe(false);
+    expect(isDisabled()).toBe(true);
+    expect(described(reason)).toBe(true);
+    expect(screen.getByText(reason)).toBeTruthy();
+    await press();
+    expect(session.edits).toHaveLength(0);
+  });
+
+  it.each([
+    ["on", [stacked, stacked]],
+    ["mixed", [stacked, col()]],
+  ])(
+    "shows an %s Row that can't stack as on, and pressing it only removes the pair",
+    async (_state, columns) => {
+      const session = inspect(headOutside(...columns), selectRow);
+      expect(isOn()).toBe(true);
+      expect(isDisabled()).toBe(false);
+      expect(described(MOVE_HEAD)).toBe(true);
+      await press();
+      expect(sourceOf(session.ms)).not.toContain("max-[480px]");
+      expect(isOn()).toBe(false);
+      expect(isDisabled()).toBe(true);
+    }
+  );
+
+  it.each([
+    ["on", [stacked, col(`className="${PAIR} hidden"`)]],
+    ["mixed", [stacked, col('className="hidden"')]],
+  ])(
+    "leaves an %s Row with a hidden Column on and disabled",
+    (_state, columns) => {
+      inspect(can(...columns), selectRow);
+      expect(isOn()).toBe(true);
+      expect(isDisabled()).toBe(true);
+      expect(described(CODE)).toBe(true);
+    }
+  );
+
+  it("never adds the pair when the template stopped being able to before the queue reached it", () => {
+    const tree = canvasTree(can(col(), col()));
+    let build: EditBuilder | undefined;
+    render(
+      <CanvasInspector
+        edit={(b) => {
+          build = b;
+          return new Promise(() => undefined);
+        }}
+        onOpenCode={() => undefined}
+        opError={null}
+        selectedId={byTag(tree, "Row").id}
+        tree={tree}
+      />
+    );
+    fireEvent.click(toggle());
+    const then = canvasTree(headOutside(col(), col()));
+    expect(build?.({ targetId: byTag(then, "Row").id, tree: then })).toBeNull();
   });
 });
 

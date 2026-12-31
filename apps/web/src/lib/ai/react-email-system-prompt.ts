@@ -85,7 +85,7 @@ export default function MyEmail({ firstName, actionUrl }: Props) {
 - **Body** - Wraps all visible content. Use className for bg color + font.
 - **Container** - Centers content. \`className="mx-auto max-w-[580px]"\`
 - **Section** - Groups content. Use for padding/background. \`className="px-10 py-5"\`
-- **Row** / **Column** - Responsive grid layout within Section.
+- **Row** / **Column** - Lay blocks side by side within Section. They don't stack on phones unless the person turns that on in the editor.
 
 ### Content
 - **Heading** - \`<Heading className="text-2xl font-semibold">Title</Heading>\`
@@ -107,7 +107,7 @@ All styling uses Tailwind CSS classes via the \`<Tailwind>\` wrapper. Common pat
 - Border: \`rounded-lg\`, \`rounded-md\`, \`border-gray-200\`
 - Effects: \`no-underline\`, \`underline\`
 
-**CRITICAL: Do NOT use pseudo-class or responsive Tailwind classes** such as \`hover:\`, \`focus:\`, \`active:\`, \`group-hover:\`, \`sm:\`, \`md:\`, \`lg:\`, etc. These cannot be inlined. They go in a \`<style>\` block, which needs \`<Head />\` inside \`<Tailwind>\` or the template fails to compile, and many email clients ignore them. Use only static utility classes.
+**CRITICAL: Do NOT use pseudo-class or responsive Tailwind classes** such as \`hover:\`, \`focus:\`, \`active:\`, \`group-hover:\`, \`sm:\`, \`md:\`, \`lg:\`, etc. These cannot be inlined. They go in a \`<style>\` block, which needs \`<Head />\` inside \`<Tailwind>\` or the template fails to compile, and many email clients ignore them. Use only static utility classes. The one exception: keep \`max-[480px]:block max-[480px]:w-auto\` on Columns that already have it, and never add it.
 
 ## Variable Syntax
 Props are passed to the component function. When rendered, they produce \`{{variableName}}\` handlebars placeholders for AWS SES.

@@ -1,13 +1,31 @@
-// A Row's columns: how many, and how wide. Both write with `setColumns`.
+// A Row's columns: how many and how wide, both written with `setColumns`, and
+// whether they stack on phones, written as classes with `setProp`.
 
+import {
+  columnsCanStack,
+  type PlaceProblem,
+  placeCanStack,
+  stackState,
+  withoutStack,
+  withStack,
+} from "@wraps/template-engine/stack";
 import { readStyle } from "@wraps/template-engine/style-read";
+import { Label } from "@wraps/ui/components/ui/label";
+import { Switch } from "@wraps/ui/components/ui/switch";
 import {
   ToggleGroup,
   ToggleGroupItem,
 } from "@wraps/ui/components/ui/toggle-group";
-import { type CanvasNode, type CanvasTree, pathOf } from "./canvas-api";
+import { useId } from "react";
+import {
+  type CanvasNode,
+  type CanvasTree,
+  literalProp,
+  pathOf,
+} from "./canvas-api";
 import { columnsOf, columnsRow, MAX_COLUMNS } from "./column-drag";
-import { CommitInput } from "./inspector-fields";
+import { placementOf } from "./insert-items";
+import { CommitInput, Hint, useRequested } from "./inspector-fields";
 import type { CanvasEdit, EditOptions } from "./use-canvas-editor";
 
 /** The column counts on offer: 1 to as many as `setColumns` takes. */
@@ -61,11 +79,97 @@ function resized(
   return widths;
 }
 
-export function ColumnsSection({
-  tree,
-  row,
-  onSelected,
-}: {
+const STACK_HINT =
+  "Columns go one above the other on screens up to 480px wide. Some email apps, such as classic Outlook, keep them side by side.";
+const STACK_PROBLEMS: Record<PlaceProblem, string> = {
+  code: "Set in code",
+  "no-tailwind":
+    "This template doesn't use Tailwind classes, which stacking needs.",
+  "head-outside":
+    "Move <Head /> inside <Tailwind> in the Code view to use this.",
+  "no-head": "Add <Head /> inside <Tailwind> in the Code view to use this.",
+};
+
+/** What the Row's "Stack on phones" switch shows, and what it can do. */
+function stackOf(tree: CanvasTree, row: CanvasNode) {
+  const byId = new Map(tree.nodes.map((n) => [n.id, n]));
+  const childrenOf = (node: CanvasNode) =>
+    node.childIds.flatMap((id) => byId.get(id) ?? []);
+  const ancestors: CanvasNode[] = [];
+  for (
+    let node: CanvasNode | undefined = row;
+    node;
+    node = placementOf(tree, node.id)?.parent
+  ) {
+    ancestors.push(node);
+  }
+  const columns = columnsCanStack(childrenOf(row));
+  const place = placeCanStack(ancestors, childrenOf);
+  let problem: PlaceProblem | null = place.ok ? null : place.reason;
+  if (!columns.ok) {
+    problem = columns.reason;
+  }
+  const state = stackState(columnsOf(tree, row));
+  // A Row that can't stack shows what there is to take off, so that it can be.
+  const on = problem ? state !== "off" : state === "on";
+  return {
+    on,
+    problem,
+    disabled: problem !== null && !(on && columns.ok),
+  };
+}
+
+/** The `setProp`s that give every Column of the Row the classes, or take them off. */
+function stackOps(columns: CanvasNode[], on: boolean) {
+  const wanted = on ? "on" : "off";
+  return columns
+    .filter((column) => stackState([column]) !== wanted)
+    .map((column) => {
+      const now = literalProp(column, "className");
+      const value = on ? withStack(now) : withoutStack(now) || null;
+      return { op: "setProp", id: column.id, name: "className", value };
+    });
+}
+
+function StackSwitch({ tree, row, onSelected }: ColumnsSectionProps) {
+  const id = useId();
+  const { on, problem, disabled } = stackOf(tree, row);
+  const [shown, request] = useRequested(on ? "on" : "off", (next) =>
+    onSelected((n, t) => {
+      const target = columnsRow(t, n);
+      // The template may have changed since the press.
+      if (!target || (next === "on" && stackOf(t, target).problem)) {
+        return null;
+      }
+      const ops = stackOps(columnsOf(t, target), next === "on");
+      return ops.length > 0
+        ? { ops, select: { kind: "path", path: pathOf(n.id) } }
+        : null;
+    })
+  );
+  return (
+    <div className="space-y-1.5">
+      <div className="flex items-center justify-between gap-3">
+        <Label htmlFor={id} id={`${id}-label`}>
+          Stack on phones
+        </Label>
+        <Switch
+          aria-describedby={`${id}-hint`}
+          aria-labelledby={`${id}-label`}
+          checked={shown === "on"}
+          disabled={disabled}
+          id={id}
+          onCheckedChange={(checked) => request(checked ? "on" : "off")}
+        />
+      </div>
+      <Hint id={`${id}-hint`}>
+        {problem ? STACK_PROBLEMS[problem] : STACK_HINT}
+      </Hint>
+    </div>
+  );
+}
+
+type ColumnsSectionProps = {
   tree: CanvasTree;
   row: CanvasNode;
   /** Queues an edit of the selected block, built against it when it runs. */
@@ -73,7 +177,9 @@ export function ColumnsSection({
     make: (n: CanvasNode, t: CanvasTree) => CanvasEdit | null,
     options?: EditOptions
   ) => Promise<boolean>;
-}) {
+};
+
+export function ColumnsSection({ tree, row, onSelected }: ColumnsSectionProps) {
   const columns = columnsOf(tree, row);
   const current = percentages(columns);
   const equal = equalWidths(columns.length);
@@ -155,6 +261,15 @@ export function ColumnsSection({
           );
         })}
       </div>
+      {columns.length > 1 ? (
+        // By position: a press still out belongs to this Row's switch only.
+        <StackSwitch
+          key={rowPath}
+          onSelected={onSelected}
+          row={row}
+          tree={tree}
+        />
+      ) : null}
     </section>
   );
 }

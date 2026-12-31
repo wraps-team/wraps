@@ -1,5 +1,14 @@
 {
   "checks": [
+    "stack: an existing Row starts off",
+    "stack: a new two-column insert is on",
+    "stack: the new Row is stacked at 375px, with no grip",
+    "stack: and side by side at 600px",
+    "stack: one setColumns, and the number shown is the number written",
+    "stack: the edge lands where it was dropped, and the others stay",
+    "stack: switched off in one edit, side by side at 375px",
+    "stack: one Undo brings the stacking back",
+    "unstackable: with <Head /> outside <Tailwind> the switch is off, disabled and says why",
     "row: one grip, on the line between the cells and as tall as they are",
     "row: a line shows while the grip is hovered, and goes",
     "row: the line follows the pointer while dragging",

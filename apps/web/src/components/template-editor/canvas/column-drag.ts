@@ -1,6 +1,7 @@
 // The rules of dragging the edge between two columns: which Rows have edges to
 // drag, what widths a drag gives, and the edit it makes.
 
+import { STACK_WIDTH_CLASS } from "@wraps/template-engine/stack";
 import { readStyle } from "@wraps/template-engine/style-read";
 import { selectedEdit } from "./block-edits";
 import {
@@ -60,11 +61,15 @@ const percentOrAuto = (value: string): DeclaredWidth | Fixed => {
 
 /**
  * The last `w-` class, or null. Fixed for a width class with `!` or behind a
- * variant, an arbitrary `[width:...]` and any `size-` class.
+ * variant, an arbitrary `[width:...]` and any `size-` class. The stack-on-phones
+ * width is passed over: it holds under 480px only, so a drag's width still shows.
  */
 function widthClass(className: string): string | null | Fixed {
   let last: string | null = null;
   for (const token of className.split(SPACES)) {
+    if (token === STACK_WIDTH_CLASS) {
+      continue;
+    }
     if (ARBITRARY_PROPERTY.test(token)) {
       return "fixed";
     }
