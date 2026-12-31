@@ -48,6 +48,7 @@ export const ROW_TYPES = [
   "message",
   "libraryFile",
   "auditLog",
+  "tenant",
 ] as const;
 export type RowType = (typeof ROW_TYPES)[number];
 
@@ -440,6 +441,20 @@ function rowsOf(type: RowType, ids: Ids, owner: Owner): Insert[] {
             action: "isolation.seeded",
             resource: "isolation",
             metadata: { note: text() },
+          },
+        ],
+      ];
+    case "tenant":
+      return [
+        [
+          schema.tenant,
+          {
+            ...own,
+            name: slugOf(id),
+            displayName: text(),
+            defaultFrom: emailOf(id),
+            defaultFromName: text(),
+            defaultAwsAccountId: owner.accountId,
           },
         ],
       ];

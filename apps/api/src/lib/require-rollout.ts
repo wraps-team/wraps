@@ -33,6 +33,8 @@ export type RolloutGate = { ok: true } | { ok: false; body: ApiErrorBody };
  * - the same middleware answers 429 (`middleware/rate-limit.ts`, the minute
  *   and daily checks) to a refused org over its plan limit, before the
  *   handler runs, where an unknown path is still 404;
+ * - a `HEAD` request on a hidden `GET` route gets a `content-length` header,
+ *   which an unknown path doesn't;
  * - `GET /v1/templates/library` used to fall to `GET /v1/templates/:id` and
  *   answer `Template not found`; a refused org now gets the unknown-route
  *   `Not found`, so it can tell the route exists (a route name, no data;

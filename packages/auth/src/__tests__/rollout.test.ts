@@ -70,4 +70,16 @@ describe("orgInRollout", () => {
     expect(orgInRollout("org-2", "template-editor")).toBe(true);
     expect(orgInRollout("org-1", "template-editor")).toBe(false);
   });
+
+  it("turns on only the rollout whose variable is set", () => {
+    vi.stubEnv("WRAPS_ROLLOUT_TENANTS_ORGS", "org-1");
+    withAllowlist(undefined);
+    expect(orgInRollout("org-1", "tenants")).toBe(true);
+    expect(orgInRollout("org-1", "template-editor")).toBe(false);
+
+    vi.stubEnv("WRAPS_ROLLOUT_TENANTS_ORGS", undefined);
+    withAllowlist("org-1");
+    expect(orgInRollout("org-1", "tenants")).toBe(false);
+    expect(orgInRollout("org-1", "template-editor")).toBe(true);
+  });
 });

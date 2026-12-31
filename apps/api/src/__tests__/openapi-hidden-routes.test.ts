@@ -5,7 +5,7 @@
  * the template renderer. Plan 089a: the template ops routes (and plan 089b's
  * render) are hidden until the editor reaches GA, and so are the template
  * library routes, the template variable codemod's and the realtime
- * connect-ticket route.
+ * connect-ticket route. The tenant routes are hidden while their rollout is.
  */
 import { describe, expect, it, vi } from "vitest";
 
@@ -107,5 +107,28 @@ describe("the real OpenAPI document", () => {
     const res = await app.handle(new Request("http://localhost/swagger/json"));
     const spec = (await res.json()) as { paths: Record<string, unknown> };
     expect(JSON.stringify(spec)).not.toContain("migrate-variables");
+  });
+
+  it("leaves out the tenant routes", async () => {
+    // Mounted: unauthenticated requests reach auth, not the unknown-route 404.
+    for (const [method, path] of [
+      ["GET", "/v1/tenants"],
+      ["POST", "/v1/tenants"],
+      ["GET", "/v1/tenants/acme"],
+      ["PATCH", "/v1/tenants/acme"],
+      ["DELETE", "/v1/tenants/acme"],
+    ] as const) {
+      const res = await app.handle(
+        new Request(`http://localhost${path}`, { method })
+      );
+      expect({ method, path, status: res.status }).toEqual({
+        method,
+        path,
+        status: 401,
+      });
+    }
+
+    const res = await app.handle(new Request("http://localhost/swagger/json"));
+    expect(JSON.stringify(await res.json())).not.toContain("/v1/tenants");
   });
 });

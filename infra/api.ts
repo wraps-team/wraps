@@ -116,6 +116,8 @@ export const apiHandler = new sst.aws.Function("ApiHandler", {
     // copy from the Vercel project env.
     WRAPS_ROLLOUT_TEMPLATE_EDITOR_ORGS:
       process.env.WRAPS_ROLLOUT_TEMPLATE_EDITOR_ORGS ?? "",
+    // The same for tenants (/v1/tenants). Only the API reads it.
+    WRAPS_ROLLOUT_TENANTS_ORGS: process.env.WRAPS_ROLLOUT_TENANTS_ORGS ?? "",
     // Realtime connect tickets (POST /v1/realtime/tickets): the socket URL
     // handed to the browser, and the key the tickets are signed with. The
     // API needs nothing else from the gateway (infra/realtime.ts).

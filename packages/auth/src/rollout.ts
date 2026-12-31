@@ -1,8 +1,8 @@
 /**
  * Per-org rollout gates, read from an org-ID allowlist in the environment.
  *
- * A rollout keeps unreleased work (the visual template editor) to named orgs
- * on production. It is not a plan entitlement: what a plan includes lives in
+ * A rollout keeps unreleased work (the visual template editor, tenants) to
+ * named orgs on production. It is not a plan entitlement: what a plan includes lives in
  * `apps/api/src/lib/plan-features.ts` / `org-features.ts` and
  * `apps/web/src/lib/plans.ts`.
  *
@@ -17,11 +17,13 @@
  * it without pulling in the rest of `@wraps/auth`.
  *
  * Adding or shipping a rollout: see `docs/agents/local-dev.md` (Rollouts).
- * Self-host does not get the variable yet: add it to `SelfhostApi` and
- * `SelfhostWeb` in `infra/selfhost.config.ts` when the feature ships.
+ * Self-host gets no variable, so every rollout is off there. To ship
+ * `template-editor`, add its variable to `SelfhostApi` and `SelfhostWeb` in
+ * `infra/selfhost.config.ts`. `tenants` also has to wait until the self-host
+ * upgrade runs `pnpm --filter @wraps/db db:migrate-indexes`.
  */
 
-export type Rollout = "template-editor";
+export type Rollout = "template-editor" | "tenants";
 
 type Allowlist = { everyone: true } | { everyone: false; orgs: Set<string> };
 
@@ -31,6 +33,8 @@ function rawAllowlist(rollout: Rollout): string | undefined {
   switch (rollout) {
     case "template-editor":
       return process.env.WRAPS_ROLLOUT_TEMPLATE_EDITOR_ORGS;
+    case "tenants":
+      return process.env.WRAPS_ROLLOUT_TENANTS_ORGS;
     default: {
       const unknown: never = rollout;
       throw new Error(`Unknown rollout: ${unknown}`);
