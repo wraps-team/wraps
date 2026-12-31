@@ -21,6 +21,7 @@ import {
   awsAccount,
   type ContactExportFilters,
   contact,
+  contactUniqueFieldForConstraint,
   db,
   fetchTopicsForSubscription,
   findContactIdsByEmailHashes,
@@ -114,16 +115,11 @@ function describeImportFailure(error: unknown): string | null {
   if (!pgError || pgError.code !== "23505") {
     return null;
   }
-  if (
-    pgError.constraint === "contact_unique_org_phone_idx" ||
-    pgError.constraint === "contact_unique_tenant_phone_idx"
-  ) {
+  const field = contactUniqueFieldForConstraint(pgError.constraint);
+  if (field === "phone") {
     return "Two rows in this file share a phone number. Remove the repeat and import again.";
   }
-  if (
-    pgError.constraint === "contact_unique_org_email_idx" ||
-    pgError.constraint === "contact_unique_tenant_email_idx"
-  ) {
+  if (field === "email") {
     return "Two rows in this file share an email address. Remove the repeat and import again.";
   }
   return "This file repeats a contact that has to be unique. Remove the repeat and import again.";

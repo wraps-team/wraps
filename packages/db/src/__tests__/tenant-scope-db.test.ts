@@ -1833,6 +1833,7 @@ const exempt: Record<string, string> = {
   decodeCursor: NO_QUERY,
   hashContactValue: NO_QUERY,
   hashPhone: NO_QUERY,
+  contactUniqueFieldForConstraint: NO_QUERY,
   contactUniqueViolationField: NO_QUERY,
   isContactTopicConflict: NO_QUERY,
   detectContactIdType: NO_QUERY,
