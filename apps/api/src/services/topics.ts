@@ -11,9 +11,7 @@
  */
 
 import {
-  auditLog,
   countTopicAudience,
-  db,
   deleteTopic,
   findTopic,
   findTopicBySlug,
@@ -24,9 +22,8 @@ import {
   type TenantScope,
   type TopicUpdate,
   updateTopicFields,
-  user,
 } from "@wraps/db";
-import { eq } from "drizzle-orm";
+import { type AuditActor, audited } from "./audited";
 
 export type ServiceFailure = {
   ok: false;
@@ -77,16 +74,6 @@ export type UpdateTopicInput = {
   doubleOptIn?: boolean;
 };
 
-/** The person behind the request. Mutations are audited against this. */
-export type TopicActor = {
-  /** For an API key, its creator (null once gone). */
-  userId: string | null;
-  ipAddress: string | null;
-  userAgent: string | null;
-};
-
-type DbTransaction = Parameters<Parameters<typeof db.transaction>[0]>[0];
-
 function fail(status: ServiceFailure["status"], error: string): ServiceFailure {
   return { ok: false, status, error };
 }
@@ -134,52 +121,6 @@ function toView(
   };
 }
 
-async function actorEmail(userId: string | null): Promise<string | null> {
-  if (!userId) {
-    return null;
-  }
-  const [row] = await db
-    .select({ email: user.email })
-    .from(user)
-    .where(eq(user.id, userId))
-    .limit(1);
-  return row?.email ?? null;
-}
-
-/**
- * Runs `fn` and the audit-log insert in one transaction, the same as the
- * dashboard's `ctx.audited`. A failed mutation leaves no audit row.
- */
-async function audited<T>(
-  organizationId: string,
-  actor: TopicActor,
-  fn: (tx: DbTransaction) => Promise<T>,
-  fields: (result: T) => {
-    action: string;
-    resource: string;
-    resourceId: string | null;
-    metadata: Record<string, unknown>;
-  }
-): Promise<T> {
-  const email = await actorEmail(actor.userId);
-  return db.transaction(async (tx) => {
-    const result = await fn(tx);
-    const entry = fields(result);
-    await tx.insert(auditLog).values({
-      organizationId,
-      userId: actor.userId,
-      actorEmail: email,
-      action: entry.action,
-      resource: entry.resource,
-      resourceId: entry.resourceId,
-      metadata: entry.metadata,
-      ipAddress: actor.ipAddress,
-      userAgent: actor.userAgent,
-    });
-    return result;
-  });
-}
-
 export async function listTopicsForOrg(
   scope: TenantScope
 ): Promise<TopicView[]> {
@@ -208,7 +149,7 @@ export async function getTopicForOrg(
 
 export async function createTopicForOrg(
   scope: TenantScope,
-  actor: TopicActor,
+  actor: AuditActor,
   data: CreateTopicInput
 ): Promise<ServiceResult<TopicView>> {
   if (!data.name || data.name.trim().length < 1) {
@@ -261,7 +202,7 @@ export async function createTopicForOrg(
 
 export async function updateTopicForOrg(
   scope: TenantScope,
-  actor: TopicActor,
+  actor: AuditActor,
   topicId: string,
   data: UpdateTopicInput
 ): Promise<ServiceResult<TopicView>> {
@@ -330,7 +271,7 @@ export async function updateTopicForOrg(
  */
 export async function deleteTopicForOrg(
   scope: TenantScope,
-  actor: TopicActor,
+  actor: AuditActor,
   topicId: string
 ): Promise<ServiceResult<{ success: true }>> {
   const existing = await findTopic(topicId, scope);

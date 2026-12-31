@@ -111,6 +111,7 @@ const PERMISSION_DENIED = "You don't have permission to perform this action";
 // Template-ops routes answer 404 to orgs outside the template-editor rollout
 // before any permission check. Org A is in it, so they reach the gate.
 process.env.WRAPS_ROLLOUT_TEMPLATE_EDITOR_ORGS = ids.org;
+process.env.WRAPS_ROLLOUT_TENANTS_ORGS = ids.org;
 
 const { FULL_ACCESS_PERMISSIONS } = await import("../services/api-keys");
 
@@ -300,6 +301,8 @@ const FIXTURES: Record<string, Fixture> = {
   "POST /v1/templates/": { body: { name: "Coverage template" } },
   "PATCH /v1/templates/:id": { body: {} },
   "DELETE /v1/templates/": { body: { ids: [MISSING] } },
+  "POST /v1/tenants/": { body: { name: "coverage-tenant" } },
+  "PATCH /v1/tenants/:name": { body: {} },
   "POST /v1/topics/": { body: { name: "Coverage topic" } },
   "PATCH /v1/topics/:id": { body: {} },
   "POST /v1/templates/:id/ops": { body: { ops: [] } },
@@ -328,6 +331,11 @@ const FIXTURES: Record<string, Fixture> = {
 const SCOPED_ROWS: Record<string, string> = {
   "GET /v1/contacts/": "contacts:read",
   "GET /v1/contacts/:id": "contacts:read",
+  "GET /v1/tenants/": "contacts:read",
+  "GET /v1/tenants/:name": "contacts:read",
+  "POST /v1/tenants/": "contacts:write",
+  "PATCH /v1/tenants/:name": "contacts:write",
+  "DELETE /v1/tenants/:name": "contacts:write",
   "GET /v1/segments/": "segments:read",
   "GET /v1/segments/:id": "segments:read",
   "GET /v1/templates/": "campaigns:read",

@@ -47,6 +47,7 @@ export const MODULES: Record<string, () => Promise<Record<string, unknown>>> = {
   "routes/templates-ops.ts": () => import("../routes/templates-ops"),
   "routes/templates-sync.ts": () => import("../routes/templates-sync"),
   "routes/templates.ts": () => import("../routes/templates"),
+  "routes/tenants.ts": () => import("../routes/tenants"),
   "routes/topics.ts": () => import("../routes/topics"),
 };
 

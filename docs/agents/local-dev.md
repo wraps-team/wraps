@@ -44,6 +44,7 @@ reads one env var per rollout, holding a comma-separated list of organization ID
 | Rollout | Variable |
 |---|---|
 | `template-editor` | `WRAPS_ROLLOUT_TEMPLATE_EDITOR_ORGS` |
+| `tenants` | `WRAPS_ROLLOUT_TENANTS_ORGS` (only the API reads it) |
 
 - Entries are trimmed and empty ones skipped. `*` as the only entry lets every org in.
   Unset or empty means off for everyone.
@@ -67,13 +68,15 @@ reads one env var per rollout, holding a comma-separated list of organization ID
   checkout. The value is parsed once per process: restart `pnpm dev` after editing it.
 - **Production**: set it in two places, then redeploy both, because a running process
   keeps the old value:
-  - the Vercel project env of `apps/web` (Production), then redeploy the web app;
+  - the Vercel project env of `apps/web` (Production), then redeploy the web app (not for
+    `tenants`);
   - the GitHub Actions **variable** (not a secret) of the same name, which
     `.github/workflows/deploy-api.yml` passes to `infra/api.ts`'s ApiHandler, then run the
     API deploy.
 - Self-host does not pass it yet: `infra/selfhost.config.ts` lists each function's
   environment explicitly, so a gated feature stays off there until its variable is added
-  to `SelfhostApi` and `SelfhostWeb`.
+  to `SelfhostApi` and `SelfhostWeb`. Don't add the `tenants` one before the self-host
+  upgrade runs the index step.
 
 ## Stopping a server you started
 

@@ -57,6 +57,7 @@ import {
   templatesOpsRoutes,
 } from "./routes/templates-ops";
 import { templatesSyncRoutes } from "./routes/templates-sync";
+import { tenantsRoutes } from "./routes/tenants";
 import { toolsRoutes } from "./routes/tools";
 import { topicsRoutes } from "./routes/topics";
 import { unsubscribeRoutes } from "./routes/unsubscribe";
@@ -312,6 +313,7 @@ export const app = new Elysia()
   .use(apiKeysRoutes)
   .use(suppressionsRoutes)
   .use(topicsRoutes)
+  .use(tenantsRoutes)
   .use(brandKitsRoutes)
   .use(eventsRoutes)
   .use(eventsReadRoutes)

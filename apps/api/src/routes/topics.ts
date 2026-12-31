@@ -21,13 +21,13 @@ import { auditIp } from "../lib/audit-ip";
 import { requirePermission } from "../lib/require-permission";
 import { createAuthenticatedRoutes, getAuth } from "../middleware/auth";
 import { planGateMiddleware } from "../middleware/plan-gate";
+import type { AuditActor } from "../services/audited";
 import {
   createTopicForOrg,
   deleteTopicForOrg,
   getTopicForOrg,
   listTopicSubscribersForOrg,
   listTopicsForOrg,
-  type TopicActor,
   type TopicSubscriberView,
   type TopicView,
   updateTopicForOrg,
@@ -104,7 +104,7 @@ function toSubscriberResponse(s: TopicSubscriberView) {
 function actorFrom(
   ctx: { request: Request },
   userId: string | null
-): TopicActor {
+): AuditActor {
   return {
     userId,
     ipAddress: auditIp(ctx.request),

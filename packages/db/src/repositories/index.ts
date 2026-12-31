@@ -19,6 +19,7 @@ export * from "./segments";
 export * from "./ses-template-claims";
 export * from "./subscriptions";
 export * from "./template-delete-blockers";
+export * from "./tenants";
 export * from "./topics";
 export * from "./workflow-executions";
 export * from "./workflows";

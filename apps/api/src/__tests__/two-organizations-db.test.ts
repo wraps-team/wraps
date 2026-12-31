@@ -118,6 +118,7 @@ const MISSING = `${PREFIX}-missing`;
 
 // Template-ops routes answer 404 to orgs outside the template-editor rollout.
 process.env.WRAPS_ROLLOUT_TEMPLATE_EDITOR_ORGS = base.org;
+process.env.WRAPS_ROLLOUT_TENANTS_ORGS = base.org;
 // Unset, these make the workflow queue and scheduler skip their AWS call, and
 // a request that got past a lookup would leave no trace.
 process.env.WORKFLOW_QUEUE_URL = "https://sqs.invalid/queue";
@@ -908,6 +909,52 @@ const ISOLATION_ROWS: Record<string, Row | Row[]> = {
     refused: ({ status }) => status === 404,
   },
 
+  // Tenants
+  "GET /v1/tenants/:name": {
+    needs: ["tenant"],
+    request: (_own, other) => ({ params: { name: slugOf(other.tenant) } }),
+  },
+  "POST /v1/tenants/": [
+    {
+      id: "name",
+      needs: [],
+      names: "tenant",
+      request: (_own, other) => ({ body: { name: slugOf(other.tenant) } }),
+    },
+    {
+      id: "defaultAwsAccountId",
+      needs: [],
+      request: (own, other) => ({
+        body: {
+          name: `${own.set}-new`,
+          defaultAwsAccountId: other.account,
+        },
+      }),
+    },
+  ],
+  "PATCH /v1/tenants/:name": [
+    {
+      id: "name",
+      needs: ["tenant"],
+      request: (_own, other) => ({
+        params: { name: slugOf(other.tenant) },
+        body: { displayName: "Changed" },
+      }),
+    },
+    {
+      id: "defaultAwsAccountId",
+      needs: ["tenant"],
+      request: (own, other) => ({
+        params: { name: slugOf(own.tenant) },
+        body: { defaultAwsAccountId: other.account },
+      }),
+    },
+  ],
+  "DELETE /v1/tenants/:name": {
+    needs: ["tenant"],
+    request: (_own, other) => ({ params: { name: slugOf(other.tenant) } }),
+  },
+
   // Topics
   "GET /v1/topics/:id": oneId("id", "topic"),
   "GET /v1/topics/:id/subscribers": {
@@ -1034,6 +1081,17 @@ const LISTS: Record<string, List | List[]> = {
     { id: "paged", query: { limit: "200" }, shows: "template" },
   ],
   "GET /v1/templates/": { query: { limit: "100" }, shows: "template" },
+  // The answer holds no id, so look for the name.
+  "GET /v1/tenants/": {
+    query: { limit: "100" },
+    shows: (body) => {
+      const names = (body.tenants as { name: string }[]).map((t) => t.name);
+      return orgs.ourRows.some(
+        ({ table, row }) =>
+          table === "tenant" && names.includes(row.name as string)
+      );
+    },
+  },
   "GET /v1/topics/": { shows: "topic" },
 };
 
