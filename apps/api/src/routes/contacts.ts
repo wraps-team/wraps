@@ -33,11 +33,10 @@ import {
   isContactTopicConflict,
   listContacts,
   ownScope,
-  reactivateContactSubscriptions,
   resolveContactId,
   resolveTopicSlugs,
-  setPendingContactSubscriptions,
   updateContactFields,
+  updateContactTopics,
 } from "@wraps/db";
 import { sendTopicConfirmationEmail } from "@wraps/email";
 import { sql } from "drizzle-orm";
@@ -544,6 +543,7 @@ export const contactsRoutes = createAuthenticatedRoutes("/v1/contacts")
         const now = new Date();
 
         await insertContactTopics(
+          ownScope(authContext.organizationId),
           ownedTopicIds.map((topicId) => {
             const topicInfo = topicMap.get(topicId)!;
             const requiresConfirmation = topicInfo.doubleOptIn;
@@ -555,7 +555,8 @@ export const contactsRoutes = createAuthenticatedRoutes("/v1/contacts")
               subscribedAt: requiresConfirmation ? null : now,
               confirmedAt: requiresConfirmation ? null : now,
             };
-          })
+          }),
+          "throw"
         );
 
         // Send confirmation emails for double opt-in topics
@@ -890,10 +891,10 @@ export const contactsRoutes = createAuthenticatedRoutes("/v1/contacts")
             }
           }
 
-          await reactivateContactSubscriptions(
-            contactId,
-            directResubscribeIds,
-            now
+          await updateContactTopics(
+            ownScope(authContext.organizationId),
+            { contactIds: [contactId], topicIds: directResubscribeIds },
+            { status: "subscribed", subscribedAt: now }
           );
 
           await Promise.all(
@@ -911,9 +912,10 @@ export const contactsRoutes = createAuthenticatedRoutes("/v1/contacts")
             )
           );
 
-          await setPendingContactSubscriptions(
-            contactId,
-            pendingResubscribeIds
+          await updateContactTopics(
+            ownScope(authContext.organizationId),
+            { contactIds: [contactId], topicIds: pendingResubscribeIds },
+            { status: "pending", subscribedAt: null }
           );
 
           if (pendingResubscribeIds.length > 0 && updated.email) {
@@ -976,7 +978,11 @@ export const contactsRoutes = createAuthenticatedRoutes("/v1/contacts")
           });
 
           try {
-            await insertContactTopics(rows);
+            await insertContactTopics(
+              ownScope(authContext.organizationId),
+              rows,
+              "throw"
+            );
           } catch (err) {
             // Race: a concurrent request subscribed this contact to one of
             // these topics between the read above and this insert. Anything

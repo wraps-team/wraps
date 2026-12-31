@@ -6,8 +6,10 @@ import {
   contactTopic,
   db,
   eq,
+  findContactWithTenant,
   type PreferredChannel,
   topic,
+  updateContactTopics,
 } from "@wraps/db";
 import { determineSubscriptionStatus } from "@wraps/email";
 import { and, sql } from "drizzle-orm";
@@ -400,18 +402,10 @@ export async function unsubscribeGlobally(
   try {
     const now = new Date();
 
-    // contact_topic has no org column: this org-scoped lookup is the gate
-    // for the topic writes below.
-    const [existingContact] = await db
-      .select({ id: contact.id })
-      .from(contact)
-      .where(
-        and(
-          eq(contact.id, contactId),
-          eq(contact.organizationId, organizationId)
-        )
-      )
-      .limit(1);
+    const existingContact = await findContactWithTenant(
+      contactId,
+      organizationId
+    );
 
     if (existingContact) {
       // Guarded, like the API's write: if the API did complete before the
@@ -430,20 +424,12 @@ export async function unsubscribeGlobally(
           )
         );
 
-      // Every subscription to the org's topics (pending ones too). contact_topic has no org column, so the org comes through the
-      // topic, on top of the contact lookup above.
-      await db
-        .update(contactTopic)
-        .set({
-          status: "unsubscribed",
-          unsubscribedAt: now,
-        })
-        .where(
-          and(
-            eq(contactTopic.contactId, contactId),
-            sql`${contactTopic.topicId} IN (SELECT ${topic.id} FROM ${topic} WHERE ${topic.organizationId} = ${organizationId})`
-          )
-        );
+      // Every subscription, pending and already unsubscribed ones too.
+      await updateContactTopics(
+        { organizationId, tenantId: existingContact.tenantId },
+        { contactIds: [contactId], topicIds: "all" },
+        { status: "unsubscribed", unsubscribedAt: now }
+      );
     }
 
     revalidatePath(`/preferences/${token}`);

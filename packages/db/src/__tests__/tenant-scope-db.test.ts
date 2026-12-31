@@ -593,6 +593,56 @@ const scoped: Record<string, PerScope | PerValue> = {
     finds: (row) => ({ ids: [row.contactId], total: 1 }),
     misses: { ids: [], total: 0 },
   },
+  countSubscribedContacts: {
+    call: (row, scope) =>
+      contactTopics.countSubscribedContacts(
+        scope,
+        [row.contactId],
+        [row.topicId]
+      ),
+    finds: () => 1,
+    misses: 0,
+  },
+  // `changes` reads tables that have an organization, so the three writers
+  // compare the links they return. What they do to the rows is in
+  // `contact-topics-write-db.test.ts`.
+  insertContactTopics: {
+    prepare: async () => undefined,
+    call: (row, scope, client) =>
+      contactTopics.insertContactTopics(
+        scope,
+        [
+          {
+            contactId: row.suppressedId,
+            topicId: row.topicId,
+            status: "subscribed",
+          },
+        ],
+        "ignore",
+        client
+      ),
+    finds: (row) => [{ contactId: row.suppressedId, topicId: row.topicId }],
+    misses: [],
+  },
+  updateContactTopics: {
+    prepare: async () => undefined,
+    call: (row, scope, client) =>
+      contactTopics.updateContactTopics(
+        scope,
+        { contactIds: [row.contactId], topicIds: [row.topicId] },
+        { status: "unsubscribed" },
+        client
+      ),
+    finds: (row) => [{ contactId: row.contactId, topicId: row.topicId }],
+    misses: [],
+  },
+  deleteContactTopics: {
+    prepare: async () => undefined,
+    call: (row, scope, client) =>
+      contactTopics.deleteContactTopics(scope, row.contactId, client),
+    finds: (row) => [{ contactId: row.contactId, topicId: row.topicId }],
+    misses: [],
+  },
 
   // topics
   listTopicsWithCreator: {
@@ -1394,11 +1444,7 @@ const exempt: Record<string, string> = {
   findTemplateContent: OTHER_TABLE,
   listPublishedTemplates: OTHER_TABLE,
 
-  insertContactTopics: SCOPED_IDS,
   fetchContactSubscriptions: SCOPED_IDS,
-  reactivateContactSubscriptions: SCOPED_IDS,
-  setPendingContactSubscriptions: SCOPED_IDS,
-  subscribeContactToTopicsOnCreate: SCOPED_IDS,
   insertContactEvent: SCOPED_CONTACT,
   insertContactEventsBatch: SCOPED_CONTACT,
 

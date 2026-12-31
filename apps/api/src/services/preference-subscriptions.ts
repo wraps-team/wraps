@@ -17,22 +17,18 @@
  *   fires.
  * "Unsubscribe" moves a `subscribed` or `pending` row to `unsubscribed`.
  *
- * Only topics of the given org are read or written: `contact_topic` has no
- * org column, so the org-scoped contact lookup and the org-scoped topic read
- * are the gate for every write below.
+ * Only topics in the contact's scope are read or written.
  */
 
 import {
-  contactTopic,
-  db,
-  eq,
   fetchTopicsForSubscription,
   findContactWithTenant,
+  insertContactTopics,
   listContactTopics,
   type TenantScope,
+  updateContactTopics,
 } from "@wraps/db";
 import { sendTopicConfirmationEmail } from "@wraps/email";
-import { and, ne } from "drizzle-orm";
 import { log } from "../lib/logger";
 import { emitTopicSubscribed, emitTopicUnsubscribed } from "./workflow-events";
 
@@ -55,6 +51,7 @@ type ExistingRow = { status: string; confirmedAt: Date | null } | undefined;
 
 /** True only when this call moved a live row to `unsubscribed`. */
 async function unsubscribeRow(
+  scope: TenantScope,
   contactId: string,
   topicId: string,
   existing: ExistingRow,
@@ -63,18 +60,15 @@ async function unsubscribeRow(
   if (!existing || existing.status === "unsubscribed") {
     return false;
   }
-  // biome-ignore lint/plugin: updateTopicSubscriptions, the only caller, finds the contact and the topics by organizationId first.
-  const moved = await db
-    .update(contactTopic)
-    .set({ status: "unsubscribed", unsubscribedAt: now })
-    .where(
-      and(
-        eq(contactTopic.contactId, contactId),
-        eq(contactTopic.topicId, topicId),
-        ne(contactTopic.status, "unsubscribed")
-      )
-    )
-    .returning({ topicId: contactTopic.topicId });
+  const moved = await updateContactTopics(
+    scope,
+    {
+      contactIds: [contactId],
+      topicIds: [topicId],
+      status: { isNot: "unsubscribed" },
+    },
+    { status: "unsubscribed", unsubscribedAt: now }
+  );
   return moved.length > 0;
 }
 
@@ -84,6 +78,7 @@ async function unsubscribeRow(
  * fires the event.
  */
 async function subscribeRow(
+  scope: TenantScope,
   contactId: string,
   topicInfo: TopicInfo,
   existing: ExistingRow,
@@ -107,25 +102,22 @@ async function subscribeRow(
       } as const);
 
   const moved = existing
-    ? // biome-ignore lint/plugin: updateTopicSubscriptions, the only caller, finds the contact and the topics by organizationId first.
-      await db
-        .update(contactTopic)
-        .set({ ...values, unsubscribedAt: null })
-        .where(
-          and(
-            eq(contactTopic.contactId, contactId),
-            eq(contactTopic.topicId, topicInfo.id),
-            // The status read above (`unsubscribed`, or `pending` moving to
-            // `subscribed`): a request that lost the race moves nothing.
-            eq(contactTopic.status, existing.status)
-          )
-        )
-        .returning({ topicId: contactTopic.topicId })
-    : await db
-        .insert(contactTopic)
-        .values({ contactId, topicId: topicInfo.id, ...values })
-        .onConflictDoNothing()
-        .returning({ topicId: contactTopic.topicId });
+    ? await updateContactTopics(
+        scope,
+        {
+          contactIds: [contactId],
+          topicIds: [topicInfo.id],
+          // The status read above (`unsubscribed`, or `pending` moving to
+          // `subscribed`): a request that lost the race moves nothing.
+          status: { is: existing.status },
+        },
+        { ...values, unsubscribedAt: null }
+      )
+    : await insertContactTopics(
+        scope,
+        [{ contactId, topicId: topicInfo.id, ...values }],
+        "ignore"
+      );
   return { pending, moved: moved.length > 0 };
 }
 
@@ -246,13 +238,19 @@ export async function updateTopicSubscriptions(params: {
     const existing = existingByTopic.get(topicInfo.id);
 
     if (subscriptions[topicInfo.id] === false) {
-      if (await unsubscribeRow(contactId, topicInfo.id, existing, now)) {
+      if (await unsubscribeRow(scope, contactId, topicInfo.id, existing, now)) {
         nowUnsubscribed.push(topicInfo);
       }
       continue;
     }
 
-    const outcome = await subscribeRow(contactId, topicInfo, existing, now);
+    const outcome = await subscribeRow(
+      scope,
+      contactId,
+      topicInfo,
+      existing,
+      now
+    );
     if (outcome.pending) {
       pendingTopics.push(topicInfo.id);
     }

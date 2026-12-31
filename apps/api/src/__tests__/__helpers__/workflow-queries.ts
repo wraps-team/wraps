@@ -18,10 +18,12 @@ type MockedModule = Pick<
   | "findWorkflowWithTenant"
   | "hasCompletedExecutionSince"
   | "hasContactExecutionSince"
+  | "insertContactTopics"
   | "listActiveContactIds"
   | "recordEmailSentToContacts"
   | "recordSmsSentToContacts"
   | "updateContactFields"
+  | "updateContactTopics"
   | "updateExecutionFields"
   | "updateStepExecution"
   | "updateWorkflowFields"
@@ -74,6 +76,8 @@ export function withWorkflowQueries<T extends Record<string, unknown>>(
       real.hasCompletedExecutionSince(execution, organizationId, since, client),
     hasContactExecutionSince: (contactId, organizationId, since) =>
       real.hasContactExecutionSince(contactId, organizationId, since, client),
+    insertContactTopics: (scope, rows, onConflict, dbClient = client) =>
+      real.insertContactTopics(scope, rows, onConflict, dbClient),
     listActiveContactIds: (scope, limit) =>
       real.listActiveContactIds(scope, limit, client),
     recordEmailSentToContacts: (contactIds, scope) =>
@@ -82,6 +86,8 @@ export function withWorkflowQueries<T extends Record<string, unknown>>(
       real.recordSmsSentToContacts(contactIds, scope, client),
     updateContactFields: (id, scope, fields) =>
       real.updateContactFields(id, scope, fields, client),
+    updateContactTopics: (scope, target, values, dbClient = client) =>
+      real.updateContactTopics(scope, target, values, dbClient),
     updateExecutionFields: (id, organizationId, fields) =>
       real.updateExecutionFields(id, organizationId, fields, client),
     updateStepExecution: (id, fields) =>

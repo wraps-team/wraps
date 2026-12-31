@@ -1,13 +1,14 @@
 "use server";
 
 import {
-  contact,
-  contactTopic,
+  countSubscribedContacts,
   db,
   fetchTopicsForSubscription,
+  insertContactTopics,
   ownScope,
+  updateContactTopics,
 } from "@wraps/db";
-import { and, eq, inArray } from "drizzle-orm";
+import { inArray } from "drizzle-orm";
 import { revalidateContacts } from "./contacts";
 import { orgAction } from "./shared/org-action";
 
@@ -75,35 +76,29 @@ export const subscribeContactToTopics = orgAction(
     await ctx.audited(
       async (tx) => {
         if (resubscribeIds.length > 0) {
-          // biome-ignore lint/plugin: the contact was found by contactId and organizationId above, and resubscribeIds holds only the organization's topics.
-          await tx
-            .update(contactTopic)
-            .set({
+          await updateContactTopics(
+            ownScope(organizationId),
+            { contactIds: [contactId], topicIds: resubscribeIds },
+            {
               status: "subscribed",
               subscribedAt: new Date(),
               unsubscribedAt: null,
-            })
-            .where(
-              and(
-                eq(contactTopic.contactId, contactId),
-                inArray(contactTopic.topicId, resubscribeIds)
-              )
-            );
+            },
+            tx
+          );
         }
 
         if (newTopicIds.length > 0) {
-          await tx
-            .insert(contactTopic)
-            .values(
-              newTopicIds.map((topicId) => ({
-                contactId,
-                topicId,
-                status: "subscribed",
-              }))
-            )
-            .onConflictDoNothing({
-              target: [contactTopic.contactId, contactTopic.topicId],
-            });
+          await insertContactTopics(
+            ownScope(organizationId),
+            newTopicIds.map((topicId) => ({
+              contactId,
+              topicId,
+              status: "subscribed",
+            })),
+            "ignore",
+            tx
+          );
         }
 
         return { contactId, ownedTopicIds };
@@ -210,18 +205,16 @@ export const bulkSubscribeContactsToTopics: (
           );
           if (newTopicIds.length === 0) continue;
 
-          await tx
-            .insert(contactTopic)
-            .values(
-              newTopicIds.map((topicId) => ({
-                contactId,
-                topicId,
-                status: "subscribed",
-              }))
-            )
-            .onConflictDoNothing({
-              target: [contactTopic.contactId, contactTopic.topicId],
-            });
+          await insertContactTopics(
+            ownScope(organizationId),
+            newTopicIds.map((topicId) => ({
+              contactId,
+              topicId,
+              status: "subscribed",
+            })),
+            "ignore",
+            tx
+          );
 
           subscribed++;
         }
@@ -270,42 +263,22 @@ export const bulkUnsubscribeContactsFromTopics: (
       return { success: true, count: 0 };
     }
 
-    // contact_topic has no organization_id, so scope it through its contact
-    const subscriptionsToEnd = and(
-      eq(contactTopic.status, "subscribed"),
-      inArray(
-        contactTopic.contactId,
-        db
-          .select({ id: contact.id })
-          .from(contact)
-          .where(
-            and(
-              inArray(contact.id, contactIds),
-              eq(contact.organizationId, organizationId)
-            )
-          )
-      ),
-      inArray(contactTopic.topicId, topicIds)
+    const scope = ownScope(organizationId);
+    const unsubscribedCount = await countSubscribedContacts(
+      scope,
+      contactIds,
+      topicIds
     );
-
-    const existingSubscriptions = await db
-      .selectDistinct({ contactId: contactTopic.contactId })
-      .from(contactTopic)
-      .where(subscriptionsToEnd);
-
-    const unsubscribedCount = existingSubscriptions.length;
 
     if (unsubscribedCount > 0) {
       await ctx.audited(
         async (tx) => {
-          // biome-ignore lint/plugin: subscriptionsToEnd limits contactId to the organization's contacts; the plugin can't trace it through the variable.
-          await tx
-            .update(contactTopic)
-            .set({
-              status: "unsubscribed",
-              unsubscribedAt: new Date(),
-            })
-            .where(subscriptionsToEnd);
+          await updateContactTopics(
+            scope,
+            { contactIds, topicIds, status: { is: "subscribed" } },
+            { status: "unsubscribed", unsubscribedAt: new Date() },
+            tx
+          );
 
           return { unsubscribedCount, topicIds };
         },
@@ -357,20 +330,16 @@ export const unsubscribeContactFromTopics = orgAction(
 
     await ctx.audited(
       async (tx) => {
-        // biome-ignore lint/plugin: the contact was found by contactId and organizationId above.
-        await tx
-          .update(contactTopic)
-          .set({
-            status: "unsubscribed",
-            unsubscribedAt: new Date(),
-          })
-          .where(
-            and(
-              eq(contactTopic.contactId, contactId),
-              eq(contactTopic.status, "subscribed"),
-              inArray(contactTopic.topicId, topicIds)
-            )
-          );
+        await updateContactTopics(
+          ownScope(organizationId),
+          {
+            contactIds: [contactId],
+            topicIds,
+            status: { is: "subscribed" },
+          },
+          { status: "unsubscribed", unsubscribedAt: new Date() },
+          tx
+        );
         return { contactId, topicIds };
       },
       (r) => ({

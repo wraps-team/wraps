@@ -9,16 +9,12 @@
  */
 
 import {
-  contactTopic,
-  db,
-  eq,
   findContactWithTenant,
   listContactTopics,
   type TenantScope,
-  topic,
   unsubscribeContactFromEmail,
+  updateContactTopics,
 } from "@wraps/db";
-import { and, sql } from "drizzle-orm";
 import { log } from "../lib/logger";
 import { emitContactsUpdated, emitTopicUnsubscribed } from "./workflow-events";
 
@@ -38,9 +34,8 @@ export type GlobalUnsubscribeResult = {
  * the org, and `contact_updated` (changeSource "unsubscribe") only when the
  * contact's status changed.
  *
- * `contact_topic` has no org column, so the org-scoped contact lookup comes
- * first (a contact outside the org returns `found: false` and touches
- * nothing), and the topic read and write are limited to the org's topics.
+ * A contact outside the org returns `found: false` and touches nothing. The
+ * topic read and write are limited to the topics in the contact's scope.
  */
 export async function unsubscribeContactGlobally(
   organizationId: string,
@@ -71,21 +66,12 @@ export async function unsubscribeContactGlobally(
   // emailUnsubscribedAt. The topic writes below stay unconditional.
   const changed = await unsubscribeContactFromEmail(contactId, scope, now);
 
-  // Also unsubscribe from all of the org's topics. contact_topic has no org
-  // column, so the write carries the org through the topic it points at, on
-  // top of the contact lookup above.
-  await db
-    .update(contactTopic)
-    .set({
-      status: "unsubscribed",
-      unsubscribedAt: now,
-    })
-    .where(
-      and(
-        eq(contactTopic.contactId, contactId),
-        sql`${contactTopic.topicId} IN (SELECT ${topic.id} FROM ${topic} WHERE ${topic.organizationId} = ${organizationId})`
-      )
-    );
+  // Every subscription, the ones already unsubscribed too.
+  await updateContactTopics(
+    scope,
+    { contactIds: [contactId], topicIds: "all" },
+    { status: "unsubscribed", unsubscribedAt: now }
+  );
 
   // Emit topic_unsubscribed events for all previously subscribed topics
   await Promise.all(

@@ -1,6 +1,15 @@
 "use server";
 
-import { contact, contactTopic, db, eq, topic } from "@wraps/db";
+import {
+  contactTopic,
+  db,
+  eq,
+  findContactWithTenant,
+  findTopic,
+  insertContactTopics,
+  type TenantScope,
+  updateContactTopics,
+} from "@wraps/db";
 import { verifyConfirmationToken } from "@wraps/email";
 import { and } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
@@ -24,24 +33,18 @@ export async function confirmSubscription(
   const { cid: contactId, oid: organizationId, tid: topicId } = payload;
 
   // Verify contact exists and belongs to organization
-  const [contactRecord] = await db
-    .select({ id: contact.id })
-    .from(contact)
-    .where(
-      and(eq(contact.id, contactId), eq(contact.organizationId, organizationId))
-    )
-    .limit(1);
+  const contactRecord = await findContactWithTenant(contactId, organizationId);
 
   if (!contactRecord) {
     return { success: false, error: "Contact not found" };
   }
 
-  // Verify topic exists
-  const [topicRecord] = await db
-    .select({ id: topic.id })
-    .from(topic)
-    .where(and(eq(topic.id, topicId), eq(topic.organizationId, organizationId)))
-    .limit(1);
+  // Verify the topic exists in the contact's scope
+  const scope: TenantScope = {
+    organizationId,
+    tenantId: contactRecord.tenantId,
+  };
+  const topicRecord = await findTopic(topicId, scope);
 
   if (!topicRecord) {
     return { success: false, error: "Topic not found" };
@@ -81,31 +84,32 @@ export async function confirmSubscription(
   if (subscription) {
     // Update pending subscription to confirmed
     const now = new Date();
-    // biome-ignore lint/plugin: the contact and the topic were both found above by id and the token's organizationId.
-    await db
-      .update(contactTopic)
-      .set({
+    await updateContactTopics(
+      scope,
+      { contactIds: [contactId], topicIds: [topicId] },
+      {
         status: "subscribed",
         subscribedAt: now,
         confirmedAt: now,
         unsubscribedAt: null,
-      })
-      .where(
-        and(
-          eq(contactTopic.contactId, contactId),
-          eq(contactTopic.topicId, topicId)
-        )
-      );
+      }
+    );
   } else {
     // No pending subscription found - this shouldn't happen normally
     // but handle gracefully by creating the subscription
-    await db.insert(contactTopic).values({
-      contactId,
-      topicId,
-      status: "subscribed",
-      subscribedAt: new Date(),
-      confirmedAt: new Date(),
-    });
+    await insertContactTopics(
+      scope,
+      [
+        {
+          contactId,
+          topicId,
+          status: "subscribed",
+          subscribedAt: new Date(),
+          confirmedAt: new Date(),
+        },
+      ],
+      "throw"
+    );
   }
 
   revalidatePath(`/confirm/${token}`);

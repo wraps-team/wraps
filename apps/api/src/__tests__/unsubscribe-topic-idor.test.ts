@@ -8,10 +8,9 @@
 import { Elysia } from "elysia";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const { mockFindContact, mockFindTopic, mockUpdateWhere } = vi.hoisted(() => ({
+const { mockFindContact, mockFindTopic } = vi.hoisted(() => ({
   mockFindContact: vi.fn(),
   mockFindTopic: vi.fn(),
-  mockUpdateWhere: vi.fn(),
 }));
 
 vi.mock("jose", () => ({
@@ -30,29 +29,11 @@ vi.mock("jose", () => ({
 }));
 
 vi.mock("@wraps/db", () => ({
-  db: {
-    update: vi.fn(() => ({
-      set: vi.fn(() => ({
-        where: (...args: unknown[]) => {
-          mockUpdateWhere(...args);
-          return { returning: async () => [{ topicId: "topic-456" }] };
-        },
-      })),
-    })),
-  },
-  contactTopic: {
-    contactId: "contactTopic.contactId",
-    topicId: "contactTopic.topicId",
-    status: "contactTopic.status",
-  },
-  eq: vi.fn((a: string, b: string) => ({ eq: [a, b] })),
   findContactWithTenant: mockFindContact,
   findTopic: mockFindTopic,
-}));
-
-vi.mock("drizzle-orm", () => ({
-  and: vi.fn((...args: unknown[]) => ({ and: args })),
-  ne: vi.fn((a: string, b: string) => ({ ne: [a, b] })),
+  updateContactTopics: vi.fn(async () => [
+    { contactId: "contact-123", topicId: "topic-456" },
+  ]),
 }));
 
 vi.mock("../services/workflow-events", () => ({
@@ -61,7 +42,6 @@ vi.mock("../services/workflow-events", () => ({
 
 describe("Unsubscribe Topic IDOR Prevention", () => {
   beforeEach(() => {
-    mockUpdateWhere.mockReset();
     mockFindContact.mockReset().mockResolvedValue({
       id: "contact-123",
       email: "test@example.com",

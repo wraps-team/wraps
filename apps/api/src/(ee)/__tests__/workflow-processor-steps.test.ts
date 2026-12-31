@@ -149,7 +149,8 @@ vi.mock("../../services/workflow-scheduler", () => ({
 }));
 
 vi.mock("@wraps/db", async () => {
-  const actual = await vi.importActual("@wraps/db");
+  const actual =
+    await vi.importActual<typeof import("@wraps/db")>("@wraps/db");
   const mocked = withWorkflowQueries({
     ...actual,
     db: {
@@ -166,6 +167,7 @@ vi.mock("@wraps/db", async () => {
   });
   return {
     ...mocked,
+    updateContactTopics: vi.fn(mocked.updateContactTopics),
     findExecutionAllTenants: async () =>
       (await mockDbQueryWorkflowExecution.findFirst()) ?? null,
   };
@@ -191,6 +193,10 @@ const {
   handleWaitForEmailEngagement,
   handleWebhook,
 } = await import("../workers/workflow-processor");
+
+const { updateContactTopics: mockUpdateContactTopics } = await import(
+  "@wraps/db"
+);
 
 const { trackFirstEmailSent: mockTrackFirstEmailSent } = await import(
   "../../lib/activation-tracking"
@@ -2256,6 +2262,25 @@ describe("handleWaitForEmailEngagement", () => {
 // ═══════════════════════════════════════════════════════════════════════════
 
 describe("Topic handlers", () => {
+  /** The step looks the topic up in the contact's scope before the write. */
+  function answerTopicLookup() {
+    const processStepSelect = mockDbSelect.getMockImplementation();
+    let selectCalls = 0;
+    mockDbSelect.mockImplementation((...args: unknown[]) => {
+      selectCalls++;
+      // 1 is the workflow and 2 the contact; the step itself reads the topic.
+      return selectCalls === 3
+        ? {
+            from: () => ({
+              where: () => ({
+                limit: async () => [{ id: "topic-1", tenantId: null }],
+              }),
+            }),
+          }
+        : processStepSelect?.(...args);
+    });
+  }
+
   it("subscribeTopic upserts contact-topic", async () => {
     const subscribeStep = {
       id: "step-sub",
@@ -2279,22 +2304,7 @@ describe("Topic handlers", () => {
         ],
       },
     });
-    // The step looks the topic up in the org before subscribing.
-    const processStepSelect = mockDbSelect.getMockImplementation();
-    let selectCalls = 0;
-    mockDbSelect.mockImplementation((...args: unknown[]) => {
-      selectCalls++;
-      // 1 is the workflow and 2 the contact; the step itself reads the topic.
-      return selectCalls === 3
-        ? {
-            from: () => ({
-              where: () => ({
-                limit: async () => [{ id: "topic-1", tenantId: null }],
-              }),
-            }),
-          }
-        : processStepSelect?.(...args);
-    });
+    answerTopicLookup();
     let insertCallCount = 0;
     mockDbInsert.mockImplementation(() => {
       insertCallCount++;
@@ -2310,8 +2320,14 @@ describe("Topic handlers", () => {
         };
       }
       return {
-        values: vi.fn().mockReturnValue({
-          onConflictDoUpdate: vi.fn().mockResolvedValue(undefined),
+        select: vi.fn().mockReturnValue({
+          onConflictDoUpdate: vi.fn().mockReturnValue({
+            returning: vi
+              .fn()
+              .mockResolvedValue([
+                { contactId: "contact-1", topicId: "topic-1" },
+              ]),
+          }),
         }),
       };
     });
@@ -2353,6 +2369,7 @@ describe("Topic handlers", () => {
         ],
       },
     });
+    answerTopicLookup();
     const result = await handler(
       makeSQSEvent({
         type: "execute",
@@ -2363,6 +2380,11 @@ describe("Topic handlers", () => {
     );
     expect(result.batchItemFailures).toEqual([]);
     expect(mockDbUpdate).toHaveBeenCalled();
+    expect(mockUpdateContactTopics).toHaveBeenCalledExactlyOnceWith(
+      { organizationId: "org-1", tenantId: null },
+      { contactIds: ["contact-1"], topicIds: ["topic-1"] },
+      { status: "unsubscribed", unsubscribedAt: expect.any(Date) }
+    );
   });
 });
 

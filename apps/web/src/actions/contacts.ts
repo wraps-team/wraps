@@ -16,9 +16,9 @@ import {
   findContactWithRelations,
   type InsertContactData,
   insertContact,
+  insertContactTopics,
   listContactsWithRelations,
   ownScope,
-  subscribeContactToTopicsOnCreate,
   updateContactFields,
 } from "@wraps/db";
 import { revalidatePath } from "next/cache";
@@ -444,9 +444,14 @@ export const createContact = orgAction(
         }
 
         if (ownedTopicIds.length > 0) {
-          await subscribeContactToTopicsOnCreate(
-            inserted.id,
-            ownedTopicIds,
+          await insertContactTopics(
+            ownScope(organizationId),
+            ownedTopicIds.map((topicId) => ({
+              contactId: inserted.id,
+              topicId,
+              status: "subscribed",
+            })),
+            "throw",
             tx
           );
         }

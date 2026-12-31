@@ -7,8 +7,9 @@ import {
   auditLog,
   awsAccount,
   contact,
-  contactTopic,
   db,
+  insertContactTopics,
+  ownScope,
   topic,
 } from "@wraps/db";
 import { and, eq, inArray, sql } from "drizzle-orm";
@@ -722,12 +723,12 @@ export async function importContacts(
         // Insert in chunks to avoid query size limits
         const TOPIC_BATCH = 500;
         for (let i = 0; i < topicValues.length; i += TOPIC_BATCH) {
-          await tx
-            .insert(contactTopic)
-            .values(topicValues.slice(i, i + TOPIC_BATCH))
-            .onConflictDoNothing({
-              target: [contactTopic.contactId, contactTopic.topicId],
-            });
+          await insertContactTopics(
+            ownScope(organizationId),
+            topicValues.slice(i, i + TOPIC_BATCH),
+            "ignore",
+            tx
+          );
         }
       }
 

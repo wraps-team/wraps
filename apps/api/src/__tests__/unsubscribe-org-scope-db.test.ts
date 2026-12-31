@@ -1,11 +1,9 @@
 /**
  * Unsubscribe org scope (real DB)
  *
- * The global POST /unsubscribe/:token path writes `contact_topic` rows with
- * no org predicate of its own — the SELECT gate that pairs the token's
- * contact with the token's org is the only thing protecting them. These tests
- * drive the real route and re-read persisted state, so a gate that loses its
- * org scope fails here.
+ * The global POST /unsubscribe/:token path changes a contact and its topics
+ * only when the token's contact belongs to the token's org. These tests drive
+ * the real route and re-read persisted state.
  *
  * Only the SQS queue is mocked; `@wraps/db` and the token library are real.
  */

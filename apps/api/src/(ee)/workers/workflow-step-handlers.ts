@@ -15,13 +15,13 @@ import {
   awsAccount,
   CASCADE_ENGAGEMENT_FIELD,
   type ContactRecord,
-  contactTopic,
   db,
   eq,
   findLatestCompletedStep,
   findTopic,
   findWorkflow,
   findWorkflowWithTenant,
+  insertContactTopics,
   isEmailSendable,
   maySesTemplateBeUpdated,
   messageSend,
@@ -34,6 +34,7 @@ import {
   type TenantScope,
   template,
   updateContactFields,
+  updateContactTopics,
   updateExecutionFields,
   type WorkflowDefinitionSnapshot,
   type WorkflowExecution,
@@ -1692,30 +1693,30 @@ export async function handleSubscribeTopic(
   contactRecord: ContactRecord,
   organizationId: string
 ): Promise<{ action: "next"; data: Record<string, unknown> }> {
-  const topicOfContact = await findTopic(config.topicId, {
+  const scope: TenantScope = {
     organizationId,
     tenantId: contactRecord.tenantId,
-  });
+  };
+  const topicOfContact = await findTopic(config.topicId, scope);
   if (!topicOfContact) {
     throw new Error(`Topic ${config.topicId} not found`);
   }
 
-  await db
-    .insert(contactTopic)
-    .values({
-      contactId: contactRecord.id,
-      topicId: config.topicId,
-      status: "subscribed",
-      subscribedAt: new Date(),
-    })
-    .onConflictDoUpdate({
-      target: [contactTopic.contactId, contactTopic.topicId],
-      set: {
+  const written = await insertContactTopics(
+    scope,
+    [
+      {
+        contactId: contactRecord.id,
+        topicId: config.topicId,
         status: "subscribed",
         subscribedAt: new Date(),
-        unsubscribedAt: null,
       },
-    });
+    ],
+    "resubscribe"
+  );
+  if (written.length === 0) {
+    throw new Error(`Topic ${config.topicId} not found`);
+  }
 
   return {
     action: "next",
@@ -1733,24 +1734,17 @@ export async function handleUnsubscribeTopic(
   organizationId: string
 ): Promise<{ action: "next"; data: Record<string, unknown> }> {
   // A topic outside the contact's scope changes nothing, like a deleted topic.
-  const topicOfContact = await findTopic(config.topicId, {
+  const scope: TenantScope = {
     organizationId,
     tenantId: contactRecord.tenantId,
-  });
+  };
+  const topicOfContact = await findTopic(config.topicId, scope);
   if (topicOfContact) {
-    // biome-ignore lint/plugin: the worker found the contact in the organization, and the topic was found in the contact's scope above.
-    await db
-      .update(contactTopic)
-      .set({
-        status: "unsubscribed",
-        unsubscribedAt: new Date(),
-      })
-      .where(
-        and(
-          eq(contactTopic.contactId, contactRecord.id),
-          eq(contactTopic.topicId, topicOfContact.id)
-        )
-      );
+    await updateContactTopics(
+      scope,
+      { contactIds: [contactRecord.id], topicIds: [topicOfContact.id] },
+      { status: "unsubscribed", unsubscribedAt: new Date() }
+    );
   }
 
   return {

@@ -8,14 +8,11 @@
  */
 
 import {
-  contactTopic,
-  db,
-  eq,
   findContactWithTenant,
   findTopic,
   type TenantScope,
+  updateContactTopics,
 } from "@wraps/db";
-import { and, ne } from "drizzle-orm";
 import { Elysia, t } from "elysia";
 import { log } from "../lib/logger";
 import { verifyUnsubscribeToken } from "../lib/unsubscribe-token";
@@ -86,24 +83,17 @@ export const unsubscribeRoutes = new Elysia({ prefix: "/unsubscribe" })
 
         // Only the token's own topic, and only a row that is not already
         // unsubscribed: a repeat of the link, or a topic of another scope,
-        // writes nothing and fires nothing. `.returning()` because a
-        // same-value update still counts as affected.
+        // writes nothing and fires nothing.
         const moved = topicRecord
-          ? // biome-ignore lint/plugin: the contact was found above by id and the token's organizationId, and the topic in the contact's scope.
-            await db
-              .update(contactTopic)
-              .set({
-                status: "unsubscribed",
-                unsubscribedAt: now,
-              })
-              .where(
-                and(
-                  eq(contactTopic.contactId, contactId),
-                  eq(contactTopic.topicId, topicId),
-                  ne(contactTopic.status, "unsubscribed")
-                )
-              )
-              .returning({ topicId: contactTopic.topicId })
+          ? await updateContactTopics(
+              scope,
+              {
+                contactIds: [contactId],
+                topicIds: [topicId],
+                status: { isNot: "unsubscribed" },
+              },
+              { status: "unsubscribed", unsubscribedAt: now }
+            )
           : [];
 
         if (moved.length > 0) {
