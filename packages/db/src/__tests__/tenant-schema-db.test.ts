@@ -1,4 +1,5 @@
 import { eq, sql } from "drizzle-orm";
+import { getTableConfig, PgDialect } from "drizzle-orm/pg-core";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { CONCURRENT_INDEXES } from "../../scripts/index-manifest";
 import { db } from "../index";
@@ -54,7 +55,7 @@ async function count(table: string, organizationId: string): Promise<number> {
 }
 
 // These tests need a database built from the schema with `drizzle-kit push`: the
-// migrations leave the per-tenant indexes to scripts/migrate-indexes.ts.
+// migrations leave the own and per-tenant indexes to scripts/migrate-indexes.ts.
 describe("tenant schema", () => {
   beforeAll(async () => {
     await db.insert(organization).values(
@@ -229,14 +230,14 @@ describe("tenant schema", () => {
             });
           }
         );
-
-        it("accepts any number of contacts without the value", async () => {
-          for (const tenantId of [null, null, tenantA1, tenantA1]) {
-            await db.insert(contact).values({ organizationId: orgA, tenantId });
-          }
-        });
       });
     }
+
+    it("accepts any number of contacts without the value", async () => {
+      for (const tenantId of [null, null, tenantA1, tenantA1]) {
+        await db.insert(contact).values({ organizationId: orgA, tenantId });
+      }
+    });
 
     describe("topic slug", () => {
       const values = (tenantId: Scope, slug: string) => ({
@@ -409,6 +410,28 @@ describe("tenant schema", () => {
           ])
         )
       );
+    });
+
+    it("declares the same WHERE in the schema as in the manifest", () => {
+      // drizzle-kit push ignores a changed WHERE under an unchanged name, so
+      // the test database can't show a schema that has drifted from the manifest.
+      const dialect = new PgDialect();
+      const declared = Object.fromEntries(
+        [contact, topic]
+          .flatMap((table) => getTableConfig(table).indexes)
+          .filter((i) => i.config.name?.includes("_unique_own_"))
+          .map((i) => [
+            i.config.name,
+            i.config.where && dialect.sqlToQuery(i.config.where).sql,
+          ])
+      );
+      const built = Object.fromEntries(
+        CONCURRENT_INDEXES.filter((e) => e.name.includes("_unique_own_")).map(
+          (e) => [e.name, e.ddl.split(" WHERE ")[1]]
+        )
+      );
+      expect(Object.keys(declared)).toHaveLength(4);
+      expect(declared).toEqual(built);
     });
 
     describe("an own lookup can use its index", () => {

@@ -2,7 +2,7 @@
  * Single Event – createIfMissing race condition test
  *
  * Validates the fix for the duplicate key violation on
- * `contact_unique_org_email_idx` when concurrent requests
+ * `contact_unique_own_email_idx` when concurrent requests
  * try to auto-create the same contact.
  */
 
