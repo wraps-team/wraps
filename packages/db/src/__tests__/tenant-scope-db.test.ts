@@ -75,6 +75,17 @@ const oneFilter = (
 /** Matches every contact, so only the scope conditions keep others out. */
 const EVERYONE = oneFilter({ field: "email", operator: "exists", value: null });
 
+const TRIGGER_TYPES = [
+  "event",
+  "contact_created",
+  "contact_updated",
+  "topic_subscribed",
+  "topic_unsubscribed",
+  "segment_entry",
+  "segment_exit",
+] as const;
+type TriggerType = (typeof TRIGGER_TYPES)[number];
+
 /** The rows one scope owns. */
 type Rows = ReturnType<typeof rowsFor>;
 
@@ -111,6 +122,13 @@ function rowsFor(label: string, eventCount: number) {
     eventIds: Array.from({ length: eventCount }, () => crypto.randomUUID()),
     eventName: `signup.${name}`,
     strayEventId: crypto.randomUUID(),
+    strayExecutionId: crypto.randomUUID(),
+    // Added by `prepareWorkflows`, not in the fixture.
+    triggered: Object.fromEntries(
+      TRIGGER_TYPES.map((type) => [type, crypto.randomUUID()])
+    ) as Record<TriggerType, string>,
+    pausedEventWorkflowId: crypto.randomUUID(),
+    pausedTopicWorkflowId: crypto.randomUUID(),
   };
 }
 
@@ -243,6 +261,7 @@ async function insertRows({ scope, rows }: Owner): Promise<void> {
     createdAt,
   });
   await db.insert(workflowExecution).values({
+    id: rows.strayExecutionId,
     organizationId: otherOrganizationId,
     workflowId: rows.workflowId,
     contactId: rows.contactId,
@@ -252,14 +271,70 @@ async function insertRows({ scope, rows }: Owner): Promise<void> {
   });
 }
 
+/**
+ * Adds rows to all four scopes before a call, for a case the fixture has none
+ * for. Such a call runs in a transaction that is rolled back.
+ */
+type Prepare = (client: DbOrTx) => Promise<unknown>;
+
+/** Gives each scope one enabled workflow per trigger type, and two paused ones. */
+const prepareWorkflows: Prepare = (client) =>
+  client.insert(workflow).values(
+    OWNERS.flatMap(({ scope, rows }) => {
+      const triggerConfig = {
+        eventName: EVENT,
+        topicId: rows.topicId,
+        segmentId: rows.segmentId,
+      };
+      const base = { ...scope, name: rows.name, triggerConfig };
+      return [
+        ...TRIGGER_TYPES.map((triggerType) => ({
+          ...base,
+          id: rows.triggered[triggerType],
+          status: "enabled" as const,
+          triggerType,
+        })),
+        {
+          ...base,
+          id: rows.pausedEventWorkflowId,
+          status: "paused" as const,
+          triggerType: "event" as const,
+        },
+        {
+          ...base,
+          id: rows.pausedTopicWorkflowId,
+          status: "paused" as const,
+          triggerType: "topic_subscribed" as const,
+        },
+      ];
+    })
+  );
+
+/** Makes each scope's first contact `soft_bounced`. */
+const prepareSoftBounced: Prepare = (client) =>
+  client
+    .update(contact)
+    .set({ emailStatus: "soft_bounced", emailSoftBounceCount: 1 })
+    .where(
+      and(
+        inArray(contact.organizationId, [org1, org2]),
+        inArray(
+          contact.id,
+          OWNERS.map(({ rows }) => rows.contactId)
+        )
+      )
+    );
+
 /** A list or a count: called once in each scope, returns that scope's rows. */
 type PerScope = {
-  read: (scope: TenantScope) => Promise<unknown>;
+  prepare?: Prepare;
+  read: (scope: TenantScope, client: DbOrTx) => Promise<unknown>;
   returns: (own: Rows) => unknown;
 };
 
 /** Takes a value of one row: called in each scope with each scope's value. */
 type PerValue = {
+  prepare?: Prepare;
   call: (row: Rows, scope: TenantScope, client: DbOrTx) => Promise<unknown>;
   finds: (row: Rows, owner: TenantScope) => unknown;
   misses: unknown;
@@ -353,6 +428,19 @@ const scoped: Record<string, PerScope | PerValue> = {
     finds: (row) => ({ changed: true, contactId: row.suppressedId }),
     misses: { changed: false, contactId: null },
     changes: (row) => row.suppressedId,
+  },
+  clearContactSoftBounceByEmailHash: {
+    prepare: prepareSoftBounced,
+    call: (row, scope, client) =>
+      contacts.clearContactSoftBounceByEmailHash(
+        row.emailHash,
+        scope,
+        new Date(),
+        client
+      ),
+    finds: () => undefined,
+    misses: undefined,
+    changes: (row) => row.contactId,
   },
   resolveTopicSlugs: {
     call: (row, scope) => contacts.resolveTopicSlugs([row.topicSlug], scope),
@@ -1046,6 +1134,62 @@ const scoped: Record<string, PerScope | PerValue> = {
     read: async (scope) => ids(await workflows.listPushedWorkflows(scope)),
     returns: (own) => [own.workflowId],
   },
+  listEnabledWorkflowsForTrigger: {
+    prepare: prepareWorkflows,
+    read: async (scope, client) => {
+      const list = async (trigger: workflows.WorkflowTrigger) =>
+        ids(
+          await workflows.listEnabledWorkflowsForTrigger(scope, trigger, client)
+        );
+      // Each scope's topic, so a workflow of another scope would be found.
+      const perTopic = async (
+        type: "topic_subscribed" | "topic_unsubscribed"
+      ) => {
+        const found: string[] = [];
+        for (const { rows } of OWNERS) {
+          found.push(...(await list({ type, topicId: rows.topicId })));
+        }
+        return found;
+      };
+      return {
+        event: await list({ type: "event", eventName: EVENT }),
+        another_event: await list({ type: "event", eventName: "another" }),
+        contact_created: await list({ type: "contact_created" }),
+        contact_updated: await list({ type: "contact_updated" }),
+        segment_entry: await list({ type: "segment_entry" }),
+        segment_exit: await list({ type: "segment_exit" }),
+        topic_subscribed: await perTopic("topic_subscribed"),
+        topic_unsubscribed: await perTopic("topic_unsubscribed"),
+      };
+    },
+    returns: ({ workflowId, triggered }) => ({
+      event: [workflowId, triggered.event].sort(),
+      another_event: [],
+      contact_created: [triggered.contact_created],
+      contact_updated: [triggered.contact_updated],
+      segment_entry: [triggered.segment_entry],
+      segment_exit: [triggered.segment_exit],
+      topic_subscribed: [triggered.topic_subscribed],
+      topic_unsubscribed: [triggered.topic_unsubscribed],
+    }),
+  },
+  listEnabledSegmentWorkflows: {
+    prepare: prepareWorkflows,
+    read: async (scope, client) =>
+      ids(await workflows.listEnabledSegmentWorkflows(scope, client)),
+    returns: ({ triggered }) =>
+      [triggered.segment_entry, triggered.segment_exit].sort(),
+  },
+  listTopicSubscribedWorkflows: {
+    prepare: prepareWorkflows,
+    call: async (row, scope, client) =>
+      ids(
+        await workflows.listTopicSubscribedWorkflows(row.topicId, scope, client)
+      ),
+    finds: (row) =>
+      [row.triggered.topic_subscribed, row.pausedTopicWorkflowId].sort(),
+    misses: [],
+  },
   updateWorkflowFields: {
     call: (row, scope, client) =>
       workflows.updateWorkflowFields(
@@ -1145,6 +1289,38 @@ const scoped: Record<string, PerScope | PerValue> = {
     changes: (row) => row.activeExecutionId,
     changesExecution: true,
   },
+  // Both contacts also have an execution that must stay out: the first one under
+  // the other organization, the second one a failed one.
+  listUnfinishedExecutionsOfContact: {
+    call: async (row, scope) => {
+      const list = async (contactId: string) =>
+        ids(
+          await workflowExecutions.listUnfinishedExecutionsOfContact(
+            contactId,
+            [row.workflowId],
+            scope
+          )
+        );
+      return [await list(row.contactId), await list(row.suppressedId)];
+    },
+    finds: (row) => [[row.executionId], [row.activeExecutionId]],
+    misses: [[], []],
+  },
+  // Also given an execution of the same contact under the other organization,
+  // and one of another contact.
+  cancelExecutionsOfContact: {
+    call: (row, scope, client) =>
+      workflowExecutions.cancelExecutionsOfContact(
+        row.contactId,
+        [row.executionId, row.strayExecutionId, row.activeExecutionId],
+        scope,
+        client
+      ),
+    finds: () => undefined,
+    misses: undefined,
+    changes: (row) => row.executionId,
+    changesExecution: true,
+  },
 };
 
 const REQUIRED_FIELD =
@@ -1156,6 +1332,8 @@ const TEMPLATE_IN_USE =
 const OTHER_TABLE = "reads `aws_account` or `template`, not a tenant's table";
 const SCOPED_IDS = "takes ids the caller got from a scoped lookup";
 const SCOPED_CONTACT = "the row names a contact the caller found in its scope";
+const LOADED_ID =
+  "the id comes from a message row of the organization, or from a scoped lookup in the same request, and it names one row whatever its tenant";
 const RETURNS_TENANT =
   "returns the row's tenant, so the caller can build the scope";
 const NO_QUERY = "runs no query";
@@ -1197,6 +1375,15 @@ const exempt: Record<string, string> = {
   insertContactEvent: SCOPED_CONTACT,
   insertContactEventsBatch: SCOPED_CONTACT,
 
+  lockContactEmailStatus: LOADED_ID,
+  updateContactDeliverability: LOADED_ID,
+  clearContactSoftBounce: LOADED_ID,
+  updateContactEngagement: LOADED_ID,
+  updateBroadcastCounters: LOADED_ID,
+  findWaitingExecutionsAllTenants: LOADED_ID,
+  failExecutionOfMessage:
+    "the id comes from a message tag; the execution must belong to the message's contact, or be in the given scope when the message has none",
+
   hashContactValue: NO_QUERY,
   contactUniqueViolationField: NO_QUERY,
   isContactTopicConflict: NO_QUERY,
@@ -1235,18 +1422,16 @@ function changedRows(before: Map<string, string>, after: Map<string, string>) {
 
 class Rollback extends Error {}
 
-/** Runs one write, reads every row back, and undoes it. */
-async function runWrite(
-  tables: string[],
-  before: Map<string, string>,
-  write: (client: DbOrTx) => Promise<unknown>
-) {
-  let outcome: { result: unknown; changed: string[] } | undefined;
+type Transaction = Parameters<Parameters<typeof db.transaction>[0]>[0];
+
+/** Runs `run` in a transaction and undoes everything it did. */
+async function rolledBack<T>(
+  run: (tx: Transaction) => Promise<T>
+): Promise<T | undefined> {
+  let result: T | undefined;
   try {
     await db.transaction(async (tx) => {
-      const result = await write(tx);
-      const after = await readAllRows(tx, tables);
-      outcome = { result, changed: changedRows(before, after) };
+      result = await run(tx);
       throw new Rollback();
     });
   } catch (error) {
@@ -1254,7 +1439,41 @@ async function runWrite(
       throw error;
     }
   }
-  return outcome;
+  return result;
+}
+
+/**
+ * Runs one write, reads every row back, and undoes it. With `prepare`, the rows
+ * before are read after it, so its own changes don't count.
+ */
+function runWrite(
+  tables: string[],
+  before: Map<string, string> | Prepare,
+  write: (client: Transaction) => Promise<unknown>
+) {
+  return rolledBack(async (tx) => {
+    let rowsBefore = before;
+    if (typeof rowsBefore === "function") {
+      await rowsBefore(tx);
+      rowsBefore = await readAllRows(tx, tables);
+    }
+    const result = await write(tx);
+    const after = await readAllRows(tx, tables);
+    return { result, changed: changedRows(rowsBefore, after) };
+  });
+}
+
+/** Runs one read, after `prepare` when the case has it. */
+function runRead(
+  prepare: Prepare | undefined,
+  read: (client: DbOrTx) => Promise<unknown>
+) {
+  return prepare
+    ? rolledBack(async (tx) => {
+        await prepare(tx);
+        return await read(tx);
+      })
+    : read(db);
 }
 
 beforeAll(async () => {
@@ -1309,18 +1528,20 @@ describe("exported functions", () => {
 
       if ("read" in test) {
         for (const { label, scope, rows } of OWNERS) {
-          actual[label] = await test.read(scope);
+          actual[label] = await runRead(test.prepare, (client) =>
+            test.read(scope, client)
+          );
           expected[label] = test.returns(rows);
         }
         expect(actual).toEqual(expected);
         return;
       }
 
-      const { call, finds, misses, changes, changesExecution } = test;
+      const { prepare, call, finds, misses, changes, changesExecution } = test;
       const tables = changesExecution
         ? [...TENANT_TABLES, "workflow_execution"]
         : TENANT_TABLES;
-      const before = changes ? await readAllRows(db, tables) : null;
+      const before = changes && (prepare ?? (await readAllRows(db, tables)));
       for (const caller of OWNERS) {
         for (const owner of OWNERS) {
           const key = `${owner.label}'s row in scope ${caller.label}`;
@@ -1333,7 +1554,7 @@ describe("exported functions", () => {
             const changed = matches ? [changes(owner.rows)] : [];
             expected[key] = { result, changed };
           } else {
-            actual[key] = await run(db);
+            actual[key] = await runRead(prepare, run);
             expected[key] = result;
           }
         }
@@ -1342,6 +1563,227 @@ describe("exported functions", () => {
     },
     120_000
   );
+});
+
+/** Takes an id that a loaded row names, and the organization of that row. */
+type ByLoadedId = {
+  prepare?: Prepare;
+  call: (
+    row: Rows,
+    organizationId: string,
+    tx: Transaction
+  ) => Promise<unknown>;
+  finds: (row: Rows, owner: TenantScope) => unknown;
+  misses: unknown;
+  changes?: (row: Rows) => string;
+};
+
+const byLoadedId: Record<string, ByLoadedId> = {
+  lockContactEmailStatus: {
+    call: (row, organizationId, tx) =>
+      contacts.lockContactEmailStatus(row.contactId, organizationId, tx),
+    finds: (_row, { tenantId }) => ({ emailStatus: "active", tenantId }),
+    misses: null,
+  },
+  // `onlyFrom` refuses the second contact, which is suppressed.
+  updateContactDeliverability: {
+    call: async (row, organizationId, tx) => {
+      const bounce = (id: string) =>
+        contacts.updateContactDeliverability(
+          id,
+          organizationId,
+          { values: { emailStatus: "bounced" }, onlyFrom: ["active"] },
+          tx
+        );
+      return [await bounce(row.contactId), await bounce(row.suppressedId)];
+    },
+    finds: () => [{ emailStatus: "bounced" }, null],
+    misses: [null, null],
+    changes: (row) => row.contactId,
+  },
+  clearContactSoftBounce: {
+    prepare: prepareSoftBounced,
+    call: (row, organizationId, tx) =>
+      contacts.clearContactSoftBounce(
+        row.contactId,
+        organizationId,
+        new Date(),
+        tx
+      ),
+    finds: () => undefined,
+    misses: undefined,
+    changes: (row) => row.contactId,
+  },
+  updateContactEngagement: {
+    call: (row, organizationId, tx) =>
+      contacts.updateContactEngagement(
+        row.contactId,
+        organizationId,
+        { emailsOpened: sql`${contact.emailsOpened} + 1` },
+        tx
+      ),
+    finds: () => undefined,
+    misses: undefined,
+    changes: (row) => row.contactId,
+  },
+  updateBroadcastCounters: {
+    call: (row, organizationId, tx) =>
+      broadcasts.updateBroadcastCounters(
+        row.scheduledId,
+        organizationId,
+        { opened: sql`${batchSend.opened} + 1` },
+        tx
+      ),
+    finds: () => undefined,
+    misses: undefined,
+    changes: (row) => row.scheduledId,
+  },
+};
+
+describe("a function that takes the id of a loaded row", () => {
+  it.each(Object.entries(byLoadedId))(
+    "%s reaches the row in any tenant, and not with another organization",
+    async (_name, { prepare, call, finds, misses, changes }) => {
+      const actual: Record<string, unknown> = {};
+      const expected: Record<string, unknown> = {};
+      for (const { label, scope, rows } of OWNERS) {
+        const before = prepare ?? (await readAllRows(db, TENANT_TABLES));
+        const other = scope.organizationId === org1 ? org2 : org1;
+        actual[label] = {
+          right: await runWrite(TENANT_TABLES, before, (tx) =>
+            call(rows, scope.organizationId, tx)
+          ),
+          other: await runWrite(TENANT_TABLES, before, (tx) =>
+            call(rows, other, tx)
+          ),
+        };
+        expected[label] = {
+          right: {
+            result: finds(rows, scope),
+            changed: changes ? [changes(rows)] : [],
+          },
+          other: { result: misses, changed: [] },
+        };
+      }
+      expect(actual).toEqual(expected);
+    },
+    60_000
+  );
+
+  it("findWaitingExecutionsAllTenants returns each organization's own execution of the contact", async () => {
+    const actual: Record<string, unknown> = {};
+    const expected: Record<string, unknown> = {};
+    for (const { label, scope, rows } of OWNERS) {
+      const list = async (organizationId: string) =>
+        ids(
+          await workflowExecutions.findWaitingExecutionsAllTenants(
+            rows.contactId,
+            organizationId,
+            EVENT
+          )
+        );
+      actual[label] = {
+        right: await list(scope.organizationId),
+        other: await list(scope.organizationId === org1 ? org2 : org1),
+        none: await list("no-organization"),
+      };
+      expected[label] = {
+        right: [rows.executionId],
+        // The fixture has one execution of this contact under the other one.
+        other: [rows.strayExecutionId],
+        none: [],
+      };
+    }
+    expect(actual).toEqual(expected);
+  });
+});
+
+describe("failExecutionOfMessage", () => {
+  const [own, a, , second] = OWNERS as [Owner, Owner, Owner, Owner];
+
+  /** Fails `target`'s waiting execution, and reads it and its counters back. */
+  const fail = (contactId: string | null, target: Owner, scope: TenantScope) =>
+    rolledBack(async (tx) => {
+      const { organizationId } = target.scope;
+      const isWorkflow = and(
+        eq(workflow.id, target.rows.workflowId),
+        eq(workflow.organizationId, organizationId)
+      );
+      await tx
+        .update(workflow)
+        .set({ activeExecutions: 3, failedExecutions: 5 })
+        .where(isWorkflow);
+      await workflowExecutions.failExecutionOfMessage(
+        target.rows.executionId,
+        { contactId, error: "Rendering failure" },
+        scope,
+        tx
+      );
+      const [execution] = await tx
+        .select({
+          status: workflowExecution.status,
+          error: workflowExecution.error,
+        })
+        .from(workflowExecution)
+        .where(
+          and(
+            eq(workflowExecution.id, target.rows.executionId),
+            eq(workflowExecution.organizationId, organizationId)
+          )
+        );
+      const [counters] = await tx
+        .select({
+          active: workflow.activeExecutions,
+          failed: workflow.failedExecutions,
+        })
+        .from(workflow)
+        .where(isWorkflow);
+      return { ...execution, ...counters };
+    });
+
+  const failed = {
+    status: "failed",
+    error: "Rendering failure",
+    active: 2,
+    failed: 6,
+  };
+  const unchanged = { status: "waiting", error: null, active: 3, failed: 5 };
+
+  it.each([
+    {
+      name: "a tenant's contact, its own execution",
+      contactId: a.rows.contactId,
+      target: a,
+      result: failed,
+    },
+    {
+      name: "a tenant's contact, an execution of the organization's contact",
+      contactId: a.rows.contactId,
+      target: own,
+      result: unchanged,
+    },
+    {
+      name: "no contact, an execution of the organization's contact",
+      contactId: null,
+      target: own,
+      result: failed,
+    },
+    {
+      name: "no contact, an execution of a tenant's contact",
+      contactId: null,
+      target: a,
+      result: unchanged,
+    },
+  ])("message with $name", async ({ contactId, target, result }) => {
+    expect(await fail(contactId, target, own.scope)).toEqual(result);
+  });
+
+  it("changes nothing with another organization", async () => {
+    const { contactId } = own.rows;
+    expect(await fail(contactId, own, own.scope)).toEqual(failed);
+    expect(await fail(contactId, own, second.scope)).toEqual(unchanged);
+    expect(await fail(null, own, second.scope)).toEqual(unchanged);
+  });
 });
 
 describe("topic filters", () => {

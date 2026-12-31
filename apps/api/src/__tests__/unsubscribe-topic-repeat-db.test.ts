@@ -132,7 +132,7 @@ describe("POST /unsubscribe/:token with a topic (real DB)", () => {
     expect(mockedUnsubscribed).toHaveBeenCalledTimes(1);
     expect(mockedUnsubscribed).toHaveBeenCalledWith({
       contactId: ids.contact,
-      organizationId: ids.org,
+      scope: { organizationId: ids.org, tenantId: null },
       topicId: TOPIC,
       topicName: "Newsletter",
     });

@@ -402,7 +402,7 @@ describe("PUT /v1/contacts/:id/topics", () => {
       expect(emitTopicUnsubscribed).toHaveBeenCalledWith(
         expect.objectContaining({
           contactId: testContact.id,
-          organizationId: testOrg.id,
+          scope: { organizationId: testOrg.id, tenantId: null },
           topicId: normalTopic.id,
         })
       );
@@ -419,7 +419,7 @@ describe("PUT /v1/contacts/:id/topics", () => {
       expect(emitTopicSubscribed).toHaveBeenCalledWith(
         expect.objectContaining({
           contactId: testContact.id,
-          organizationId: testOrg.id,
+          scope: { organizationId: testOrg.id, tenantId: null },
           topicId: normalTopic.id,
           topicName: normalTopic.name,
         })
@@ -498,7 +498,7 @@ describe("PUT /v1/contacts/:id/topics", () => {
       expect(checkSegmentEntry).toHaveBeenCalledWith(
         expect.objectContaining({
           contactId: testContact.id,
-          organizationId: testOrg.id,
+          scope: { organizationId: testOrg.id, tenantId: null },
           previousSegmentIds: [],
         })
       );
@@ -506,7 +506,7 @@ describe("PUT /v1/contacts/:id/topics", () => {
       expect(checkSegmentExit).toHaveBeenCalledWith(
         expect.objectContaining({
           contactId: testContact.id,
-          organizationId: testOrg.id,
+          scope: { organizationId: testOrg.id, tenantId: null },
           previousSegmentIds: [],
         })
       );

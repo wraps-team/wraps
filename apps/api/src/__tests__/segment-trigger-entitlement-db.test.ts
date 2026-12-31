@@ -150,7 +150,7 @@ describe("segment_entry trigger", () => {
 
     const result = await checkSegmentEntry({
       contactId: ids.contact,
-      organizationId: ids.org,
+      scope: { organizationId: ids.org, tenantId: null },
       previousSegmentIds: [],
     });
 
@@ -163,7 +163,7 @@ describe("segment_entry trigger", () => {
 
     const result = await checkSegmentEntry({
       contactId: ids.contact,
-      organizationId: ids.org,
+      scope: { organizationId: ids.org, tenantId: null },
       previousSegmentIds: [],
     });
 
@@ -176,7 +176,7 @@ describe("segment_entry trigger", () => {
 
     const result = await checkSegmentEntry({
       contactId: ids.contact,
-      organizationId: ids.org,
+      scope: { organizationId: ids.org, tenantId: null },
       previousSegmentIds: [],
     });
 
@@ -187,13 +187,13 @@ describe("segment_entry trigger", () => {
     await setPlan("free");
     const blocked = await checkSegmentEntry({
       contactId: ids.contact,
-      organizationId: ids.org,
+      scope: { organizationId: ids.org, tenantId: null },
       previousSegmentIds: [],
     });
     await setPlan("pro");
     const allowed = await checkSegmentEntry({
       contactId: ids.contact,
-      organizationId: ids.org,
+      scope: { organizationId: ids.org, tenantId: null },
       previousSegmentIds: [],
     });
 
@@ -208,7 +208,7 @@ describe("segment_exit trigger", () => {
 
     const result = await checkSegmentExit({
       contactId: ids.contact,
-      organizationId: ids.org,
+      scope: { organizationId: ids.org, tenantId: null },
       previousSegmentIds: [nonMatchingSegmentId],
     });
 
@@ -221,7 +221,7 @@ describe("segment_exit trigger", () => {
 
     const result = await checkSegmentExit({
       contactId: ids.contact,
-      organizationId: ids.org,
+      scope: { organizationId: ids.org, tenantId: null },
       previousSegmentIds: [nonMatchingSegmentId],
     });
 
@@ -237,7 +237,7 @@ describe("getSegmentMembership", () => {
     expect(
       await getSegmentMembership({
         contactId: ids.contact,
-        organizationId: ids.org,
+        scope: { organizationId: ids.org, tenantId: null },
       })
     ).toEqual([]);
   });
@@ -248,7 +248,7 @@ describe("getSegmentMembership", () => {
     expect(
       await getSegmentMembership({
         contactId: ids.contact,
-        organizationId: ids.org,
+        scope: { organizationId: ids.org, tenantId: null },
       })
     ).toContain(matchingSegmentId);
   });

@@ -62,12 +62,20 @@ const mockSegments: Array<{
 }> = [];
 
 vi.mock("@wraps/db", async () => ({
-  // The real helpers, so the code under test builds a real scope.
-  ownScope: (await vi.importActual<typeof import("@wraps/db")>("@wraps/db"))
-    .ownScope,
-  ownScopeForNow: (
-    await vi.importActual<typeof import("@wraps/db")>("@wraps/db")
-  ).ownScopeForNow,
+  // The real queries, which run on the `db` below.
+  ...(await (async () => {
+    const actual =
+      await vi.importActual<typeof import("@wraps/db")>("@wraps/db");
+    return {
+      insertContactEvent: actual.insertContactEvent,
+      listEnabledWorkflowsForTrigger: actual.listEnabledWorkflowsForTrigger,
+      listTopicSubscribedWorkflows: actual.listTopicSubscribedWorkflows,
+      listUnfinishedExecutionsOfContact:
+        actual.listUnfinishedExecutionsOfContact,
+      cancelExecutionsOfContact: actual.cancelExecutionsOfContact,
+      updateWorkflowFields: actual.updateWorkflowFields,
+    };
+  })()),
   db: {
     insert: vi.fn().mockImplementation(() => ({
       values: vi.fn().mockImplementation(() => Promise.resolve()),
@@ -170,7 +178,7 @@ describe("Workflow Events Service", () => {
       const result = await emitWorkflowEvent({
         eventName: "test_event",
         contactId: "contact-123",
-        organizationId: "org-123",
+        scope: { organizationId: "org-123", tenantId: null },
         eventData: { key: "value" },
       });
 
@@ -189,7 +197,7 @@ describe("Workflow Events Service", () => {
       const result = await emitWorkflowEvent({
         eventName: "unmatched_event",
         contactId: "contact-123",
-        organizationId: "org-123",
+        scope: { organizationId: "org-123", tenantId: null },
       });
 
       expect(result.workflowsTriggered).toBe(0);
@@ -217,7 +225,7 @@ describe("Workflow Events Service", () => {
       const result = await emitWorkflowEvent({
         eventName: "multi_event",
         contactId: "contact-123",
-        organizationId: "org-123",
+        scope: { organizationId: "org-123", tenantId: null },
       });
 
       expect(result.workflowsTriggered).toBe(2);
@@ -236,7 +244,7 @@ describe("Workflow Events Service", () => {
       await emitWorkflowEvent({
         eventName: "data_event",
         contactId: "contact-123",
-        organizationId: "org-123",
+        scope: { organizationId: "org-123", tenantId: null },
         eventData: { orderId: "order-456", amount: 99.99 },
       });
 
@@ -279,7 +287,7 @@ describe("Workflow Events Service", () => {
       await emitWorkflowEvent({
         eventName: "user.signed_up",
         contactId: "c-1",
-        organizationId: "org-1",
+        scope: { organizationId: "org-1", tenantId: null },
         skipEventRecord: true,
       });
 
@@ -304,7 +312,7 @@ describe("Workflow Events Service", () => {
 
       const result = await emitContactCreated({
         contactId: "contact-new",
-        organizationId: "org-123",
+        scope: { organizationId: "org-123", tenantId: null },
         contactData: {
           email: "new@example.com",
           firstName: "Jane",
@@ -330,7 +338,7 @@ describe("Workflow Events Service", () => {
 
       const result = await emitContactCreated({
         contactId: "contact-new",
-        organizationId: "org-123",
+        scope: { organizationId: "org-123", tenantId: null },
         contactData: { email: "cli@example.com" },
       });
 
@@ -358,7 +366,7 @@ describe("Workflow Events Service", () => {
       const before = new Date().toISOString();
       await emitContactCreated({
         contactId: "contact-123",
-        organizationId: "org-123",
+        scope: { organizationId: "org-123", tenantId: null },
       });
       const after = new Date().toISOString();
 
@@ -380,7 +388,7 @@ describe("Workflow Events Service", () => {
 
       const result = await emitContactUpdated({
         contactId: "contact-123",
-        organizationId: "org-123",
+        scope: { organizationId: "org-123", tenantId: null },
         updatedFields: ["firstName", "lastName"],
         contactData: {
           email: "updated@example.com",
@@ -406,7 +414,7 @@ describe("Workflow Events Service", () => {
 
       const result = await emitContactUpdated({
         contactId: "contact-123",
-        organizationId: "org-123",
+        scope: { organizationId: "org-123", tenantId: null },
         updatedFields: ["email"],
         contactData: { email: "cli-updated@example.com" },
       });
@@ -434,7 +442,7 @@ describe("Workflow Events Service", () => {
 
       await emitContactUpdated({
         contactId: "contact-123",
-        organizationId: "org-123",
+        scope: { organizationId: "org-123", tenantId: null },
         updatedFields: ["email", "phone", "properties"],
       });
 
@@ -458,7 +466,7 @@ describe("Workflow Events Service", () => {
 
       const result = await emitTopicSubscribed({
         contactId: "contact-123",
-        organizationId: "org-123",
+        scope: { organizationId: "org-123", tenantId: null },
         topicId: "topic-newsletter",
         topicName: "Newsletter",
       });
@@ -484,7 +492,7 @@ describe("Workflow Events Service", () => {
 
       const result = await emitTopicSubscribed({
         contactId: "contact-123",
-        organizationId: "org-123",
+        scope: { organizationId: "org-123", tenantId: null },
         topicId: "topic-123",
         topicName: "Welcome Series",
       });
@@ -506,7 +514,7 @@ describe("Workflow Events Service", () => {
 
       const result = await emitTopicUnsubscribed({
         contactId: "contact-123",
-        organizationId: "org-123",
+        scope: { organizationId: "org-123", tenantId: null },
         topicId: "topic-promo",
         topicName: "Promotions",
       });
@@ -525,7 +533,7 @@ describe("Workflow Events Service", () => {
       // No workflows configured - db.select returns empty array
       const result = await checkSegmentEntry({
         contactId: "contact-123",
-        organizationId: "org-123",
+        scope: { organizationId: "org-123", tenantId: null },
         previousSegmentIds: [],
       });
 
@@ -543,7 +551,7 @@ describe("Workflow Events Service", () => {
 
       const result = await checkSegmentEntry({
         contactId: "contact-123",
-        organizationId: "org-123",
+        scope: { organizationId: "org-123", tenantId: null },
         previousSegmentIds: [],
       });
 
@@ -560,7 +568,7 @@ describe("Workflow Events Service", () => {
     it("should return workflowsTriggered count", async () => {
       const result = await checkSegmentEntry({
         contactId: "contact-123",
-        organizationId: "org-123",
+        scope: { organizationId: "org-123", tenantId: null },
         previousSegmentIds: [],
       });
 
@@ -627,7 +635,10 @@ describe("Workflow Events - Batch Consolidation", () => {
       }
     );
 
-    await emitContactCreated({ contactId: "c-1", organizationId: "org-1" });
+    await emitContactCreated({
+      contactId: "c-1",
+      scope: { organizationId: "org-1", tenantId: null },
+    });
 
     // enqueueWorkflowStepBatch must be called exactly once for the contact_created trigger-type workflows
     expect(enqueueWorkflowStepBatch).toHaveBeenCalledTimes(1);
@@ -662,7 +673,10 @@ describe("Workflow Events - Batch Consolidation", () => {
       }
     );
 
-    await emitContactUpdated({ contactId: "c-1", organizationId: "org-1" });
+    await emitContactUpdated({
+      contactId: "c-1",
+      scope: { organizationId: "org-1", tenantId: null },
+    });
 
     expect(enqueueWorkflowStepBatch).toHaveBeenCalledTimes(1);
     const batchArg = (enqueueWorkflowStepBatch as ReturnType<typeof vi.fn>).mock
@@ -698,7 +712,7 @@ describe("Workflow Events - Batch Consolidation", () => {
 
     await emitTopicSubscribed({
       contactId: "c-1",
-      organizationId: "org-1",
+      scope: { organizationId: "org-1", tenantId: null },
       topicId: "t-1",
     });
 
@@ -741,7 +755,7 @@ describe("Workflow Events - Batch Consolidation", () => {
 
     await emitTopicUnsubscribed({
       contactId: "c-1",
-      organizationId: "org-1",
+      scope: { organizationId: "org-1", tenantId: null },
       topicId: "t-1",
     });
 
@@ -773,7 +787,7 @@ describe("Workflow Events - Edge Cases", () => {
     await emitWorkflowEvent({
       eventName: "simple_event",
       contactId: "contact-123",
-      organizationId: "org-123",
+      scope: { organizationId: "org-123", tenantId: null },
       // No eventData provided
     });
 
@@ -791,7 +805,7 @@ describe("Workflow Events - Edge Cases", () => {
 
     await emitContactCreated({
       contactId: "contact-123",
-      organizationId: "org-123",
+      scope: { organizationId: "org-123", tenantId: null },
       // No contactData provided
     });
 
@@ -809,7 +823,7 @@ describe("Workflow Events - Edge Cases", () => {
 
     await emitTopicSubscribed({
       contactId: "contact-123",
-      organizationId: "org-123",
+      scope: { organizationId: "org-123", tenantId: null },
       topicId: "topic-123",
       // No topicName provided
     });

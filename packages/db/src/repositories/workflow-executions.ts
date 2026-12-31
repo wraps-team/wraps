@@ -11,6 +11,15 @@ import { contactInScope, inScope, type TenantScope } from "../tenant-scope";
 import type { DbClient } from "./contacts";
 import type { WorkflowExecutionRecord } from "./events";
 
+type DrizzleTransaction = Parameters<Parameters<typeof db.transaction>[0]>[0];
+
+const UNFINISHED = [
+  "pending",
+  "active",
+  "paused",
+  "waiting",
+] as const satisfies WorkflowExecutionStatus[];
+
 /** One execution by id. Its scope is its contact's. */
 const executionInScope = (id: string, scope: TenantScope) =>
   and(
@@ -199,14 +208,144 @@ export async function cancelUnfinishedExecution(
     .where(
       and(
         executionInScope(id, scope),
-        inArray(workflowExecution.status, [
-          "pending",
-          "active",
-          "paused",
-          "waiting",
-        ])
+        inArray(workflowExecution.status, UNFINISHED)
       )
     )
     .returning({ id: workflowExecution.id });
   return rows.length > 0;
+}
+
+/**
+ * Whether the one contact a query is about is in the scope. The condition names
+ * no column of the execution, so Postgres checks it once per query, not once per
+ * execution. Use it next to `contact_id = contactId`, with the same id.
+ */
+function oneContactInScope(contactId: string, scope: TenantScope) {
+  return sql`exists (select 1 from ${contact} where ${contact.id} = ${contactId} and ${inScope(contact, scope)})`;
+}
+
+/** The contact's executions of these workflows that have not ended. */
+export async function listUnfinishedExecutionsOfContact(
+  contactId: string,
+  workflowIds: string[],
+  scope: TenantScope,
+  dbClient: DbClient = db
+) {
+  if (workflowIds.length === 0) return [];
+  return dbClient
+    .select({
+      id: workflowExecution.id,
+      workflowId: workflowExecution.workflowId,
+      delaySchedulerName: workflowExecution.delaySchedulerName,
+      waitTimeoutSchedulerName: workflowExecution.waitTimeoutSchedulerName,
+    })
+    .from(workflowExecution)
+    .where(
+      and(
+        eq(workflowExecution.organizationId, scope.organizationId),
+        eq(workflowExecution.contactId, contactId),
+        oneContactInScope(contactId, scope),
+        inArray(workflowExecution.workflowId, workflowIds),
+        inArray(workflowExecution.status, UNFINISHED)
+      )
+    );
+}
+
+/** Cancels these executions of the contact, whatever their status. */
+export async function cancelExecutionsOfContact(
+  contactId: string,
+  ids: string[],
+  scope: TenantScope,
+  dbClient: DbClient = db
+): Promise<void> {
+  if (ids.length === 0) return;
+  await dbClient
+    .update(workflowExecution)
+    .set({
+      status: "cancelled",
+      completedAt: new Date(),
+      updatedAt: new Date(),
+    })
+    .where(
+      and(
+        inArray(workflowExecution.id, ids),
+        eq(workflowExecution.organizationId, scope.organizationId),
+        eq(workflowExecution.contactId, contactId),
+        oneContactInScope(contactId, scope)
+      )
+    );
+}
+
+/**
+ * All tenants: the executions of the one contact the id names that wait for
+ * this event, whatever its tenant. Only for an id from a message row of the
+ * organization, or from a scoped lookup in the same request, never for an id a
+ * request names. `findWaitingExecutions` is the one that takes a scope.
+ */
+export async function findWaitingExecutionsAllTenants(
+  contactId: string,
+  organizationId: string,
+  waitingForEvent: string,
+  dbClient: DbClient = db
+): Promise<WorkflowExecutionRecord[]> {
+  return dbClient
+    .select()
+    .from(workflowExecution)
+    .where(
+      and(
+        eq(workflowExecution.organizationId, organizationId),
+        eq(workflowExecution.contactId, contactId),
+        eq(workflowExecution.status, "waiting"),
+        eq(workflowExecution.waitingForEvent, waitingForEvent)
+      )
+    );
+}
+
+/**
+ * Fails the execution that a message names in its tags, and moves its
+ * workflow's counters.
+ *
+ * All tenants: the sender writes the tag, so the id alone proves nothing. The
+ * execution must belong to the contact of the message row, or to a contact in
+ * `scope` when the row has none. An execution that has ended stays as it is.
+ */
+export async function failExecutionOfMessage(
+  id: string,
+  message: { contactId: string | null; error: string },
+  scope: TenantScope,
+  tx: DrizzleTransaction
+): Promise<void> {
+  const [execution] = await tx
+    .update(workflowExecution)
+    .set({
+      status: "failed",
+      error: message.error,
+      completedAt: new Date(),
+      updatedAt: new Date(),
+    })
+    .where(
+      and(
+        eq(workflowExecution.id, id),
+        eq(workflowExecution.organizationId, scope.organizationId),
+        message.contactId
+          ? eq(workflowExecution.contactId, message.contactId)
+          : contactInScope(workflowExecution.contactId, scope),
+        inArray(workflowExecution.status, ["active", "paused", "waiting"])
+      )
+    )
+    .returning({ workflowId: workflowExecution.workflowId });
+  if (!execution) return;
+
+  await tx
+    .update(workflow)
+    .set({
+      activeExecutions: sql`GREATEST(0, ${workflow.activeExecutions} - 1)`,
+      failedExecutions: sql`${workflow.failedExecutions} + 1`,
+    })
+    .where(
+      and(
+        eq(workflow.id, execution.workflowId),
+        eq(workflow.organizationId, scope.organizationId)
+      )
+    );
 }

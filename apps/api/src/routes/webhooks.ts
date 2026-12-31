@@ -16,13 +16,17 @@ import {
   contact,
   db,
   eq,
+  failExecutionOfMessage,
+  findWaitingExecutionsAllTenants,
   hasRecentNotification,
   messageSend,
   messageUsageMonthly,
   organization,
+  ownScopeForNow,
   recordMessageSendDiagnostic,
-  workflow,
-  workflowExecution,
+  type TenantScope,
+  updateBroadcastCounters,
+  updateContactEngagement,
 } from "@wraps/db";
 import {
   and,
@@ -196,6 +200,11 @@ export const webhooksRoutes = new Elysia({ prefix: "/webhooks" }).post(
 
     const messageId = mail.messageId;
 
+    // An SES event names an address or a tag, not a contact. Lookups by either
+    // are among the organization's own contacts. A message row that has a
+    // contact names it by id, and that contact is used whatever its tenant.
+    const lookupScope = ownScopeForNow(account.organizationId);
+
     // Record feed liveness (throttled to ~1 write/min per account). Best-effort:
     // a failure here must never fail event processing.
     //
@@ -284,13 +293,13 @@ export const webhooksRoutes = new Elysia({ prefix: "/webhooks" }).post(
             .returning({ id: messageSend.id });
 
         // Bounce / Complaint / Suppressed / Delivery on an SDK send also update
-        // the matching contact in this org (by address), in the same
+        // the organization's own contact with this address, in the same
         // transaction as the row insert so a failure rolls both back and the
         // EventBridge retry re-materializes. No contact: nothing to apply.
         let contactId: string | null = null;
         if (singleRecipient && CONTACT_LINKED_EVENTS.has(eventType)) {
           contactId = await findContactIdByRecipient({
-            organizationId: account.organizationId,
+            scope: lookupScope,
             recipient,
           });
         }
@@ -313,7 +322,7 @@ export const webhooksRoutes = new Elysia({ prefix: "/webhooks" }).post(
             let change: LifecycleChange | null = null;
             if (eventType === "Delivery") {
               await clearSoftBounceByRecipient({
-                organizationId: account.organizationId,
+                scope: lookupScope,
                 recipient,
                 deliveredAt: event.detail.delivery?.timestamp
                   ? new Date(event.detail.delivery.timestamp)
@@ -417,8 +426,8 @@ export const webhooksRoutes = new Elysia({ prefix: "/webhooks" }).post(
 
     let message: MessageRecord = { ...foundMessage, singleRecipient };
 
-    // SDK sends (transactional rows with no contact) are linked to the contact
-    // in the same org by recipient address; in memory only, never persisted.
+    // SDK sends (transactional rows with no contact) are linked to the
+    // organization's own contact by recipient address; in memory only, never persisted.
     if (
       singleRecipient &&
       !message.contactId &&
@@ -427,7 +436,7 @@ export const webhooksRoutes = new Elysia({ prefix: "/webhooks" }).post(
       CONTACT_LINKED_EVENTS.has(eventType)
     ) {
       const linkedContactId = await findContactIdByRecipient({
-        organizationId: account.organizationId,
+        scope: lookupScope,
         recipient: message.recipient,
       });
       if (linkedContactId) {
@@ -442,7 +451,7 @@ export const webhooksRoutes = new Elysia({ prefix: "/webhooks" }).post(
           // Critical: update message status (throws on failure → 500 → EventBridge retries)
           const didTransition = await processDelivery(
             message,
-            account.organizationId,
+            lookupScope,
             event.detail.delivery?.timestamp
           );
           // Best-effort side effects — don't fail the webhook. Billing must
@@ -549,7 +558,7 @@ export const webhooksRoutes = new Elysia({ prefix: "/webhooks" }).post(
         case "Rendering Failure":
           await processRenderingFailure(
             message,
-            account.organizationId,
+            lookupScope,
             event.detail.failure?.errorMessage,
             event.detail.failure?.templateName,
             mail.tags
@@ -632,7 +641,7 @@ type MessageRecord = {
 
 async function processDelivery(
   message: MessageRecord,
-  organizationId: string,
+  lookupScope: TenantScope,
   timestamp?: string
 ): Promise<boolean> {
   // Status precedence: bounced/complained cannot be overwritten by a delivery event
@@ -645,6 +654,7 @@ async function processDelivery(
     return false;
   }
 
+  const { organizationId } = lookupScope;
   const deliveredAt = timestamp ? new Date(timestamp) : new Date();
 
   // Common case first (single query on the hottest webhook path): the row
@@ -700,16 +710,17 @@ async function processDelivery(
 
       // Increment batchSend counter if applicable
       if (message.batchSendId) {
-        // biome-ignore lint/plugin: message.batchSendId comes from the org-scoped messageSend row fetched in the route handler above.
-        await tx
-          .update(batchSend)
-          .set({
+        await updateBroadcastCounters(
+          message.batchSendId,
+          organizationId,
+          {
             delivered: sql`${batchSend.delivered} + 1`,
             ...(wronglyFailed
               ? { failed: sql`greatest(${batchSend.failed} - 1, 0)` }
               : {}),
-          })
-          .where(eq(batchSend.id, message.batchSendId));
+          },
+          tx
+        );
       }
 
       // A successful delivery clears a soft-bounced contact. Runs only when this
@@ -728,7 +739,7 @@ async function processDelivery(
       ) {
         // SDK send: no contact id on the row, so recover by recipient address.
         await clearSoftBounceByRecipient({
-          organizationId,
+          scope: lookupScope,
           recipient: message.recipient,
           deliveredAt,
           client: tx,
@@ -790,25 +801,27 @@ async function processOpen(
 
   // Increment batchSend counter if applicable
   if (message.batchSendId) {
-    // biome-ignore lint/plugin: message.batchSendId comes from the org-scoped messageSend row fetched in the route handler above.
-    await db
-      .update(batchSend)
-      .set({
+    await updateBroadcastCounters(
+      message.batchSendId,
+      organizationId,
+      {
         opened: sql`${batchSend.opened} + 1`,
-      })
-      .where(eq(batchSend.id, message.batchSendId));
+      },
+      db
+    );
   }
 
   // Update contact engagement
   if (message.contactId) {
-    // biome-ignore lint/plugin: message.contactId comes from the org-scoped messageSend row fetched in the route handler above.
-    await db
-      .update(contact)
-      .set({
+    await updateContactEngagement(
+      message.contactId,
+      organizationId,
+      {
         lastEmailOpenedAt: openedAt,
         emailsOpened: sql`${contact.emailsOpened} + 1`,
-      })
-      .where(eq(contact.id, message.contactId));
+      },
+      db
+    );
 
     // Resume waiting workflow executions
     await resumeWaitingExecutions(
@@ -860,25 +873,27 @@ async function processClick(
 
   // Increment batchSend counter if applicable
   if (message.batchSendId) {
-    // biome-ignore lint/plugin: message.batchSendId comes from the org-scoped messageSend row fetched in the route handler above.
-    await db
-      .update(batchSend)
-      .set({
+    await updateBroadcastCounters(
+      message.batchSendId,
+      organizationId,
+      {
         clicked: sql`${batchSend.clicked} + 1`,
-      })
-      .where(eq(batchSend.id, message.batchSendId));
+      },
+      db
+    );
   }
 
   // Update contact engagement
   if (message.contactId) {
-    // biome-ignore lint/plugin: message.contactId comes from the org-scoped messageSend row fetched in the route handler above.
-    await db
-      .update(contact)
-      .set({
+    await updateContactEngagement(
+      message.contactId,
+      organizationId,
+      {
         lastEmailClickedAt: clickedAt,
         emailsClicked: sql`${contact.emailsClicked} + 1`,
-      })
-      .where(eq(contact.id, message.contactId));
+      },
+      db
+    );
 
     // Resume waiting workflow executions
     await resumeWaitingExecutions(
@@ -985,13 +1000,14 @@ async function processBounce(
 
     // Increment batchSend counter if applicable
     if (message.batchSendId) {
-      // biome-ignore lint/plugin: message.batchSendId comes from the org-scoped messageSend row fetched in the route handler above.
-      await tx
-        .update(batchSend)
-        .set({
+      await updateBroadcastCounters(
+        message.batchSendId,
+        organizationId,
+        {
           bounced: sql`${batchSend.bounced} + 1`,
-        })
-        .where(eq(batchSend.id, message.batchSendId));
+        },
+        tx
+      );
     }
 
     let contactChange: EmailStatusChange | null = null;
@@ -1099,13 +1115,14 @@ async function processComplaint(
 
     // Increment batchSend counter if applicable
     if (message.batchSendId) {
-      // biome-ignore lint/plugin: message.batchSendId comes from the org-scoped messageSend row fetched in the route handler above.
-      await tx
-        .update(batchSend)
-        .set({
+      await updateBroadcastCounters(
+        message.batchSendId,
+        organizationId,
+        {
           complained: sql`${batchSend.complained} + 1`,
-        })
-        .where(eq(batchSend.id, message.batchSendId));
+        },
+        tx
+      );
     }
 
     // Update contact status
@@ -1325,13 +1342,14 @@ async function processSuppression(
 
     // Increment batchSend counter if applicable
     if (message.batchSendId) {
-      // biome-ignore lint/plugin: message.batchSendId comes from the org-scoped messageSend row fetched in the route handler above.
-      await tx
-        .update(batchSend)
-        .set({
+      await updateBroadcastCounters(
+        message.batchSendId,
+        organizationId,
+        {
           suppressed: sql`${batchSend.suppressed} + 1`,
-        })
-        .where(eq(batchSend.id, message.batchSendId));
+        },
+        tx
+      );
     }
 
     // Update contact status - all suppressions mark contact as suppressed
@@ -1364,11 +1382,12 @@ async function processSuppression(
 
 async function processRenderingFailure(
   message: MessageRecord,
-  organizationId: string,
+  lookupScope: TenantScope,
   errorMessage?: string,
   templateName?: string,
   tags?: Record<string, string[]>
 ): Promise<void> {
+  const { organizationId } = lookupScope;
   const errorText = errorMessage
     ? `Rendering failure: ${errorMessage}`
     : "Template rendering failure";
@@ -1385,55 +1404,31 @@ async function processRenderingFailure(
 
   // Increment batchSend failure counter if applicable
   if (message.batchSendId) {
-    // biome-ignore lint/plugin: message.batchSendId comes from the org-scoped messageSend row fetched in the route handler above.
-    await db
-      .update(batchSend)
-      .set({
+    await updateBroadcastCounters(
+      message.batchSendId,
+      organizationId,
+      {
         failed: sql`${batchSend.failed} + 1`,
-      })
-      .where(eq(batchSend.id, message.batchSendId));
+      },
+      db
+    );
   }
 
   // Fail the workflow execution if this was a workflow-sent email.
-  // executionId comes from SES message tags — attacker-influenced for any
-  // customer sending directly through their own SES account into their own
-  // Wraps-deployed event stream — so both updates below must carry the org
-  // predicate explicitly, not rely on executionId alone (cross-org IDOR).
+  // executionId comes from a message tag, which the sender writes, so the id
+  // alone proves nothing: the execution must be the organization's, and belong
+  // to the message's contact, or to a contact of `lookupScope` when the message
+  // has none.
   const executionId = tags?.executionId?.[0];
   if (executionId) {
-    await db.transaction(async (tx) => {
-      const [execution] = await tx
-        .update(workflowExecution)
-        .set({
-          status: "failed",
-          error: errorText,
-          completedAt: new Date(),
-          updatedAt: new Date(),
-        })
-        .where(
-          and(
-            eq(workflowExecution.id, executionId),
-            eq(workflowExecution.organizationId, organizationId),
-            inArray(workflowExecution.status, ["active", "paused", "waiting"])
-          )
-        )
-        .returning();
-
-      if (execution) {
-        await tx
-          .update(workflow)
-          .set({
-            activeExecutions: sql`GREATEST(0, ${workflow.activeExecutions} - 1)`,
-            failedExecutions: sql`${workflow.failedExecutions} + 1`,
-          })
-          .where(
-            and(
-              eq(workflow.id, execution.workflowId),
-              eq(workflow.organizationId, organizationId)
-            )
-          );
-      }
-    });
+    await db.transaction((tx) =>
+      failExecutionOfMessage(
+        executionId,
+        { contactId: message.contactId, error: errorText },
+        lookupScope,
+        tx
+      )
+    );
   }
 
   log.error("Webhook: template rendering failure", {
@@ -1457,17 +1452,12 @@ async function resumeWaitingExecutions(
   // Find executions waiting for this email engagement
   const waitingEvent = `email_engagement:${messageId}`;
 
-  const waitingExecutions = await db
-    .select()
-    .from(workflowExecution)
-    .where(
-      and(
-        eq(workflowExecution.organizationId, organizationId),
-        eq(workflowExecution.contactId, contactId),
-        eq(workflowExecution.status, "waiting"),
-        eq(workflowExecution.waitingForEvent, waitingEvent)
-      )
-    );
+  const waitingExecutions = await findWaitingExecutionsAllTenants(
+    contactId,
+    organizationId,
+    waitingEvent,
+    db
+  );
 
   // Defense-in-depth: filter by organizationId in application code as well as SQL.
   // This prevents cross-org execution resumption even if the SQL WHERE clause is

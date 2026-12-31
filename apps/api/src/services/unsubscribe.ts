@@ -92,7 +92,7 @@ export async function unsubscribeContactGlobally(
     subscribedTopics.map((t) =>
       emitTopicUnsubscribed({
         contactId,
-        organizationId,
+        scope,
         topicId: t.topicId,
         topicName: t.topicName,
       }).catch((err) => {
@@ -107,7 +107,7 @@ export async function unsubscribeContactGlobally(
   // After the contact write. A failed emit is logged: a committed
   // unsubscribe never becomes a 500.
   if (changed) {
-    await emitContactsUpdated(organizationId, [
+    await emitContactsUpdated(scope, [
       {
         contactId,
         updatedFields: ["emailStatus"],

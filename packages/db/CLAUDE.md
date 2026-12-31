@@ -70,6 +70,11 @@ it once and not once per execution.
 A queue job names a broadcast but no tenant: load the row with `findBroadcastWithTenant` and
 build the scope from it.
 
+The exception is a query about the one row that a row already loaded names, such as the
+contact of a message row, or that a scoped lookup in the same request returned. It takes the
+id and `organizationId`, keeps the `organization_id` condition, has a comment that starts with
+`All tenants:`, and is in the `exempt` list of `tenant-scope-db.test.ts` with that reason.
+
 `ownScopeForNow` is temporary: it marks a caller that doesn't know the row's tenant yet.
 Don't add a use.
 

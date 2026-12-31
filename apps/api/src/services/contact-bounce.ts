@@ -17,7 +17,9 @@
  *   the count AND clears `emailLastSoftBouncedAt`: "consecutive" ends at a
  *   successful delivery, so the 24-hour rule must not look back across it.
  *
- * Every write is a single atomic UPDATE scoped by organizationId.
+ * Every write is a single atomic UPDATE scoped by organizationId. A write by
+ * contact id changes that contact whatever its tenant; one by address takes the
+ * scope to look in.
  *
  * The writes that can end sendability (bounced, soft bounce, complained,
  * suppressed) first lock the contact row and read its status, then return
@@ -35,15 +37,19 @@ import {
   SOFT_BOUNCE_MIN_GAP_HOURS,
 } from "@wraps/core/bounce-classification";
 import {
+  type ContactDeliverabilityValues,
+  clearContactSoftBounce,
+  clearContactSoftBounceByEmailHash,
   contact,
   db,
   type EmailStatus,
-  eq,
   findContactByEmailHash,
   hashContactValue,
-  ownScopeForNow,
+  lockContactEmailStatus,
+  type TenantScope,
+  updateContactDeliverability,
 } from "@wraps/db";
-import { and, inArray, isNull, lt, or, sql } from "drizzle-orm";
+import { sql } from "drizzle-orm";
 import { log } from "../lib/logger";
 import {
   type ContactChangeSource,
@@ -56,6 +62,8 @@ type DbClient = typeof db | DbTransaction;
 /** A contact's email status before and after one of the writes below. */
 export type EmailStatusChange = {
   contactId: string;
+  /** The contact's tenant, null for the organization's own contact. */
+  tenantId: string | null;
   previousStatus: EmailStatus | null;
   newStatus: EmailStatus | null;
 };
@@ -91,7 +99,8 @@ export async function emitEmailStatusChange(
   if (!emitsContactUpdated(change)) {
     return;
   }
-  await emitContactsUpdated(organizationId, [
+  const scope: TenantScope = { organizationId, tenantId: change.tenantId };
+  await emitContactsUpdated(scope, [
     {
       contactId: change.contactId,
       updatedFields: ["emailStatus"],
@@ -106,39 +115,32 @@ export async function emitEmailStatusChange(
 }
 
 /**
- * Lock the contact row and read its status, scoped like the UPDATE that
- * follows, on the caller's transaction so the read and the write see the same
- * row. `FOR NO KEY UPDATE` is the lock that UPDATE takes anyway (it sets no
- * key column), so the read adds no new conflict: unlike `FOR UPDATE` it does
- * not block the `FOR KEY SHARE` lock a foreign-key check takes when a row
- * referencing the contact (contact_event, message_send, workflow_execution,
- * contact_topic) is inserted. It still serializes concurrent writers.
+ * Lock the contact row, write it, and return what changed. The read and the
+ * write are on the caller's transaction, so they see the same row.
  */
-async function lockEmailStatus(
+async function writeLocked(
   client: DbTransaction,
   organizationId: string,
-  contactId: string
-): Promise<{ emailStatus: EmailStatus | null } | undefined> {
-  const [row] = await client
-    .select({ emailStatus: contact.emailStatus })
-    .from(contact)
-    .where(
-      and(eq(contact.id, contactId), eq(contact.organizationId, organizationId))
-    )
-    .for("no key update");
-  return row;
-}
-
-function statusChange(
   contactId: string,
-  before: { emailStatus: EmailStatus | null } | undefined,
-  after: { emailStatus: EmailStatus | null } | undefined
-): EmailStatusChange | null {
+  write: { values: ContactDeliverabilityValues; onlyFrom?: EmailStatus[] }
+): Promise<EmailStatusChange | null> {
+  const before = await lockContactEmailStatus(
+    contactId,
+    organizationId,
+    client
+  );
+  const after = await updateContactDeliverability(
+    contactId,
+    organizationId,
+    write,
+    client
+  );
   if (!(before && after)) {
     return null;
   }
   return {
     contactId,
+    tenantId: before.tenantId,
     previousStatus: before.emailStatus,
     newStatus: after.emailStatus,
   };
@@ -162,27 +164,15 @@ export async function recordSoftBounce({
   const nextCount = sql`(${contact.emailSoftBounceCount} + CASE WHEN ${counts} THEN 1 ELSE 0 END)`;
   const escalates = sql`${nextCount} >= ${SOFT_BOUNCE_ESCALATION_THRESHOLD}`;
 
-  const before = await lockEmailStatus(client, organizationId, contactId);
-  const [after] = await client
-    .update(contact)
-    .set({
+  return writeLocked(client, organizationId, contactId, {
+    values: {
       emailSoftBounceCount: nextCount,
       emailLastSoftBouncedAt: sql`CASE WHEN ${counts} THEN ${at} ELSE ${contact.emailLastSoftBouncedAt} END`,
       emailStatus: sql`CASE WHEN ${escalates} THEN 'bounced' ELSE 'soft_bounced' END`,
       emailBouncedAt: sql`CASE WHEN ${escalates} THEN ${at} ELSE ${contact.emailBouncedAt} END`,
-    })
-    .where(
-      and(
-        eq(contact.id, contactId),
-        eq(contact.organizationId, organizationId),
-        or(
-          isNull(contact.emailStatus),
-          inArray(contact.emailStatus, ["active", "soft_bounced"])
-        )
-      )
-    )
-    .returning({ emailStatus: contact.emailStatus });
-  return statusChange(contactId, before, after);
+    },
+    onlyFrom: ["active", "soft_bounced"],
+  });
 }
 
 export async function clearSoftBounce({
@@ -198,24 +188,7 @@ export async function clearSoftBounce({
 }): Promise<void> {
   // Guarded on the delivery being newer than the last counted soft bounce, so a
   // stale or retried Delivery for an older message cannot clear a newer bounce.
-  await client
-    .update(contact)
-    .set({
-      emailStatus: "active",
-      emailSoftBounceCount: 0,
-      emailLastSoftBouncedAt: null,
-    })
-    .where(
-      and(
-        eq(contact.id, contactId),
-        eq(contact.organizationId, organizationId),
-        eq(contact.emailStatus, "soft_bounced"),
-        or(
-          isNull(contact.emailLastSoftBouncedAt),
-          lt(contact.emailLastSoftBouncedAt, deliveredAt)
-        )
-      )
-    );
+  await clearContactSoftBounce(contactId, organizationId, deliveredAt, client);
 }
 
 /** `client` must be a transaction: the row lock lasts until it commits. */
@@ -230,15 +203,9 @@ export async function markContactBounced({
   bouncedAt: Date;
   client: DbTransaction;
 }): Promise<EmailStatusChange | null> {
-  const before = await lockEmailStatus(client, organizationId, contactId);
-  const [after] = await client
-    .update(contact)
-    .set({ emailStatus: "bounced", emailBouncedAt: bouncedAt })
-    .where(
-      and(eq(contact.id, contactId), eq(contact.organizationId, organizationId))
-    )
-    .returning({ emailStatus: contact.emailStatus });
-  return statusChange(contactId, before, after);
+  return writeLocked(client, organizationId, contactId, {
+    values: { emailStatus: "bounced", emailBouncedAt: bouncedAt },
+  });
 }
 
 /** `client` must be a transaction: the row lock lasts until it commits. */
@@ -253,15 +220,9 @@ export async function markContactComplained({
   complainedAt: Date;
   client: DbTransaction;
 }): Promise<EmailStatusChange | null> {
-  const before = await lockEmailStatus(client, organizationId, contactId);
-  const [after] = await client
-    .update(contact)
-    .set({ emailStatus: "complained", emailComplainedAt: complainedAt })
-    .where(
-      and(eq(contact.id, contactId), eq(contact.organizationId, organizationId))
-    )
-    .returning({ emailStatus: contact.emailStatus });
-  return statusChange(contactId, before, after);
+  return writeLocked(client, organizationId, contactId, {
+    values: { emailStatus: "complained", emailComplainedAt: complainedAt },
+  });
 }
 
 /** `client` must be a transaction: the row lock lasts until it commits. */
@@ -276,28 +237,22 @@ export async function markContactSuppressed({
   suppressedAt: Date;
   client: DbTransaction;
 }): Promise<EmailStatusChange | null> {
-  const before = await lockEmailStatus(client, organizationId, contactId);
-  const [after] = await client
-    .update(contact)
-    .set({ emailStatus: "suppressed", emailSuppressedAt: suppressedAt })
-    .where(
-      and(eq(contact.id, contactId), eq(contact.organizationId, organizationId))
-    )
-    .returning({ emailStatus: contact.emailStatus });
-  return statusChange(contactId, before, after);
+  return writeLocked(client, organizationId, contactId, {
+    values: { emailStatus: "suppressed", emailSuppressedAt: suppressedAt },
+  });
 }
 
 /**
- * Find the contact in `organizationId` whose email matches `recipient`
+ * Find the contact in `scope` whose email matches `recipient`
  * (case-insensitive, via the contact email hash). Returns null when there is
  * none; never creates a contact.
  */
 export async function findContactIdByRecipient({
-  organizationId,
+  scope,
   recipient,
   client = db,
 }: {
-  organizationId: string;
+  scope: TenantScope;
   recipient: string | null | undefined;
   client?: DbClient;
 }): Promise<string | null> {
@@ -306,7 +261,7 @@ export async function findContactIdByRecipient({
   }
   const found = await findContactByEmailHash(
     hashContactValue(recipient),
-    ownScopeForNow(organizationId),
+    scope,
     client
   );
   return found?.id ?? null;
@@ -318,12 +273,12 @@ export async function findContactIdByRecipient({
  * case.
  */
 export async function clearSoftBounceByRecipient({
-  organizationId,
+  scope,
   recipient,
   deliveredAt,
   client = db,
 }: {
-  organizationId: string;
+  scope: TenantScope;
   recipient: string;
   deliveredAt: Date;
   client?: DbClient;
@@ -331,24 +286,12 @@ export async function clearSoftBounceByRecipient({
   if (!recipient.trim()) {
     return;
   }
-  await client
-    .update(contact)
-    .set({
-      emailStatus: "active",
-      emailSoftBounceCount: 0,
-      emailLastSoftBouncedAt: null,
-    })
-    .where(
-      and(
-        eq(contact.emailHash, hashContactValue(recipient)),
-        eq(contact.organizationId, organizationId),
-        eq(contact.emailStatus, "soft_bounced"),
-        or(
-          isNull(contact.emailLastSoftBouncedAt),
-          lt(contact.emailLastSoftBouncedAt, deliveredAt)
-        )
-      )
-    );
+  await clearContactSoftBounceByEmailHash(
+    hashContactValue(recipient),
+    scope,
+    deliveredAt,
+    client
+  );
 }
 
 type LifecycleDetail = {

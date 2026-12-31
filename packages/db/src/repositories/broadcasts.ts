@@ -627,6 +627,36 @@ export async function updateBroadcastFields(
     .where(and(eq(batchSend.id, id), inScope(batchSend, scope)));
 }
 
+export type BroadcastCounterValues = Pick<
+  PgUpdateSetSource<typeof batchSend>,
+  | "delivered"
+  | "opened"
+  | "clicked"
+  | "bounced"
+  | "complained"
+  | "suppressed"
+  | "failed"
+>;
+
+/**
+ * All tenants: writes the one broadcast the id names, whatever its tenant. Only
+ * for an id from a message row of the organization, or from a scoped lookup in
+ * the same request, never for an id a request names. `updatedAt` stays.
+ */
+export async function updateBroadcastCounters(
+  id: string,
+  organizationId: string,
+  values: BroadcastCounterValues,
+  dbClient: DbClient = db
+): Promise<void> {
+  await dbClient
+    .update(batchSend)
+    .set(values)
+    .where(
+      and(eq(batchSend.id, id), eq(batchSend.organizationId, organizationId))
+    );
+}
+
 /**
  * Write a terminal/transitional status onto a broadcast, LOSING to a
  * concurrent cancel.

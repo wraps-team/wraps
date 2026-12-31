@@ -15,6 +15,8 @@
  *  - Delivering a Rendering Failure event for ORG A's message, with
  *    tags.executionId set to ORG B's execution id, leaves org B's execution
  *    status UNCHANGED and org B's workflow.activeExecutions UNCHANGED.
+ *  The contact condition refuses this case too. The organization condition has
+ *  its own test: failExecutionOfMessage in tenant-scope-db.test.ts.
  *
  * Boundary mocks ONLY: none needed — processRenderingFailure's workflow-
  * execution/workflow updates are plain DB writes, no SQS/Scheduler calls on

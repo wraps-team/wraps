@@ -261,7 +261,7 @@ describe("cancelExecutionsForTopicUnsubscribe", () => {
     // Cancel executions
     const result = await cancelExecutionsForTopicUnsubscribe({
       contactId: testContact.id,
-      organizationId: testOrg.id,
+      scope: { organizationId: testOrg.id, tenantId: null },
       topicId: testTopic.id,
     });
 
@@ -306,7 +306,7 @@ describe("cancelExecutionsForTopicUnsubscribe", () => {
 
     const result = await cancelExecutionsForTopicUnsubscribe({
       contactId: testContact.id,
-      organizationId: testOrg.id,
+      scope: { organizationId: testOrg.id, tenantId: null },
       topicId: testTopic.id,
     });
 
@@ -337,7 +337,7 @@ describe("cancelExecutionsForTopicUnsubscribe", () => {
 
     const result = await cancelExecutionsForTopicUnsubscribe({
       contactId: testContact.id,
-      organizationId: testOrg.id,
+      scope: { organizationId: testOrg.id, tenantId: null },
       topicId: testTopic.id,
     });
 
@@ -361,7 +361,7 @@ describe("cancelExecutionsForTopicUnsubscribe", () => {
 
     const result = await cancelExecutionsForTopicUnsubscribe({
       contactId: testContact.id,
-      organizationId: testOrg.id,
+      scope: { organizationId: testOrg.id, tenantId: null },
       topicId: testTopic.id,
     });
 
@@ -381,7 +381,7 @@ describe("cancelExecutionsForTopicUnsubscribe", () => {
 
     const result = await cancelExecutionsForTopicUnsubscribe({
       contactId: testContact.id, // Different contact
-      organizationId: testOrg.id,
+      scope: { organizationId: testOrg.id, tenantId: null },
       topicId: testTopic.id,
     });
 
@@ -401,7 +401,7 @@ describe("cancelExecutionsForTopicUnsubscribe", () => {
 
     const result = await cancelExecutionsForTopicUnsubscribe({
       contactId: testContact.id,
-      organizationId: testOrg.id,
+      scope: { organizationId: testOrg.id, tenantId: null },
       topicId: testTopic.id,
     });
 
@@ -438,7 +438,7 @@ describe("cancelExecutionsForTopicUnsubscribe", () => {
 
     const result = await cancelExecutionsForTopicUnsubscribe({
       contactId: testContact.id,
-      organizationId: testOrg.id,
+      scope: { organizationId: testOrg.id, tenantId: null },
       topicId: testTopic.id,
     });
 
@@ -456,7 +456,7 @@ describe("cancelExecutionsForTopicUnsubscribe", () => {
   it("should return 0 when no matching workflows exist", async () => {
     const result = await cancelExecutionsForTopicUnsubscribe({
       contactId: testContact.id,
-      organizationId: testOrg.id,
+      scope: { organizationId: testOrg.id, tenantId: null },
       topicId: "nonexistent-topic-id",
     });
 
@@ -557,7 +557,7 @@ describe("emitTopicUnsubscribed with cancellation", () => {
 
     const result = await emitTopicUnsubscribed({
       contactId: testContact.id,
-      organizationId: testOrg.id,
+      scope: { organizationId: testOrg.id, tenantId: null },
       topicId: testTopic.id,
       topicName: testTopic.name,
     });
@@ -569,7 +569,7 @@ describe("emitTopicUnsubscribed with cancellation", () => {
   it("should still emit event when no executions to cancel", async () => {
     const result = await emitTopicUnsubscribed({
       contactId: testContact.id,
-      organizationId: testOrg.id,
+      scope: { organizationId: testOrg.id, tenantId: null },
       topicId: testTopic.id,
       topicName: testTopic.name,
     });

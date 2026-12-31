@@ -272,6 +272,7 @@ function createHarness(initialMessage: MessageState, opts: HarnessOpts = {}) {
   const message: Record<string, unknown> = { ...initialMessage };
   const batch: Record<string, unknown> = {
     id: initialMessage.batchSendId ?? "batch-1",
+    organizationId: ORG_ID,
     delivered: 0,
     bounced: 0,
     complained: 0,

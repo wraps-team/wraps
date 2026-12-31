@@ -114,7 +114,7 @@ describe("Workflow Events — real DB collect-then-batch", () => {
 
     const result = await emitContactCreated({
       contactId: fixture.ids.contact,
-      organizationId: fixture.ids.org,
+      scope: { organizationId: fixture.ids.org, tenantId: null },
       contactData: { email: `${TEST_PREFIX}-c1@example.com` },
     });
 
@@ -147,7 +147,7 @@ describe("Workflow Events — real DB collect-then-batch", () => {
 
     const result = await emitContactUpdated({
       contactId: fixture.ids.contact,
-      organizationId: fixture.ids.org,
+      scope: { organizationId: fixture.ids.org, tenantId: null },
       updatedFields: ["email"],
     });
 
@@ -172,7 +172,7 @@ describe("Workflow Events — real DB collect-then-batch", () => {
 
     const result = await emitTopicSubscribed({
       contactId: fixture.ids.contact,
-      organizationId: fixture.ids.org,
+      scope: { organizationId: fixture.ids.org, tenantId: null },
       topicId: TOPIC_ID,
       topicName: "Newsletter",
     });
@@ -201,7 +201,7 @@ describe("Workflow Events — real DB collect-then-batch", () => {
 
     const result = await emitTopicSubscribed({
       contactId: fixture.ids.contact,
-      organizationId: fixture.ids.org,
+      scope: { organizationId: fixture.ids.org, tenantId: null },
       topicId: `${TEST_PREFIX}-other-topic`,
     });
 
@@ -219,7 +219,7 @@ describe("Workflow Events — real DB collect-then-batch", () => {
 
     const result = await emitTopicUnsubscribed({
       contactId: fixture.ids.contact,
-      organizationId: fixture.ids.org,
+      scope: { organizationId: fixture.ids.org, tenantId: null },
       topicId: TOPIC_ID,
       topicName: "Promotions",
     });
@@ -245,7 +245,7 @@ describe("Workflow Events — real DB collect-then-batch", () => {
 
     const result = await emitContactCreated({
       contactId: fixture.ids.contact,
-      organizationId: fixture.ids.org,
+      scope: { organizationId: fixture.ids.org, tenantId: null },
     });
 
     expect(result.workflowsTriggered).toBe(0);
@@ -264,7 +264,7 @@ describe("Workflow Events — real DB collect-then-batch", () => {
 
     const result = await emitContactCreated({
       contactId: fixture.ids.contact,
-      organizationId: fixture.ids.org,
+      scope: { organizationId: fixture.ids.org, tenantId: null },
     });
 
     expect(result.workflowsTriggered).toBe(0);
@@ -286,7 +286,7 @@ describe("Workflow Events — real DB collect-then-batch", () => {
 
     const result = await emitContactCreated({
       contactId: fixture.ids.contact,
-      organizationId: fixture.ids.org,
+      scope: { organizationId: fixture.ids.org, tenantId: null },
     });
 
     expect(result.workflowsTriggered).toBe(0);

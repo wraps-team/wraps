@@ -354,6 +354,7 @@ async function warnOrgIfNeeded(
  * true total and defeat the step-8 sign-off gate.
  */
 async function cleanupExpiredContactEvents(): Promise<number> {
+  // All tenants: an event's expiry is the only condition.
   const predicate = and(
     isNotNull(contactEvent.expiresAt),
     lt(contactEvent.expiresAt, new Date())

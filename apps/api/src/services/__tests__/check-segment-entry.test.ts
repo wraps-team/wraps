@@ -26,13 +26,11 @@ vi.mock("@wraps/db", async () => {
   const mockDbFrom = vi.fn(() => ({ where: mockWhere }));
   const mockDbSelect = vi.fn(() => ({ from: mockDbFrom }));
 
+  const actual = await vi.importActual<typeof import("@wraps/db")>("@wraps/db");
+
   return {
-    // The real helpers, so the code under test builds a real scope.
-    ownScope: (await vi.importActual<typeof import("@wraps/db")>("@wraps/db"))
-      .ownScope,
-    ownScopeForNow: (
-      await vi.importActual<typeof import("@wraps/db")>("@wraps/db")
-    ).ownScopeForNow,
+    // The real query, which runs on the `db` below.
+    listEnabledWorkflowsForTrigger: actual.listEnabledWorkflowsForTrigger,
     db: { select: mockDbSelect },
     eq: vi.fn(),
     contactMatchesCondition: vi.fn(),
@@ -108,7 +106,7 @@ describe("checkSegmentEntry", () => {
 
     const result = await checkSegmentEntry({
       contactId: "contact-1",
-      organizationId: "org-1",
+      scope: { organizationId: "org-1", tenantId: null },
       previousSegmentIds: [],
     });
 
@@ -150,7 +148,7 @@ describe("checkSegmentEntry", () => {
 
     const result = await checkSegmentEntry({
       contactId: "contact-1",
-      organizationId: "org-1",
+      scope: { organizationId: "org-1", tenantId: null },
       previousSegmentIds: [],
     });
 
@@ -198,7 +196,7 @@ describe("checkSegmentEntry", () => {
 
     const result = await checkSegmentEntry({
       contactId: "contact-1",
-      organizationId: "org-1",
+      scope: { organizationId: "org-1", tenantId: null },
       previousSegmentIds: [],
     });
 
@@ -217,7 +215,7 @@ describe("checkSegmentExit", () => {
 
     const result = await checkSegmentExit({
       contactId: "contact-1",
-      organizationId: "org-1",
+      scope: { organizationId: "org-1", tenantId: null },
       previousSegmentIds: ["seg-1"],
     });
 
@@ -257,7 +255,7 @@ describe("checkSegmentExit", () => {
 
     const result = await checkSegmentExit({
       contactId: "contact-1",
-      organizationId: "org-1",
+      scope: { organizationId: "org-1", tenantId: null },
       previousSegmentIds: ["seg-1"],
     });
 
@@ -297,7 +295,7 @@ describe("checkSegmentExit", () => {
 
     const result = await checkSegmentExit({
       contactId: "contact-1",
-      organizationId: "org-1",
+      scope: { organizationId: "org-1", tenantId: null },
       previousSegmentIds: ["seg-1"],
     });
 

@@ -39,7 +39,10 @@ function selectChainNoLimit(rows: unknown[]) {
   };
 }
 
-const PARAMS = { contactId: "contact-1", organizationId: "org-1" };
+const PARAMS = {
+  contactId: "contact-1",
+  scope: { organizationId: "org-1", tenantId: null },
+};
 
 const mockSegment = (id: string) => ({
   id,

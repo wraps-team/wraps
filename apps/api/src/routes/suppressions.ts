@@ -460,7 +460,7 @@ export const suppressionsRoutes = createAuthenticatedRoutes("/v1/suppressions")
       // After the contact write, on both the new and the already-present
       // branch. A failed emit is logged, never the request's failure.
       if (outcome.changedContactId) {
-        await emitContactsUpdated(organizationId, [
+        await emitContactsUpdated(ownScope(organizationId), [
           {
             contactId: outcome.changedContactId,
             updatedFields: ["emailStatus"],
@@ -562,7 +562,7 @@ export const suppressionsRoutes = createAuthenticatedRoutes("/v1/suppressions")
         // API keys carry a userId too, so the key id is the tell.
         const changeSource = authContext.apiKeyId ? "api" : "user";
         await emitContactsUpdated(
-          organizationId,
+          ownScope(organizationId),
           changedContactIds.map((contactId) => ({
             contactId,
             updatedFields: ["emailStatus"],
@@ -739,7 +739,7 @@ export const suppressionsRoutes = createAuthenticatedRoutes("/v1/suppressions")
       // After the contact write. A failed emit is logged, never the request's
       // failure.
       if (restored.contactId) {
-        await emitContactsUpdated(organizationId, [
+        await emitContactsUpdated(ownScope(organizationId), [
           {
             contactId: restored.contactId,
             updatedFields: ["emailStatus"],

@@ -191,13 +191,16 @@ describe("emitContactsUpdated (real DB)", () => {
       .set({ emailStatus: "suppressed", company: "Acme" })
       .where(eq(contact.id, fixture.ids.contact));
 
-    const result = await emitContactsUpdated(fixture.ids.org, [
-      {
-        contactId: fixture.ids.contact,
-        updatedFields: ["emailStatus"],
-        changeSource: "api",
-      },
-    ]);
+    const result = await emitContactsUpdated(
+      { organizationId: fixture.ids.org, tenantId: null },
+      [
+        {
+          contactId: fixture.ids.contact,
+          updatedFields: ["emailStatus"],
+          changeSource: "api",
+        },
+      ]
+    );
 
     expect(result.workflowsTriggered).toBe(2);
     expect(mockedBatch).toHaveBeenCalledTimes(1);
@@ -230,19 +233,22 @@ describe("emitContactsUpdated (real DB)", () => {
   it("another org's contact_updated workflows (both forms) get no job, and its contact ids are dropped", async () => {
     await seedContactUpdatedWorkflows(fixture.ids.otherOrg);
 
-    const result = await emitContactsUpdated(fixture.ids.org, [
-      {
-        contactId: fixture.ids.contact,
-        updatedFields: ["emailStatus"],
-        changeSource: "bounce",
-      },
-      // Belongs to otherOrg: never loaded under org, so never emitted.
-      {
-        contactId: fixture.ids.otherContact,
-        updatedFields: ["emailStatus"],
-        changeSource: "bounce",
-      },
-    ]);
+    const result = await emitContactsUpdated(
+      { organizationId: fixture.ids.org, tenantId: null },
+      [
+        {
+          contactId: fixture.ids.contact,
+          updatedFields: ["emailStatus"],
+          changeSource: "bounce",
+        },
+        // Belongs to otherOrg: never loaded under org, so never emitted.
+        {
+          contactId: fixture.ids.otherContact,
+          updatedFields: ["emailStatus"],
+          changeSource: "bounce",
+        },
+      ]
+    );
 
     expect(result.workflowsTriggered).toBe(0);
     expect(mockedBatch).not.toHaveBeenCalled();
@@ -255,7 +261,7 @@ describe("emitContactsUpdated (real DB)", () => {
 
   it("writes contact_event rows when no workflow matches", async () => {
     const result = await emitContactsUpdated(
-      fixture.ids.org,
+      { organizationId: fixture.ids.org, tenantId: null },
       extraIds.map((contactId) => ({
         contactId,
         updatedFields: ["emailStatus"],
@@ -289,7 +295,7 @@ describe("emitContactsUpdated (real DB)", () => {
     );
 
     await emitContactsUpdated(
-      fixture.ids.org,
+      { organizationId: fixture.ids.org, tenantId: null },
       extraIds.map((contactId) => ({
         contactId,
         updatedFields: ["emailStatus"],
@@ -305,20 +311,23 @@ describe("emitContactsUpdated (real DB)", () => {
     const workflowIds = await seedContactUpdatedWorkflows(fixture.ids.org);
 
     const selectSpy = vi.spyOn(db, "select");
-    await emitContactsUpdated(fixture.ids.org, [
-      {
-        contactId: extraIds[0],
-        updatedFields: ["emailStatus"],
-        changeSource: "api",
-      },
-    ]);
+    await emitContactsUpdated(
+      { organizationId: fixture.ids.org, tenantId: null },
+      [
+        {
+          contactId: extraIds[0],
+          updatedFields: ["emailStatus"],
+          changeSource: "api",
+        },
+      ]
+    );
     const selectsForOne = selectSpy.mock.calls.length;
     expect(enqueuedJobs()).toHaveLength(workflowIds.length);
 
     selectSpy.mockClear();
     mockedBatch.mockClear();
     await emitContactsUpdated(
-      fixture.ids.org,
+      { organizationId: fixture.ids.org, tenantId: null },
       extraIds.map((contactId) => ({
         contactId,
         updatedFields: ["emailStatus"],
@@ -345,7 +354,10 @@ describe("emitContactsUpdated (real DB)", () => {
 
   it("does nothing for an empty batch", async () => {
     const selectSpy = vi.spyOn(db, "select");
-    const result = await emitContactsUpdated(fixture.ids.org, []);
+    const result = await emitContactsUpdated(
+      { organizationId: fixture.ids.org, tenantId: null },
+      []
+    );
     expect(result.workflowsTriggered).toBe(0);
     expect(selectSpy).not.toHaveBeenCalled();
     expect(mockedBatch).not.toHaveBeenCalled();
