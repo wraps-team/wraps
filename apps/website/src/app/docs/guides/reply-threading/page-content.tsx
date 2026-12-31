@@ -388,6 +388,16 @@ export default function ReplyThreadingPageContent() {
                   </code>{" "}
                   to the prefix only
                 </li>
+                <li>
+                  <code className="rounded bg-muted px-1.5 py-0.5">
+                    ssm:GetParameter
+                  </code>{" "}
+                  on the same prefix for{" "}
+                  <code className="rounded bg-muted px-1.5 py-0.5">
+                    wraps-email-role
+                  </code>
+                  , so your app can sign with the secret
+                </li>
               </ul>
             </div>
           </div>
@@ -423,6 +433,40 @@ export default function ReplyThreadingPageContent() {
           <code className="rounded bg-muted px-1.5 py-0.5">WrapsEmail</code>{" "}
           instance handles any number of enabled domains.
         </p>
+        <div className="mt-4 rounded-lg border-primary border-l-4 bg-primary/10 p-4">
+          <div className="flex items-start gap-2">
+            <Info className="mt-0.5 h-4 w-4 shrink-0 text-primary" />
+            <div>
+              <p className="font-medium text-sm">
+                Your app needs permission to read the secret
+              </p>
+              <p className="mt-2 text-muted-foreground text-sm">
+                If you enabled reply threading with a CLI older than v3.26.0,{" "}
+                <code className="rounded bg-muted px-1.5 py-0.5">
+                  wraps-email-role
+                </code>{" "}
+                can&apos;t read the signing secret yet. Update the CLI to
+                v3.26.0 or later first, because older versions delete existing
+                signing secrets when they redeploy. Then run{" "}
+                <code className="rounded bg-muted px-1.5 py-0.5">
+                  wraps email config
+                </code>
+                . It redeploys your saved configuration and adds the permission.
+              </p>
+              <p className="mt-2 text-muted-foreground text-sm">
+                If your app sends with its own IAM role or user, allow{" "}
+                <code className="rounded bg-muted px-1.5 py-0.5">
+                  ssm:GetParameter
+                </code>{" "}
+                on{" "}
+                <code className="break-all rounded bg-muted px-1.5 py-0.5">
+                  arn:aws:ssm:*:*:parameter/wraps/email/reply-secret/*
+                </code>
+                .
+              </p>
+            </div>
+          </div>
+        </div>
       </section>
 
       {/* Event Shape */}

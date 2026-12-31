@@ -7,6 +7,7 @@ import { trackError } from "../../telemetry/events.js";
 import {
   awsErrorToWrapsError,
   errors,
+  extractPulumiErrorSummary,
   handleCLIError,
   isAWSError,
   isPulumiError,
@@ -16,6 +17,65 @@ import {
   WrapsError,
 } from "../shared/errors.js";
 import { setJsonMode } from "../shared/json-output.js";
+
+/**
+ * Message of a failed `stack.up()` (Pulumi 3.270.0, AWS provider 7.39.0) when
+ * the reply secret exists in SSM but not in the stack's state. RequestID and
+ * port are placeholders.
+ */
+const UNMANAGED_SECRET_OUTPUT = `code: -2
+ stdout: 
+ stderr: Command failed with exit code 1: pulumi up --yes --skip-preview --client=127.0.0.1:12345 --exec-kind auto.inline --stack orphan --non-interactive
+Updating (orphan):
+
+ +  pulumi:pulumi:Stack wraps-email-orphan creating (0s) 
+ +  aws:ssm:Parameter wraps-email-reply-secret-three-example-com creating (0s) 
+ +  aws:ssm:Parameter wraps-email-reply-secret-three-example-com creating (0s) error:   sdk-v2/provider2.go:571: sdk.helper_schema: creating SSM Parameter (/wraps/email/reply-secret/three.example.com): operation error SSM: PutParameter, https response error StatusCode: 400, RequestID: 00000000-0000-0000-0000-000000000000, ParameterAlreadyExists: The parameter already exists. To overwrite this value, set the overwrite option in the request to true.: provider=aws@7.39.0
+ +  aws:ssm:Parameter wraps-email-reply-secret-three-example-com creating (0s) error: 1 error occurred:
+ +  aws:ssm:Parameter wraps-email-reply-secret-three-example-com **creating failed** error: 1 error occurred:
+ +  pulumi:pulumi:Stack wraps-email-orphan creating (0s) error: update failed
+ +  pulumi:pulumi:Stack wraps-email-orphan **creating failed (0.92s)** 1 error
+Diagnostics:
+  pulumi:pulumi:Stack (wraps-email-orphan):
+    error: update failed
+
+  aws:ssm:Parameter (wraps-email-reply-secret-three-example-com):
+    error:   sdk-v2/provider2.go:571: sdk.helper_schema: creating SSM Parameter (/wraps/email/reply-secret/three.example.com): operation error SSM: PutParameter, https response error StatusCode: 400, RequestID: 00000000-0000-0000-0000-000000000000, ParameterAlreadyExists: The parameter already exists. To overwrite this value, set the overwrite option in the request to true.: provider=aws@7.39.0
+    error: 1 error occurred:
+    	* creating SSM Parameter (/wraps/email/reply-secret/three.example.com): operation error SSM: PutParameter, https response error StatusCode: 400, RequestID: 00000000-0000-0000-0000-000000000000, ParameterAlreadyExists: The parameter already exists. To overwrite this value, set the overwrite option in the request to true.
+
+Resources:
+    + 1 created
+    2 errored
+
+Duration: 1s
+
+ err?: Error: Command failed with exit code 1: pulumi up --yes --skip-preview --client=127.0.0.1:12345 --exec-kind auto.inline --stack orphan --non-interactive`;
+
+/**
+ * The same for a stored value that isn't a reply-threading secret: the Pulumi
+ * program throws, and only its message gets through. Paths are placeholders.
+ */
+const INVALID_SECRET_OUTPUT = `code: -2
+ stdout: 
+ stderr: Command failed with exit code 1: pulumi preview --client=127.0.0.1:12345 --exec-kind auto.inline --event-log tcp://127.0.0.1:12345 --stack other-0 --non-interactive
+Previewing update (other-0):
+
+ +  pulumi:pulumi:Stack wraps-email-other-0 create 
+ +  pulumi:pulumi:Stack wraps-email-other-0 create error: Unhandled exception: WrapsError: The SSM parameter /wraps/email/reply-secret/other-0.example.com doesn't hold a reply-threading secret
+ +  pulumi:pulumi:Stack wraps-email-other-0 create error: The SSM parameter /wraps/email/reply-secret/other-0.example.com doesn't hold a reply-threading secret
+ +  pulumi:pulumi:Stack wraps-email-other-0 create 2 errors
+Diagnostics:
+  pulumi:pulumi:Stack (wraps-email-other-0):
+    error: Unhandled exception: WrapsError: The SSM parameter /wraps/email/reply-secret/other-0.example.com doesn't hold a reply-threading secret
+        at Object.replySecretInvalid (/app/packages/cli/src/utils/shared/errors.ts:1515:5)
+        at canImport (/app/packages/cli/src/infrastructure/resources/reply-secret.ts:117:18)
+    error: The SSM parameter /wraps/email/reply-secret/other-0.example.com doesn't hold a reply-threading secret
+
+Resources:
+    + 1 to create
+    1 errored
+`;
 
 describe("WrapsError", () => {
   it("should create error with all properties", () => {
@@ -1125,6 +1185,13 @@ describe("parsePulumiError", () => {
       expect(result).toEqual({ code: "REPLY_SECRET_UNMANAGED" });
     });
 
+    it("is still recognized after `email upgrade` shortens the Pulumi output", () => {
+      const summary = extractPulumiErrorSummary(UNMANAGED_SECRET_OUTPUT);
+      expect(
+        parsePulumiError(new Error(`Pulumi upgrade failed: ${summary}`))
+      ).toEqual({ code: "REPLY_SECRET_UNMANAGED" });
+    });
+
     it("leaves any other existing parameter as RESOURCE_CONFLICT", () => {
       const result = parsePulumiError(
         new Error(providerError("/wraps/other/example.com"))
@@ -1132,35 +1199,56 @@ describe("parsePulumiError", () => {
       expect(result.code).toBe("RESOURCE_CONFLICT");
     });
 
-    it("tells the user to save the secret, owner-readable only, before deleting it", () => {
+    /** What `--json` prints for this error, thrown by `email config`. */
+    function reported(message: string) {
       setJsonMode(true);
       const log = vi.spyOn(console, "log").mockImplementation(() => {});
       try {
         // `email config` and `email upgrade` rethrow with this prefix.
         handleCLIError(
-          new Error(
-            `Pulumi update failed: ${providerError("/wraps/email/reply-secret/example.com")}`
-          ),
+          new Error(`Pulumi update failed: ${message}`),
           "email:config"
         );
-        const { error } = JSON.parse(log.mock.calls[0][0] as string);
-        const steps = [
-          "wraps email reply status",
-          "(umask 077; aws ssm get-parameter",
-          "aws ssm delete-parameter",
-          "Run your deploy again",
-          "aws ssm put-parameter",
-          "delete reply-secret.json",
-        ].map((step) => error.suggestion.indexOf(step));
-
-        expect(error.code).toBe("PULUMI_REPLY_SECRET_UNMANAGED");
-        expect(steps).not.toContain(-1);
-        expect(steps).toEqual([...steps].sort((a, b) => a - b));
-        expect(error.suggestion).not.toContain("doctor --cleanup");
+        return JSON.parse(log.mock.calls[0][0] as string).error;
       } finally {
         log.mockRestore();
         setJsonMode(false);
         process.exitCode = undefined;
+      }
+    }
+
+    // A step that deletes or overwrites the parameter can lose the key.
+    const NO_WRITE = /delete-parameter|put-parameter|doctor --cleanup/;
+
+    it("says to allow the read and deploy again", () => {
+      const error = reported(
+        providerError("/wraps/email/reply-secret/example.com")
+      );
+
+      expect(error.code).toBe("PULUMI_REPLY_SECRET_UNMANAGED");
+      expect(error.suggestion).toContain("ssm:GetParameter");
+      expect(error.suggestion).toContain("deploy again");
+      expect(error.suggestion).toContain("throttling");
+      expect(error.suggestion).toContain("wraps-inbound-lambda-role");
+      expect(error.suggestion).not.toMatch(NO_WRITE);
+    });
+
+    it("names a parameter whose value isn't a reply-threading secret, also after `email upgrade` shortens the output", () => {
+      const name = "/wraps/email/reply-secret/other-0.example.com";
+      for (const message of [
+        INVALID_SECRET_OUTPUT,
+        extractPulumiErrorSummary(INVALID_SECRET_OUTPUT),
+      ]) {
+        const error = reported(message);
+
+        expect(error.code).toBe("PULUMI_REPLY_SECRET_INVALID");
+        expect(error.message).toContain(name);
+        expect(error.suggestion).toContain(name);
+        expect(error.suggestion).toContain(
+          "wraps email reply rotate --domain other-0.example.com"
+        );
+        expect(error.suggestion).toContain("run it again to finish the setup");
+        expect(error.suggestion).not.toMatch(NO_WRITE);
       }
     });
   });

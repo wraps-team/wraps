@@ -1,3 +1,5 @@
+import { GetParameterCommand, SSMClient } from "@aws-sdk/client-ssm";
+import { mockClient } from "aws-sdk-client-mock";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 /**
@@ -99,6 +101,25 @@ vi.mock("../iam.js", () => ({
 import { buildEmailStackConfig } from "../../../utils/shared/metadata.js";
 import { deployEmailStack } from "../../email-stack.js";
 
+const ssmMock = mockClient(SSMClient);
+
+const awsError = (name: string) => Object.assign(new Error(name), { name });
+
+/** What is in SSM, by domain. Everything else is ParameterNotFound. */
+function inSSM(values: Record<string, string | Error>) {
+  ssmMock.reset();
+  ssmMock.on(GetParameterCommand).callsFake(({ Name, WithDecryption }) => {
+    const stored = values[Name.replace("/wraps/email/reply-secret/", "")];
+    if (stored instanceof Error) {
+      throw stored;
+    }
+    if (stored === undefined) {
+      throw awsError("ParameterNotFound");
+    }
+    return { Parameter: { Value: WithDecryption ? stored : "encrypted" } };
+  });
+}
+
 type ReplyDomain = { domain: string; initialSecret?: string };
 
 /** Deploys from saved metadata and returns the declared SSM parameters. */
@@ -139,12 +160,25 @@ function secretOf(parameter: { args: any }) {
   };
 }
 
+/** Everything a parameter can differ in from what the stack declares. */
+const NEVER_UPDATED = [
+  "value",
+  "type",
+  "tier",
+  "keyId",
+  "description",
+  "allowedPattern",
+  "dataType",
+  "tags",
+];
+
 const ONE = { domain: "one.example.com" };
 const TWO = { domain: "two.example.com" };
 
 describe("reply-threading secrets across deploys", () => {
   beforeEach(() => {
     state.parameters.length = 0;
+    inSSM({});
   });
 
   it("declares the secret of every listed domain when none has an initialSecret", async () => {
@@ -161,7 +195,13 @@ describe("reply-threading secrets across deploys", () => {
       ],
     ]);
     for (const parameter of parameters) {
-      expect(parameter.opts).toEqual({ ignoreChanges: ["value"] });
+      expect(parameter.opts).toEqual({ ignoreChanges: NEVER_UPDATED });
+      expect(parameter.args).toMatchObject({
+        type: "SecureString",
+        tier: "Standard",
+        keyId: "alias/aws/ssm",
+        tags: { ManagedBy: "wraps-cli", Service: "email-reply-threading" },
+      });
       expect(parameter.args).not.toHaveProperty("overwrite");
     }
   });
@@ -189,5 +229,63 @@ describe("reply-threading secrets across deploys", () => {
       expect(Buffer.from(secret, "base64")).toHaveLength(32);
     }
     expect(new Set(secrets).size).toBe(4);
+  });
+
+  describe("a secret that already exists in SSM", () => {
+    const stored = JSON.stringify({
+      kid: 2,
+      current: "AAAA",
+      previous: "BBBB",
+      previousKid: 1,
+    });
+
+    it("is imported, next to one that has to be created", async () => {
+      inSSM({ "one.example.com": stored });
+      const parameters = await deploy([ONE, TWO]);
+
+      expect(parameters.map((p) => p.opts)).toEqual([
+        {
+          ignoreChanges: NEVER_UPDATED,
+          import: "/wraps/email/reply-secret/one.example.com",
+        },
+        { ignoreChanges: NEVER_UPDATED },
+      ]);
+    });
+
+    it.each(["AccessDeniedException", "ThrottlingException", "TimeoutError"])(
+      "isn't imported when the read fails with %s, and the deploy goes on",
+      async (name) => {
+        inSSM({ "one.example.com": awsError(name) });
+        const parameters = await deploy([ONE]);
+
+        expect(parameters.map((p) => p.opts)).toEqual([
+          { ignoreChanges: NEVER_UPDATED },
+        ]);
+        expect(parameters[0].args).not.toHaveProperty("overwrite");
+      }
+    );
+
+    it.each([
+      "not json",
+      "null",
+      "[]",
+      '"text"',
+      '{"kid":1}',
+      '{"kid":1,"current":""}',
+      '{"kid":1,"current":7}',
+    ])(
+      "stops the deploy and names the parameter when its value is %s",
+      async (value) => {
+        inSSM({ "one.example.com": value });
+
+        const error = await deploy([ONE]).catch((e) => e);
+
+        expect(error.code).toBe("REPLY_SECRET_INVALID");
+        expect(error.message).toContain(
+          "/wraps/email/reply-secret/one.example.com"
+        );
+        expect(state.parameters).toHaveLength(0);
+      }
+    );
   });
 });
