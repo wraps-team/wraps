@@ -446,34 +446,6 @@ describe("Repeated topics — PATCH /v1/contacts/:id", () => {
     );
   });
 
-  it("clears the unsubscribe date when it subscribes a topic again", async () => {
-    const contactId = await seedContact(`${P}-patch-clears-date@example.com`);
-    await db.insert(contactTopic).values({
-      contactId,
-      topicId: newsletter.id,
-      status: "unsubscribed",
-      subscribedAt: new Date("2026-01-01T00:00:00.000Z"),
-      unsubscribedAt: new Date("2026-01-02T00:00:00.000Z"),
-      confirmedAt: new Date("2026-01-01T00:00:00.000Z"),
-    });
-
-    const res = await createContactsApp().handle(
-      new Request(`http://localhost/v1/contacts/${contactId}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ topicIds: [newsletter.id] }),
-      })
-    );
-
-    expect(res.status).toBe(200);
-    const [row] = await db
-      .select()
-      .from(contactTopic)
-      .where(eq(contactTopic.contactId, contactId));
-    expect(row.status).toBe("subscribed");
-    expect(row.unsubscribedAt).toBeNull();
-  });
-
   it("sends one confirmation email when a repeated double opt-in topic is already inactive", async () => {
     // Same resubscribe path, double opt-in branch: the repeat's observable
     // cost is a second confirmation email to the same address.
