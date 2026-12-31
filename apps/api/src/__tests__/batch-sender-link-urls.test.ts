@@ -12,6 +12,7 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { withBroadcastQueries } from "./__helpers__/broadcast-queries";
 import { makeMockContext } from "./__helpers__/lambda-context";
 
 vi.mock("@aws-sdk/client-sqs", () => ({
@@ -80,7 +81,7 @@ vi.mock("@wraps/db", async () => {
     return obj;
   }
 
-  return {
+  return withBroadcastQueries({
     ...actual,
     db: {
       select: vi.fn().mockImplementation(() => {
@@ -111,7 +112,7 @@ vi.mock("@wraps/db", async () => {
     },
     sql: (...args: unknown[]) => args,
     countBroadcastRecipients: countBroadcastRecipientsMock,
-  };
+  });
 });
 
 vi.mock("../services/credentials", () => ({
@@ -183,6 +184,7 @@ function setupBulkSelects() {
       {
         id: "batch-links-1",
         organizationId: "org-1",
+        tenantId: null,
         status: "queued",
         audienceType: "all",
         topicId: null,

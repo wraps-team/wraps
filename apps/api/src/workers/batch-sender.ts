@@ -27,24 +27,28 @@ import {
 import { notifyOrg } from "@wraps/auth/notify";
 import {
   awsAccount,
+  type BroadcastRecipientFilter,
   batchSend,
-  buildConditionSQL,
   type Channel,
-  channelEligibilitySQL,
-  contact,
-  contactTopic,
+  checkSegmentUsable,
   countBroadcastRecipients,
   db,
   eq,
+  findBroadcastSummary,
+  findBroadcastWithTenant,
   hasRecentNotification,
+  listAudienceChunk,
   MESSAGE_SEND_UNACCEPTED_STATUSES,
   type MessageSendStatus,
   member,
   messageSend,
   organization,
   organizationExtension,
-  segment,
+  recordEmailSentToContacts,
+  setBroadcastStatus,
+  type TenantScope,
   template,
+  updateBroadcastProgress,
   user,
 } from "@wraps/db";
 import {
@@ -60,18 +64,7 @@ import {
 } from "@wraps/template-render";
 import { resolveApiBaseUrl } from "@wraps/unsubscribe-token";
 import type { Context, SQSEvent, SQSHandler, SQSRecord } from "aws-lambda";
-import {
-  and,
-  exists,
-  ilike,
-  inArray,
-  isNull,
-  lte,
-  ne,
-  or,
-  sql,
-} from "drizzle-orm";
-import type { PgUpdateSetSource } from "drizzle-orm/pg-core";
+import { and, ilike, inArray, isNull, or, sql } from "drizzle-orm";
 import { trackFirstEmailSent } from "../lib/activation-tracking";
 import { awsDefaults } from "../lib/aws-defaults";
 import { flushLogger, log } from "../lib/logger";
@@ -436,8 +429,9 @@ export const handler: SQSHandler = wrapHandler(
  */
 async function notifyBroadcastFinished(
   batchId: string,
-  organizationId: string
+  scope: TenantScope
 ): Promise<void> {
+  const { organizationId } = scope;
   try {
     const since = new Date(Date.now() - 24 * 60 * 60 * 1000);
     const already = await hasRecentNotification({
@@ -450,24 +444,8 @@ async function notifyBroadcastFinished(
       return;
     }
 
-    const [[batch], [org]] = await Promise.all([
-      db
-        .select({
-          name: batchSend.name,
-          subject: batchSend.subject,
-          status: batchSend.status,
-          sent: batchSend.sent,
-          totalRecipients: batchSend.totalRecipients,
-          errorMessage: batchSend.errorMessage,
-        })
-        .from(batchSend)
-        .where(
-          and(
-            eq(batchSend.id, batchId),
-            eq(batchSend.organizationId, organizationId)
-          )
-        )
-        .limit(1),
+    const [batch, [org]] = await Promise.all([
+      findBroadcastSummary(batchId, scope),
       db
         .select({ slug: organization.slug })
         .from(organization)
@@ -562,9 +540,10 @@ async function notifyBroadcastFinished(
  */
 async function notifyBroadcastQuotaPaused(
   batchId: string,
-  organizationId: string,
+  scope: TenantScope,
   info: { max24HourSend: number; sentLast24Hours: number; reserve: number }
 ): Promise<void> {
+  const { organizationId } = scope;
   try {
     const since = new Date(Date.now() - 24 * 60 * 60 * 1000);
     const already = await hasRecentNotification({
@@ -577,17 +556,8 @@ async function notifyBroadcastQuotaPaused(
       return;
     }
 
-    const [[batch], [org]] = await Promise.all([
-      db
-        .select({ name: batchSend.name, subject: batchSend.subject })
-        .from(batchSend)
-        .where(
-          and(
-            eq(batchSend.id, batchId),
-            eq(batchSend.organizationId, organizationId)
-          )
-        )
-        .limit(1),
+    const [batch, [org]] = await Promise.all([
+      findBroadcastSummary(batchId, scope),
       db
         .select({ slug: organization.slug })
         .from(organization)
@@ -780,9 +750,10 @@ async function alertBroadcastQuotaStuck(
  */
 async function notifyBroadcastStoppedEarly(
   batchId: string,
-  organizationId: string,
+  scope: TenantScope,
   chunkIndex: number
 ): Promise<void> {
+  const { organizationId } = scope;
   try {
     const since = new Date(Date.now() - 24 * 60 * 60 * 1000);
     const already = await hasRecentNotification({
@@ -795,17 +766,8 @@ async function notifyBroadcastStoppedEarly(
       return;
     }
 
-    const [[batch], [org]] = await Promise.all([
-      db
-        .select({ name: batchSend.name, subject: batchSend.subject })
-        .from(batchSend)
-        .where(
-          and(
-            eq(batchSend.id, batchId),
-            eq(batchSend.organizationId, organizationId)
-          )
-        )
-        .limit(1),
+    const [batch, [org]] = await Promise.all([
+      findBroadcastSummary(batchId, scope),
       db
         .select({ slug: organization.slug })
         .from(organization)
@@ -855,8 +817,9 @@ async function notifyBroadcastStoppedEarly(
  */
 async function notifyBroadcastDailyQuotaPaused(
   batchId: string,
-  organizationId: string
+  scope: TenantScope
 ): Promise<void> {
+  const { organizationId } = scope;
   try {
     const since = new Date(Date.now() - 24 * 60 * 60 * 1000);
     const already = await hasRecentNotification({
@@ -869,17 +832,8 @@ async function notifyBroadcastDailyQuotaPaused(
       return;
     }
 
-    const [[batch], [org]] = await Promise.all([
-      db
-        .select({ name: batchSend.name, subject: batchSend.subject })
-        .from(batchSend)
-        .where(
-          and(
-            eq(batchSend.id, batchId),
-            eq(batchSend.organizationId, organizationId)
-          )
-        )
-        .limit(1),
+    const [batch, [org]] = await Promise.all([
+      findBroadcastSummary(batchId, scope),
       db
         .select({ slug: organization.slug })
         .from(organization)
@@ -929,9 +883,10 @@ async function notifyBroadcastDailyQuotaPaused(
  */
 async function notifyBroadcastReputationPaused(
   batchId: string,
-  organizationId: string,
+  scope: TenantScope,
   reasons: string[]
 ): Promise<void> {
+  const { organizationId } = scope;
   try {
     const since = new Date(Date.now() - 24 * 60 * 60 * 1000);
     const already = await hasRecentNotification({
@@ -944,17 +899,8 @@ async function notifyBroadcastReputationPaused(
       return;
     }
 
-    const [[batch], [org]] = await Promise.all([
-      db
-        .select({ name: batchSend.name, subject: batchSend.subject })
-        .from(batchSend)
-        .where(
-          and(
-            eq(batchSend.id, batchId),
-            eq(batchSend.organizationId, organizationId)
-          )
-        )
-        .limit(1),
+    const [batch, [org]] = await Promise.all([
+      findBroadcastSummary(batchId, scope),
       db
         .select({ slug: organization.slug })
         .from(organization)
@@ -1023,42 +969,6 @@ async function notifyBroadcastReputationPaused(
   }
 }
 
-/**
- * Write a terminal/transitional status onto a batch, LOSING to a concurrent
- * cancel.
- *
- * processJob reads `batch.status` once (the cancelled check near the top) and
- * then runs for as long as a chunk takes to send. A cancel issued inside that
- * window is invisible to this invocation, so an unguarded write would flip the
- * row back out of 'cancelled' — and because the next invocation's cancelled
- * check reads that same column, the chain would resume and keep sending a
- * broadcast the user already stopped.
- *
- * A skipped write is the intended outcome here, not an error worth logging:
- * the batch is cancelled and its status is already correct.
- *
- * Note this makes cancel "stop the chain", not "stop instantly" — the chunk
- * currently in flight still delivers, because those messages are already with
- * SES and cannot be recalled.
- *
- * Every status write on batchSend must go through this. The non-status writes
- * (the progress heartbeat, the pausedReason set/clear) deliberately do not:
- * they cannot resurrect a cancelled batch, since only `status` gates the chain.
- */
-async function setBatchStatus(
-  batchId: string,
-  // PgUpdateSetSource, not Partial<$inferInsert>: several call sites set
-  // counters to `sql` expressions (e.g. `failed + ${n}`), which the plain
-  // insert type rejects as SQL-not-assignable-to-number.
-  values: PgUpdateSetSource<typeof batchSend>
-): Promise<void> {
-  // biome-ignore lint/plugin: every call site passes a batchId already verified org-scoped by the "Scoped by (id, organizationId)" fetch in processJob above.
-  await db
-    .update(batchSend)
-    .set(values)
-    .where(and(eq(batchSend.id, batchId), ne(batchSend.status, "cancelled")));
-}
-
 // Releases claims this invocation made but never sent, restoring the exact
 // pre-claim state so a redelivery's INSERT claim works unchanged. Callers that
 // re-enqueue the SAME chunk MUST call this first: the redelivery lands well
@@ -1094,24 +1004,19 @@ async function processJob(
   const { batchId, organizationId, awsAccountId, channel, chunkIndex } = job;
 
   // Scoped by (id, organizationId) — blocks cross-org reads.
-  const [batch] = await db
-    .select()
-    .from(batchSend)
-    .where(
-      and(
-        eq(batchSend.id, batchId),
-        eq(batchSend.organizationId, organizationId)
-      )
-    )
-    .limit(1);
+  const batch = await findBroadcastWithTenant(batchId, organizationId);
 
   if (!batch) {
     log.error("Batch not found", undefined, { batchId, organizationId });
     return;
   }
 
-  // Cancelled / unsupported-channel checks MUST run before self-reschedule
-  // so a doomed batch can't bounce forever on short-remaining invocations.
+  // A job names an organization but no tenant: the row says whose it is.
+  const scope: TenantScope = { organizationId, tenantId: batch.tenantId };
+
+  // Cancelled / unsupported-channel / tenant checks MUST run before
+  // self-reschedule so a doomed batch can't bounce forever on short-remaining
+  // invocations.
   if (batch.status === "cancelled") {
     log.info("Batch cancelled, skipping", { batchId });
     return;
@@ -1123,7 +1028,7 @@ async function processJob(
       channel,
       organizationId,
     });
-    await setBatchStatus(batchId, {
+    await setBroadcastStatus(batchId, scope, {
       status: "failed",
       completedAt: new Date(),
       processedRecipients: batch.totalRecipients,
@@ -1131,7 +1036,24 @@ async function processJob(
       errorMessage: `Unsupported batch channel: ${channel}`,
       errorDetails: { channel },
     });
-    await notifyBroadcastFinished(batchId, organizationId);
+    await notifyBroadcastFinished(batchId, scope);
+    return;
+  }
+
+  if (batch.tenantId !== null) {
+    log.error("Broadcast belongs to a tenant, refusing to send", undefined, {
+      batchId,
+      tenantId: batch.tenantId,
+      organizationId,
+    });
+    await setBroadcastStatus(batchId, scope, {
+      status: "failed",
+      completedAt: new Date(),
+      processedRecipients: batch.totalRecipients,
+      failed: batch.totalRecipients,
+      errorMessage: "Broadcasts for a tenant can't be sent yet",
+    });
+    await notifyBroadcastFinished(batchId, scope);
     return;
   }
 
@@ -1170,7 +1092,7 @@ async function processJob(
     const startedAt = new Date();
     audienceSnapshotAt = audienceSnapshotAt ?? startedAt;
     const snapshotTotal = await countBroadcastRecipients(
-      { organizationId, tenantId: batch.tenantId },
+      scope,
       channel as Channel,
       {
         audienceType: batch.audienceType as
@@ -1207,7 +1129,7 @@ async function processJob(
     // because they stub `sql`. Closing this properly needs the ~20-line
     // claim-the-stamp-then-re-read-on-loss shape, which costs an extra query
     // on a 16,000-invocation path. Not worth it for a chunk-0-only race.
-    await setBatchStatus(batchId, {
+    await setBroadcastStatus(batchId, scope, {
       status: "processing",
       startedAt,
       audienceSnapshotAt,
@@ -1220,17 +1142,17 @@ async function processJob(
     0
   );
   if (remainingRecipients === 0) {
-    await setBatchStatus(batchId, {
+    await setBroadcastStatus(batchId, scope, {
       status: "completed",
       completedAt: new Date(),
     });
-    await notifyBroadcastFinished(batchId, organizationId);
+    await notifyBroadcastFinished(batchId, scope);
     return;
   }
 
   // Get contacts for this chunk using cursor-based pagination
   const contacts = await getContactsChunk(
-    organizationId,
+    scope,
     channel,
     Math.min(CHUNK_SIZE, remainingRecipients),
     {
@@ -1248,11 +1170,11 @@ async function processJob(
 
   if (contacts.length === 0) {
     // No more contacts, mark batch as completed
-    await setBatchStatus(batchId, {
+    await setBroadcastStatus(batchId, scope, {
       status: "completed",
       completedAt: new Date(),
     });
-    await notifyBroadcastFinished(batchId, organizationId);
+    await notifyBroadcastFinished(batchId, scope);
     return;
   }
 
@@ -1307,14 +1229,13 @@ async function processJob(
       // reason, and a chunk that gets through clears it (see the progress
       // write below), so a later pause alerts again.
       if (batch.pausedReason !== "reputation") {
-        await notifyBroadcastReputationPaused(batchId, organizationId, reasons);
+        await notifyBroadcastReputationPaused(batchId, scope, reasons);
       }
       // pausedAt, not lastChunkAt — see the quota_reserve gate below for why.
-      // biome-ignore lint/plugin: batchId is verified org-scoped by the "Scoped by (id, organizationId)" fetch in processJob above.
-      await db
-        .update(batchSend)
-        .set({ pausedReason: "reputation", pausedAt: new Date() })
-        .where(eq(batchSend.id, batchId));
+      await updateBroadcastProgress(batchId, scope, {
+        pausedReason: "reputation",
+        pausedAt: new Date(),
+      });
       await enqueueNextChunk(job, { delaySeconds: 900 });
       return;
     }
@@ -1381,7 +1302,7 @@ async function processJob(
       });
       // Once per pause — see the reputation gate above.
       if (batch.pausedReason !== "quota_reserve") {
-        await notifyBroadcastQuotaPaused(batchId, organizationId, {
+        await notifyBroadcastQuotaPaused(batchId, scope, {
           max24HourSend,
           sentLast24Hours,
           reserve,
@@ -1391,11 +1312,10 @@ async function processJob(
       // staleness as its "no progress" signal, so the pause path must leave it
       // alone. pausedAt is the separate liveness heartbeat that lets
       // broadcast-reaper tell an alive pause loop from a dead one.
-      // biome-ignore lint/plugin: batchId is verified org-scoped by the "Scoped by (id, organizationId)" fetch in processJob above.
-      await db
-        .update(batchSend)
-        .set({ pausedReason: "quota_reserve", pausedAt: new Date() })
-        .where(eq(batchSend.id, batchId));
+      await updateBroadcastProgress(batchId, scope, {
+        pausedReason: "quota_reserve",
+        pausedAt: new Date(),
+      });
       // A paused cycle returns before the lastChunkAt write further down, so
       // a stale lastChunkAt on this still-`processing` batch is precisely the
       // "no progress" signal. Fall back to startedAt, then createdAt, for a
@@ -1620,13 +1540,13 @@ async function processJob(
           )
         );
     }
-    await setBatchStatus(batchId, {
+    await setBroadcastStatus(batchId, scope, {
       status: "failed",
       completedAt: new Date(),
       processedRecipients: sql`${batchSend.processedRecipients} + ${emailContacts.length}`,
       failed: sql`${batchSend.failed} + ${emailContacts.length}`,
     });
-    await notifyBroadcastFinished(batchId, organizationId);
+    await notifyBroadcastFinished(batchId, scope);
     return;
   }
 
@@ -1910,11 +1830,10 @@ async function processJob(
           // rather than lastChunkAt. This branch matters most in practice: a
           // send larger than the account's daily quota spends the majority of
           // its wall-clock right here, cycling every 900s for days.
-          // biome-ignore lint/plugin: batchId is verified org-scoped by the "Scoped by (id, organizationId)" fetch in processJob above.
-          await db
-            .update(batchSend)
-            .set({ pausedReason: "daily_quota", pausedAt: new Date() })
-            .where(eq(batchSend.id, batchId));
+          await updateBroadcastProgress(batchId, scope, {
+            pausedReason: "daily_quota",
+            pausedAt: new Date(),
+          });
           log.warn("broadcast.daily_quota_paused", {
             batchId,
             chunkIndex,
@@ -1922,7 +1841,7 @@ async function processJob(
           });
           // Once per pause — see the reputation gate above.
           if (batch.pausedReason !== "daily_quota") {
-            await notifyBroadcastDailyQuotaPaused(batchId, organizationId);
+            await notifyBroadcastDailyQuotaPaused(batchId, scope);
           }
           await enqueueNextChunk({ ...job }, { delaySeconds: 900 });
           return;
@@ -2184,14 +2103,7 @@ async function processJob(
 
   // Update contact email counters for successful sends
   if (sentContactIds.length > 0) {
-    // biome-ignore lint/plugin: sentContactIds are ids of contacts fetched org-scoped by getContactsChunk earlier in this job (eq(contact.organizationId, organizationId)).
-    await db
-      .update(contact)
-      .set({
-        lastEmailSentAt: new Date(),
-        emailsSent: sql`COALESCE(${contact.emailsSent}, 0) + 1`,
-      })
-      .where(inArray(contact.id, sentContactIds));
+    await recordEmailSentToContacts(sentContactIds, scope);
   }
 
   // Compute cursor BEFORE the progress UPDATE so the heartbeat pointer
@@ -2200,26 +2112,22 @@ async function processJob(
   const lastContact = contacts.at(-1);
   const nextCursor = lastContact ? { id: lastContact.id } : null;
 
-  // biome-ignore lint/plugin: batchId is verified org-scoped by the "Scoped by (id, organizationId)" fetch in processJob above.
-  await db
-    .update(batchSend)
-    .set({
-      processedRecipients: sql`${batchSend.processedRecipients} + ${chunkProcessedRecipients}`,
-      sent: sql`${batchSend.sent} + ${sent}`,
-      failed: sql`${batchSend.failed} + ${failed}`,
-      lastChunkAt: new Date(),
-      lastChunkIndex: chunkIndex,
-      lastCursor: nextCursor,
-      // This chunk got through, so whatever paused us is resolved. All three
-      // pause branches (reputation, quota reserve, daily quota) return before
-      // reaching here, so this only runs on real progress. pausedAt clears
-      // with it — a stale pausedAt left on a running batch would make
-      // broadcast-reaper treat a healthy chain as a dead pause loop and
-      // enqueue a duplicate.
-      pausedReason: null,
-      pausedAt: null,
-    })
-    .where(eq(batchSend.id, batchId));
+  await updateBroadcastProgress(batchId, scope, {
+    processedRecipients: sql`${batchSend.processedRecipients} + ${chunkProcessedRecipients}`,
+    sent: sql`${batchSend.sent} + ${sent}`,
+    failed: sql`${batchSend.failed} + ${failed}`,
+    lastChunkAt: new Date(),
+    lastChunkIndex: chunkIndex,
+    lastCursor: nextCursor,
+    // This chunk got through, so whatever paused us is resolved. All three
+    // pause branches (reputation, quota reserve, daily quota) return before
+    // reaching here, so this only runs on real progress. pausedAt clears
+    // with it — a stale pausedAt left on a running batch would make
+    // broadcast-reaper treat a healthy chain as a dead pause loop and
+    // enqueue a duplicate.
+    pausedReason: null,
+    pausedAt: null,
+  });
 
   // Circuit breaker: a chunk that sent nothing and failed everything means the
   // error is systemic, not per-recipient. Continuing would march the rest of
@@ -2241,7 +2149,7 @@ async function processJob(
       organizationId,
       failed,
     });
-    await setBatchStatus(batchId, {
+    await setBroadcastStatus(batchId, scope, {
       status: "failed",
       completedAt: new Date(),
       errorMessage:
@@ -2249,7 +2157,7 @@ async function processJob(
         "broadcast was stopped to protect the rest of the audience. Fix " +
         "the underlying error and resume from the broadcast page.",
     });
-    await notifyBroadcastStoppedEarly(batchId, organizationId, chunkIndex);
+    await notifyBroadcastStoppedEarly(batchId, scope, chunkIndex);
     return;
   }
 
@@ -2268,136 +2176,55 @@ async function processJob(
     const unaccepted = sql.raw(
       MESSAGE_SEND_UNACCEPTED_STATUSES.map((s) => `'${s}'`).join(", ")
     );
-    await setBatchStatus(batchId, {
+    await setBroadcastStatus(batchId, scope, {
       status: "completed",
       completedAt: new Date(),
       sent: sql`(select count(*)::int from ${messageSend} where ${messageSend.batchSendId} = ${batchId} and ${messageSend.organizationId} = ${organizationId} and ${messageSend.status} not in (${unaccepted}))`,
       failed: sql`(select count(*)::int from ${messageSend} where ${messageSend.batchSendId} = ${batchId} and ${messageSend.organizationId} = ${organizationId} and ${messageSend.status} = 'failed')`,
     });
-    await notifyBroadcastFinished(batchId, organizationId);
+    await notifyBroadcastFinished(batchId, scope);
   }
 }
-
-type ContactChunk = {
-  id: string;
-  email: string | null;
-  phone: string | null;
-  firstName: string | null;
-  lastName: string | null;
-  company: string | null;
-  jobTitle: string | null;
-  properties: Record<string, unknown>;
-  createdAt: Date;
-};
-
-type RecipientFilter = {
-  audienceType?: "all" | "topic" | "segment";
-  topicId?: string;
-  segmentId?: string;
-  /** Upper bound on contact.createdAt — the broadcast's audience snapshot. */
-  createdBefore?: Date;
-};
 
 export type BatchCursor = { id: string };
 
 export async function getContactsChunk(
-  organizationId: string,
+  scope: TenantScope,
   channel: string,
   limit: number,
-  filter?: RecipientFilter,
+  filter?: BroadcastRecipientFilter,
   cursor?: BatchCursor
-): Promise<ContactChunk[]> {
-  const conditions: (ReturnType<typeof eq> | ReturnType<typeof sql>)[] = [
-    eq(contact.organizationId, organizationId),
-  ];
-
-  // Same predicate the dashboard counts with, not a copy of it: a broadcast
-  // that previews 412 recipients has to send to those 412. This used to be
-  // inline SQL here, which is how the count and the send could drift.
+): ReturnType<typeof listAudienceChunk> {
   if (channel !== "email" && channel !== "sms") {
     return [];
   }
-  conditions.push(channelEligibilitySQL(channel));
 
-  // Apply recipient filter
-  if (filter?.audienceType === "topic" && filter.topicId) {
-    const topicSubquery = db
-      .select({ contactId: contactTopic.contactId })
-      .from(contactTopic)
-      .where(
-        and(
-          eq(contactTopic.contactId, contact.id),
-          eq(contactTopic.topicId, filter.topicId),
-          eq(contactTopic.status, "subscribed")
-        )
-      );
-    conditions.push(exists(topicSubquery));
-  }
-
+  // `listAudienceChunk` answers nobody for a segment it can't use. Ask why
+  // first, so the log says which it was.
   if (filter?.audienceType === "segment" && filter.segmentId) {
-    const [segmentRow] = await db
-      .select({ id: segment.id, condition: segment.condition })
-      .from(segment)
-      .where(
-        and(
-          eq(segment.id, filter.segmentId),
-          eq(segment.organizationId, organizationId)
-        )
-      );
-
-    if (!segmentRow) {
+    const { segmentId } = filter;
+    const { organizationId } = scope;
+    const usability = await checkSegmentUsable(scope, segmentId);
+    if (usability === "missing") {
       log.warn("Segment not found for batch send", {
-        segmentId: filter.segmentId,
+        segmentId,
         organizationId,
       });
       return [];
     }
-
-    const segmentSQL = buildConditionSQL(segmentRow.condition);
-    if (!segmentSQL) {
+    if (usability === "no-valid-filters") {
       // Fail closed rather than falling through to an org-wide send. Reachable
       // when the stored condition uses an operator this build doesn't know —
       // e.g. a segment authored on a newer release after a rollback.
       log.error("Segment condition compiled to no SQL; refusing to send", {
-        segmentId: filter.segmentId,
+        segmentId,
         organizationId,
       });
       return [];
     }
-    conditions.push(segmentSQL);
   }
 
-  // Cursor-based (keyset) pagination: skip contacts at or before the cursor
-  // position instead of using OFFSET, which breaks when contacts are
-  // added/deleted between chunks.
-  if (cursor) {
-    conditions.push(sql`${contact.id} > ${cursor.id}`);
-  }
-
-  // Freeze the audience at send start: a contact created after the snapshot
-  // must never be swept into a broadcast already in progress, no matter how
-  // long the send takes to drain.
-  if (filter?.createdBefore) {
-    conditions.push(lte(contact.createdAt, filter.createdBefore));
-  }
-
-  // biome-ignore lint/plugin: the org predicate built above is always the first entry in `conditions` — the plugin can't trace `organizationId` through the `...conditions` spread.
-  return db
-    .select({
-      id: contact.id,
-      email: contact.email,
-      phone: contact.phone,
-      firstName: contact.firstName,
-      lastName: contact.lastName,
-      company: contact.company,
-      jobTitle: contact.jobTitle,
-      properties: contact.properties,
-      createdAt: contact.createdAt,
-    })
-    .from(contact)
-    .where(and(...(conditions as Parameters<typeof and>)))
-    .orderBy(contact.id)
-    .limit(limit);
+  return listAudienceChunk(scope, channel, { limit, filter, cursor });
 }
 
 /**

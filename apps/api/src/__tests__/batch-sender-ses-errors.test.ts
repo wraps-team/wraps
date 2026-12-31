@@ -9,6 +9,7 @@
  */
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { withBroadcastQueries } from "./__helpers__/broadcast-queries";
 import { makeMockContext } from "./__helpers__/lambda-context";
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -132,7 +133,7 @@ vi.mock("@wraps/db", async () => {
     return obj;
   }
 
-  return {
+  return withBroadcastQueries({
     ...actual,
     db: {
       select: vi.fn().mockImplementation(() => {
@@ -177,7 +178,7 @@ vi.mock("@wraps/db", async () => {
     sql: (...args: unknown[]) => args,
     hasRecentNotification: hasRecentNotificationMock,
     countBroadcastRecipients: countBroadcastRecipientsMock,
-  };
+  });
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -232,6 +233,7 @@ function makeBulkBatch(overrides: Record<string, unknown> = {}) {
   return {
     id: "batch-1",
     organizationId: "org-1",
+    tenantId: null,
     status: "queued",
     audienceType: "all",
     topicId: null,

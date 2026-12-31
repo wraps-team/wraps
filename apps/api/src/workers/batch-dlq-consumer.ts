@@ -20,7 +20,11 @@ import "../lib/sentry";
 
 import { SendMessageCommand, SQSClient } from "@aws-sdk/client-sqs";
 import { captureException, wrapHandler } from "@sentry/aws-serverless";
-import { and, batchSend, db, eq } from "@wraps/db";
+import {
+  findBroadcastWithTenant,
+  type TenantScope,
+  updateBroadcastProgress,
+} from "@wraps/db";
 import type { SQSEvent, SQSHandler } from "aws-lambda";
 
 import { awsDefaults } from "../lib/aws-defaults";
@@ -87,21 +91,14 @@ function parseJob(body: string): BatchJob | null {
 async function handleDlqRecord(job: BatchJob): Promise<void> {
   const { batchId, organizationId } = job;
 
-  const [batch] = await db
-    .select()
-    .from(batchSend)
-    .where(
-      and(
-        eq(batchSend.id, batchId),
-        eq(batchSend.organizationId, organizationId)
-      )
-    )
-    .limit(1);
+  const batch = await findBroadcastWithTenant(batchId, organizationId);
 
   if (!batch) {
     log.warn("broadcast.dlq.batch_missing", { batchId, organizationId });
     return;
   }
+
+  const scope: TenantScope = { organizationId, tenantId: batch.tenantId };
 
   if (TERMINAL_STATUSES.has(batch.status)) {
     log.info("broadcast.dlq.terminal_status", {
@@ -155,15 +152,7 @@ async function handleDlqRecord(job: BatchJob): Promise<void> {
     chunksFailed: [...existingChunksFailed, failedEntry],
   };
 
-  await db
-    .update(batchSend)
-    .set({ errorDetails: nextDetails })
-    .where(
-      and(
-        eq(batchSend.id, batchId),
-        eq(batchSend.organizationId, organizationId)
-      )
-    );
+  await updateBroadcastProgress(batchId, scope, { errorDetails: nextDetails });
 
   await enqueueResumeJob({
     batchId,
