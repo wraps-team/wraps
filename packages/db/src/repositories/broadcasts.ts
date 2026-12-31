@@ -199,9 +199,8 @@ export async function hasBroadcastForSegment(
 }
 
 /**
- * How many broadcasts aren't a draft any more, on one channel or on any.
- *
- * All tenants: onboarding asks whether the organization has sent any.
+ * All tenants: onboarding asks whether the organization has sent any. Counts the
+ * broadcasts that aren't a draft any more, on one channel or on all.
  */
 export async function countStartedBroadcastsAllTenants(
   organizationId: string,
@@ -246,10 +245,8 @@ export async function countBroadcastsPerTemplateAllTenants(
 }
 
 /**
- * The broadcasts whose chain of chunk messages was lost, at most `limit`, in no
- * order.
- *
- * All tenants: a stalled broadcast is revived whoever owns it.
+ * All tenants: a stalled broadcast is revived whoever owns it. Lists the ones
+ * whose chain of chunk messages was lost, at most `limit`, in no order.
  *
  * Two different staleness questions, because a paused batch and a sending
  * batch advance on completely different clocks:

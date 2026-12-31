@@ -289,10 +289,8 @@ export async function countExpiredEventsAllTenants(
 }
 
 /**
- * Deletes up to `limit` events that expired before `now`, and returns how many
- * it found.
- *
- * All tenants: an event's expiry is the only condition.
+ * All tenants: an event's expiry is the only condition. Deletes up to `limit`
+ * events that expired before `now`, and returns how many it found.
  */
 export async function deleteExpiredEventsAllTenants(
   now: Date,
