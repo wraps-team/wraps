@@ -395,12 +395,18 @@ describe("triggerWorkflow atomicity", () => {
       }),
     });
 
-    // Update for stats
-    mockDbUpdate.mockReturnValue({
-      set: vi.fn().mockReturnValue({
-        where: vi.fn().mockResolvedValue(undefined),
-      }),
+    // Update for stats, on the transaction and not on the pool
+    const txSet = vi.fn().mockReturnValue({
+      where: vi.fn().mockResolvedValue(undefined),
     });
+    mockDbTransaction.mockImplementation(
+      (callback: (tx: Record<string, unknown>) => unknown) =>
+        callback({
+          select: mockDbSelect,
+          update: vi.fn().mockReturnValue({ set: txSet }),
+          insert: mockDbInsert,
+        })
+    );
 
     const result = await handler(
       makeSQSEvent({
@@ -414,5 +420,13 @@ describe("triggerWorkflow atomicity", () => {
 
     // triggerWorkflow should use db.transaction for insert + stats
     expect(mockDbTransaction).toHaveBeenCalledOnce();
+    expect(txSet).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        totalExecutions: expect.anything(),
+        activeExecutions: expect.anything(),
+        lastTriggeredAt: expect.any(Date),
+      })
+    );
+    expect(mockDbUpdate).not.toHaveBeenCalled();
   });
 });

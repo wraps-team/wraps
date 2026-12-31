@@ -223,7 +223,7 @@ const sqsEvent = (job: Record<string, unknown>) =>
     ],
   }) as SQSEvent;
 
-/** Runs one job. The handler reports a thrown error only in this list. */
+/** Runs one job. An error outside a step handler shows only in this list; an error inside one fails the execution. */
 async function run(job: Record<string, unknown>) {
   const { batchItemFailures } = await processor(
     sqsEvent({ organizationId: ids.org, ...job })

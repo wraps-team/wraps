@@ -149,8 +149,7 @@ vi.mock("../../services/workflow-scheduler", () => ({
 }));
 
 vi.mock("@wraps/db", async () => {
-  const actual =
-    await vi.importActual<typeof import("@wraps/db")>("@wraps/db");
+  const actual = await vi.importActual<typeof import("@wraps/db")>("@wraps/db");
   const mocked = withWorkflowQueries({
     ...actual,
     db: {
@@ -293,6 +292,16 @@ function setupProcessStep(opts: {
   });
 
   return { exec, wf, ct };
+}
+
+/** The step completed and stored why it sent nothing. A step that threw has no such result. */
+function expectSkipRecorded(reason: string) {
+  expect(mockDbUpdate.mock.results[0]?.value.set).toHaveBeenCalledWith(
+    expect.objectContaining({
+      status: "completed",
+      result: expect.objectContaining({ skipped: true, reason }),
+    })
+  );
 }
 
 beforeEach(() => {
@@ -654,6 +663,7 @@ describe("handleSendEmail", () => {
     const result = await handler(makeSQSEvent(emailJob));
     expect(result.batchItemFailures).toEqual([]);
     expect(sesSendCalls).toHaveLength(0);
+    expectSkipRecorded("no_email");
   });
 
   it("skips when contact bounced", async () => {
@@ -661,6 +671,7 @@ describe("handleSendEmail", () => {
     const result = await handler(makeSQSEvent(emailJob));
     expect(result.batchItemFailures).toEqual([]);
     expect(sesSendCalls).toHaveLength(0);
+    expectSkipRecorded("email_status_bounced");
   });
 
   it("skips when contact unsubscribed", async () => {
@@ -668,6 +679,7 @@ describe("handleSendEmail", () => {
     const result = await handler(makeSQSEvent(emailJob));
     expect(result.batchItemFailures).toEqual([]);
     expect(sesSendCalls).toHaveLength(0);
+    expectSkipRecorded("email_status_unsubscribed");
   });
 
   it("skips when contact complained", async () => {
@@ -675,6 +687,7 @@ describe("handleSendEmail", () => {
     const result = await handler(makeSQSEvent(emailJob));
     expect(result.batchItemFailures).toEqual([]);
     expect(sesSendCalls).toHaveLength(0);
+    expectSkipRecorded("email_status_complained");
   });
 
   // The gap the allowlist closed. This gate listed unsubscribed, bounced and
@@ -687,6 +700,7 @@ describe("handleSendEmail", () => {
     const result = await handler(makeSQSEvent(emailJob));
     expect(result.batchItemFailures).toEqual([]);
     expect(sesSendCalls).toHaveLength(0);
+    expectSkipRecorded("email_status_suppressed");
   });
 
   // The property, not the enumeration: a status no build knows about must not
@@ -696,6 +710,7 @@ describe("handleSendEmail", () => {
     const result = await handler(makeSQSEvent(emailJob));
     expect(result.batchItemFailures).toEqual([]);
     expect(sesSendCalls).toHaveLength(0);
+    expectSkipRecorded("email_status_quarantined");
   });
 
   it("skips when no AWS account configured", async () => {
@@ -719,6 +734,7 @@ describe("handleSendEmail", () => {
     const result = await handler(makeSQSEvent(emailJob));
     expect(result.batchItemFailures).toEqual([]);
     expect(sesSendCalls).toHaveLength(0);
+    expectSkipRecorded("no_aws_account");
   });
 
   it("throws when template not found", async () => {
@@ -1260,6 +1276,7 @@ describe("handleSendSms", () => {
     const result = await handler(makeSQSEvent(smsJob));
     expect(result.batchItemFailures).toEqual([]);
     expect(smsSendCalls).toHaveLength(0);
+    expectSkipRecorded("no_phone");
   });
 
   it("skips when invalid E.164", async () => {
@@ -1267,6 +1284,7 @@ describe("handleSendSms", () => {
     const result = await handler(makeSQSEvent(smsJob));
     expect(result.batchItemFailures).toEqual([]);
     expect(smsSendCalls).toHaveLength(0);
+    expectSkipRecorded("invalid_phone_format");
   });
 
   it("skips when no AWS account", async () => {
@@ -1289,6 +1307,7 @@ describe("handleSendSms", () => {
     const result = await handler(makeSQSEvent(smsJob));
     expect(result.batchItemFailures).toEqual([]);
     expect(smsSendCalls).toHaveLength(0);
+    expectSkipRecorded("no_aws_account");
   });
 
   it("skips when no message body", async () => {
@@ -1296,6 +1315,7 @@ describe("handleSendSms", () => {
     const result = await handler(makeSQSEvent(smsJob));
     expect(result.batchItemFailures).toEqual([]);
     expect(smsSendCalls).toHaveLength(0);
+    expectSkipRecorded("no_message_body");
   });
 
   it("sends with senderId from config", async () => {
