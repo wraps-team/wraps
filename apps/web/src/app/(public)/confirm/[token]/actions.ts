@@ -59,21 +59,28 @@ export async function confirmSubscription(
   }
 
   // Reject replay on explicitly unsubscribed contacts (CAN-SPAM/GDPR)
+  const unsubscribedError = {
+    success: false,
+    error:
+      "This contact has unsubscribed and cannot be re-subscribed via confirmation link",
+  } as const;
   if (subscription?.status === "unsubscribed") {
-    return {
-      success: false,
-      error:
-        "This contact has unsubscribed and cannot be re-subscribed via confirmation link",
-    };
+    return unsubscribedError;
   }
 
   // Check if subscription exists
   if (subscription) {
     // Update pending subscription to confirmed
     const now = new Date();
-    await updateContactTopics(
+    // Never from `unsubscribed`: an unsubscribe that lands since the read
+    // above must not be undone by the link. Two clicks at once both succeed.
+    const changed = await updateContactTopics(
       scope,
-      { contactIds: [contactId], topicIds: [topicId] },
+      {
+        contactIds: [contactId],
+        topicIds: [topicId],
+        status: { isNot: "unsubscribed" },
+      },
       {
         status: "subscribed",
         subscribedAt: now,
@@ -81,6 +88,9 @@ export async function confirmSubscription(
         unsubscribedAt: null,
       }
     );
+    if (changed.length === 0) {
+      return unsubscribedError;
+    }
   } else {
     // No pending subscription found - this shouldn't happen normally
     // but handle gracefully by creating the subscription

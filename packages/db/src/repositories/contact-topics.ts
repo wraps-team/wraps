@@ -19,7 +19,8 @@ export type ContactTopicLink = {
 export async function listContactTopics(
   contactId: string,
   scope: TenantScope,
-  filters: { status?: string; topicIds?: string[] } = {}
+  filters: { status?: string; topicIds?: string[] } = {},
+  dbClient: DbClient = db
 ): Promise<ContactTopicLink[]> {
   const conditions = [eq(contactTopic.contactId, contactId)];
   if (filters.status) {
@@ -29,7 +30,7 @@ export async function listContactTopics(
     conditions.push(inArray(contactTopic.topicId, filters.topicIds));
   }
 
-  return db
+  return dbClient
     .select({
       topicId: contactTopic.topicId,
       topicName: topic.name,
@@ -293,26 +294,6 @@ export async function updateContactTopics(
         status && "isNot" in status
           ? ne(contactTopic.status, status.isNot)
           : undefined
-      )
-    )
-    .returning({
-      contactId: contactTopic.contactId,
-      topicId: contactTopic.topicId,
-    });
-}
-
-/** Deletes every link of the contact and returns the ones it deleted. */
-export async function deleteContactTopics(
-  scope: TenantScope,
-  contactId: string,
-  dbClient: DbClient = db
-): Promise<ContactTopicKey[]> {
-  return dbClient
-    .delete(contactTopic)
-    .where(
-      and(
-        sql`${contactTopic.contactId} in (select ${contact.id} from ${contact} where ${and(eq(contact.id, contactId), inScope(contact, scope))})`,
-        sql`${contactTopic.topicId} in (select ${topic.id} from ${topic} where ${inScope(topic, scope)})`
       )
     )
     .returning({

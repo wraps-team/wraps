@@ -18,6 +18,7 @@ import {
   contactTopic,
   db,
   eq,
+  lockContactEmailStatus,
   member,
   organization,
   topic,
@@ -36,6 +37,7 @@ import {
 } from "vitest";
 import type { AuthContext } from "../middleware/auth";
 import { contactsTopicsRoutes } from "../routes/contacts-topics";
+import { importContactsForOrg } from "../services/contacts-bulk";
 import {
   checkSegmentEntry,
   checkSegmentExit,
@@ -359,28 +361,343 @@ describe("PUT /v1/contacts/:id/topics", () => {
     });
   });
 
-  describe("PUT with empty topicIds removes all subscriptions", () => {
-    it("removes all existing subscriptions when topicIds is empty", async () => {
+  describe("PUT keeps every row and unsubscribes what is left out", () => {
+    const FIRST = new Date("2026-01-02T03:04:05.000Z");
+    const rowsOf = async () =>
+      db
+        .select()
+        .from(contactTopic)
+        .where(eq(contactTopic.contactId, testContact.id));
+    const rowFor = async (topicId: string) =>
+      (await rowsOf()).find((r) => r.topicId === topicId);
+
+    it("keeps a topic the contact unsubscribed from, with its first date", async () => {
       await db.insert(contactTopic).values({
         contactId: testContact.id,
         topicId: normalTopic.id,
-        status: "subscribed",
-        subscribedAt: new Date(),
-        confirmedAt: new Date(),
+        status: "unsubscribed",
+        subscribedAt: FIRST,
+        unsubscribedAt: FIRST,
+        confirmedAt: FIRST,
       });
+
+      const app = createTestApp();
+      const res = await putTopics(app, testContact.id, {
+        topicIds: [doiTopic.id],
+      });
+
+      expect(res.status).toBe(200);
+      const row = await rowFor(normalTopic.id);
+      expect(row?.status).toBe("unsubscribed");
+      expect(row?.unsubscribedAt?.getTime()).toBe(FIRST.getTime());
+      const body = await res.json();
+      expect(
+        body.topics.find(
+          (t: { topicId: string }) => t.topicId === normalTopic.id
+        ).status
+      ).toBe("unsubscribed");
+    });
+
+    it("keeps unsubscribed rows when the list is empty, whatever the status before", async () => {
+      await db.insert(contactTopic).values([
+        {
+          contactId: testContact.id,
+          topicId: normalTopic.id,
+          status: "subscribed",
+          subscribedAt: FIRST,
+          confirmedAt: FIRST,
+        },
+        {
+          contactId: testContact.id,
+          topicId: doiTopic.id,
+          status: "pending",
+          subscribedAt: null,
+          confirmedAt: null,
+        },
+      ]);
 
       const app = createTestApp();
       const res = await putTopics(app, testContact.id, { topicIds: [] });
 
       expect(res.status).toBe(200);
-      const body = await res.json();
-      expect(body.topics).toHaveLength(0);
+      const rows = await rowsOf();
+      expect(rows.map((r) => r.status)).toEqual([
+        "unsubscribed",
+        "unsubscribed",
+      ]);
+      for (const row of rows) {
+        expect(row.unsubscribedAt).not.toBeNull();
+      }
+      expect((await res.json()).topics).toHaveLength(2);
+    });
 
-      const rows = await db
-        .select()
-        .from(contactTopic)
-        .where(eq(contactTopic.contactId, testContact.id));
-      expect(rows).toHaveLength(0);
+    it("leaves an unsubscribed row with its date on an empty list", async () => {
+      await db.insert(contactTopic).values({
+        contactId: testContact.id,
+        topicId: normalTopic.id,
+        status: "unsubscribed",
+        subscribedAt: FIRST,
+        unsubscribedAt: FIRST,
+        confirmedAt: FIRST,
+      });
+
+      await putTopics(createTestApp(), testContact.id, { topicIds: [] });
+
+      const row = await rowFor(normalTopic.id);
+      expect(row?.status).toBe("unsubscribed");
+      expect(row?.unsubscribedAt?.getTime()).toBe(FIRST.getTime());
+    });
+
+    it("subscribes a topic listed again, with one topic_subscribed event", async () => {
+      await db.insert(contactTopic).values({
+        contactId: testContact.id,
+        topicId: normalTopic.id,
+        status: "unsubscribed",
+        subscribedAt: FIRST,
+        unsubscribedAt: FIRST,
+        confirmedAt: FIRST,
+      });
+
+      const app = createTestApp();
+      await putTopics(app, testContact.id, { topicIds: [normalTopic.id] });
+
+      const row = await rowFor(normalTopic.id);
+      expect(row?.status).toBe("subscribed");
+      expect(row?.unsubscribedAt).toBeNull();
+      expect(row?.confirmedAt?.getTime()).toBe(FIRST.getTime());
+      expect(emitTopicSubscribed).toHaveBeenCalledTimes(1);
+
+      await putTopics(app, testContact.id, { topicIds: [normalTopic.id] });
+      expect(emitTopicSubscribed).toHaveBeenCalledTimes(1);
+    });
+
+    it("is not undone by an import that names the topic", async () => {
+      await db.insert(contactTopic).values({
+        contactId: testContact.id,
+        topicId: normalTopic.id,
+        status: "subscribed",
+        subscribedAt: FIRST,
+        confirmedAt: FIRST,
+      });
+      await putTopics(createTestApp(), testContact.id, {
+        topicIds: [doiTopic.id],
+      });
+      const left = await rowFor(normalTopic.id);
+      expect(left?.status).toBe("unsubscribed");
+
+      await importContactsForOrg({
+        scope: { organizationId: testOrg.id, tenantId: null },
+        userId: testUser.id,
+        contacts: [{ email: testContact.email }],
+        topicIds: [normalTopic.id],
+        duplicateStrategy: "update",
+        planId: "starter",
+        ipAddress: null,
+        userAgent: null,
+      });
+
+      const after = await rowFor(normalTopic.id);
+      expect(after?.status).toBe("unsubscribed");
+      expect(after?.unsubscribedAt?.getTime()).toBe(
+        left?.unsubscribedAt?.getTime()
+      );
+    });
+
+    it("leaves a subscribed double opt-in topic without confirmedAt as it is", async () => {
+      // Imports, bulk subscribe and workflows write this state.
+      await db.insert(contactTopic).values({
+        contactId: testContact.id,
+        topicId: doiTopic.id,
+        status: "subscribed",
+        subscribedAt: FIRST,
+        confirmedAt: null,
+      });
+
+      const res = await putTopics(createTestApp(), testContact.id, {
+        topicIds: [doiTopic.id],
+      });
+
+      expect(res.status).toBe(200);
+      const row = await rowFor(doiTopic.id);
+      expect(row?.status).toBe("subscribed");
+      expect(row?.subscribedAt?.getTime()).toBe(FIRST.getTime());
+      expect(row?.confirmedAt).toBeNull();
+      expect(sendTopicConfirmationEmail).not.toHaveBeenCalled();
+      expect(emitTopicSubscribed).not.toHaveBeenCalled();
+      expect((await res.json()).pendingTopics).toBeUndefined();
+    });
+
+    it("asks again for a pending topic listed again, with no event", async () => {
+      await db.insert(contactTopic).values({
+        contactId: testContact.id,
+        topicId: doiTopic.id,
+        status: "pending",
+        subscribedAt: null,
+        confirmedAt: null,
+      });
+
+      const res = await putTopics(createTestApp(), testContact.id, {
+        topicIds: [doiTopic.id],
+      });
+
+      expect((await rowFor(doiTopic.id))?.status).toBe("pending");
+      expect((await res.json()).pendingTopics).toEqual([doiTopic.id]);
+      expect(sendTopicConfirmationEmail).toHaveBeenCalledTimes(1);
+      expect(emitTopicSubscribed).not.toHaveBeenCalled();
+    });
+
+    it("subscribes a pending topic that no longer needs double opt-in, with one event", async () => {
+      await db.insert(contactTopic).values({
+        contactId: testContact.id,
+        topicId: normalTopic.id,
+        status: "pending",
+        subscribedAt: null,
+        confirmedAt: null,
+      });
+
+      await putTopics(createTestApp(), testContact.id, {
+        topicIds: [normalTopic.id],
+      });
+
+      expect((await rowFor(normalTopic.id))?.status).toBe("subscribed");
+      expect(emitTopicSubscribed).toHaveBeenCalledTimes(1);
+      expect(sendTopicConfirmationEmail).not.toHaveBeenCalled();
+    });
+
+    it("waits for a writer that holds the contact, then leaves what it wrote", async () => {
+      // A fixed order: another writer locks the contact and subscribes the
+      // topic, the PUT starts, and the writer commits half a second later.
+      // Without the lock the PUT reads `unsubscribed` and rewrites the row.
+      const SECOND = new Date("2026-02-03T04:05:06.000Z");
+      await db.insert(contactTopic).values({
+        contactId: testContact.id,
+        topicId: normalTopic.id,
+        status: "unsubscribed",
+        subscribedAt: FIRST,
+        unsubscribedAt: FIRST,
+        confirmedAt: FIRST,
+      });
+      let release: () => void = () => undefined;
+      const gate = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      let locked: () => void = () => undefined;
+      const held = new Promise<void>((resolve) => {
+        locked = resolve;
+      });
+      const writer = db.transaction(async (tx) => {
+        await lockContactEmailStatus(testContact.id, testOrg.id, tx);
+        await tx
+          .update(contactTopic)
+          .set({ status: "subscribed", subscribedAt: SECOND })
+          .where(eq(contactTopic.contactId, testContact.id));
+        locked();
+        await gate;
+      });
+      await held;
+
+      const put = putTopics(createTestApp(), testContact.id, {
+        topicIds: [normalTopic.id],
+      });
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      release();
+      await writer;
+      const res = await put;
+
+      expect(res.status).toBe(200);
+      const row = await rowFor(normalTopic.id);
+      expect(row?.status).toBe("subscribed");
+      expect(row?.subscribedAt?.getTime()).toBe(SECOND.getTime());
+      expect(emitTopicSubscribed).not.toHaveBeenCalled();
+    });
+
+    it("gives one row and one topic_subscribed for two PUTs of the same new topic at once", async () => {
+      const app = createTestApp();
+      const [a, b] = await Promise.all([
+        putTopics(app, testContact.id, { topicIds: [normalTopic.id] }),
+        putTopics(app, testContact.id, { topicIds: [normalTopic.id] }),
+      ]);
+
+      expect([a.status, b.status]).toEqual([200, 200]);
+      expect(await rowsOf()).toHaveLength(1);
+      expect(emitTopicSubscribed).toHaveBeenCalledTimes(1);
+    });
+
+    it("sends topic_unsubscribed once for two equal PUTs at once", async () => {
+      await db.insert(contactTopic).values({
+        contactId: testContact.id,
+        topicId: normalTopic.id,
+        status: "subscribed",
+        subscribedAt: FIRST,
+        confirmedAt: FIRST,
+      });
+      const app = createTestApp();
+      await Promise.all([
+        putTopics(app, testContact.id, { topicIds: [] }),
+        putTopics(app, testContact.id, { topicIds: [] }),
+      ]);
+
+      expect((await rowFor(normalTopic.id))?.status).toBe("unsubscribed");
+      expect(emitTopicUnsubscribed).toHaveBeenCalledTimes(1);
+    });
+
+    it("keeps subscribedAt of a topic that stays subscribed", async () => {
+      await db.insert(contactTopic).values({
+        contactId: testContact.id,
+        topicId: normalTopic.id,
+        status: "subscribed",
+        subscribedAt: FIRST,
+        confirmedAt: FIRST,
+      });
+
+      await putTopics(createTestApp(), testContact.id, {
+        topicIds: [normalTopic.id],
+      });
+
+      expect((await rowFor(normalTopic.id))?.subscribedAt?.getTime()).toBe(
+        FIRST.getTime()
+      );
+    });
+
+    it("lists a confirmed double opt-in topic again as subscribed with its first confirmedAt", async () => {
+      await db.insert(contactTopic).values({
+        contactId: testContact.id,
+        topicId: doiTopic.id,
+        status: "unsubscribed",
+        subscribedAt: FIRST,
+        unsubscribedAt: FIRST,
+        confirmedAt: FIRST,
+      });
+
+      await putTopics(createTestApp(), testContact.id, {
+        topicIds: [doiTopic.id],
+      });
+
+      const row = await rowFor(doiTopic.id);
+      expect(row?.status).toBe("subscribed");
+      expect(row?.confirmedAt?.getTime()).toBe(FIRST.getTime());
+      expect(sendTopicConfirmationEmail).not.toHaveBeenCalled();
+    });
+
+    it("lists a never confirmed double opt-in topic again as pending", async () => {
+      await db.insert(contactTopic).values({
+        contactId: testContact.id,
+        topicId: doiTopic.id,
+        status: "unsubscribed",
+        subscribedAt: null,
+        unsubscribedAt: FIRST,
+        confirmedAt: null,
+      });
+
+      const res = await putTopics(createTestApp(), testContact.id, {
+        topicIds: [doiTopic.id],
+      });
+
+      const row = await rowFor(doiTopic.id);
+      expect(row?.status).toBe("pending");
+      expect(row?.unsubscribedAt).toBeNull();
+      expect((await res.json()).pendingTopics).toEqual([doiTopic.id]);
+      expect(emitTopicSubscribed).not.toHaveBeenCalled();
     });
   });
 

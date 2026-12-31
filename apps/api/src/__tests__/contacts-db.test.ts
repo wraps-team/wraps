@@ -1900,7 +1900,7 @@ describe("Contacts API Integration", () => {
       expect(subscriptions[0].status).toBe("pending");
     });
 
-    it("keeps unsubscribedAt when it resubscribes, and moves only subscribedAt", async () => {
+    it("clears unsubscribedAt when it resubscribes, and moves subscribedAt", async () => {
       const past = new Date("2026-01-02T03:04:05.678Z");
       const unsubscribedAt = new Date("2026-02-03T04:05:06.789Z");
       const [existing] = await db
@@ -1941,7 +1941,7 @@ describe("Contacts API Integration", () => {
         status: "subscribed",
         subscribedAt: expect.any(Date),
         confirmedAt: past,
-        unsubscribedAt,
+        unsubscribedAt: null,
       });
       expect(link.subscribedAt?.getTime()).toBeGreaterThanOrEqual(before);
     });

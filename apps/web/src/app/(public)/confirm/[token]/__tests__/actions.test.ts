@@ -2,6 +2,7 @@ import {
   contact,
   contactTopic,
   db,
+  listContactTopics,
   member,
   organization,
   topic,
@@ -23,6 +24,13 @@ import {
   type OrganizationWithTenants,
 } from "@/app/(public)/__tests__/public-page-fixture";
 import { confirmSubscription } from "../actions";
+
+// Wrapped so a test can return a status that has gone stale, which is what an
+// unsubscribe landing between the read and the write looks like.
+vi.mock("@wraps/db", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@wraps/db")>();
+  return { ...actual, listContactTopics: vi.fn(actual.listContactTopics) };
+});
 
 // Mock next/cache
 vi.mock("next/cache", () => ({
@@ -345,6 +353,78 @@ describe("confirmSubscription", () => {
 
     expect(subscription.status).toBe("unsubscribed");
     expect(subscription.unsubscribedAt).not.toBeNull();
+  });
+
+  it("does not undo an unsubscribe that lands while the link is confirmed", async () => {
+    const unsubscribedAt = new Date(Date.now() - 1000);
+    await db.insert(contactTopic).values({
+      contactId: testContact.id,
+      topicId: testTopic.id,
+      status: "unsubscribed",
+      subscribedAt: null,
+      confirmedAt: null,
+      unsubscribedAt,
+    });
+    const token = await generateConfirmationToken(
+      testContact.id,
+      testOrganization.id,
+      testTopic.id
+    );
+    // The action read the topic as pending; the row is unsubscribed by now.
+    vi.mocked(listContactTopics).mockResolvedValueOnce([
+      {
+        topicId: testTopic.id,
+        topicName: testTopic.name,
+        status: "pending",
+        subscribedAt: null,
+        confirmedAt: null,
+      },
+    ]);
+
+    const result = await confirmSubscription(token);
+
+    expect(result.success).toBe(false);
+    const [row] = await db
+      .select()
+      .from(contactTopic)
+      .where(eq(contactTopic.contactId, testContact.id));
+    expect(row.status).toBe("unsubscribed");
+    expect(row.unsubscribedAt?.getTime()).toBe(unsubscribedAt.getTime());
+  });
+
+  it("succeeds when a second click confirms the row between the read and the write", async () => {
+    const confirmedAt = new Date(Date.now() - 1000);
+    await db.insert(contactTopic).values({
+      contactId: testContact.id,
+      topicId: testTopic.id,
+      status: "subscribed",
+      subscribedAt: confirmedAt,
+      confirmedAt,
+    });
+    const token = await generateConfirmationToken(
+      testContact.id,
+      testOrganization.id,
+      testTopic.id
+    );
+    // The action read the topic as pending; the other click has confirmed it.
+    vi.mocked(listContactTopics).mockResolvedValueOnce([
+      {
+        topicId: testTopic.id,
+        topicName: testTopic.name,
+        status: "pending",
+        subscribedAt: null,
+        confirmedAt: null,
+      },
+    ]);
+
+    const result = await confirmSubscription(token);
+
+    expect(result).toEqual({ success: true });
+    const [row] = await db
+      .select()
+      .from(contactTopic)
+      .where(eq(contactTopic.contactId, testContact.id));
+    expect(row.status).toBe("subscribed");
   });
 
   it("should clear unsubscribedAt when confirming", async () => {

@@ -9,7 +9,6 @@ import {
   type ContactTopicConflict,
   type ContactTopicInsert,
   countSubscribedContacts,
-  deleteContactTopics,
   insertContactTopics,
   updateContactTopics,
 } from "../repositories/contact-topics";
@@ -192,9 +191,6 @@ describe("which pairs a scope can write", () => {
     expect(await readLinks()).toEqual([
       { ...stored(pair), ...change, confirmedAt: null },
     ]);
-
-    expect(await deleteContactTopics(scope, contactId)).toEqual([pair]);
-    expect(await readLinks()).toEqual([]);
   });
 
   it.each(wrongIn)(
@@ -231,7 +227,6 @@ describe("which pairs a scope can write", () => {
       expect(
         await countSubscribedContacts(home.scope, [contactId], [topicId])
       ).toBe(0);
-      expect(await deleteContactTopics(home.scope, contactId)).toEqual([]);
       expect(await readLinks()).toEqual([before]);
     }
   );
@@ -542,22 +537,6 @@ describe("countSubscribedContacts", () => {
   });
 });
 
-describe("deleteContactTopics", () => {
-  it("deletes every link of the contact, and no other contact's", async () => {
-    const kept = { ...ownLink("subscribed"), contactId: secondContactId };
-    await seed(
-      ownLink("unsubscribed"),
-      ownLink("pending", secondTopicId),
-      kept
-    );
-
-    const deleted = await deleteContactTopics(own.scope, own.contactId);
-
-    expect(deleted).toHaveLength(2);
-    expect(await readLinks()).toEqual([kept]);
-  });
-});
-
 describe("empty lists", () => {
   it("write nothing", async () => {
     await seed(ownLink("subscribed"));
@@ -605,9 +584,8 @@ describe("inside a transaction", () => {
             { status: "unsubscribed" },
             tx
           ),
-          await deleteContactTopics(scope, secondContactId, tx),
         ];
-        expect(written.map((links) => links.length)).toEqual([1, 1, 1]);
+        expect(written.map((links) => links.length)).toEqual([1, 1]);
         throw stop;
       })
     );

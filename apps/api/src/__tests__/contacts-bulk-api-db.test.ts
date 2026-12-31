@@ -790,7 +790,7 @@ describe("GET /v1/contacts/export", () => {
     ]);
   });
 
-  it("exports every topic of a contact, whatever its status, in the JSON and in the CSV", async () => {
+  it("exports every topic of a contact with its status in the JSON, and only the subscribed ones in the CSV", async () => {
     const withTopics = `topics-${PREFIX}@example.com`;
     const withoutTopics = `no-topics-${PREFIX}@example.com`;
     await db.insert(contact).values([
@@ -853,9 +853,9 @@ describe("GET /v1/contacts/export", () => {
 
     const csv = await (await getExport(app, "?format=csv")).text();
     const [, withTopicsRow = "", withoutTopicsRow = ""] = csv.split("\n");
-    // The Topics cell is the last but one, quoted because it holds a comma.
+    // The Topics cell is the last but one.
     expect(withTopicsRow).toMatch(
-      /^topics-.*,"(Keep fresh, Topic A|Topic A, Keep fresh)",2026-02-02T00:00:00\.000Z$/
+      /^topics-.*,Topic A,2026-02-02T00:00:00\.000Z$/
     );
     expect(withoutTopicsRow).toMatch(
       /^no-topics-.*,0,,2026-02-01T00:00:00\.000Z$/

@@ -1,18 +1,20 @@
 /**
  * Contact Topics Routes
  *
- * PUT /v1/contacts/:id/topics - Replace all topic subscriptions
+ * PUT /v1/contacts/:id/topics - Replace the contact's topic subscriptions
+ * (topics left out become unsubscribed; no row is deleted)
  */
 
 import {
   db,
-  deleteContactTopics,
   fetchTopicsForSubscription,
   findContactById,
   insertContactTopics,
   listContactTopics,
+  lockContactEmailStatus,
   ownScope,
   resolveTopicSlugs,
+  updateContactTopics,
 } from "@wraps/db";
 import { sendTopicConfirmationEmail } from "@wraps/email";
 import { t } from "elysia";
@@ -34,7 +36,7 @@ const errorResponse = t.Object({
 });
 
 export const contactsTopicsRoutes = createAuthenticatedRoutes("/v1/contacts")
-  // Replace all topic subscriptions
+  // Replace topic subscriptions
   .put(
     "/:id/topics",
     async (ctx) => {
@@ -74,148 +76,196 @@ export const contactsTopicsRoutes = createAuthenticatedRoutes("/v1/contacts")
         topicIds = [...topicIds, ...resolvedIds];
       }
       // contact_topic is keyed by (contactId, topicId), and the narrowing below
-      // is a filter rather than a set — so a topic named twice (repeated in
-      // topicIds, or given once by id and once by slug) would reach the INSERT
-      // as two identical rows and fail on the primary key. That matters more
-      // here than anywhere else: this handler deletes every existing
-      // subscription before inserting, so a failed insert left the contact
-      // with none at all.
+      // is a filter rather than a set, so a topic named twice (repeated in
+      // topicIds, or given once by id and once by slug) would reach the insert
+      // as two identical rows and fail on the primary key.
       topicIds = [...new Set(topicIds)];
 
-      // Get existing subscriptions to preserve confirmation dates and for event emission
-      const existingSubscriptions = await listContactTopics(params.id, scope);
+      // Topic info to check for double opt-in (org-scoped helper)
+      const topicInfos =
+        topicIds.length > 0
+          ? await fetchTopicsForSubscription(topicIds, scope)
+          : [];
+      const topicMap = new Map(topicInfos.map((t) => [t.id, t]));
+      const ownedTopicIds = topicIds.filter((id) => topicMap.has(id));
+      const now = new Date();
 
-      const existingTopicIds = new Set(
-        existingSubscriptions.map((s) => s.topicId)
-      );
-      const confirmedTopics = new Map(
-        existingSubscriptions
-          .filter((s) => s.confirmedAt !== null)
-          .map((s) => [s.topicId, s.confirmedAt])
-      );
-      // Track actively subscribed topics for unsubscribe events
-      const activelySubscribedTopics = existingSubscriptions.filter(
-        (s) => s.status === "subscribed"
-      );
+      // A contact_topic row is never deleted here: a topic left out of the
+      // list becomes `unsubscribed`, so a later import or bulk subscribe
+      // finds the row and does not subscribe the person again. One
+      // transaction: a failure changes nothing. The contact is locked first
+      // and the rows are read under the lock, so two requests for the same
+      // contact run one after the other and each decides from what the other
+      // wrote. What it decided is what goes out after the commit.
+      const decided = await db.transaction(async (tx) => {
+        const pending: string[] = [];
+        const subscribed: string[] = [];
+        const unsubscribed: { topicId: string; topicName: string }[] = [];
 
-      // Add new subscriptions with double opt-in check
-      const pendingTopics: string[] = [];
-      if (topicIds.length > 0) {
-        // Get topic info to check for double opt-in (org-scoped helper)
-        const topicInfos = await fetchTopicsForSubscription(topicIds, scope);
-
-        const topicMap = new Map(topicInfos.map((t) => [t.id, t]));
-        const ownedTopicIds = topicIds.filter((id) => topicMap.has(id));
-        const now = new Date();
-
-        const rows = ownedTopicIds.map((topicId) => {
-          const topicInfo = topicMap.get(topicId)!;
-          const requiresConfirmation = topicInfo.doubleOptIn;
-          const previouslyConfirmed = confirmedTopics.has(topicId);
-
-          // Skip confirmation if previously confirmed (re-subscription)
-          const needsConfirmation =
-            requiresConfirmation && !previouslyConfirmed;
-
-          if (needsConfirmation) {
-            pendingTopics.push(topicId);
-          }
-
-          return {
-            contactId: params.id,
-            topicId,
-            status: needsConfirmation ? "pending" : "subscribed",
-            subscribedAt: needsConfirmation ? null : now,
-            confirmedAt: needsConfirmation
-              ? null
-              : previouslyConfirmed
-                ? confirmedTopics.get(topicId)
-                : now,
-          };
-        });
-
-        // Replace atomically. These used to be two statements on the bare
-        // client: the delete committed on its own, so an insert that failed
-        // for any reason left the contact with no subscriptions at all.
-        await db.transaction(async (tx) => {
-          await deleteContactTopics(scope, params.id, tx);
-          await insertContactTopics(scope, rows, "throw", tx);
-        });
-
-        // Send confirmation emails for newly pending topics
-        const contactEmail = existing.email;
-        if (pendingTopics.length > 0 && contactEmail) {
-          await Promise.all(
-            pendingTopics.map(async (topicId) => {
-              const topicInfo = topicMap.get(topicId);
-              if (topicInfo) {
-                try {
-                  await sendTopicConfirmationEmail({
-                    contactId: params.id,
-                    contactEmail,
-                    topicId,
-                    topicName: topicInfo.name,
-                    topicDescription: topicInfo.description,
-                    organizationId: authContext.organizationId,
-                  });
-                } catch (err) {
-                  log.error("Failed to send confirmation email", err, {
-                    topicId,
-                    organizationId: authContext.organizationId,
-                  });
-                }
-              }
-            })
+        const locked = await lockContactEmailStatus(
+          params.id,
+          authContext.organizationId,
+          tx
+        );
+        if (!locked) {
+          return null;
+        }
+        const readRows = async () =>
+          new Map(
+            (await listContactTopics(params.id, scope, {}, tx)).map((r) => [
+              r.topicId,
+              r,
+            ])
           );
+        let rowOf = await readRows();
+
+        // Topics left out. The event goes only for rows that were subscribed
+        // and that the update really changed.
+        const listed = new Set(topicIds);
+        const leftOut = [...rowOf.values()].filter(
+          (r) => !listed.has(r.topicId) && r.status !== "unsubscribed"
+        );
+        const changedKeys = await updateContactTopics(
+          scope,
+          {
+            contactIds: [params.id],
+            topicIds: leftOut.map((r) => r.topicId),
+            status: { isNot: "unsubscribed" },
+          },
+          { status: "unsubscribed", unsubscribedAt: now },
+          tx
+        );
+        const changedIds = new Set(changedKeys.map((k) => k.topicId));
+        for (const r of leftOut) {
+          if (r.status === "subscribed" && changedIds.has(r.topicId)) {
+            unsubscribed.push({ topicId: r.topicId, topicName: r.topicName });
+          }
         }
 
-        // Emit topic_subscribed events for newly subscribed topics (not pending, not previously subscribed)
-        const newlySubscribedTopics = ownedTopicIds.filter(
-          (tid) => !(pendingTopics.includes(tid) || existingTopicIds.has(tid))
-        );
+        // What a listed topic becomes: subscribed because the caller named it,
+        // or pending when it needs double opt-in and was never confirmed.
+        const next = (topicId: string, confirmedAt: Date | null) =>
+          topicMap.get(topicId)?.doubleOptIn && !confirmedAt
+            ? { status: "pending", subscribedAt: null, confirmedAt: null }
+            : {
+                status: "subscribed",
+                subscribedAt: now,
+                confirmedAt: confirmedAt ?? now,
+              };
 
-        await Promise.all(
-          newlySubscribedTopics.map((topicId) => {
-            const topicInfo = topicMap.get(topicId);
-            return emitTopicSubscribed({
-              contactId: params.id,
+        const fresh = ownedTopicIds.filter((id) => !rowOf.has(id));
+        const inserted = new Set(
+          (
+            await insertContactTopics(
               scope,
-              topicId,
-              topicName: topicInfo?.name,
-            }).catch((err) => {
-              log.error("Failed to emit topic_subscribed event", err, {
-                organizationId: authContext.organizationId,
-              });
-            });
+              fresh.map((topicId) => ({
+                contactId: params.id,
+                topicId,
+                ...next(topicId, null),
+              })),
+              "ignore",
+              tx
+            )
+          ).map((k) => k.topicId)
+        );
+        // A row appeared without the lock (an import, the preference page, a
+        // confirmation link): treat it like any existing one.
+        if (inserted.size < fresh.length) {
+          rowOf = await readRows();
+        }
+
+        for (const topicId of ownedTopicIds) {
+          const row = inserted.has(topicId) ? undefined : rowOf.get(topicId);
+          // A subscribed topic stays exactly as it is, also with double
+          // opt-in and no confirmed_at.
+          if (row?.status === "subscribed") {
+            continue;
+          }
+          const values = next(topicId, row?.confirmedAt ?? null);
+          (values.status === "pending" ? pending : subscribed).push(topicId);
+          // A pending topic listed again stays pending: no write.
+          if (inserted.has(topicId) || values.status === row?.status) {
+            continue;
+          }
+          const changed = await updateContactTopics(
+            scope,
+            { contactIds: [params.id], topicIds: [topicId] },
+            { ...values, unsubscribedAt: null },
+            tx
+          );
+          if (changed.length === 0) {
+            throw new Error("A contact or topic is outside the scope");
+          }
+        }
+
+        return { pending, subscribed, unsubscribed };
+      });
+
+      if (!decided) {
+        ctx.set.status = 404;
+        return { error: "Contact not found" };
+      }
+      const pendingTopics = decided.pending;
+
+      // Send confirmation emails for pending topics
+      const contactEmail = existing.email;
+      if (pendingTopics.length > 0 && contactEmail) {
+        await Promise.all(
+          pendingTopics.map(async (topicId) => {
+            const topicInfo = topicMap.get(topicId);
+            if (topicInfo) {
+              try {
+                await sendTopicConfirmationEmail({
+                  contactId: params.id,
+                  contactEmail,
+                  topicId,
+                  topicName: topicInfo.name,
+                  topicDescription: topicInfo.description,
+                  organizationId: authContext.organizationId,
+                });
+              } catch (err) {
+                log.error("Failed to send confirmation email", err, {
+                  topicId,
+                  organizationId: authContext.organizationId,
+                });
+              }
+            }
           })
         );
-      } else {
-        // Replacing with an empty list unsubscribes from everything. Nothing
-        // follows the delete here, so it needs no transaction of its own.
-        await deleteContactTopics(scope, params.id);
       }
 
-      // Emit topic_unsubscribed events for removed topics (were actively subscribed, not in new list)
-      const removedTopics = activelySubscribedTopics.filter(
-        (t) => !topicIds.includes(t.topicId)
+      // topic_subscribed for listed topics that were not subscribed before
+      // and are not pending now
+      await Promise.all(
+        decided.subscribed.map((topicId) =>
+          emitTopicSubscribed({
+            contactId: params.id,
+            scope,
+            topicId,
+            topicName: topicMap.get(topicId)?.name,
+          }).catch((err) => {
+            log.error("Failed to emit topic_subscribed event", err, {
+              organizationId: authContext.organizationId,
+            });
+          })
+        )
       );
 
-      if (removedTopics.length > 0) {
-        await Promise.all(
-          removedTopics.map((t) =>
-            emitTopicUnsubscribed({
-              contactId: params.id,
-              scope,
-              topicId: t.topicId,
-              topicName: t.topicName,
-            }).catch((err) => {
-              log.error("Failed to emit topic_unsubscribed event", err, {
-                organizationId: authContext.organizationId,
-              });
-            })
-          )
-        );
-      }
+      // topic_unsubscribed for topics that were subscribed and are left out
+      await Promise.all(
+        decided.unsubscribed.map((t) =>
+          emitTopicUnsubscribed({
+            contactId: params.id,
+            scope,
+            topicId: t.topicId,
+            topicName: t.topicName,
+          }).catch((err) => {
+            log.error("Failed to emit topic_unsubscribed event", err, {
+              organizationId: authContext.organizationId,
+            });
+          })
+        )
+      );
 
       // Check segment triggers (topic changes may affect segment membership)
       if (previousSegmentIds) {
@@ -289,7 +339,7 @@ export const contactsTopicsRoutes = createAuthenticatedRoutes("/v1/contacts")
         tags: ["contacts"],
         summary: "Replace contact topics",
         description:
-          "Replaces all topic subscriptions for a contact. Use PATCH to add topics without removing existing ones.",
+          "Replaces the topic subscriptions of a contact: the listed topics are subscribed and every other topic the contact has becomes unsubscribed (rows are kept, with their dates). A listed topic with double opt-in becomes pending, and a confirmation email is sent, until the contact confirms; a contact who is already subscribed or confirmed before is not asked again. Use PATCH to add topics without unsubscribing from others.",
       },
     }
   );

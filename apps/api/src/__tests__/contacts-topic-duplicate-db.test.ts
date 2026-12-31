@@ -12,9 +12,8 @@
  * Naming a topic by id and by slug in the same request is enough to trigger
  * it — the caller never has to repeat itself.
  *
- * The PUT is the destructive one: it deletes every existing subscription
- * before inserting, outside a transaction, so the failed insert left the
- * contact with no subscriptions at all.
+ * The PUT is the one that changes other rows too: it unsubscribes every topic
+ * left out, so a failed write must roll all of it back.
  *
  * File suffix `-db.test.ts` = real Neon test branch. A primary-key violation
  * is only observable against a real database; a mocked client asserts nothing.
@@ -26,6 +25,7 @@ import {
   db,
   fetchContactSubscriptions,
   fetchTopicsForSubscription,
+  listContactTopics,
   member,
   organization,
   topic,
@@ -66,6 +66,7 @@ vi.mock("@wraps/db", async (importOriginal) => {
     ...actual,
     fetchTopicsForSubscription: vi.fn(actual.fetchTopicsForSubscription),
     fetchContactSubscriptions: vi.fn(actual.fetchContactSubscriptions),
+    listContactTopics: vi.fn(actual.listContactTopics),
   };
 });
 
@@ -516,9 +517,7 @@ describe("Repeated topics — PUT /v1/contacts/:id/topics", () => {
   });
 
   it("does not wipe out existing subscriptions when the new list repeats a topic", async () => {
-    // The replace deletes every existing row before inserting, and the two
-    // statements are not in one transaction — so a failed insert used to
-    // leave the contact with nothing at all.
+    // A request that fails must leave the contact's rows as they were.
     const contactId = await seedContact(`${P}-put-no-wipe@example.com`);
     await db.insert(contactTopic).values({
       contactId,
@@ -541,21 +540,24 @@ describe("Repeated topics — PUT /v1/contacts/:id/topics", () => {
 
     expect(res.status).toBe(200);
 
-    // Replace semantics: the old topic goes, the named one lands exactly once.
-    // What must never happen is ending up with zero rows.
+    // Replace semantics: the old topic is unsubscribed (its row stays), the
+    // named one lands exactly once.
     const subs = await subscriptionsFor(contactId);
-    expect(subs).toEqual([
-      { topicId: productUpdates.id, status: "subscribed" },
-    ]);
+    expect(subs.sort((a, b) => a.topicId.localeCompare(b.topicId))).toEqual(
+      [
+        { topicId: newsletter.id, status: "unsubscribed" },
+        { topicId: productUpdates.id, status: "subscribed" },
+      ].sort((a, b) => a.topicId.localeCompare(b.topicId))
+    );
   });
 
   it("keeps existing subscriptions when the replacing insert fails", async () => {
-    // The replace deletes every row before inserting. Unless both statements
-    // share a transaction, an insert that fails for any reason leaves the
-    // contact with nothing — the request 500s and the subscriptions are gone.
+    // The replace unsubscribes the topics left out and then writes the listed
+    // ones. Unless all of it shares a transaction, a write that fails leaves
+    // the left-out topics unsubscribed while the request 500s.
     //
-    // The fault is injected upstream of both statements so this asserts the
-    // rollback rather than any particular insert call.
+    // The fault is injected upstream of the writes so this asserts the
+    // rollback rather than any particular statement.
     const contactId = await seedContact(`${P}-put-rollback@example.com`);
     await db.insert(contactTopic).values({
       contactId,
@@ -589,9 +591,94 @@ describe("Repeated topics — PUT /v1/contacts/:id/topics", () => {
 
     expect(res.status).toBeGreaterThanOrEqual(400);
 
-    // The pre-existing subscription must have survived the failed replace.
+    // The pre-existing subscription must be as it was after the failed replace.
     const subs = await subscriptionsFor(contactId);
     expect(subs).toEqual([{ topicId: newsletter.id, status: "subscribed" }]);
+  });
+});
+
+describe("PUT /v1/contacts/:id/topics — a row that appears without the lock", () => {
+  // An import, the preference page or a confirmation link writes without the
+  // contact lock. The read under the lock returns nothing and the row is there
+  // by the time the insert runs: the faithful form of that race.
+  const putWithHiddenRow = async (contactId: string, topicId: string) => {
+    vi.mocked(listContactTopics).mockResolvedValueOnce([]);
+    return createContactsTopicsApp().handle(
+      new Request(`http://localhost/v1/contacts/${contactId}/topics`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ topicIds: [topicId] }),
+      })
+    );
+  };
+
+  it("keeps the confirmedAt of the row and does not fail", async () => {
+    const contactId = await seedContact(
+      `${P}-put-hidden-confirmed@example.com`
+    );
+    const confirmedAt = new Date("2026-01-05T00:00:00.000Z");
+    await db.insert(contactTopic).values({
+      contactId,
+      topicId: insiders.id,
+      status: "unsubscribed",
+      subscribedAt: null,
+      unsubscribedAt: new Date("2026-01-06T00:00:00.000Z"),
+      confirmedAt,
+    });
+
+    const res = await putWithHiddenRow(contactId, insiders.id);
+
+    expect(res.status).toBe(200);
+    const [row] = await db
+      .select()
+      .from(contactTopic)
+      .where(eq(contactTopic.contactId, contactId));
+    expect(row.status).toBe("subscribed");
+    expect(row.confirmedAt?.getTime()).toBe(confirmedAt.getTime());
+    expect(sendTopicConfirmationEmail).not.toHaveBeenCalled();
+  });
+
+  it("leaves a row that is already subscribed: no write, no event", async () => {
+    const contactId = await seedContact(
+      `${P}-put-hidden-subscribed@example.com`
+    );
+    const subscribedAt = new Date("2026-01-05T00:00:00.000Z");
+    await db.insert(contactTopic).values({
+      contactId,
+      topicId: newsletter.id,
+      status: "subscribed",
+      subscribedAt,
+    });
+
+    const res = await putWithHiddenRow(contactId, newsletter.id);
+
+    expect(res.status).toBe(200);
+    const [row] = await db
+      .select()
+      .from(contactTopic)
+      .where(eq(contactTopic.contactId, contactId));
+    expect(row.status).toBe("subscribed");
+    expect(row.subscribedAt?.getTime()).toBe(subscribedAt.getTime());
+    expect(emitTopicSubscribed).not.toHaveBeenCalled();
+  });
+
+  it("subscribes a new unsubscribed row of the listed topic", async () => {
+    const contactId = await seedContact(`${P}-put-hidden-unsub@example.com`);
+    await db.insert(contactTopic).values({
+      contactId,
+      topicId: newsletter.id,
+      status: "unsubscribed",
+      subscribedAt: null,
+      unsubscribedAt: new Date(),
+    });
+
+    const res = await putWithHiddenRow(contactId, newsletter.id);
+
+    expect(res.status).toBe(200);
+    expect(await subscriptionsFor(contactId)).toEqual([
+      { topicId: newsletter.id, status: "subscribed" },
+    ]);
+    expect(emitTopicSubscribed).toHaveBeenCalledTimes(1);
   });
 });
 
