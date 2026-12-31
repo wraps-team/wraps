@@ -64,6 +64,30 @@ export const child: Record<string, (typeof orgScoped)[number]> = {
 };
 
 /**
+ * Tables that belong to a tenant: a `tenantId` column. Outside packages/db they
+ * are queried through a repository function that takes a TenantScope.
+ * architecture.test.ts compares this list with the schema.
+ */
+export const tenantOwned = [
+  "batchSend",
+  "contact",
+  "segment",
+  "topic",
+  "workflow",
+] as const;
+
+/**
+ * Tables without a `tenantId` column whose rows belong to a row of a
+ * tenant-owned table, or to a row of one of these: table → that table.
+ */
+export const throughTenantRow: Record<string, string> = {
+  contactEvent: "contact",
+  contactTopic: "contact",
+  workflowExecution: "contact",
+  workflowStepExecution: "workflowExecution",
+};
+
+/**
  * Tables without the column and without a foreign key to an org-scoped table:
  * table → what its rows are, or what they are keyed by. Some rows still belong
  * to one organization, as in `subscription` and the SCIM tables; the lint
