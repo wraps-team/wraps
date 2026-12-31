@@ -3,10 +3,13 @@ import {
   count,
   desc,
   eq,
+  gt,
   gte,
   ilike,
   inArray,
+  isNull,
   lte,
+  or,
   sql,
 } from "drizzle-orm";
 import { db, escapeIlike } from "../index";
@@ -174,6 +177,60 @@ export async function exportContactEvents(
     .where(and(...conditions))
     .orderBy(desc(contactEvent.createdAt))
     .limit(limit);
+}
+
+/**
+ * The contact's events that have not expired at `now`, newest first. Nothing
+ * for a contact outside the scope.
+ */
+export async function listContactTimelineEvents(
+  contactId: string,
+  scope: TenantScope,
+  limit: number,
+  now: Date,
+  dbClient: DbClient = db
+) {
+  return dbClient
+    .select({
+      id: contactEvent.id,
+      eventName: contactEvent.eventName,
+      eventData: contactEvent.eventData,
+      createdAt: contactEvent.createdAt,
+    })
+    .from(contactEvent)
+    .where(
+      and(
+        eq(contactEvent.contactId, contactId),
+        eq(contactEvent.organizationId, scope.organizationId),
+        contactInScope(contactEvent.contactId, scope),
+        or(isNull(contactEvent.expiresAt), gt(contactEvent.expiresAt, now))
+      )
+    )
+    .orderBy(desc(contactEvent.createdAt))
+    .limit(limit);
+}
+
+/** How many of the contact's events have expired at `now`. */
+export async function countExpiredContactEvents(
+  contactId: string,
+  scope: TenantScope,
+  now: Date,
+  dbClient: DbClient = db
+): Promise<number> {
+  const [result] = await dbClient
+    .select({ count: count() })
+    .from(contactEvent)
+    .where(
+      and(
+        eq(contactEvent.contactId, contactId),
+        eq(contactEvent.organizationId, scope.organizationId),
+        contactInScope(contactEvent.contactId, scope),
+        sql`${contactEvent.expiresAt} IS NOT NULL`,
+        sql`${contactEvent.expiresAt} <= ${now}`
+      )
+    );
+
+  return result?.count ?? 0;
 }
 
 // ─── Analytics Queries ────────────────────────────────────────────────────────

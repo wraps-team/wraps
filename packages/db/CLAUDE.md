@@ -90,11 +90,11 @@ number when you move one, and don't add a file.
 `ownScopeForNow` is temporary: it marks a caller that doesn't know the row's tenant yet.
 Don't add a use.
 
-`tenant-scope-db.test.ts` lists every exported function of the twelve modules it reads
+`tenant-scope-db.test.ts` lists every exported function of the thirteen modules it reads
 (`contacts`, `contact-topics`, `topics`, `broadcasts`, `segments`, `events`,
-`template-delete-blockers`, `change-markers`, `references`, `segment-evaluator`,
-`workflows`, `workflow-executions`). A new one fails there until you give it a case, or a
-reason why it takes no scope.
+`message-sends`, `template-delete-blockers`, `change-markers`, `references`,
+`segment-evaluator`, `workflows`, `workflow-executions`). A new one fails there until you
+give it a case, or a reason why it takes no scope.
 
 ### 4. User FKs: set null for Authorship, cascade for Identity
 

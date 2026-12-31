@@ -1,16 +1,17 @@
 "use server";
 
 import {
-  batchSend,
   contact,
-  contactEvent,
+  countExpiredContactEvents,
   db,
+  findContactById,
+  listContactSends,
+  listContactTimelineEvents,
+  listContactWorkflowExecutions,
   type MessageSendStatus,
-  messageSend,
-  workflow,
-  workflowExecution,
+  ownScope,
 } from "@wraps/db";
-import { and, count, desc, eq, gt, isNull, or, sql } from "drizzle-orm";
+import { and, count, eq, sql } from "drizzle-orm";
 import { orgAction } from "./shared/org-action";
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -131,10 +132,8 @@ export const getContactTimeline = orgAction(
     let sourceTruncated = false;
 
     // Verify contact exists and get created date
-    const contactRecord = await db.query.contact.findFirst({
-      where: (c, { and, eq }) =>
-        and(eq(c.id, contactId), eq(c.organizationId, organizationId)),
-    });
+    const scope = ownScope(organizationId);
+    const contactRecord = await findContactById(contactId, scope);
 
     if (!contactRecord) {
       return { success: false, error: "Contact not found" };
@@ -148,36 +147,7 @@ export const getContactTimeline = orgAction(
     });
 
     // Fetch messages sent to this contact
-    const messages = await db
-      .select({
-        id: messageSend.id,
-        channel: messageSend.channel,
-        subject: messageSend.subject,
-        recipient: messageSend.recipient,
-        sourceType: messageSend.sourceType,
-        batchSendId: messageSend.batchSendId,
-        batchName: batchSend.name,
-        messageId: messageSend.messageId,
-        status: messageSend.status,
-        sentAt: messageSend.sentAt,
-        deliveredAt: messageSend.deliveredAt,
-        openedAt: messageSend.openedAt,
-        clickedAt: messageSend.clickedAt,
-        bouncedAt: messageSend.bouncedAt,
-        complainedAt: messageSend.complainedAt,
-        optedOutAt: messageSend.optedOutAt,
-        createdAt: messageSend.createdAt,
-      })
-      .from(messageSend)
-      .leftJoin(batchSend, eq(messageSend.batchSendId, batchSend.id))
-      .where(
-        and(
-          eq(messageSend.contactId, contactId),
-          eq(messageSend.organizationId, organizationId)
-        )
-      )
-      .orderBy(desc(messageSend.createdAt))
-      .limit(depth);
+    const messages = await listContactSends(contactId, scope, depth);
 
     sourceTruncated ||= messages.length >= depth;
 
@@ -211,29 +181,11 @@ export const getContactTimeline = orgAction(
     }
 
     // Fetch workflow executions for this contact
-    const executions = await db
-      .select({
-        id: workflowExecution.id,
-        workflowId: workflowExecution.workflowId,
-        workflowName: workflow.name,
-        status: workflowExecution.status,
-        triggerType: workflow.triggerType,
-        triggerConfig: workflow.triggerConfig,
-        triggerData: workflowExecution.triggerData,
-        startedAt: workflowExecution.startedAt,
-        completedAt: workflowExecution.completedAt,
-        createdAt: workflowExecution.createdAt,
-      })
-      .from(workflowExecution)
-      .innerJoin(workflow, eq(workflowExecution.workflowId, workflow.id))
-      .where(
-        and(
-          eq(workflowExecution.contactId, contactId),
-          eq(workflowExecution.organizationId, organizationId)
-        )
-      )
-      .orderBy(desc(workflowExecution.createdAt))
-      .limit(depth);
+    const executions = await listContactWorkflowExecutions(
+      contactId,
+      scope,
+      depth
+    );
 
     sourceTruncated ||= executions.length >= depth;
 
@@ -277,44 +229,25 @@ export const getContactTimeline = orgAction(
       }
     }
 
-    // Fetch custom events for this contact
-    const customEvents = await db
-      .select({
-        id: contactEvent.id,
-        eventName: contactEvent.eventName,
-        eventData: contactEvent.eventData,
-        createdAt: contactEvent.createdAt,
-      })
-      .from(contactEvent)
-      .where(
-        and(
-          eq(contactEvent.contactId, contactId),
-          eq(contactEvent.organizationId, organizationId),
-          // An event past its expires_at is gone as far as the product is
-          // concerned — it is counted below and reported, never rendered as if
-          // it were still part of the history.
-          or(isNull(contactEvent.expiresAt), gt(contactEvent.expiresAt, now))
-        )
-      )
-      .orderBy(desc(contactEvent.createdAt))
-      .limit(depth);
+    // Fetch custom events for this contact. An event past its expires_at is gone
+    // as far as the product is concerned: it is counted below and reported,
+    // never rendered as if it were still part of the history.
+    const customEvents = await listContactTimelineEvents(
+      contactId,
+      scope,
+      depth,
+      now
+    );
 
     sourceTruncated ||= customEvents.length >= depth;
 
     // Events that have aged out. The timeline can't show them, but it can say
     // they existed instead of claiming nothing ever happened.
-    const [agedOutResult] = await db
-      .select({ count: count() })
-      .from(contactEvent)
-      .where(
-        and(
-          eq(contactEvent.contactId, contactId),
-          eq(contactEvent.organizationId, organizationId),
-          sql`${contactEvent.expiresAt} IS NOT NULL`,
-          sql`${contactEvent.expiresAt} <= ${now}`
-        )
-      );
-    const agedOutEvents = Number(agedOutResult?.count ?? 0);
+    const agedOutEvents = await countExpiredContactEvents(
+      contactId,
+      scope,
+      now
+    );
 
     // Convert custom events to timeline events
     for (const customEvent of customEvents) {

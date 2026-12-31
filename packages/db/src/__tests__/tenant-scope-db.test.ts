@@ -1,5 +1,5 @@
 /**
- * Every exported function of the twelve modules below is either called in four
+ * Every exported function of the thirteen modules below is either called in four
  * scopes here, or listed as exempt with a reason.
  */
 import { and, eq, inArray, sql } from "drizzle-orm";
@@ -11,6 +11,7 @@ import * as changeMarkers from "../repositories/change-markers";
 import * as contactTopics from "../repositories/contact-topics";
 import * as contacts from "../repositories/contacts";
 import * as events from "../repositories/events";
+import * as messageSends from "../repositories/message-sends";
 import * as references from "../repositories/references";
 import * as segments from "../repositories/segments";
 import * as templateDeleteBlockers from "../repositories/template-delete-blockers";
@@ -47,6 +48,7 @@ const MODULES = [
   broadcasts,
   segments,
   events,
+  messageSends,
   templateDeleteBlockers,
   changeMarkers,
   references,
@@ -123,6 +125,7 @@ function rowsFor(label: string, eventCount: number) {
     eventIds: Array.from({ length: eventCount }, () => crypto.randomUUID()),
     eventName: `signup.${name}`,
     strayEventId: crypto.randomUUID(),
+    strayMessageId: crypto.randomUUID(),
     strayExecutionId: crypto.randomUUID(),
     // Added by `prepareWorkflows`, not in the fixture.
     triggered: Object.fromEntries(
@@ -261,6 +264,14 @@ async function insertRows({ scope, rows }: Owner): Promise<void> {
     eventName: `stray.${rows.name}`,
     createdAt,
   });
+  await db.insert(messageSend).values({
+    id: rows.strayMessageId,
+    organizationId: otherOrganizationId,
+    contactId: rows.contactId,
+    sourceType: "transactional",
+    recipient: rows.email,
+    status: "sent",
+  });
   await db.insert(workflowExecution).values({
     id: rows.strayExecutionId,
     organizationId: otherOrganizationId,
@@ -310,6 +321,13 @@ const prepareWorkflows: Prepare = (client) =>
       ];
     })
   );
+
+/** Makes every event in the fixture an expired one. */
+const prepareExpiredEvents: Prepare = (client) =>
+  client
+    .update(contactEvent)
+    .set({ expiresAt: new Date("2026-02-01T00:00:00Z") })
+    .where(inArray(contactEvent.organizationId, [org1, org2]));
 
 /** Makes each scope's first contact `soft_bounced`. */
 const prepareSoftBounced: Prepare = (client) =>
@@ -1058,6 +1076,33 @@ const scoped: Record<string, PerScope | PerValue> = {
       ids(await events.exportContactEvents(scope, {}, 100)),
     returns: (own) => [...own.eventIds].sort(),
   },
+  // The first event is on one contact and the rest on the other.
+  listContactTimelineEvents: {
+    call: async (row, scope) => {
+      const list = async (contactId: string) =>
+        ids(
+          await events.listContactTimelineEvents(
+            contactId,
+            scope,
+            50,
+            new Date()
+          )
+        );
+      return [await list(row.contactId), await list(row.suppressedId)];
+    },
+    finds: (row) => [row.eventIds.slice(0, 1), row.eventIds.slice(1).sort()],
+    misses: [[], []],
+  },
+  countExpiredContactEvents: {
+    prepare: prepareExpiredEvents,
+    call: async (row, scope, client) => {
+      const countOf = (contactId: string) =>
+        events.countExpiredContactEvents(contactId, scope, new Date(), client);
+      return [await countOf(row.contactId), await countOf(row.suppressedId)];
+    },
+    finds: (row) => [1, row.eventIds.length - 1],
+    misses: [0, 0],
+  },
   countAllContactEvents: {
     read: (scope) => events.countAllContactEvents(scope),
     returns: (own) => own.eventIds.length,
@@ -1137,6 +1182,20 @@ const scoped: Record<string, PerScope | PerValue> = {
     call: async (row, scope) =>
       ids(await events.findContactsByEmailsInOrg(scope, [row.email])),
     finds: (row) => [row.contactId],
+    misses: [],
+  },
+
+  // message-sends
+  listContactSends: {
+    call: async (row, scope) => {
+      const sends = await messageSends.listContactSends(
+        row.contactId,
+        scope,
+        50
+      );
+      return sends.map((send) => [send.id, send.batchName]);
+    },
+    finds: (row) => [[row.messageId, row.name]],
     misses: [],
   },
 
@@ -1320,6 +1379,28 @@ const scoped: Record<string, PerScope | PerValue> = {
     finds: (row) => ({ ids: allExecutions(row), total: 3 }),
     misses: { ids: [], total: 0 },
   },
+  listContactWorkflowExecutions: {
+    call: async (row, scope) => {
+      const list = async (contactId: string) => {
+        const executions =
+          await workflowExecutions.listContactWorkflowExecutions(
+            contactId,
+            scope,
+            50
+          );
+        return executions.map((e) => [e.id, e.workflowName]).sort();
+      };
+      return [await list(row.contactId), await list(row.suppressedId)];
+    },
+    finds: (row) => [
+      [[row.executionId, row.name]],
+      [
+        [row.failedExecutionId, row.name],
+        [row.activeExecutionId, row.name],
+      ].sort(),
+    ],
+    misses: [[], []],
+  },
   // Each guarded update is also called on rows whose status or step it refuses.
   claimFailedExecutionForRetry: {
     call: async (row, scope, client) => {
@@ -1423,6 +1504,8 @@ const RETURNS_TENANT =
   "returns the row's tenant, so the caller can build the scope";
 const EXECUTION_STATE =
   "changes or reads only an execution's own state; the worker checks the contact before a step runs";
+const MESSAGE_LOG =
+  "reads `message_send` by organization, not a tenant's table";
 const NO_QUERY = "runs no query";
 
 const exempt: Record<string, string> = {
@@ -1455,6 +1538,9 @@ const exempt: Record<string, string> = {
   findTemplateContent: OTHER_TABLE,
   listPublishedTemplates: OTHER_TABLE,
 
+  listEmailLogs: MESSAGE_LOG,
+  getEmailLogByMessageId: MESSAGE_LOG,
+
   fetchContactSubscriptions: SCOPED_IDS,
   insertContactEvent: SCOPED_CONTACT,
   insertContactEventsBatch: SCOPED_CONTACT,
@@ -1484,6 +1570,8 @@ const exempt: Record<string, string> = {
   completeWaitStep: EXECUTION_STATE,
   findLatestCompletedStep: EXECUTION_STATE,
 
+  encodeCursor: NO_QUERY,
+  decodeCursor: NO_QUERY,
   hashContactValue: NO_QUERY,
   contactUniqueViolationField: NO_QUERY,
   isContactTopicConflict: NO_QUERY,
