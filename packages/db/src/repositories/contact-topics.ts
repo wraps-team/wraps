@@ -101,7 +101,15 @@ export type TopicSubscriber = {
   unsubscribedAt: Date | null;
 };
 
-/** One page of a topic's subscribers, and how many there are in all. */
+/**
+ * One page of a topic's subscribers, and how many there are in all.
+ *
+ * The topic's condition names no column of the link, so Postgres evaluates it
+ * once. The contact is joined by id alone, and the `case` around its condition
+ * keeps Postgres from starting at all contacts of the scope: with old
+ * statistics it read them again for each link, and a topic with 100,000
+ * subscribers took more than a minute.
+ */
 export async function listTopicSubscribers(
   topicId: string,
   scope: TenantScope,
@@ -109,24 +117,18 @@ export async function listTopicSubscribers(
 ): Promise<{ subscribers: TopicSubscriber[]; total: number }> {
   const { page, pageSize, status } = options;
 
-  const contactJoin = and(
-    eq(contact.id, contactTopic.contactId),
-    inScope(contact, scope)
-  );
-  const topicJoin = and(
-    eq(topic.id, contactTopic.topicId),
-    inScope(topic, scope)
-  );
+  const contactJoin = eq(contact.id, contactTopic.contactId);
   const where = and(
     eq(contactTopic.topicId, topicId),
-    status ? eq(contactTopic.status, status) : undefined
+    status ? eq(contactTopic.status, status) : undefined,
+    sql`exists (select 1 from ${topic} where ${topic.id} = ${topicId} and ${inScope(topic, scope)})`,
+    sql`case when ${inScope(contact, scope)} then true else false end`
   );
 
   const [totalResult] = await db
     .select({ count: sql<number>`count(*)::int` })
     .from(contactTopic)
     .innerJoin(contact, contactJoin)
-    .innerJoin(topic, topicJoin)
     .where(where);
 
   const subscribers = await db
@@ -139,7 +141,6 @@ export async function listTopicSubscribers(
     })
     .from(contactTopic)
     .innerJoin(contact, contactJoin)
-    .innerJoin(topic, topicJoin)
     .where(where)
     // Deterministic page order: subscribe time, then contact id as the
     // tie-break (the (contactId, topicId) primary key makes contactId unique
