@@ -1,5 +1,6 @@
 import {
   and,
+  count,
   desc,
   eq,
   exists,
@@ -7,6 +8,8 @@ import {
   ilike,
   inArray,
   isNotNull,
+  isNull,
+  lt,
   lte,
   ne,
   or,
@@ -193,6 +196,121 @@ export async function hasBroadcastForSegment(
     )
     .limit(1);
   return rows.length > 0;
+}
+
+/**
+ * All tenants: onboarding asks whether the organization has sent any. Counts the
+ * broadcasts that aren't a draft any more, on one channel or on all.
+ */
+export async function countStartedBroadcastsAllTenants(
+  organizationId: string,
+  channel?: Channel,
+  dbClient: DbClient = db
+): Promise<number> {
+  const [row] = await dbClient
+    .select({ count: count() })
+    .from(batchSend)
+    .where(
+      and(
+        eq(batchSend.organizationId, organizationId),
+        channel === undefined ? undefined : eq(batchSend.channel, channel),
+        ne(batchSend.status, "draft")
+      )
+    );
+  return row?.count ?? 0;
+}
+
+/**
+ * All tenants: a template belongs to the organization, so a tenant's broadcast
+ * counts as use. Drafts don't count, and broadcasts without a template are
+ * counted under `null`.
+ */
+export async function countBroadcastsPerTemplateAllTenants(
+  organizationId: string,
+  dbClient: DbClient = db
+) {
+  return dbClient
+    .select({
+      templateId: batchSend.emailTemplateId,
+      count: sql<number>`count(*)::int`,
+    })
+    .from(batchSend)
+    .where(
+      and(
+        eq(batchSend.organizationId, organizationId),
+        ne(batchSend.status, "draft")
+      )
+    )
+    .groupBy(batchSend.emailTemplateId);
+}
+
+/**
+ * All tenants: a stalled broadcast is revived whoever owns it. Lists the ones
+ * whose chain of chunk messages was lost, at most `limit`, in no order.
+ *
+ * Two different staleness questions, because a paused batch and a sending
+ * batch advance on completely different clocks:
+ *
+ *   not paused — a healthy chain lands a chunk every few seconds, so
+ *     lastChunkAt older than 30 minutes means the chain is gone.
+ *
+ *   paused — lastChunkAt is stale BY DESIGN (the pause path returns before
+ *     the progress write, and the quota-stuck alert reads that staleness as
+ *     its signal), so judging a paused batch by it would reap every healthy
+ *     quota pause. pausedAt is the pause loop's own heartbeat, rewritten on
+ *     each 900s cycle; older than 45 minutes means three cycles were missed
+ *     and the re-enqueued message is gone. This case is the one that matters
+ *     for a send larger than the daily quota, which spends most of its life
+ *     paused — exactly the window nothing used to be able to recover.
+ *
+ * A paused batch with pausedAt NULL was paused by a build predating the
+ * column. Skipped rather than reaped: it may well be a live chain, and
+ * double-enqueueing one is worse than waiting for its next cycle to stamp
+ * the heartbeat.
+ */
+export async function listStalledBroadcastsAllTenants(
+  limit: number,
+  dbClient: DbClient = db
+) {
+  // biome-ignore lint/plugin: a stalled broadcast is revived whoever owns it.
+  return dbClient
+    .select({
+      id: batchSend.id,
+      organizationId: batchSend.organizationId,
+      tenantId: batchSend.tenantId,
+      awsAccountId: batchSend.awsAccountId,
+      channel: batchSend.channel,
+      lastChunkIndex: batchSend.lastChunkIndex,
+      lastCursor: batchSend.lastCursor,
+      processedRecipients: batchSend.processedRecipients,
+      totalRecipients: batchSend.totalRecipients,
+      errorDetails: batchSend.errorDetails,
+      pausedReason: batchSend.pausedReason,
+    })
+    .from(batchSend)
+    .where(
+      and(
+        eq(batchSend.status, "processing"),
+        or(
+          and(
+            isNull(batchSend.pausedReason),
+            // lastChunkAt is only written after a chunk lands, so a batch that
+            // died on its very first chunk has none — fall back to startedAt,
+            // then createdAt (NOT NULL in the schema, so this always resolves).
+            lt(
+              sql`COALESCE(${batchSend.lastChunkAt}, ${batchSend.startedAt}, ${batchSend.createdAt})`,
+              sql`NOW() - INTERVAL '30 minutes'`
+            )
+          ),
+          and(
+            isNotNull(batchSend.pausedReason),
+            isNotNull(batchSend.pausedAt),
+            lt(batchSend.pausedAt, sql`NOW() - INTERVAL '45 minutes'`)
+          )
+        )
+      )
+    )
+    .limit(limit);
 }
 
 export async function findDraftBroadcast(

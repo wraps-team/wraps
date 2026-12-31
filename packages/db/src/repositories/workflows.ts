@@ -1,4 +1,4 @@
-import { and, count, desc, eq, ilike, inArray, or, sql } from "drizzle-orm";
+import { and, count, desc, eq, ilike, inArray, lt, or, sql } from "drizzle-orm";
 import type { PgUpdateSetSource } from "drizzle-orm/pg-core";
 import { db, escapeIlike } from "../index";
 import { workflow } from "../schema/workflows";
@@ -272,6 +272,84 @@ export async function findWorkflowBySlugAllTenants(
     )
     .limit(1);
   return row ?? null;
+}
+
+/** A client that can only select, for a caller that has no more than that. */
+type SelectClient = Pick<typeof db, "select">;
+
+/**
+ * All tenants: the plan limit counts every row of the organization, and
+ * onboarding asks whether the organization has any.
+ */
+export async function countWorkflowsAllTenants(
+  organizationId: string,
+  dbClient: SelectClient = db
+): Promise<number> {
+  const [row] = await dbClient
+    .select({ count: count() })
+    .from(workflow)
+    .where(eq(workflow.organizationId, organizationId));
+  return row?.count ?? 0;
+}
+
+/**
+ * All tenants: a slug is unique in the organization, so a tenant's workflow with
+ * that slug isn't a new one. Returns the ones of `slugs` that a workflow has.
+ */
+export async function listExistingSlugsAllTenants(
+  organizationId: string,
+  slugs: string[],
+  dbClient: SelectClient = db
+) {
+  if (slugs.length === 0) return [];
+  return dbClient
+    .select({ slug: workflow.slug })
+    .from(workflow)
+    .where(
+      and(
+        eq(workflow.organizationId, organizationId),
+        inArray(workflow.slug, slugs)
+      )
+    );
+}
+
+/**
+ * All tenants: a template belongs to the organization, so a tenant's workflow
+ * counts as use. In no order.
+ */
+export async function listWorkflowStepsAllTenants(
+  organizationId: string,
+  dbClient: DbClient = db
+) {
+  return dbClient.query.workflow.findMany({
+    where: eq(workflow.organizationId, organizationId),
+    columns: { id: true, name: true, steps: true },
+  });
+}
+
+/**
+ * All tenants: it repairs the schedules of every organization. Leaves out a
+ * workflow that changed in the last five minutes, because someone may be
+ * enabling or disabling it now.
+ */
+export async function listEnabledScheduleWorkflowsAllTenants(
+  dbClient: DbClient = db
+) {
+  // biome-ignore lint/plugin: it repairs the schedules of every organization.
+  return dbClient
+    .select({
+      id: workflow.id,
+      organizationId: workflow.organizationId,
+      triggerConfig: workflow.triggerConfig,
+    })
+    .from(workflow)
+    .where(
+      and(
+        eq(workflow.status, "enabled"),
+        eq(workflow.triggerType, "schedule"),
+        lt(workflow.updatedAt, sql`NOW() - INTERVAL '5 minutes'`)
+      )
+    );
 }
 
 export async function insertWorkflow(

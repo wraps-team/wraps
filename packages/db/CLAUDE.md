@@ -81,14 +81,17 @@ The workflow workers' functions on an execution or a step execution are the same
 touch only that execution's state and its workflow's counters, and the worker checks the contact in
 the workflow's scope when an execution starts and before each step.
 
+The other exception is a count or a job over every tenant, such as a plan limit or a cleanup. A
+new one has a name that ends in `AllTenants`, a comment that starts with `All tenants:` and gives
+the reason, and an entry in `exempt` with that reason. It keeps the `organization_id` condition
+unless it works on every organization.
+
 Write `contact_topic` only through `contact-topics.ts`: each function checks in the same
 statement that the contact and the topic are in the scope.
 
 Outside `packages/db`, reach the five tables with a `tenant_id`, and also `contact_topic`,
 `contact_event`, `workflow_execution` and `workflow_step_execution`, only through a function in
-`src/repositories`. `baseline/architecture.test.ts` fails on a new direct query; its
-`DIRECT_QUERY_FILES` lists the files that still have some, with the number in each. Lower the
-number when you move one, and don't add a file.
+`src/repositories`. `baseline/architecture.test.ts` fails on a direct query.
 
 `ownScopeForNow` is temporary: it marks a caller that doesn't know the row's tenant yet.
 Don't add a use.

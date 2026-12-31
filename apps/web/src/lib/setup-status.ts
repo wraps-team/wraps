@@ -1,13 +1,13 @@
 import {
   awsAccount,
-  batchSend,
-  contact,
+  countContactsAllTenants,
+  countStartedBroadcastsAllTenants,
+  countWorkflowsAllTenants,
   db,
   messageSend,
   template,
-  workflow,
 } from "@wraps/db";
-import { and, count, eq, isNotNull, ne } from "drizzle-orm";
+import { and, count, eq, isNotNull } from "drizzle-orm";
 import { cache } from "react";
 import { queryEmailEvents } from "@/lib/aws/dynamodb";
 
@@ -248,11 +248,7 @@ export const getEmailsListStatus = cache(
 
 /** Check if organization has any contacts */
 async function checkHasContacts(organizationId: string): Promise<boolean> {
-  const [result] = await db
-    .select({ count: count() })
-    .from(contact)
-    .where(eq(contact.organizationId, organizationId));
-  return (result?.count ?? 0) > 0;
+  return (await countContactsAllTenants(organizationId)) > 0;
 }
 
 /** Check if organization has any templates */
@@ -266,26 +262,12 @@ async function checkHasTemplates(organizationId: string): Promise<boolean> {
 
 /** Check if organization has any email broadcasts */
 async function checkHasBroadcasts(organizationId: string): Promise<boolean> {
-  const [result] = await db
-    .select({ count: count() })
-    .from(batchSend)
-    .where(
-      and(
-        eq(batchSend.organizationId, organizationId),
-        eq(batchSend.channel, "email"),
-        ne(batchSend.status, "draft")
-      )
-    );
-  return (result?.count ?? 0) > 0;
+  return (await countStartedBroadcastsAllTenants(organizationId, "email")) > 0;
 }
 
 /** Check if organization has any workflows */
 async function checkHasWorkflows(organizationId: string): Promise<boolean> {
-  const [result] = await db
-    .select({ count: count() })
-    .from(workflow)
-    .where(eq(workflow.organizationId, organizationId));
-  return (result?.count ?? 0) > 0;
+  return (await countWorkflowsAllTenants(organizationId)) > 0;
 }
 
 export async function getSetupStatus(organizationId: string): Promise<{

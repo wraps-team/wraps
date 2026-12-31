@@ -55,6 +55,9 @@ vi.mock("@wraps/db", () => ({
     })),
   },
   claimFirstEmailMilestone: mockClaimFirstEmail,
+  countWorkflowsAllTenants: vi.fn(
+    async () => mockSelectResults.shift()?.[0]?.count ?? 0
+  ),
   awsAccount: {
     organizationId: "aws_account.organization_id",
   },
@@ -72,9 +75,6 @@ vi.mock("@wraps/db", () => ({
   user: {
     id: "user.id",
     email: "user.email",
-  },
-  workflow: {
-    organizationId: "workflow.organization_id",
   },
   and: vi.fn((...conditions: unknown[]) => conditions),
   count: vi.fn(() => "count"),

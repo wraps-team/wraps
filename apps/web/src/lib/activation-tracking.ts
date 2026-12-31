@@ -1,18 +1,18 @@
 import {
   apiKey,
   awsAccount,
-  batchSend,
   claimFirstEmailMilestone,
-  contact,
+  countContactsAllTenants,
+  countStartedBroadcastsAllTenants,
+  countWorkflowsAllTenants,
   db,
   invitation,
   organizationExtension,
   template,
-  workflow,
 } from "@wraps/db";
 import { member, user } from "@wraps/db/schema/auth";
 import { createPlatformClient } from "@wraps.dev/client";
-import { and, count, eq, ne } from "drizzle-orm";
+import { and, count, eq } from "drizzle-orm";
 import { logger } from "./logger";
 import { getPostHogClient } from "./posthog-server";
 
@@ -203,32 +203,11 @@ async function countVerifiedDomains(organizationId: string): Promise<number> {
   return domains.size;
 }
 
-async function countContacts(organizationId: string): Promise<number> {
-  const [r] = await db
-    .select({ count: count() })
-    .from(contact)
-    .where(eq(contact.organizationId, organizationId));
-  return r?.count ?? 0;
-}
-
 async function countTemplates(organizationId: string): Promise<number> {
   const [r] = await db
     .select({ count: count() })
     .from(template)
     .where(eq(template.organizationId, organizationId));
-  return r?.count ?? 0;
-}
-
-async function countBatchSends(organizationId: string): Promise<number> {
-  const [r] = await db
-    .select({ count: count() })
-    .from(batchSend)
-    .where(
-      and(
-        eq(batchSend.organizationId, organizationId),
-        ne(batchSend.status, "draft")
-      )
-    );
   return r?.count ?? 0;
 }
 
@@ -257,14 +236,6 @@ async function countApiKeys(organizationId: string): Promise<number> {
     .select({ count: count() })
     .from(apiKey)
     .where(eq(apiKey.organizationId, organizationId));
-  return r?.count ?? 0;
-}
-
-async function countWorkflows(organizationId: string): Promise<number> {
-  const [r] = await db
-    .select({ count: count() })
-    .from(workflow)
-    .where(eq(workflow.organizationId, organizationId));
   return r?.count ?? 0;
 }
 
@@ -479,7 +450,7 @@ export async function trackContactCreated(
   contactInfo?: ContactNameInfo
 ) {
   try {
-    const existing = await countContacts(organizationId);
+    const existing = await countContactsAllTenants(organizationId);
     const props = {
       organization_id: organizationId,
       method: "manual",
@@ -508,7 +479,7 @@ export async function trackContactsImported(
   properties: { count: number; firstContact?: ContactNameInfo }
 ) {
   try {
-    const existing = await countContacts(organizationId);
+    const existing = await countContactsAllTenants(organizationId);
     const props = { organization_id: organizationId, count: properties.count };
     capture(userId, "contacts_imported", props);
     await emit(userId, "contacts.imported", props);
@@ -533,7 +504,7 @@ export async function trackWorkflowCreated(
   properties: Record<string, unknown> = {}
 ) {
   try {
-    const existing = await countWorkflows(organizationId);
+    const existing = await countWorkflowsAllTenants(organizationId);
     const props = { organization_id: organizationId, ...properties };
     capture(userId, "workflow_created", props);
     await emit(userId, "workflow.created", props);
@@ -606,7 +577,7 @@ export async function trackBroadcastCreated(
   properties: { channel: string; recipientCount: number; templateId?: string }
 ) {
   try {
-    const existing = await countBatchSends(organizationId);
+    const existing = await countStartedBroadcastsAllTenants(organizationId);
     const props = {
       organization_id: organizationId,
       channel: properties.channel,
@@ -745,7 +716,7 @@ export async function computeActivationScore(
   const { getSetupStatus } = await import("@/lib/setup-status");
   const [setupResult, contactCount, invitationCount] = await Promise.all([
     getSetupStatus(organizationId),
-    countContacts(organizationId),
+    countContactsAllTenants(organizationId),
     countInvitations(organizationId),
   ]);
 

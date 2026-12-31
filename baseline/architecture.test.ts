@@ -519,35 +519,16 @@ describe("queries without a WHERE", () => {
 // Direct queries on tenant tables
 // ─────────────────────────────────────────────────────────
 
-// Outside packages/db, a tenant table is reached through a function in
-// packages/db/src/repositories that takes a TenantScope. A file in
-// DIRECT_QUERY_FILES still queries one directly. Each change that moves queries
-// lowers a number or removes an entry. This test fails when a file has more
-// direct queries than its number, and also when it has fewer, so the list
-// can only shrink.
+// Outside packages/db, a tenant table is reached only through a function in
+// packages/db/src/repositories (packages/db/CLAUDE.md, rule 3).
 //
-// Not counted: a query whose table is chosen at run time, as in
-// `db.select().from(table)` in apps/api/src/lib/activation-tracking.ts.
+// The test finds the usual forms of a query, not every possible one: a table
+// held in a variable, for example, goes unseen. The rule holds for all of them.
 
 const TENANT_TABLES = new Set<string>([
   ...tenantOwned,
   ...Object.keys(throughTenantRow),
 ]);
-
-/** File → number of direct queries on a tenant table that it still has. */
-const DIRECT_QUERY_FILES: Record<string, number> = {
-  "apps/api/src/(ee)/lib/workflow-limit.ts": 2,
-  "apps/api/src/(ee)/services/workflow-scheduler.ts": 1,
-  "apps/api/src/(ee)/workers/workflow-reaper.ts": 2,
-  "apps/api/src/services/contact-limits.ts": 1,
-  "apps/api/src/workers/broadcast-reaper.ts": 1,
-  "apps/api/src/workers/message-send-cleanup.ts": 3,
-  "apps/web/src/actions/members.ts": 1,
-  "apps/web/src/app/api/[orgSlug]/emails/templates/route.ts": 2,
-  "apps/web/src/lib/activation-tracking.ts": 3,
-  "apps/web/src/lib/plan-limits/index.ts": 2,
-  "apps/web/src/lib/setup-status.ts": 3,
-};
 
 const DIRECT_QUERY_METHODS = new Set([
   "from",
@@ -702,7 +683,7 @@ describe("direct queries on tenant tables", () => {
     expect(find("seen.delete(topic); Array.from(segment);", "")).toEqual([]);
   });
 
-  test("DIRECT_QUERY_FILES lists the files that still have direct queries, with their numbers", () => {
+  test("no file outside packages/db queries a tenant table directly", () => {
     const files = findFiles("{apps,packages}/*/src/**/*.{ts,tsx}").filter(
       (f) =>
         !(
@@ -713,44 +694,20 @@ describe("direct queries on tenant tables", () => {
     );
     expect(files.length).toBeGreaterThan(0);
 
-    const counts = new Map<string, DirectQuery[]>();
+    const problems: string[] = [];
     for (const file of files) {
       const content = readFile(file);
       if (!DIRECT_QUERY_HINT.test(content)) {
         continue;
       }
-      const queries = findDirectQueries(file, content);
-      if (queries.length > 0) {
-        counts.set(file, queries);
+      for (const { table, line } of findDirectQueries(file, content)) {
+        problems.push(`${file} queries ${table} at line ${line}`);
       }
     }
-
-    const problems: string[] = [];
-    for (const [file, queries] of [...counts].sort()) {
-      const listed = DIRECT_QUERY_FILES[file] ?? 0;
-      const where = queries
-        .map((q) => `${q.table} at line ${q.line}`)
-        .join(", ");
-      if (queries.length > listed) {
-        problems.push(
-          `${file} has ${queries.length} direct queries on tenant tables (${where}), and DIRECT_QUERY_FILES in baseline/architecture.test.ts allows ${listed}. Query the table through a function in packages/db/src/repositories (packages/db/CLAUDE.md, rule 3). If you only moved this file, move its entry.`
-        );
-      } else if (queries.length < listed) {
-        problems.push(
-          `${file} has ${queries.length} direct queries on tenant tables, and DIRECT_QUERY_FILES in baseline/architecture.test.ts says ${listed}. Change the number to ${queries.length}.`
-        );
-      }
-    }
-    for (const file of Object.keys(DIRECT_QUERY_FILES)) {
-      if (!counts.has(file)) {
-        problems.push(
-          existsSync(resolve(ROOT, file))
-            ? `${file} has no direct queries. Remove its entry from DIRECT_QUERY_FILES in baseline/architecture.test.ts.`
-            : `${file} doesn't exist. Remove its entry from DIRECT_QUERY_FILES in baseline/architecture.test.ts.`
-        );
-      }
-    }
-    expect(problems, problems.join("\n")).toEqual([]);
+    expect(
+      problems,
+      `${problems.join("\n")}\nQuery the table through a function in packages/db/src/repositories (packages/db/CLAUDE.md, rule 3).`
+    ).toEqual([]);
   });
 });
 

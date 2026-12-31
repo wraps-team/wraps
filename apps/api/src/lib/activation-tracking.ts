@@ -1,10 +1,10 @@
 import {
   awsAccount,
   claimFirstEmailMilestone,
+  countWorkflowsAllTenants,
   db,
   template,
   user,
-  workflow,
 } from "@wraps/db";
 import { member } from "@wraps/db/schema/auth";
 import { createPlatformClient } from "@wraps.dev/client";
@@ -322,6 +322,14 @@ export function activationSourceFromRequest(
   return userAgent.startsWith("wraps-mcp/") ? "mcp" : fallback;
 }
 
+async function countTemplates(organizationId: string): Promise<number> {
+  const [r] = await db
+    .select({ count: count() })
+    .from(template)
+    .where(eq(template.organizationId, organizationId));
+  return r?.count ?? 0;
+}
+
 /**
  * Track first resource creation for an organization.
  * Catches CLI pushes that bypass web-side activation tracking.
@@ -337,12 +345,10 @@ export async function trackFirstResourceCreated(
   resourceName?: string | null
 ) {
   try {
-    const table = resource === "template" ? template : workflow;
-    // All tenants: it asks whether this is the organization's first one.
-    const [r] = await db
-      .select({ count: count() })
-      .from(table)
-      .where(eq(table.organizationId, organizationId));
+    const existing =
+      resource === "template"
+        ? await countTemplates(organizationId)
+        : await countWorkflowsAllTenants(organizationId);
 
     // Resolve user email for contact property updates and event emission
     const userEmail = userId ? await getUserEmail(userId) : null;
@@ -358,7 +364,7 @@ export async function trackFirstResourceCreated(
     }
 
     // Only fire "first" activation events when count === 1
-    if ((r?.count ?? 0) !== 1) {
+    if (existing !== 1) {
       return;
     }
 

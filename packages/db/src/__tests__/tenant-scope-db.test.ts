@@ -2,8 +2,8 @@
  * Every exported function of the thirteen modules below is either called in four
  * scopes here, or listed as exempt with a reason.
  */
-import { and, eq, inArray, sql } from "drizzle-orm";
-import { PgDialect } from "drizzle-orm/pg-core";
+import { and, eq, inArray, like, sql } from "drizzle-orm";
+import { PgDialect, type PgInsertValue } from "drizzle-orm/pg-core";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { type DbOrTx, db } from "../index";
 import * as broadcasts from "../repositories/broadcasts";
@@ -27,6 +27,7 @@ import {
   messageSend,
   organization,
   segment,
+  template,
   tenant,
   topic,
   workflow,
@@ -1745,6 +1746,13 @@ const EXECUTION_STATE =
   "changes or reads only an execution's own state; the worker checks the contact before a step runs";
 const MESSAGE_LOG =
   "reads `message_send` by organization, not a tenant's table";
+const PLAN_LIMIT =
+  "the plan limit counts every row of the organization, and onboarding asks whether the organization has any";
+const TEMPLATE_USE =
+  "a template belongs to the organization, so a tenant's broadcast or workflow counts as use";
+const STUCK_EXECUTION =
+  "a stuck execution is failed whoever its contact belongs to";
+const EXPIRED_EVENT = "an event's expiry is the only condition";
 const NO_QUERY = "runs no query";
 
 const exempt: Record<string, string> = {
@@ -1793,6 +1801,23 @@ const exempt: Record<string, string> = {
   findWaitingExecutionsAllTenants: LOADED_ID,
   failExecutionOfMessage:
     "the id comes from a message tag; the execution must belong to the message's contact, or be in the given scope when the message has none",
+
+  countContactsAllTenants: PLAN_LIMIT,
+  countWorkflowsAllTenants: PLAN_LIMIT,
+  listExistingSlugsAllTenants:
+    "a slug is unique in the organization, so a tenant's workflow with that slug isn't a new one",
+  listWorkflowStepsAllTenants: TEMPLATE_USE,
+  countStartedBroadcastsAllTenants:
+    "onboarding asks whether the organization has sent any",
+  countBroadcastsPerTemplateAllTenants: TEMPLATE_USE,
+  listStalledBroadcastsAllTenants:
+    "a stalled broadcast is revived whoever owns it",
+  listStuckPausedExecutionsAllTenants: STUCK_EXECUTION,
+  listExpiredWaitingExecutionsAllTenants: STUCK_EXECUTION,
+  countExpiredEventsAllTenants: EXPIRED_EVENT,
+  deleteExpiredEventsAllTenants: EXPIRED_EVENT,
+  listEnabledScheduleWorkflowsAllTenants:
+    "it repairs the schedules of every organization",
 
   findExecutionAllTenants: EXECUTION_STATE,
   hasCompletedExecutionSince: EXECUTION_STATE,
@@ -2292,6 +2317,365 @@ describe("a function that takes the id of a loaded row", () => {
       };
     }
     expect(actual).toEqual(expected);
+  });
+});
+
+/** Answers for one organization, whatever the tenant of a row. */
+type OfOrganization = {
+  prepare?: Prepare;
+  call: (organizationId: string, client: DbOrTx) => Promise<unknown>;
+  /** `owners`: the organization itself and its tenants. */
+  returns: (owners: Owner[]) => unknown;
+};
+
+/** Gives each scope's workflow its name as its slug. */
+const prepareSlugs: Prepare = (client) =>
+  client
+    .update(workflow)
+    .set({ slug: sql`${workflow.name}` })
+    .where(inArray(workflow.organizationId, [org1, org2]));
+
+const TEMPLATE = `template-${suffix}`;
+
+/** Sends each scope's scheduled broadcast as an SMS. */
+const prepareSms: Prepare = (client) =>
+  client
+    .update(batchSend)
+    .set({ channel: "sms" })
+    .where(
+      and(
+        inArray(batchSend.organizationId, [org1, org2]),
+        eq(batchSend.status, "scheduled")
+      )
+    );
+
+/**
+ * Gives each scope's draft and its processing broadcast the same template, also
+ * the ones of the other organization.
+ */
+const prepareTemplate: Prepare = async (client) => {
+  await client.insert(template).values({
+    id: TEMPLATE,
+    organizationId: org1,
+    name: "News",
+    content: {},
+  });
+  await client
+    .update(batchSend)
+    .set({ emailTemplateId: TEMPLATE })
+    .where(
+      and(
+        inArray(batchSend.organizationId, [org1, org2]),
+        inArray(batchSend.status, ["draft", "processing"])
+      )
+    );
+};
+
+const ofOrganization: Record<string, OfOrganization> = {
+  // The fixture has two contacts per scope.
+  countContactsAllTenants: {
+    call: contacts.countContactsAllTenants,
+    returns: (owners) => 2 * owners.length,
+  },
+  countWorkflowsAllTenants: {
+    call: workflows.countWorkflowsAllTenants,
+    returns: (owners) => owners.length,
+  },
+  listExistingSlugsAllTenants: {
+    prepare: prepareSlugs,
+    call: async (organizationId, client) => {
+      const list = async (slugs: string[]) => {
+        const rows = await workflows.listExistingSlugsAllTenants(
+          organizationId,
+          slugs,
+          client
+        );
+        return rows.map(({ slug }) => slug).sort();
+      };
+      return [
+        await list(["another", ...OWNERS.map(({ rows }) => rows.name)]),
+        await list(["another"]),
+        await list([]),
+      ];
+    },
+    returns: (owners) => [owners.map(({ rows }) => rows.name).sort(), [], []],
+  },
+  listWorkflowStepsAllTenants: {
+    call: async (organizationId, client) => {
+      const rows = await workflows.listWorkflowStepsAllTenants(
+        organizationId,
+        client
+      );
+      return rows.map(({ id, name, steps }) => [id, name, steps]).sort();
+    },
+    returns: (owners) =>
+      owners.map(({ rows }) => [rows.workflowId, rows.name, []]).sort(),
+  },
+  // The fixture has a draft, a scheduled and a processing broadcast per scope.
+  countStartedBroadcastsAllTenants: {
+    prepare: prepareSms,
+    call: async (organizationId, client) => {
+      const started = (channel?: "email" | "sms") =>
+        broadcasts.countStartedBroadcastsAllTenants(
+          organizationId,
+          channel,
+          client
+        );
+      return [await started(), await started("email"), await started("sms")];
+    },
+    returns: ({ length }) => [2 * length, length, length],
+  },
+  countBroadcastsPerTemplateAllTenants: {
+    prepare: prepareTemplate,
+    call: async (organizationId, client) => {
+      const rows = await broadcasts.countBroadcastsPerTemplateAllTenants(
+        organizationId,
+        client
+      );
+      return new Map(rows.map(({ templateId, count }) => [templateId, count]));
+    },
+    returns: ({ length }) =>
+      new Map([
+        [TEMPLATE, length],
+        [null, length],
+      ]),
+  },
+};
+
+describe("a function that answers for the whole organization", () => {
+  it.each(Object.entries(ofOrganization))(
+    "%s sees the rows of the organization and its tenants, and no other's",
+    async (_name, { prepare, call, returns }) => {
+      const actual: Record<string, unknown> = {};
+      const expected: Record<string, unknown> = {};
+      for (const organizationId of [org1, org2]) {
+        actual[organizationId] = await runRead(prepare, (client) =>
+          call(organizationId, client)
+        );
+        expected[organizationId] = returns(
+          OWNERS.filter(
+            (owner) => owner.scope.organizationId === organizationId
+          )
+        );
+      }
+      expect(actual).toEqual(expected);
+    }
+  );
+});
+
+/** On the clock of the transaction, which is the one a job compares with. */
+const minutesAgo = (minutes: number) =>
+  sql`now() - make_interval(mins => ${minutes})`;
+
+/**
+ * A job over every organization. Its rows exist only in a transaction that is
+ * rolled back, so no job in another test file picks them up.
+ */
+type Job = {
+  /** Inserts rows of one owner. `id` names a row by its kind. */
+  insert: (
+    owner: Owner,
+    id: (kind: string) => string,
+    tx: Transaction
+  ) => Promise<unknown>;
+  /** Without `limit`, the function has none. */
+  list: (tx: Transaction, limit: number) => Promise<{ id: string }[]>;
+  limited: boolean;
+  /** The kinds of row that the job picks up, whoever owns them. */
+  finds: string[];
+};
+
+/** Executions of the owner's workflow with the owner's contact. */
+const insertExecutions = (
+  { scope, rows }: Owner,
+  tx: Transaction,
+  executions: Partial<PgInsertValue<typeof workflowExecution>>[]
+) =>
+  tx.insert(workflowExecution).values(
+    executions.map((execution) => ({
+      organizationId: scope.organizationId,
+      workflowId: rows.workflowId,
+      contactId: rows.contactId,
+      allowReentry: true,
+      ...execution,
+    }))
+  );
+
+const jobs: Record<string, Job> = {
+  listEnabledScheduleWorkflowsAllTenants: {
+    insert: ({ scope }, id, tx) => {
+      const row = (
+        kind: string,
+        overrides: Partial<PgInsertValue<typeof workflow>> = {}
+      ) => ({
+        ...scope,
+        id: id(kind),
+        name: kind,
+        status: "enabled" as const,
+        triggerType: "schedule" as const,
+        updatedAt: minutesAgo(6),
+        ...overrides,
+      });
+      return tx
+        .insert(workflow)
+        .values([
+          row("due"),
+          row("just changed", { updatedAt: minutesAgo(4) }),
+          row("paused", { status: "paused" }),
+          row("event", { triggerType: "event" }),
+        ]);
+    },
+    list: (tx) => workflows.listEnabledScheduleWorkflowsAllTenants(tx),
+    limited: false,
+    finds: ["due"],
+  },
+  listStalledBroadcastsAllTenants: {
+    insert: ({ scope }, id, tx) => {
+      const row = (
+        kind: string,
+        overrides: Partial<PgInsertValue<typeof batchSend>>
+      ) => ({
+        ...scope,
+        id: id(kind),
+        name: kind,
+        status: "processing" as const,
+        ...overrides,
+      });
+      return tx.insert(batchSend).values([
+        row("stalled", { lastChunkAt: minutesAgo(31) }),
+        row("sending", { lastChunkAt: minutesAgo(29) }),
+        row("lost pause", {
+          pausedReason: "daily_quota",
+          pausedAt: minutesAgo(46),
+        }),
+        row("pause", {
+          pausedReason: "daily_quota",
+          pausedAt: minutesAgo(44),
+          lastChunkAt: minutesAgo(600),
+        }),
+        row("finished", {
+          status: "completed",
+          lastChunkAt: minutesAgo(600),
+        }),
+      ]);
+    },
+    list: (tx, limit) => broadcasts.listStalledBroadcastsAllTenants(limit, tx),
+    limited: true,
+    finds: ["lost pause", "stalled"],
+  },
+  listStuckPausedExecutionsAllTenants: {
+    insert: (owner, id, tx) =>
+      insertExecutions(owner, tx, [
+        {
+          id: id("stuck"),
+          status: "paused",
+          nextStepScheduledAt: minutesAgo(31),
+        },
+        {
+          id: id("due"),
+          status: "paused",
+          nextStepScheduledAt: minutesAgo(29),
+        },
+        { id: id("without a time"), status: "paused" },
+        {
+          id: id("active"),
+          status: "active",
+          nextStepScheduledAt: minutesAgo(600),
+        },
+      ]),
+    list: (tx, limit) =>
+      workflowExecutions.listStuckPausedExecutionsAllTenants(limit, tx),
+    limited: true,
+    finds: ["stuck"],
+  },
+  listExpiredWaitingExecutionsAllTenants: {
+    insert: (owner, id, tx) =>
+      insertExecutions(owner, tx, [
+        { id: id("expired"), status: "waiting", waitTimeoutAt: minutesAgo(6) },
+        { id: id("due"), status: "waiting", waitTimeoutAt: minutesAgo(4) },
+        { id: id("without a time"), status: "waiting" },
+        { id: id("active"), status: "active", waitTimeoutAt: minutesAgo(600) },
+      ]),
+    list: (tx, limit) =>
+      workflowExecutions.listExpiredWaitingExecutionsAllTenants(limit, tx),
+    limited: true,
+    finds: ["expired"],
+  },
+};
+
+describe("a job over every organization", () => {
+  it.each(Object.entries(jobs))(
+    "%s finds the rows of every organization and tenant",
+    async (_name, { insert, list, limited, finds }) => {
+      const prefix = `job-${suffix}`;
+      const idFor = (owner: Owner) => (kind: string) =>
+        `${prefix}-${owner.label}-${kind}`;
+
+      const found = await rolledBack(async (tx) => {
+        for (const owner of OWNERS) {
+          await insert(owner, idFor(owner), tx);
+        }
+        // Other rows in the database may be due too, so look only at these.
+        const rows = await list(tx, 10_000);
+        return {
+          ids: ids(rows).filter((id) => id.startsWith(prefix)),
+          limited: limited ? (await list(tx, 1)).length : undefined,
+        };
+      });
+
+      expect(found).toEqual({
+        ids: OWNERS.flatMap((owner) => finds.map(idFor(owner))).sort(),
+        limited: limited ? 1 : undefined,
+      });
+    }
+  );
+
+  it("the cleanup counts and deletes the expired events of every organization and tenant", async () => {
+    // Long before every other event in the database, so the count, the limit
+    // and the delete see only the events of this test.
+    const now = new Date("2001-01-01T00:00:00Z");
+    const prefix = `job-${suffix}-event`;
+    const idFor = (owner: Owner, kind: string) =>
+      `${prefix}-${owner.label}-${kind}`;
+
+    const result = await rolledBack(async (tx) => {
+      await tx.insert(contactEvent).values(
+        OWNERS.flatMap((owner) => {
+          const event = (kind: string, expiresAt: Date | null) => ({
+            id: idFor(owner, kind),
+            organizationId: owner.scope.organizationId,
+            contactId: owner.rows.contactId,
+            eventName: kind,
+            expiresAt,
+          });
+          return [
+            event("expired", new Date("2000-01-01T00:00:00Z")),
+            event("expires now", now),
+            event("without an expiry", null),
+          ];
+        })
+      );
+      const remove = () => events.deleteExpiredEventsAllTenants(now, 3, tx);
+      return {
+        counted: await events.countExpiredEventsAllTenants(now, tx),
+        deleted: [await remove(), await remove(), await remove()],
+        left: ids(
+          await tx
+            .select({ id: contactEvent.id })
+            .from(contactEvent)
+            .where(like(contactEvent.id, `${prefix}-%`))
+        ),
+      };
+    });
+
+    expect(result).toEqual({
+      counted: 4,
+      deleted: [3, 1, 0],
+      left: OWNERS.flatMap((owner) => [
+        idFor(owner, "expires now"),
+        idFor(owner, "without an expiry"),
+      ]).sort(),
+    });
   });
 });
 

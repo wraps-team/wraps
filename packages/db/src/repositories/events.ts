@@ -7,7 +7,9 @@ import {
   gte,
   ilike,
   inArray,
+  isNotNull,
   isNull,
+  lt,
   lte,
   or,
   sql,
@@ -265,6 +267,48 @@ export async function countExpiredContactEvents(
     );
 
   return result?.count ?? 0;
+}
+
+// ─── Retention ────────────────────────────────────────────────────────────────
+
+/** An event without an expiry is from before events had one, and is kept. */
+const expiredBefore = (now: Date) =>
+  and(isNotNull(contactEvent.expiresAt), lt(contactEvent.expiresAt, now));
+
+/** All tenants: an event's expiry is the only condition. */
+export async function countExpiredEventsAllTenants(
+  now: Date,
+  dbClient: DbClient = db
+): Promise<number> {
+  // biome-ignore lint/plugin: an event's expiry is the only condition.
+  const [row] = await dbClient
+    .select({ n: count() })
+    .from(contactEvent)
+    .where(expiredBefore(now));
+  return row?.n ?? 0;
+}
+
+/**
+ * All tenants: an event's expiry is the only condition. Deletes up to `limit`
+ * events that expired before `now`, and returns how many it found.
+ */
+export async function deleteExpiredEventsAllTenants(
+  now: Date,
+  limit: number,
+  dbClient: DbClient = db
+): Promise<number> {
+  // biome-ignore lint/plugin: an event's expiry is the only condition.
+  const expired = await dbClient
+    .select({ id: contactEvent.id })
+    .from(contactEvent)
+    .where(expiredBefore(now))
+    .limit(limit);
+  if (expired.length === 0) return 0;
+
+  const ids = expired.map((row) => row.id);
+  // biome-ignore lint/plugin: the ids are of the expired events found above, and an event's expiry is the only condition.
+  await dbClient.delete(contactEvent).where(inArray(contactEvent.id, ids));
+  return ids.length;
 }
 
 // ─── Analytics Queries ────────────────────────────────────────────────────────

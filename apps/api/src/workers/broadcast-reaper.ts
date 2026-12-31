@@ -46,13 +46,12 @@ import {
   wrapHandler,
 } from "@sentry/aws-serverless";
 import {
-  batchSend,
   closeDbConnection,
   db,
+  listStalledBroadcastsAllTenants,
   recordBroadcastReap,
 } from "@wraps/db";
 import type { Handler } from "aws-lambda";
-import { and, eq, isNotNull, isNull, lt, or, sql } from "drizzle-orm";
 import { awsDefaults } from "../lib/aws-defaults";
 import { flushLogger, log } from "../lib/logger";
 import type { BatchJob } from "../services/queue";
@@ -104,67 +103,10 @@ export async function runBroadcastReaper(
 ): Promise<{ reaped: number; skipped: number }> {
   log.info("broadcast.reaper.start");
 
-  // Two different staleness questions, because a paused batch and a sending
-  // batch advance on completely different clocks:
-  //
-  //   not paused — a healthy chain lands a chunk every few seconds, so
-  //     lastChunkAt older than 30 minutes means the chain is gone.
-  //
-  //   paused — lastChunkAt is stale BY DESIGN (the pause path returns before
-  //     the progress write, and the quota-stuck alert reads that staleness as
-  //     its signal), so judging a paused batch by it would reap every healthy
-  //     quota pause. pausedAt is the pause loop's own heartbeat, rewritten on
-  //     each 900s cycle; older than 45 minutes means three cycles were missed
-  //     and the re-enqueued message is gone. This case is the one that matters
-  //     for a send larger than the daily quota, which spends most of its life
-  //     paused — exactly the window nothing used to be able to recover.
-  //
-  // A paused batch with pausedAt NULL was paused by a build predating the
-  // column. Skipped rather than reaped: it may well be a live chain, and
-  // double-enqueueing one is worse than waiting for its next cycle to stamp
-  // the heartbeat.
-  //
-  // All tenants: a stalled broadcast is revived whoever owns it.
-  // baseline:allow-unscoped — privileged system Lambda; sweeps all orgs by design
-  // biome-ignore lint/plugin: privileged system Lambda; sweeps all orgs by design (see baseline:allow-unscoped above)
-  const candidates = await dbClient
-    .select({
-      id: batchSend.id,
-      organizationId: batchSend.organizationId,
-      tenantId: batchSend.tenantId,
-      awsAccountId: batchSend.awsAccountId,
-      channel: batchSend.channel,
-      lastChunkIndex: batchSend.lastChunkIndex,
-      lastCursor: batchSend.lastCursor,
-      processedRecipients: batchSend.processedRecipients,
-      totalRecipients: batchSend.totalRecipients,
-      errorDetails: batchSend.errorDetails,
-      pausedReason: batchSend.pausedReason,
-    })
-    .from(batchSend)
-    .where(
-      and(
-        eq(batchSend.status, "processing"),
-        or(
-          and(
-            isNull(batchSend.pausedReason),
-            // lastChunkAt is only written after a chunk lands, so a batch that
-            // died on its very first chunk has none — fall back to startedAt,
-            // then createdAt (NOT NULL in the schema, so this always resolves).
-            lt(
-              sql`COALESCE(${batchSend.lastChunkAt}, ${batchSend.startedAt}, ${batchSend.createdAt})`,
-              sql`NOW() - INTERVAL '30 minutes'`
-            )
-          ),
-          and(
-            isNotNull(batchSend.pausedReason),
-            isNotNull(batchSend.pausedAt),
-            lt(batchSend.pausedAt, sql`NOW() - INTERVAL '45 minutes'`)
-          )
-        )
-      )
-    )
-    .limit(MAX_REAPS_PER_RUN);
+  const candidates = await listStalledBroadcastsAllTenants(
+    MAX_REAPS_PER_RUN,
+    dbClient
+  );
 
   if (candidates.length === MAX_REAPS_PER_RUN) {
     log.warn("broadcast.reaper.hit_limit", { limit: MAX_REAPS_PER_RUN });

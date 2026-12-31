@@ -61,6 +61,11 @@ vi.mock("@wraps.dev/client", () => ({
 const mockDbWhere = vi.fn(
   (): Promise<unknown[]> => Promise.resolve([{ count: 1 }])
 );
+/** For the functions of @wraps/db that count: the next result of mockDbWhere. */
+const countFromQueue = async () => {
+  const [row] = (await mockDbWhere()) as { count?: number }[];
+  return row?.count ?? 0;
+};
 // The contact lookups narrow with .limit(1); the count queries await where()
 // directly. Both resolve to whatever mockDbWhere returns next.
 const whereWithLimit = vi.fn(() => {
@@ -114,14 +119,14 @@ vi.mock("@wraps/db", () => ({
   claimFirstEmailMilestone: vi.fn(() =>
     Promise.resolve(mockClaimResult().length > 0)
   ),
+  countContactsAllTenants: vi.fn(() => countFromQueue()),
+  countStartedBroadcastsAllTenants: vi.fn(() => countFromQueue()),
+  countWorkflowsAllTenants: vi.fn(() => countFromQueue()),
   awsAccount: { organizationId: "organizationId", isVerified: "isVerified" },
-  contact: { organizationId: "organizationId" },
   template: { organizationId: "organizationId" },
-  batchSend: { organizationId: "organizationId", status: "status" },
   apiKey: { organizationId: "organizationId" },
   messageSend: { organizationId: "organizationId", status: "status" },
   invitation: { organizationId: "organizationId", status: "status" },
-  workflow: { organizationId: "organizationId" },
   organizationExtension: { organizationId: "organizationId" },
 }));
 

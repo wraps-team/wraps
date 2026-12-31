@@ -6,8 +6,10 @@ import {
   eq,
   gt,
   inArray,
+  isNotNull,
   isNull,
   like,
+  lt,
   notInArray,
   sql,
 } from "drizzle-orm";
@@ -835,6 +837,65 @@ export async function finishExecution(
       )
     );
   return execution.workflowId;
+}
+
+/**
+ * All tenants: a stuck execution is failed whoever its contact belongs to. Lists
+ * the paused ones whose next step was due more than 30 minutes ago, at most
+ * `limit`, in no order.
+ */
+export async function listStuckPausedExecutionsAllTenants(
+  limit: number,
+  dbClient: DbClient = db
+) {
+  // biome-ignore lint/plugin: a stuck execution is failed whoever its contact belongs to.
+  return dbClient
+    .select({
+      id: workflowExecution.id,
+      organizationId: workflowExecution.organizationId,
+      currentStepId: workflowExecution.currentStepId,
+      nextStepScheduledAt: workflowExecution.nextStepScheduledAt,
+    })
+    .from(workflowExecution)
+    .where(
+      and(
+        eq(workflowExecution.status, "paused"),
+        isNotNull(workflowExecution.nextStepScheduledAt),
+        lt(
+          workflowExecution.nextStepScheduledAt,
+          sql`NOW() - INTERVAL '30 minutes'`
+        )
+      )
+    )
+    .limit(limit);
+}
+
+/**
+ * All tenants: a stuck execution is failed whoever its contact belongs to. Lists
+ * the waiting ones whose wait timed out more than 5 minutes ago, at most `limit`,
+ * in no order.
+ */
+export async function listExpiredWaitingExecutionsAllTenants(
+  limit: number,
+  dbClient: DbClient = db
+) {
+  // biome-ignore lint/plugin: a stuck execution is failed whoever its contact belongs to.
+  return dbClient
+    .select({
+      id: workflowExecution.id,
+      organizationId: workflowExecution.organizationId,
+      currentStepId: workflowExecution.currentStepId,
+      waitTimeoutAt: workflowExecution.waitTimeoutAt,
+    })
+    .from(workflowExecution)
+    .where(
+      and(
+        eq(workflowExecution.status, "waiting"),
+        isNotNull(workflowExecution.waitTimeoutAt),
+        lt(workflowExecution.waitTimeoutAt, sql`NOW() - INTERVAL '5 minutes'`)
+      )
+    )
+    .limit(limit);
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
