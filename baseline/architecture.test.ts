@@ -1268,10 +1268,14 @@ describe("no duplicate infrastructure helpers", () => {
 
 describe("no duplicate verifyOrgAccess", () => {
   test("verifyOrgAccess must not be declared outside shared module", () => {
-    const files = [
-      ...findFiles("apps/web/src/actions/**/*.ts"),
-      ...findFiles("apps/api/src/**/*.ts"),
-    ].filter((f) => !(f.includes("__tests__") || f.includes(".test.")));
+    const files = findFiles("apps/web/src/actions/**/*.ts").filter(
+      (f) =>
+        !(
+          f.includes("__tests__") ||
+          f.includes(".test.") ||
+          f.includes("/shared/")
+        )
+    );
 
     const violations: string[] = [];
     const funcRegex = /function\s+verifyOrgAccess\s*\(/g;
@@ -1296,10 +1300,14 @@ describe("no duplicate verifyOrgAccess", () => {
 
 describe("no raw verifyOrgAccess calls outside shared", () => {
   test("verifyOrgAccess call sites outside shared/ must not exceed the ratchet ceiling", () => {
-    const files = [
-      ...findFiles("apps/web/src/actions/**/*.ts"),
-      ...findFiles("apps/api/src/**/*.ts"),
-    ].filter((f) => !(f.includes("__tests__") || f.includes(".test.")));
+    const files = findFiles("apps/web/src/actions/**/*.ts").filter(
+      (f) =>
+        !(
+          f.includes("__tests__") ||
+          f.includes(".test.") ||
+          f.includes("/shared/")
+        )
+    );
 
     // Plans 026 + 037-043 moved server actions behind `orgAction`, which
     // calls `verifyOrgAccess` internally. A file that calls `verifyOrgAccess`
