@@ -55,7 +55,7 @@ export const CONCURRENT_INDEXES: ConcurrentIndex[] = [
   {
     name: "contact_org_id_idx",
     purpose:
-      "Broadcast chunking: getContactsChunk pages with `organization_id = ? AND id > ? ORDER BY id`. Without it Postgres falls back to a contact_pkey scan filtered by org, reading other tenants' rows on every one of ~16k chunk queries in a large send.",
+      "Broadcast chunking: listAudienceChunk pages with `organization_id = ? AND id > ? ORDER BY id`. Without it Postgres falls back to a contact_pkey scan filtered by org, reading other tenants' rows on every one of ~16k chunk queries in a large send.",
     ddl: 'CREATE INDEX CONCURRENTLY IF NOT EXISTS "contact_org_id_idx" ON "contact" ("organization_id", "id")',
   },
   {

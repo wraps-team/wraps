@@ -409,6 +409,7 @@ describe("getContactsChunk bound by createdBefore", () => {
     // Sanity: the pre-existing second contact IS still reachable, so the
     // bound isn't accidentally excluding everything.
     expect(chunk1Ids).toContain(idA === cursor.id ? idB : idA);
+    expect(chunk1Ids).not.toContain(cursor.id);
   });
 });
 
