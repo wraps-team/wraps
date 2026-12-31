@@ -4,9 +4,10 @@ import { toPlainText } from "@react-email/render";
 import { auth } from "@wraps/auth";
 import {
   awsAccount,
-  contact,
   db,
+  findContactByEmailHash,
   organizationExtension,
+  ownScope,
   template,
 } from "@wraps/db";
 import { resolveConfigurationSetName, sendEmail } from "@wraps/email-send";
@@ -180,13 +181,10 @@ export async function POST(request: Request, context: RouteContext) {
         .update(recipientEmail.toLowerCase().trim())
         .digest("hex");
 
-      const contactRecord = await db.query.contact.findFirst({
-        where: and(
-          eq(contact.organizationId, orgId),
-          eq(contact.emailHash, emailHash)
-        ),
-        columns: { id: true },
-      });
+      const contactRecord = await findContactByEmailHash(
+        emailHash,
+        ownScope(orgId)
+      );
 
       if (!contactRecord) {
         return null;
