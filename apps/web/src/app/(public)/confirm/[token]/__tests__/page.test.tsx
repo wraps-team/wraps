@@ -5,6 +5,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import {
   createPublicPageFixture,
   NOT_FOUND,
+  type OrganizationWithTenants,
 } from "@/app/(public)/__tests__/public-page-fixture";
 import ConfirmPage, { generateMetadata } from "../page";
 
@@ -23,15 +24,23 @@ const fixture = createPublicPageFixture();
 let orgId: string;
 let otherOrgId: string;
 
-const propsFor = async (contactId: string, topicId: string) => ({
+const propsFor = async (
+  contactId: string,
+  topicId: string,
+  organizationId = orgId
+) => ({
   params: Promise.resolve({
-    token: await generateConfirmationToken(contactId, orgId, topicId),
+    token: await generateConfirmationToken(contactId, organizationId, topicId),
   }),
 });
 
-async function renderPage(contactId: string, topicId: string) {
+async function renderPage(
+  contactId: string,
+  topicId: string,
+  organizationId = orgId
+) {
   return renderToStaticMarkup(
-    await ConfirmPage(await propsFor(contactId, topicId))
+    await ConfirmPage(await propsFor(contactId, topicId, organizationId))
   );
 }
 
@@ -122,6 +131,69 @@ describe("the confirm page of an organization's own contact", () => {
       await generateMetadata(await propsFor(contactId, "no-such-topic"))
     ).toEqual(PLAIN_METADATA);
   });
+
+  it("has the plain title when the contact is gone", async () => {
+    expect(
+      await generateMetadata(await propsFor("no-such-contact", news.id))
+    ).toEqual(PLAIN_METADATA);
+  });
+});
+
+describe("the confirm page in an organization with tenants", () => {
+  let shared: OrganizationWithTenants;
+  let organizationId: string;
+  let contactId: string;
+
+  beforeAll(async () => {
+    shared = await fixture.organizationWithTenants();
+    organizationId = shared.own.scope.organizationId;
+    contactId = await fixture.contact(shared.a.scope, "a", {
+      email: "reader@example.com",
+    });
+  });
+
+  it("shows the tenant's topic and names it in the title", async () => {
+    const { topic } = shared.a;
+    await fixture.link(contactId, topic.id, { status: "pending" });
+
+    const html = await renderPage(contactId, topic.id, organizationId);
+
+    expect(html).toContain(topic.name);
+    expect(html).toContain(CONFIRM_BUTTON);
+    expect(
+      await generateMetadata(
+        await propsFor(contactId, topic.id, organizationId)
+      )
+    ).toMatchObject({ title: `Confirm Subscription - ${topic.name}` });
+  });
+
+  it("says that a confirmed subscription is already there", async () => {
+    const topic = await fixture.topic(shared.a.scope, "a-confirmed");
+    await fixture.link(contactId, topic.id, {
+      status: "subscribed",
+      confirmedAt: new Date(),
+    });
+
+    expect(await renderPage(contactId, topic.id, organizationId)).toContain(
+      "Already Subscribed"
+    );
+  });
+
+  it.each(["own", "b"] as const)(
+    "answers 404 with the plain title for a topic of another scope (%s)",
+    async (other) => {
+      const { topic } = shared[other];
+
+      await expect(
+        renderPage(contactId, topic.id, organizationId)
+      ).rejects.toMatchObject(NOT_FOUND);
+      expect(
+        await generateMetadata(
+          await propsFor(contactId, topic.id, organizationId)
+        )
+      ).toEqual(PLAIN_METADATA);
+    }
+  );
 });
 
 describe("the confirm page with a token that isn't valid", () => {

@@ -4,7 +4,9 @@ import {
   contactTopic,
   db,
   organization,
+  ownScope,
   type TenantScope,
+  tenant,
   topic,
 } from "@wraps/db";
 import { inArray } from "drizzle-orm";
@@ -26,7 +28,7 @@ export function createPublicPageFixture() {
   const run = crypto.randomUUID().slice(0, 8);
   const organizationIds: string[] = [];
 
-  return {
+  const fixture = {
     async organization(label: string) {
       const id = `public-pages-${label}-${run}`;
       const name = `${label} Org ${run}`;
@@ -38,6 +40,14 @@ export function createPublicPageFixture() {
       });
       organizationIds.push(id);
       return { id, name };
+    },
+
+    async tenant(organizationId: string, label: string): Promise<TenantScope> {
+      const tenantId = `tenant-${label}-${run}`;
+      await db
+        .insert(tenant)
+        .values({ id: tenantId, organizationId, name: label });
+      return { organizationId, tenantId };
     },
 
     async contact(scope: TenantScope, label: string, values: ContactValues) {
@@ -85,6 +95,26 @@ export function createPublicPageFixture() {
       });
     },
 
+    /**
+     * An organization with two tenants. The organization itself and each tenant
+     * have one public topic.
+     */
+    async organizationWithTenants() {
+      const org = await fixture.organization("shared");
+      const own = ownScope(org.id);
+      const a = await fixture.tenant(org.id, "a");
+      const b = await fixture.tenant(org.id, "b");
+      const doubleOptIn = { doubleOptIn: true };
+      return {
+        own: {
+          scope: own,
+          topic: await fixture.topic(own, "own", doubleOptIn),
+        },
+        a: { scope: a, topic: await fixture.topic(a, "tenant-a", doubleOptIn) },
+        b: { scope: b, topic: await fixture.topic(b, "tenant-b", doubleOptIn) },
+      };
+    },
+
     /** Everything else is deleted with its organization. */
     async cleanup() {
       await db
@@ -92,7 +122,14 @@ export function createPublicPageFixture() {
         .where(inArray(organization.id, organizationIds));
     },
   };
+  return fixture;
 }
+
+export type OrganizationWithTenants = Awaited<
+  ReturnType<
+    ReturnType<typeof createPublicPageFixture>["organizationWithTenants"]
+  >
+>;
 
 /** What `notFound()` throws. */
 export const NOT_FOUND = { digest: "NEXT_HTTP_ERROR_FALLBACK;404" };

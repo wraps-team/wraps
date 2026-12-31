@@ -4,6 +4,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import {
   createPublicPageFixture,
   NOT_FOUND,
+  type OrganizationWithTenants,
 } from "@/app/(public)/__tests__/public-page-fixture";
 import { generateUnsubscribeToken } from "@/lib/unsubscribe-token";
 import PreferencesPage, { generateMetadata } from "../page";
@@ -145,6 +146,59 @@ describe("the preference page of an organization's own contact", () => {
     ).toEqual({
       title: `Email Preferences - ${org.name}`,
       description: "Manage your email subscription preferences",
+    });
+  });
+});
+
+describe("the preference page in an organization with tenants", () => {
+  let shared: OrganizationWithTenants;
+
+  beforeAll(async () => {
+    shared = await fixture.organizationWithTenants();
+  });
+
+  /** The state of each scope's topic on the page of `contactId`. */
+  async function topicsOnPage(contactId: string) {
+    const { own, a, b } = shared;
+    const html = await renderPage(contactId, own.scope.organizationId);
+    return {
+      own: checkbox(html, own.topic.name),
+      a: checkbox(html, a.topic.name),
+      b: checkbox(html, b.topic.name),
+    };
+  }
+
+  it.each([
+    { status: "subscribed", shown: "ticked" },
+    { status: "pending", shown: "pending" },
+  ])(
+    "lists only the tenant's topic, $shown when it is $status",
+    async ({ status, shown }) => {
+      const { a } = shared;
+      const contactId = await fixture.contact(a.scope, `a-${status}`, {
+        email: "reader@example.com",
+      });
+      await fixture.link(contactId, a.topic.id, { status });
+
+      expect(await topicsOnPage(contactId)).toEqual({
+        own: "not shown",
+        a: shown,
+        b: "not shown",
+      });
+    }
+  );
+
+  it("lists only the organization's own topic for its own contact", async () => {
+    const { own } = shared;
+    const contactId = await fixture.contact(own.scope, "own", {
+      email: "reader@example.com",
+    });
+    await fixture.link(contactId, own.topic.id, { status: "subscribed" });
+
+    expect(await topicsOnPage(contactId)).toEqual({
+      own: "ticked",
+      a: "not shown",
+      b: "not shown",
     });
   });
 });

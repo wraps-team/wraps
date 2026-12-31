@@ -18,6 +18,10 @@ import {
   it,
   vi,
 } from "vitest";
+import {
+  createPublicPageFixture,
+  type OrganizationWithTenants,
+} from "@/app/(public)/__tests__/public-page-fixture";
 import { confirmSubscription } from "../actions";
 
 // Mock next/cache
@@ -375,5 +379,83 @@ describe("confirmSubscription", () => {
       .limit(1);
 
     expect(subscription.unsubscribedAt).toBeNull();
+  });
+});
+
+describe("confirmSubscription in an organization with tenants", () => {
+  const fixture = createPublicPageFixture();
+  let shared: OrganizationWithTenants;
+
+  beforeAll(async () => {
+    shared = await fixture.organizationWithTenants();
+  });
+
+  afterAll(() => fixture.cleanup());
+
+  const confirm = async (contactId: string, topicId: string) =>
+    confirmSubscription(
+      await generateConfirmationToken(
+        contactId,
+        shared.own.scope.organizationId,
+        topicId
+      )
+    );
+
+  const linksOf = (contactId: string) =>
+    db.select().from(contactTopic).where(eq(contactTopic.contactId, contactId));
+
+  it("confirms a pending subscription to the tenant's topic", async () => {
+    const { a } = shared;
+    const contactId = await fixture.contact(a.scope, "pending", {
+      email: "reader@example.com",
+    });
+    await fixture.link(contactId, a.topic.id, { status: "pending" });
+
+    expect(await confirm(contactId, a.topic.id)).toEqual({ success: true });
+
+    expect(await linksOf(contactId)).toEqual([
+      expect.objectContaining({
+        topicId: a.topic.id,
+        status: "subscribed",
+        subscribedAt: expect.any(Date),
+        confirmedAt: expect.any(Date),
+      }),
+    ]);
+  });
+
+  it.each(["own", "b"] as const)(
+    "refuses a topic of another scope (%s) and writes nothing",
+    async (other) => {
+      const contactId = await fixture.contact(shared.a.scope, `to-${other}`, {
+        email: "reader@example.com",
+      });
+
+      expect(await confirm(contactId, shared[other].topic.id)).toEqual({
+        success: false,
+        error: "Topic not found",
+      });
+
+      expect(await linksOf(contactId)).toEqual([]);
+    }
+  );
+
+  it("refuses to subscribe a contact that left the topic", async () => {
+    const { a } = shared;
+    const contactId = await fixture.contact(a.scope, "left", {
+      email: "reader@example.com",
+    });
+    await fixture.link(contactId, a.topic.id, {
+      status: "unsubscribed",
+      unsubscribedAt: new Date("2026-01-02T03:04:05.678Z"),
+    });
+    const before = await linksOf(contactId);
+
+    expect(await confirm(contactId, a.topic.id)).toEqual({
+      success: false,
+      error:
+        "This contact has unsubscribed and cannot be re-subscribed via confirmation link",
+    });
+
+    expect(await linksOf(contactId)).toEqual(before);
   });
 });
