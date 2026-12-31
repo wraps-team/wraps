@@ -3,7 +3,13 @@ import { existsSync, globSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import ts from "typescript";
 import { describe, expect, test } from "vitest";
-import { child, global, orgScoped } from "./org-tables";
+import {
+  child,
+  global,
+  orgScoped,
+  tenantOwned,
+  throughTenantRow,
+} from "./org-tables";
 
 const ROOT = resolve(import.meta.dirname, "..");
 
@@ -202,6 +208,32 @@ describe("organization table list", () => {
   test("each child's parent is an org-scoped table", () => {
     const wrong = Object.entries(child).filter(
       ([, parent]) => !ORG_SCOPED_TABLES.has(parent)
+    );
+    expect(wrong).toEqual([]);
+  });
+
+  test("tenantOwned is the tables with a tenantId column", async () => {
+    const tables = await loadSchemaTables();
+    const withColumn = [...tables]
+      .filter(([, columns]) => columns.includes("tenantId"))
+      .map(([name]) => name);
+    expect(
+      [...tenantOwned].sort(),
+      "Add the table to tenantOwned in baseline/org-tables.ts, or remove it."
+    ).toEqual(withColumn.sort());
+  });
+
+  test("throughTenantRow lists tables without a tenantId column, each under a tenant table", async () => {
+    const tables = await loadSchemaTables();
+    const tenantTables = new Set<string>([
+      ...tenantOwned,
+      ...Object.keys(throughTenantRow),
+    ]);
+    const wrong = Object.entries(throughTenantRow).filter(
+      ([name, parent]) =>
+        !tables.has(name) ||
+        tables.get(name)?.includes("tenantId") ||
+        !tenantTables.has(parent)
     );
     expect(wrong).toEqual([]);
   });
@@ -480,6 +512,260 @@ describe("queries without a WHERE", () => {
     expect(allowed, "Remove these entries from NO_WHERE_EXCEPTIONS.").toEqual(
       []
     );
+  });
+});
+
+// ─────────────────────────────────────────────────────────
+// Direct queries on tenant tables
+// ─────────────────────────────────────────────────────────
+
+// Outside packages/db, a tenant table is reached through a function in
+// packages/db/src/repositories that takes a TenantScope. A file in
+// DIRECT_QUERY_FILES still queries one directly. Each change that moves queries
+// lowers a number or removes an entry. This test fails when a file has more
+// direct queries than its number, and also when it has fewer, so the list
+// can only shrink.
+//
+// Not counted: a query whose table is chosen at run time, as in
+// `db.select().from(table)` in apps/api/src/lib/activation-tracking.ts.
+
+const TENANT_TABLES = new Set<string>([
+  ...tenantOwned,
+  ...Object.keys(throughTenantRow),
+]);
+
+/** File → number of direct queries on a tenant table that it still has. */
+const DIRECT_QUERY_FILES: Record<string, number> = {
+  "apps/api/src/(ee)/lib/workflow-limit.ts": 2,
+  "apps/api/src/(ee)/services/workflow-scheduler.ts": 1,
+  "apps/api/src/(ee)/workers/workflow-reaper.ts": 2,
+  "apps/api/src/services/contact-limits.ts": 1,
+  "apps/api/src/workers/broadcast-reaper.ts": 1,
+  "apps/api/src/workers/message-send-cleanup.ts": 3,
+  "apps/web/src/actions/(ee)/workflow-readiness.ts": 1,
+  "apps/web/src/actions/(ee)/workflows.ts": 25,
+  "apps/web/src/actions/address-detail.ts": 1,
+  "apps/web/src/actions/contacts-analytics.ts": 12,
+  "apps/web/src/actions/contacts-topics.ts": 3,
+  "apps/web/src/actions/export.ts": 3,
+  "apps/web/src/actions/import-contacts.ts": 5,
+  "apps/web/src/actions/members.ts": 1,
+  "apps/web/src/actions/search.ts": 5,
+  "apps/web/src/actions/segments.ts": 3,
+  "apps/web/src/actions/topics.ts": 12,
+  "apps/web/src/app/(dashboard)/[orgSlug]/(ee)/automations/[workflowId]/page.tsx": 2,
+  "apps/web/src/app/(dashboard)/[orgSlug]/page.tsx": 3,
+  "apps/web/src/app/(dashboard)/[orgSlug]/topics/actions.ts": 1,
+  "apps/web/src/app/api/[orgSlug]/(ee)/workflows/ai/generate/route.ts": 3,
+  "apps/web/src/app/api/[orgSlug]/emails/templates/[id]/send-test/route.ts": 1,
+  "apps/web/src/app/api/[orgSlug]/emails/templates/route.ts": 2,
+  "apps/web/src/lib/activation-tracking.ts": 3,
+  "apps/web/src/lib/plan-limits/index.ts": 2,
+  "apps/web/src/lib/setup-status.ts": 3,
+};
+
+const DIRECT_QUERY_METHODS = new Set([
+  "from",
+  "update",
+  "insert",
+  "delete",
+  "innerJoin",
+  "leftJoin",
+  "rightJoin",
+  "fullJoin",
+  "crossJoin",
+  "$count",
+]);
+
+// A file without one of these can't hold a direct query, so it isn't parsed.
+const DIRECT_QUERY_HINT =
+  /\.(?:from|update|insert|delete|innerJoin|leftJoin|rightJoin|fullJoin|crossJoin|\$count)\(|\.query\b/;
+
+type DirectQuery = { table: string; line: number };
+
+/**
+ * Calls of `from`, `update`, `insert`, `delete`, `$count` or a join whose first
+ * argument is an imported tenant table (or `<namespace>.<table>` for `import * as
+ * <namespace>`), and `<anything>.query.<table>.findFirst` or `.findMany`. The
+ * second form needs no import, so it is matched by the property names alone.
+ */
+function findDirectQueries(file: string, content: string): DirectQuery[] {
+  const source = ts.createSourceFile(
+    file,
+    content,
+    ts.ScriptTarget.Latest,
+    true
+  );
+  const tables = importedTables(source);
+  const namespaces = new Set<string>();
+  for (const statement of source.statements) {
+    const bindings = ts.isImportDeclaration(statement)
+      ? statement.importClause?.namedBindings
+      : undefined;
+    if (bindings && ts.isNamespaceImport(bindings)) {
+      namespaces.add(bindings.name.text);
+    }
+  }
+  const tableOf = (argument: ts.Expression | undefined) => {
+    if (argument && ts.isIdentifier(argument)) {
+      return tables.get(argument.text);
+    }
+    if (
+      argument &&
+      ts.isPropertyAccessExpression(argument) &&
+      ts.isIdentifier(argument.expression) &&
+      namespaces.has(argument.expression.text)
+    ) {
+      return argument.name.text;
+    }
+  };
+  const queries: DirectQuery[] = [];
+  const add = (at: ts.Node, table: string) =>
+    queries.push({
+      table,
+      line: source.getLineAndCharacterOfPosition(at.getStart(source)).line + 1,
+    });
+
+  const visit = (node: ts.Node) => {
+    if (
+      ts.isCallExpression(node) &&
+      ts.isPropertyAccessExpression(node.expression) &&
+      DIRECT_QUERY_METHODS.has(node.expression.name.text)
+    ) {
+      const table = tableOf(node.arguments[0]);
+      if (table && TENANT_TABLES.has(table)) {
+        add(node.expression.name, table);
+      }
+    }
+    if (
+      ts.isPropertyAccessExpression(node) &&
+      ts.isPropertyAccessExpression(node.expression) &&
+      node.expression.name.text === "query" &&
+      TENANT_TABLES.has(node.name.text) &&
+      ts.isPropertyAccessExpression(node.parent) &&
+      ["findFirst", "findMany"].includes(node.parent.name.text)
+    ) {
+      add(node.name, node.name.text);
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(source);
+  return queries;
+}
+
+describe("direct queries on tenant tables", () => {
+  const find = (
+    body: string,
+    imports = 'import { contact, contact as people, contactTopic, topic, user } from "@wraps/db";\n'
+  ) => findDirectQueries("sample.ts", imports + body).map(({ table }) => table);
+
+  test.each([
+    ["select", "await db.select().from(contact).where(x);", ["contact"]],
+    ["renamed import", "await db.select().from(people);", ["contact"]],
+    [
+      "dynamic import",
+      'const { topic: topics } = await import("@wraps/db"); await db.delete(topics);',
+      ["topic"],
+    ],
+    ["insert", "await db.insert(contactTopic).values(row);", ["contactTopic"]],
+    [
+      "join",
+      "await db.select().from(user).innerJoin(contact, on);",
+      ["contact"],
+    ],
+    [
+      "two queries in one statement",
+      "await db.select().from(contact).leftJoin(topic, on);",
+      ["topic", "contact"],
+    ],
+    ["db.query", "await db.query.contact.findFirst({ where });", ["contact"]],
+    ["$count", "await db.$count(contact, x);", ["contact"]],
+  ])("finds: %s", (_name, body, tables) => {
+    expect(find(body)).toEqual(tables);
+  });
+
+  test("finds a table of a namespace import", () => {
+    const imports = 'import * as schema from "@wraps/db";\n';
+    expect(find("await db.select().from(schema.contact);", imports)).toEqual([
+      "contact",
+    ]);
+    expect(find("await db.$count(schema.topic, x);", imports)).toEqual([
+      "topic",
+    ]);
+  });
+
+  test("finds db.query in a file that imports no table", () => {
+    expect(find("await tx.query.workflow.findMany();", "")).toEqual([
+      "workflow",
+    ]);
+  });
+
+  test.each([
+    ["another table", "await db.select().from(user);"],
+    ["a repository call", "await listContacts(scope, { limit: 10 });"],
+    ["a string", 'const sql = "select * from contact"; log("from(contact)");'],
+    ["a request parameter", "const id = ctx.query.topic;"],
+    [
+      "a property of something that isn't an import",
+      "seen.delete(row.contact);",
+    ],
+  ])("allows: %s", (_name, body) => {
+    expect(find(body)).toEqual([]);
+  });
+
+  test("allows Map and Array calls that name a table when nothing is imported", () => {
+    expect(find("seen.delete(topic); Array.from(segment);", "")).toEqual([]);
+  });
+
+  test("DIRECT_QUERY_FILES lists the files that still have direct queries, with their numbers", () => {
+    const files = findFiles("{apps,packages}/*/src/**/*.{ts,tsx}").filter(
+      (f) =>
+        !(
+          f.startsWith("packages/db/") ||
+          f.includes("__tests__") ||
+          f.includes(".test.")
+        )
+    );
+    expect(files.length).toBeGreaterThan(0);
+
+    const counts = new Map<string, DirectQuery[]>();
+    for (const file of files) {
+      const content = readFile(file);
+      if (!DIRECT_QUERY_HINT.test(content)) {
+        continue;
+      }
+      const queries = findDirectQueries(file, content);
+      if (queries.length > 0) {
+        counts.set(file, queries);
+      }
+    }
+
+    const problems: string[] = [];
+    for (const [file, queries] of [...counts].sort()) {
+      const listed = DIRECT_QUERY_FILES[file] ?? 0;
+      const where = queries
+        .map((q) => `${q.table} at line ${q.line}`)
+        .join(", ");
+      if (queries.length > listed) {
+        problems.push(
+          `${file} has ${queries.length} direct queries on tenant tables (${where}), and DIRECT_QUERY_FILES in baseline/architecture.test.ts allows ${listed}. Query the table through a function in packages/db/src/repositories (packages/db/CLAUDE.md, rule 3). If you only moved this file, move its entry.`
+        );
+      } else if (queries.length < listed) {
+        problems.push(
+          `${file} has ${queries.length} direct queries on tenant tables, and DIRECT_QUERY_FILES in baseline/architecture.test.ts says ${listed}. Change the number to ${queries.length}.`
+        );
+      }
+    }
+    for (const file of Object.keys(DIRECT_QUERY_FILES)) {
+      if (!counts.has(file)) {
+        problems.push(
+          existsSync(resolve(ROOT, file))
+            ? `${file} has no direct queries. Remove its entry from DIRECT_QUERY_FILES in baseline/architecture.test.ts.`
+            : `${file} doesn't exist. Remove its entry from DIRECT_QUERY_FILES in baseline/architecture.test.ts.`
+        );
+      }
+    }
+    expect(problems, problems.join("\n")).toEqual([]);
   });
 });
 
