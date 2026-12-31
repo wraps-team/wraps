@@ -293,7 +293,7 @@ export const webhooksRoutes = new Elysia({ prefix: "/webhooks" }).post(
             .returning({ id: messageSend.id });
 
         // Bounce / Complaint / Suppressed / Delivery on an SDK send also update
-        // the matching contact in this org (by address), in the same
+        // the organization's own contact with this address, in the same
         // transaction as the row insert so a failure rolls both back and the
         // EventBridge retry re-materializes. No contact: nothing to apply.
         let contactId: string | null = null;
@@ -426,8 +426,8 @@ export const webhooksRoutes = new Elysia({ prefix: "/webhooks" }).post(
 
     let message: MessageRecord = { ...foundMessage, singleRecipient };
 
-    // SDK sends (transactional rows with no contact) are linked to the contact
-    // in the same org by recipient address; in memory only, never persisted.
+    // SDK sends (transactional rows with no contact) are linked to the
+    // organization's own contact by recipient address; in memory only, never persisted.
     if (
       singleRecipient &&
       !message.contactId &&

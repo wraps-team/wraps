@@ -1259,7 +1259,7 @@ export const contactsRoutes = createAuthenticatedRoutes("/v1/contacts")
         fieldsById.set(item.contactId, fields);
       }
 
-      // Ids outside the caller's org are dropped by the emitter.
+      // Ids outside the organization's own contacts are dropped by the emitter.
       const { contactsFound } = await emitContactsUpdated(
         ownScope(authContext.organizationId),
         [...fieldsById].map(([contactId, fields]) => ({

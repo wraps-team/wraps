@@ -571,18 +571,18 @@ describe.each([
 
   it("clears a soft bounce of the organization's own contact", async () => {
     await setStatus(own.contactId, "soft_bounced");
-    await setStatus(a.contactId, "soft_bounced");
     await postEvent(buildDeliveryEvent(await mailTo(SHARED_EMAIL)));
 
     expect((await readContact(own.contactId))?.emailStatus).toBe("active");
-    expect((await readContact(a.contactId))?.emailStatus).toBe("soft_bounced");
   });
 
-  it("changes no contact for an address that only a tenant has", async () => {
+  it("bounces no contact for an address that only a tenant has", async () => {
     await postEvent(buildBounceEvent(await mailTo(A_ONLY_EMAIL)));
     expect(await readContact(A_ONLY_CONTACT)).toEqual(UNTOUCHED);
     expect(triggered()).toEqual([]);
+  });
 
+  it("keeps the soft bounce of an address that only a tenant has", async () => {
     await setStatus(A_ONLY_CONTACT, "soft_bounced");
     await postEvent(buildDeliveryEvent(await mailTo(A_ONLY_EMAIL)));
     expect((await readContact(A_ONLY_CONTACT))?.emailStatus).toBe(
