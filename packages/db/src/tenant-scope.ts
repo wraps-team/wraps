@@ -67,11 +67,17 @@ export function inScope(
  * Pass the id instead of the column when the query is about one contact. The
  * condition then names no column of the query, so Postgres evaluates it once.
  * With the column it looks a contact up for every row, and with statistics from
- * before the table grew, each lookup read all contacts of the scope.
+ * before the table grew, each lookup read all contacts of the scope. The `case`
+ * keeps Postgres from doing that for the one lookup too: it can only use the id.
  */
 export function contactInScope(
   contactId: AnyColumn | string,
   scope: TenantScope
 ): SQL {
-  return sql`exists (select 1 from ${contact} where ${contact.id} = ${contactId} and ${inScope(contact, scope)})`;
+  const contactScope = inScope(contact, scope);
+  const condition =
+    typeof contactId === "string"
+      ? sql`case when ${contactScope} then true else false end`
+      : contactScope;
+  return sql`exists (select 1 from ${contact} where ${contact.id} = ${contactId} and ${condition})`;
 }
