@@ -30,6 +30,26 @@ export async function listTopicsWithCreator(scope: TenantScope) {
   });
 }
 
+export type PublicTopic = Pick<
+  TopicRecord,
+  "id" | "name" | "description" | "doubleOptIn"
+>;
+
+/** The scope's topics that the preference page shows, in no particular order. */
+export async function listPublicTopics(
+  scope: TenantScope
+): Promise<PublicTopic[]> {
+  return db
+    .select({
+      id: topic.id,
+      name: topic.name,
+      description: topic.description,
+      doubleOptIn: topic.doubleOptIn,
+    })
+    .from(topic)
+    .where(and(inScope(topic, scope), eq(topic.public, true)));
+}
+
 export async function findTopicWithCreator(id: string, scope: TenantScope) {
   return db.query.topic.findFirst({
     where: and(eq(topic.id, id), inScope(topic, scope)),

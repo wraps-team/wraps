@@ -649,6 +649,17 @@ const scoped: Record<string, PerScope | PerValue> = {
     read: async (scope) => ids(await topics.listTopicsWithCreator(scope)),
     returns: (own) => [own.topicId],
   },
+  listPublicTopics: {
+    read: (scope) => topics.listPublicTopics(scope),
+    returns: (own) => [
+      {
+        id: own.topicId,
+        name: own.name,
+        description: null,
+        doubleOptIn: false,
+      },
+    ],
+  },
   findTopicWithCreator: {
     call: async (row, scope) =>
       idOf(await topics.findTopicWithCreator(row.topicId, scope)),

@@ -2,17 +2,17 @@
 
 import {
   auditLog,
-  contact,
-  contactTopic,
   db,
-  eq,
   findContactWithTenant,
+  findTopic,
+  listContactTopics,
   type PreferredChannel,
-  topic,
+  type TenantScope,
+  unsubscribeContactFromEmail,
+  updateContactFields,
   updateContactTopics,
 } from "@wraps/db";
 import { determineSubscriptionStatus } from "@wraps/email";
-import { and, sql } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { auditLogEntry, getAuditContext } from "@/lib/audit";
 import { logger } from "@/lib/logger";
@@ -136,24 +136,19 @@ export async function updatePreferences(
 
     // Phone and SMS state for the consent branch below; the email is the
     // address the audit rows name.
-    const [contactRecord] = await db
-      .select({
-        email: contact.email,
-        phone: contact.phone,
-        smsStatus: contact.smsStatus,
-      })
-      .from(contact)
-      .where(
-        and(
-          eq(contact.id, contactId),
-          eq(contact.organizationId, organizationId)
-        )
-      )
-      .limit(1);
+    const contactRecord = await findContactWithTenant(
+      contactId,
+      organizationId
+    );
 
     if (!contactRecord?.email) {
       return { success: false, error: "Contact email not found" };
     }
+
+    const scope: TenantScope = {
+      organizationId,
+      tenantId: contactRecord.tenantId,
+    };
 
     // The API writes the topics, before any channel or SMS write: if it does
     // not confirm, nothing here has changed. A save that names no topic has
@@ -173,18 +168,10 @@ export async function updatePreferences(
 
     // Update preferred channel if provided
     if (preferredChannel !== undefined) {
-      await db
-        .update(contact)
-        .set({
-          preferredChannel,
-          updatedAt: new Date(),
-        })
-        .where(
-          and(
-            eq(contact.id, contactId),
-            eq(contact.organizationId, organizationId)
-          )
-        );
+      await updateContactFields(contactId, scope, {
+        preferredChannel,
+        updatedAt: new Date(),
+      });
     }
 
     // SMS consent. The client is not trusted: it decided whether to *show* the
@@ -202,19 +189,11 @@ export async function updatePreferences(
         !alreadyOptedIn &&
         (await orgCanSendSms(organizationId))
       ) {
-        await db
-          .update(contact)
-          .set({
-            smsStatus: "opted_in",
-            smsConsentedAt: now,
-            updatedAt: now,
-          })
-          .where(
-            and(
-              eq(contact.id, contactId),
-              eq(contact.organizationId, organizationId)
-            )
-          );
+        await updateContactFields(contactId, scope, {
+          smsStatus: "opted_in",
+          smsConsentedAt: now,
+          updatedAt: now,
+        });
 
         const auditCtx = await getAuditContext();
         await db.insert(auditLog).values(
@@ -235,19 +214,11 @@ export async function updatePreferences(
           })
         );
       } else if (!smsOptIn && alreadyOptedIn) {
-        await db
-          .update(contact)
-          .set({
-            smsStatus: "opted_out",
-            smsOptedOutAt: now,
-            updatedAt: now,
-          })
-          .where(
-            and(
-              eq(contact.id, contactId),
-              eq(contact.organizationId, organizationId)
-            )
-          );
+        await updateContactFields(contactId, scope, {
+          smsStatus: "opted_out",
+          smsOptedOutAt: now,
+          updatedAt: now,
+        });
 
         const auditCtx = await getAuditContext();
         await db.insert(auditLog).values(
@@ -408,25 +379,17 @@ export async function unsubscribeGlobally(
     );
 
     if (existingContact) {
+      const scope: TenantScope = {
+        organizationId,
+        tenantId: existingContact.tenantId,
+      };
       // Guarded, like the API's write: if the API did complete before the
       // call above gave up, the first emailUnsubscribedAt stays.
-      await db
-        .update(contact)
-        .set({
-          emailStatus: "unsubscribed",
-          emailUnsubscribedAt: now,
-        })
-        .where(
-          and(
-            eq(contact.id, contactId),
-            eq(contact.organizationId, organizationId),
-            sql`${contact.emailStatus} IS DISTINCT FROM 'unsubscribed'`
-          )
-        );
+      await unsubscribeContactFromEmail(contactId, scope, now);
 
       // Every subscription, pending and already unsubscribed ones too.
       await updateContactTopics(
-        { organizationId, tenantId: existingContact.tenantId },
+        scope,
         { contactIds: [contactId], topicIds: "all" },
         { status: "unsubscribed", unsubscribedAt: now }
       );
@@ -466,30 +429,22 @@ export async function resendConfirmation(
 
   try {
     // Get contact email
-    // biome-ignore lint/plugin: contactId is verified against the signed unsubscribe token's cid/oid claims above (payload.cid === contactId && payload.oid === organizationId) — token authenticity establishes both contact and org ownership.
-    const [contactRecord] = await db
-      .select({ email: contact.email })
-      .from(contact)
-      .where(eq(contact.id, contactId))
-      .limit(1);
+    const contactRecord = await findContactWithTenant(
+      contactId,
+      organizationId
+    );
 
     if (!contactRecord?.email) {
       return { success: false, error: "Contact email not found" };
     }
 
+    const scope: TenantScope = {
+      organizationId,
+      tenantId: contactRecord.tenantId,
+    };
+
     // Get topic info
-    const [topicInfo] = await db
-      .select({
-        id: topic.id,
-        name: topic.name,
-        description: topic.description,
-        doubleOptIn: topic.doubleOptIn,
-      })
-      .from(topic)
-      .where(
-        and(eq(topic.id, topicId), eq(topic.organizationId, organizationId))
-      )
-      .limit(1);
+    const topicInfo = await findTopic(topicId, scope);
 
     if (!topicInfo) {
       return { success: false, error: "Topic not found" };
@@ -500,16 +455,9 @@ export async function resendConfirmation(
     }
 
     // Check subscription status
-    const [subscription] = await db
-      .select({ status: contactTopic.status })
-      .from(contactTopic)
-      .where(
-        and(
-          eq(contactTopic.contactId, contactId),
-          eq(contactTopic.topicId, topicId)
-        )
-      )
-      .limit(1);
+    const [subscription] = await listContactTopics(contactId, scope, {
+      topicIds: [topicId],
+    });
 
     if (!subscription || subscription.status !== "pending") {
       return { success: false, error: "No pending subscription found" };

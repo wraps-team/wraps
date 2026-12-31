@@ -9,6 +9,7 @@ import {
   topic,
   user,
 } from "@wraps/db";
+import { determineSubscriptionStatus } from "@wraps/email";
 import { and, eq } from "drizzle-orm";
 import {
   afterAll,
@@ -21,6 +22,10 @@ import {
   vi,
 } from "vitest";
 
+import {
+  createPublicPageFixture,
+  type OrganizationWithTenants,
+} from "@/app/(public)/__tests__/public-page-fixture";
 import { logger } from "@/lib/logger";
 import { generateUnsubscribeToken } from "@/lib/unsubscribe-token";
 import {
@@ -1815,5 +1820,170 @@ describe("updatePreferences — SMS consent", () => {
       .limit(1);
 
     expect(row.smsStatus).toBe("pending_consent");
+  });
+});
+
+describe("the actions in an organization with tenants", () => {
+  const API_URL = "http://api.test";
+  const originalFetch = globalThis.fetch;
+  const fixture = createPublicPageFixture();
+  let shared: OrganizationWithTenants;
+  let organizationId: string;
+
+  beforeAll(async () => {
+    shared = await fixture.organizationWithTenants();
+    organizationId = shared.own.scope.organizationId;
+    await fixture.smsAccount(organizationId);
+  });
+
+  afterAll(() => fixture.cleanup());
+
+  beforeEach(() => {
+    vi.stubEnv("NEXT_PUBLIC_API_URL", API_URL);
+    vi.stubGlobal(
+      "fetch",
+      (url: string | URL | Request, options?: RequestInit) =>
+        new URL(url instanceof Request ? url.url : url).origin === API_URL
+          ? Promise.resolve(new Response("boom", { status: 500 }))
+          : originalFetch(url, options)
+    );
+    vi.mocked(determineSubscriptionStatus).mockClear();
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
+  });
+
+  async function readContact(contactId: string) {
+    const [row] = await db
+      .select()
+      .from(contact)
+      .where(eq(contact.id, contactId));
+    return row;
+  }
+
+  it("unsubscribeGlobally unsubscribes the tenant's contact when the API fails", async () => {
+    const { a } = shared;
+    const contactId = await fixture.contact(a.scope, "leaver", {
+      email: "leaver@example.com",
+      emailStatus: "active",
+    });
+    await fixture.link(contactId, a.topic.id, { status: "subscribed" });
+
+    const result = await unsubscribeGlobally(
+      await generateUnsubscribeToken(contactId, organizationId),
+      contactId,
+      organizationId
+    );
+
+    expect(result).toEqual({ success: true });
+    expect(await readContact(contactId)).toMatchObject({
+      emailStatus: "unsubscribed",
+      emailUnsubscribedAt: expect.any(Date),
+    });
+    const links = await db
+      .select({ status: contactTopic.status })
+      .from(contactTopic)
+      .where(eq(contactTopic.contactId, contactId));
+    expect(links).toEqual([{ status: "unsubscribed" }]);
+  });
+
+  it("updatePreferences changes only the contact in the link", async () => {
+    const person = {
+      email: "same-person@example.com",
+      phone: "+15550001234",
+      smsStatus: "pending_consent" as const,
+    };
+    const contactId = await fixture.contact(shared.a.scope, "sms-a", person);
+    const others = [
+      await fixture.contact(shared.own.scope, "sms-own", person),
+      await fixture.contact(shared.b.scope, "sms-b", person),
+    ];
+    const othersBefore = await Promise.all(others.map(readContact));
+    const token = await generateUnsubscribeToken(contactId, organizationId);
+
+    expect(
+      await updatePreferences(token, contactId, organizationId, {}, "sms", true)
+    ).toEqual({ success: true });
+    expect(await readContact(contactId)).toMatchObject({
+      preferredChannel: "sms",
+      smsStatus: "opted_in",
+      smsConsentedAt: expect.any(Date),
+      smsOptedOutAt: null,
+    });
+
+    expect(
+      await updatePreferences(token, contactId, organizationId, {}, null, false)
+    ).toEqual({ success: true });
+    expect(await readContact(contactId)).toMatchObject({
+      preferredChannel: null,
+      smsStatus: "opted_out",
+      smsOptedOutAt: expect.any(Date),
+    });
+
+    expect(await Promise.all(others.map(readContact))).toEqual(othersBefore);
+  });
+
+  it("resendConfirmation sends for the tenant's pending topic", async () => {
+    const { a } = shared;
+    const contactId = await fixture.contact(a.scope, "resend", {
+      email: "resend@example.com",
+    });
+    await fixture.link(contactId, a.topic.id, { status: "pending" });
+
+    const result = await resendConfirmation(
+      await generateUnsubscribeToken(contactId, organizationId),
+      contactId,
+      organizationId,
+      a.topic.id
+    );
+
+    expect(result).toEqual({ success: true });
+    expect(determineSubscriptionStatus).toHaveBeenCalledTimes(1);
+    expect(determineSubscriptionStatus).toHaveBeenCalledWith(
+      expect.objectContaining({
+        contactId,
+        contactEmail: "resend@example.com",
+        topicId: a.topic.id,
+        topicName: a.topic.name,
+      })
+    );
+  });
+
+  it("resendConfirmation refuses the organization's own topic for a tenant's contact", async () => {
+    const contactId = await fixture.contact(shared.a.scope, "resend-own", {
+      email: "resend-own@example.com",
+    });
+
+    const result = await resendConfirmation(
+      await generateUnsubscribeToken(contactId, organizationId),
+      contactId,
+      organizationId,
+      shared.own.topic.id
+    );
+
+    expect(result).toEqual({ success: false, error: "Topic not found" });
+    expect(determineSubscriptionStatus).not.toHaveBeenCalled();
+  });
+
+  it("resendConfirmation finds no contact under another organization", async () => {
+    const other = await fixture.organization("other");
+    const contactId = await fixture.contact(shared.own.scope, "paired", {
+      email: "paired@example.com",
+    });
+
+    const result = await resendConfirmation(
+      await generateUnsubscribeToken(contactId, other.id),
+      contactId,
+      other.id,
+      shared.own.topic.id
+    );
+
+    expect(result).toEqual({
+      success: false,
+      error: "Contact email not found",
+    });
+    expect(determineSubscriptionStatus).not.toHaveBeenCalled();
   });
 });

@@ -1,10 +1,11 @@
 import {
-  contact,
-  contactTopic,
   db,
   eq,
+  findContactWithTenant,
+  listContactTopics,
+  listPublicTopics,
   organization,
-  topic,
+  type TenantScope,
   topicSettings,
 } from "@wraps/db";
 import { and } from "drizzle-orm";
@@ -107,20 +108,7 @@ export default async function PreferencesPage({
   const { cid: contactId, oid: organizationId } = payload;
 
   // Load contact
-  const [contactRecord] = await db
-    .select({
-      id: contact.id,
-      email: contact.email,
-      phone: contact.phone,
-      emailStatus: contact.emailStatus,
-      preferredChannel: contact.preferredChannel,
-      smsStatus: contact.smsStatus,
-    })
-    .from(contact)
-    .where(
-      and(eq(contact.id, contactId), eq(contact.organizationId, organizationId))
-    )
-    .limit(1);
+  const contactRecord = await findContactWithTenant(contactId, organizationId);
 
   if (!contactRecord) {
     notFound();
@@ -149,40 +137,15 @@ export default async function PreferencesPage({
     .where(eq(organization.id, organizationId))
     .limit(1);
 
-  // Load public topics for this organization
-  const topics = await db
-    .select({
-      id: topic.id,
-      name: topic.name,
-      description: topic.description,
-    })
-    .from(topic)
-    .where(
-      and(eq(topic.organizationId, organizationId), eq(topic.public, true))
-    );
+  // Load the public topics in the contact's scope
+  const scope: TenantScope = {
+    organizationId,
+    tenantId: contactRecord.tenantId,
+  };
+  const topics = await listPublicTopics(scope);
 
   // Load contact's topic subscriptions
-  const subscriptions = await db
-    .select({
-      topicId: contactTopic.topicId,
-      status: contactTopic.status,
-      confirmedAt: contactTopic.confirmedAt,
-    })
-    .from(contactTopic)
-    .where(eq(contactTopic.contactId, contactId));
-
-  // Load topic doubleOptIn info
-  const topicDetails = await db
-    .select({
-      id: topic.id,
-      doubleOptIn: topic.doubleOptIn,
-    })
-    .from(topic)
-    .where(eq(topic.organizationId, organizationId));
-
-  const topicDoubleOptInMap = new Map(
-    topicDetails.map((t) => [t.id, t.doubleOptIn])
-  );
+  const subscriptions = await listContactTopics(contactId, scope);
 
   // Check if org has SMS enabled on any AWS account
   const orgHasSms = await orgCanSendSms(organizationId);
@@ -194,7 +157,6 @@ export default async function PreferencesPage({
       ...t,
       subscribed: sub?.status === "subscribed",
       pending: sub?.status === "pending",
-      doubleOptIn: topicDoubleOptInMap.get(t.id) ?? false,
     };
   });
 
