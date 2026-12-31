@@ -203,7 +203,7 @@ export async function listContactTimelineEvents(
       and(
         eq(contactEvent.contactId, contactId),
         eq(contactEvent.organizationId, scope.organizationId),
-        contactInScope(contactEvent.contactId, scope),
+        contactInScope(contactId, scope),
         or(isNull(contactEvent.expiresAt), gt(contactEvent.expiresAt, now))
       )
     )
@@ -225,7 +225,7 @@ export async function countExpiredContactEvents(
       and(
         eq(contactEvent.contactId, contactId),
         eq(contactEvent.organizationId, scope.organizationId),
-        contactInScope(contactEvent.contactId, scope),
+        contactInScope(contactId, scope),
         sql`${contactEvent.expiresAt} IS NOT NULL`,
         sql`${contactEvent.expiresAt} <= ${now}`
       )

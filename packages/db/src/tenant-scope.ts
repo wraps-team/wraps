@@ -63,10 +63,15 @@ export function inScope(
  * A query that already joins `contact` can put `inScope(contact, scope)` in the
  * join instead. `listWorkflowExecutions` does neither: it scopes its rows with
  * one condition on the workflow, and the selected contact with a column.
+ *
+ * Pass the id instead of the column when the query is about one contact. The
+ * condition then names no column of the query, so Postgres evaluates it once.
+ * With the column it looks a contact up for every row, and with statistics from
+ * before the table grew, each lookup read all contacts of the scope.
  */
 export function contactInScope(
-  contactIdColumn: AnyColumn,
+  contactId: AnyColumn | string,
   scope: TenantScope
 ): SQL {
-  return sql`exists (select 1 from ${contact} where ${contact.id} = ${contactIdColumn} and ${inScope(contact, scope)})`;
+  return sql`exists (select 1 from ${contact} where ${contact.id} = ${contactId} and ${inScope(contact, scope)})`;
 }

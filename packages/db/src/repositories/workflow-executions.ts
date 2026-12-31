@@ -177,7 +177,7 @@ export async function listContactWorkflowExecutions(
       and(
         eq(workflowExecution.contactId, contactId),
         eq(workflowExecution.organizationId, scope.organizationId),
-        contactInScope(workflowExecution.contactId, scope)
+        contactInScope(contactId, scope)
       )
     )
     .orderBy(desc(workflowExecution.createdAt))

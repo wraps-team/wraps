@@ -201,7 +201,7 @@ export async function listContactSends(
       and(
         eq(messageSend.contactId, contactId),
         eq(messageSend.organizationId, scope.organizationId),
-        contactInScope(messageSend.contactId, scope)
+        contactInScope(contactId, scope)
       )
     )
     .orderBy(desc(messageSend.createdAt))
