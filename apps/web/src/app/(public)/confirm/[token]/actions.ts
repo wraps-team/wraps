@@ -1,17 +1,14 @@
 "use server";
 
 import {
-  contactTopic,
-  db,
-  eq,
   findContactWithTenant,
   findTopic,
   insertContactTopics,
+  listContactTopics,
   type TenantScope,
   updateContactTopics,
 } from "@wraps/db";
 import { verifyConfirmationToken } from "@wraps/email";
-import { and } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 
 export type ConfirmResult =
@@ -51,19 +48,9 @@ export async function confirmSubscription(
   }
 
   // Get current subscription status
-  const [subscription] = await db
-    .select({
-      status: contactTopic.status,
-      confirmedAt: contactTopic.confirmedAt,
-    })
-    .from(contactTopic)
-    .where(
-      and(
-        eq(contactTopic.contactId, contactId),
-        eq(contactTopic.topicId, topicId)
-      )
-    )
-    .limit(1);
+  const [subscription] = await listContactTopics(contactId, scope, {
+    topicIds: [topicId],
+  });
 
   // Check if already confirmed
   if (subscription?.status === "subscribed" && subscription.confirmedAt) {

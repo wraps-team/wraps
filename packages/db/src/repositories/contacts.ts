@@ -706,13 +706,22 @@ export async function findContactWithTenant(
   organizationId: string
 ): Promise<Pick<
   ContactRecord,
-  "id" | "email" | "emailStatus" | "tenantId"
+  | "id"
+  | "email"
+  | "emailStatus"
+  | "phone"
+  | "smsStatus"
+  | "preferredChannel"
+  | "tenantId"
 > | null> {
   const [result] = await db
     .select({
       id: contact.id,
       email: contact.email,
       emailStatus: contact.emailStatus,
+      phone: contact.phone,
+      smsStatus: contact.smsStatus,
+      preferredChannel: contact.preferredChannel,
       tenantId: contact.tenantId,
     })
     .from(contact)

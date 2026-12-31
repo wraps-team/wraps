@@ -1,10 +1,11 @@
 import {
-  contact,
-  contactTopic,
   db,
   eq,
+  findContactWithTenant,
+  findTopic,
+  listContactTopics,
   organization,
-  topic,
+  type TenantScope,
   topicSettings,
 } from "@wraps/db";
 import { verifyConfirmationToken } from "@wraps/email";
@@ -32,12 +33,13 @@ export async function generateMetadata({
     return { title: "Confirm Subscription" };
   }
 
-  // biome-ignore lint/plugin: payload.tid comes from a cryptographically verified confirmation token (verifyConfirmationToken) — this public, token-authenticated route has no org session; the token itself is the authorization, and only the topic's display name is read here.
-  const [topicRecord] = await db
-    .select({ name: topic.name })
-    .from(topic)
-    .where(eq(topic.id, payload.tid))
-    .limit(1);
+  const contactRecord = await findContactWithTenant(payload.cid, payload.oid);
+  const topicRecord = contactRecord
+    ? await findTopic(payload.tid, {
+        organizationId: payload.oid,
+        tenantId: contactRecord.tenantId,
+      })
+    : null;
 
   return {
     title: topicRecord?.name
@@ -89,31 +91,18 @@ export default async function ConfirmPage({ params }: ConfirmPageProps) {
   const { cid: contactId, oid: organizationId, tid: topicId } = payload;
 
   // Load contact
-  const [contactRecord] = await db
-    .select({
-      id: contact.id,
-      email: contact.email,
-    })
-    .from(contact)
-    .where(
-      and(eq(contact.id, contactId), eq(contact.organizationId, organizationId))
-    )
-    .limit(1);
+  const contactRecord = await findContactWithTenant(contactId, organizationId);
 
   if (!contactRecord) {
     notFound();
   }
 
-  // Load topic
-  const [topicRecord] = await db
-    .select({
-      id: topic.id,
-      name: topic.name,
-      description: topic.description,
-    })
-    .from(topic)
-    .where(and(eq(topic.id, topicId), eq(topic.organizationId, organizationId)))
-    .limit(1);
+  // Load the topic in the contact's scope
+  const scope: TenantScope = {
+    organizationId,
+    tenantId: contactRecord.tenantId,
+  };
+  const topicRecord = await findTopic(topicId, scope);
 
   if (!topicRecord) {
     notFound();
@@ -141,19 +130,9 @@ export default async function ConfirmPage({ params }: ConfirmPageProps) {
     .limit(1);
 
   // Check current subscription status
-  const [subscription] = await db
-    .select({
-      status: contactTopic.status,
-      confirmedAt: contactTopic.confirmedAt,
-    })
-    .from(contactTopic)
-    .where(
-      and(
-        eq(contactTopic.contactId, contactId),
-        eq(contactTopic.topicId, topicId)
-      )
-    )
-    .limit(1);
+  const [subscription] = await listContactTopics(contactId, scope, {
+    topicIds: [topicId],
+  });
 
   const isAlreadyConfirmed =
     subscription?.status === "subscribed" && subscription.confirmedAt !== null;
