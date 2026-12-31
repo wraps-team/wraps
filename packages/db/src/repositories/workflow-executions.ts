@@ -239,40 +239,33 @@ export async function listStepMessageIds(
  * The newest executions of the scope's workflows, at most `limit`, each with its
  * workflow's name and its contact, without a count.
  *
- * The workflow is looked up in a lateral subquery, because with a plain join and
- * no statistics Postgres starts from the workflows and reads each one's
- * executions in turn. The contact is joined to the chosen rows only, by id. As in
- * `listWorkflowExecutions`, its scope is a selected column: one in another scope
- * comes back as `contact: null`.
+ * The scope's workflow ids are read first, in a `case` that Postgres can't turn
+ * into a join, because with missing or old statistics a join looked up a workflow
+ * for each of the organization's executions. The workflow and the contact are
+ * joined to the chosen rows only, by id. As in `listWorkflowExecutions`, the
+ * contact's scope is a selected column: one in another scope comes back as
+ * `contact: null`.
  */
 export async function listRecentWorkflowExecutions(
   scope: TenantScope,
   limit: number,
   dbClient: DbClient = db
 ) {
-  const scopedWorkflow = dbClient
-    .select({ name: workflow.name })
-    .from(workflow)
-    .where(
-      and(
-        eq(workflow.id, workflowExecution.workflowId),
-        inScope(workflow, scope)
-      )
-    )
-    .limit(1)
-    .as("scoped_workflow");
-
   const recent = dbClient
     .select({
       id: workflowExecution.id,
       status: workflowExecution.status,
       createdAt: workflowExecution.createdAt,
+      workflowId: workflowExecution.workflowId,
       contactId: workflowExecution.contactId,
-      workflowName: scopedWorkflow.name,
     })
     .from(workflowExecution)
-    .innerJoinLateral(scopedWorkflow, sql`true`)
-    .where(eq(workflowExecution.organizationId, scope.organizationId))
+    .where(
+      and(
+        eq(workflowExecution.organizationId, scope.organizationId),
+        sql`case when ${workflowExecution.workflowId} in (select ${workflow.id} from ${workflow} where ${inScope(workflow, scope)}) then true else false end`
+      )
+    )
     .orderBy(desc(workflowExecution.createdAt))
     .limit(limit)
     .as("recent");
@@ -282,12 +275,13 @@ export async function listRecentWorkflowExecutions(
       id: recent.id,
       status: recent.status,
       createdAt: recent.createdAt,
-      workflowName: recent.workflowName,
+      workflowName: workflow.name,
       contactEmail: contact.email,
       contactFirstName: contact.firstName,
       contactIsInScope: sql<boolean | null>`${inScope(contact, scope)}`,
     })
     .from(recent)
+    .innerJoin(workflow, eq(recent.workflowId, workflow.id))
     .leftJoin(contact, eq(recent.contactId, contact.id))
     .orderBy(desc(recent.createdAt));
 
