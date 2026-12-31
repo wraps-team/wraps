@@ -4,11 +4,11 @@ import {
   and,
   auditLog,
   awsAccount,
-  contact,
   db,
   desc,
   eq,
   findContactByEmailHash,
+  findContactById,
   hashContactValue,
   ownScope,
   type ProblemSendRow,
@@ -16,6 +16,7 @@ import {
   queryAddressSendTotals,
   queryProblemAddresses,
   queryProblemAddressTotals,
+  type TenantScope,
   user,
 } from "@wraps/db";
 import { DrizzleQueryError } from "drizzle-orm";
@@ -173,28 +174,14 @@ function mapProblemSend(row: ProblemSendRow): ProblemSend {
 }
 
 /**
- * The contact with this id, read again by id under the org, plus its creation
- * record and creator. Returns null when the contact is not in the org.
+ * The contact with this id, read again by id in the scope, plus its creation
+ * record and creator. Returns null when the contact is not in the scope.
  */
 async function loadContact(
-  organizationId: string,
-  contactId: string
+  contactId: string,
+  scope: TenantScope
 ): Promise<ContactSummary | null> {
-  const [contactRow] = await db
-    .select({
-      id: contact.id,
-      firstName: contact.firstName,
-      lastName: contact.lastName,
-      email: contact.email,
-      emailStatus: contact.emailStatus,
-      createdAt: contact.createdAt,
-      createdBy: contact.createdBy,
-    })
-    .from(contact)
-    .where(
-      and(eq(contact.organizationId, organizationId), eq(contact.id, contactId))
-    )
-    .limit(1);
+  const contactRow = await findContactById(contactId, scope);
   if (!contactRow) {
     return null;
   }
@@ -206,7 +193,7 @@ async function loadContact(
     .from(auditLog)
     .where(
       and(
-        eq(auditLog.organizationId, organizationId),
+        eq(auditLog.organizationId, scope.organizationId),
         eq(auditLog.action, "contact.created"),
         eq(auditLog.resourceId, contactRow.id)
       )
@@ -214,7 +201,7 @@ async function loadContact(
     .orderBy(desc(auditLog.createdAt))
     .limit(1);
 
-  // The user table is not org-scoped. The id comes from the org-scoped
+  // The user table is not org-scoped. The id comes from the scoped
   // contact row above, which is the isolation boundary.
   const [creator] = contactRow.createdBy
     ? await db
@@ -304,16 +291,14 @@ export const getAddressDetail = orgAction(
       }
 
       const planId = await getOrganizationPlan(organizationId);
+      const scope = ownScope(organizationId);
       const [totals, problemRows, contactMatch] = await Promise.all([
         queryAddressSendTotals({ organizationId, address }),
         queryAddressProblemSends({ organizationId, address }),
-        findContactByEmailHash(
-          hashContactValue(address),
-          ownScope(organizationId)
-        ),
+        findContactByEmailHash(hashContactValue(address), scope),
       ]);
       const contactSummary = contactMatch
-        ? await loadContact(organizationId, contactMatch.id)
+        ? await loadContact(contactMatch.id, scope)
         : null;
 
       const shown = problemRows.slice(0, DETAIL_PROBLEM_SENDS);

@@ -78,7 +78,6 @@ vi.mock("@wraps/db", async () => {
     },
     auditLog: { organizationId: "audit.organizationId" },
     awsAccount: { id: "aws.id", organizationId: "aws.organizationId" },
-    contact: { id: "c.id", organizationId: "c.organizationId" },
     user: { id: "u.id" },
     and: (...args: unknown[]) => args,
     eq: (...args: unknown[]) => args,
