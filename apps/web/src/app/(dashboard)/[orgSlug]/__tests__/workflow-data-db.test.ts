@@ -37,6 +37,7 @@ const ORG = `${PREFIX}-org`;
 const WORKFLOW = `${PREFIX}-workflow`;
 const NAMED = `${PREFIX}-named`;
 const UNNAMED = `${PREFIX}-unnamed`;
+const PHONE_ONLY = `${PREFIX}-phone-only`;
 const USER = { id: `${PREFIX}-user`, email: `${PREFIX}@example.com` };
 
 vi.mock("next/headers", () => ({ headers: () => new Headers() }));
@@ -180,6 +181,12 @@ beforeAll(async () => {
       email: `${UNNAMED}@example.com`,
       emailHash: UNNAMED,
     },
+    {
+      id: PHONE_ONLY,
+      organizationId: ORG,
+      phone: PHONE_ONLY,
+      phoneHash: PHONE_ONLY,
+    },
   ]);
   await db.insert(workflow).values({
     id: WORKFLOW,
@@ -231,6 +238,16 @@ describe("the home page's recent items", () => {
       broadcastItem(4, "email broadcast"),
       executionItem(3),
       eventItem(2),
+    ]);
+  });
+
+  it("show a contact that has no name and no address", async () => {
+    await db.insert(contactEvent).values(event(1, PHONE_ONLY));
+    await db.insert(workflowExecution).values(execution(2, PHONE_ONLY));
+
+    expect(await recentItems()).toEqual([
+      { ...executionItem(2), subtitle: null },
+      eventItem(1, "Unknown"),
     ]);
   });
 

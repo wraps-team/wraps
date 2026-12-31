@@ -62,8 +62,9 @@ export function inScope(
  * `organization_id` condition as well.
  *
  * A query that already joins `contact` can put `inScope(contact, scope)` in the
- * join instead. `listWorkflowExecutions` does neither: it scopes its rows with
- * one condition on the workflow, and the selected contact with a column.
+ * join instead. `listWorkflowExecutions`, `listRecentWorkflowExecutions` and the
+ * step figures of a workflow do neither: they scope their rows with a condition
+ * on the workflow, and a selected contact with a column.
  *
  * Pass the id instead of the column when the query is about one contact. The
  * condition then names no column of the query, so Postgres evaluates it once.
