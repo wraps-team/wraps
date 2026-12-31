@@ -998,6 +998,35 @@ export type ContactExportFilters = {
   topicId?: string;
 };
 
+/** The scope's contacts whose address, first or last name contains the term, at most `limit`, in no order. */
+export async function searchContacts(
+  scope: TenantScope,
+  term: string,
+  limit: number,
+  dbClient: DbClient = db
+) {
+  const pattern = `%${escapeIlike(term)}%`;
+  return dbClient
+    .select({
+      id: contact.id,
+      email: contact.email,
+      firstName: contact.firstName,
+      lastName: contact.lastName,
+    })
+    .from(contact)
+    .where(
+      and(
+        inScope(contact, scope),
+        or(
+          ilike(contact.email, pattern),
+          ilike(contact.firstName, pattern),
+          ilike(contact.lastName, pattern)
+        )
+      )
+    )
+    .limit(limit);
+}
+
 /**
  * The scope's contacts that match the filters, newest first, at most `limit`
  * of them. `total` counts every match.

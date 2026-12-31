@@ -1,4 +1,4 @@
-import { and, desc, eq, sql } from "drizzle-orm";
+import { and, desc, eq, ilike, or, sql } from "drizzle-orm";
 import { db, escapeIlike } from "../index";
 import { contact } from "../schema/contacts";
 import { segment } from "../schema/segments";
@@ -73,6 +73,31 @@ export async function listSegmentsForOrg(
           .offset(options?.offset ?? 0);
 
   return { segments, total };
+}
+
+/** The scope's segments whose name or description contains the term, at most `limit`, in no order. */
+export async function searchSegments(
+  scope: TenantScope,
+  term: string,
+  limit: number,
+  dbClient: DbClient = db
+) {
+  const pattern = `%${escapeIlike(term)}%`;
+  return dbClient
+    .select({
+      id: segment.id,
+      name: segment.name,
+      description: segment.description,
+      memberCount: segment.memberCount,
+    })
+    .from(segment)
+    .where(
+      and(
+        inScope(segment, scope),
+        or(ilike(segment.name, pattern), ilike(segment.description, pattern))
+      )
+    )
+    .limit(limit);
 }
 
 export async function findSegment(

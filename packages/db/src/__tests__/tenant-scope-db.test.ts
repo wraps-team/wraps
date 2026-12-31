@@ -644,6 +644,11 @@ const scoped: Record<string, PerScope | PerValue> = {
     }),
   },
 
+  searchContacts: {
+    read: async (scope, client) =>
+      ids(await contacts.searchContacts(scope, suffix, PAGE.pageSize, client)),
+    returns: bothContacts,
+  },
   // contact-topics
   listContactTopics: {
     call: async (row, scope) => {
@@ -784,6 +789,11 @@ const scoped: Record<string, PerScope | PerValue> = {
     changes: (row) => row.topicId,
   },
 
+  searchTopics: {
+    read: async (scope, client) =>
+      ids(await topics.searchTopics(scope, suffix, PAGE.pageSize, client)),
+    returns: (own) => [own.topicId],
+  },
   // broadcasts
   hasBroadcastForSegment: {
     call: (row, scope) =>
@@ -963,6 +973,13 @@ const scoped: Record<string, PerScope | PerValue> = {
       broadcasts.previewConditionAudience(scope, "email", EVERYONE),
     returns: (own) => ({ matched: 2, sendable: 1, sampleEmails: [own.email] }),
   },
+  searchBroadcasts: {
+    read: async (scope, client) =>
+      ids(
+        await broadcasts.searchBroadcasts(scope, suffix, PAGE.pageSize, client)
+      ),
+    returns: allBroadcasts,
+  },
   countSegmentPartitions: {
     // One partition holds every contact that a send would reach.
     read: async (scope) => [
@@ -1089,6 +1106,11 @@ const scoped: Record<string, PerScope | PerValue> = {
   },
 
   // segments
+  searchSegments: {
+    read: async (scope, client) =>
+      ids(await segments.searchSegments(scope, suffix, PAGE.pageSize, client)),
+    returns: (own) => [own.segmentId],
+  },
   listSegmentsForOrg: {
     read: async (scope) => {
       const result = await segments.listSegmentsForOrg(scope);
@@ -1333,6 +1355,13 @@ const scoped: Record<string, PerScope | PerValue> = {
   },
 
   // workflows
+  searchWorkflows: {
+    read: async (scope, client) =>
+      ids(
+        await workflows.searchWorkflows(scope, suffix, PAGE.pageSize, client)
+      ),
+    returns: (own) => [own.workflowId],
+  },
   listWorkflowsWithCreator: {
     read: async (scope) => {
       const result = await workflows.listWorkflowsWithCreator(scope, PAGE);

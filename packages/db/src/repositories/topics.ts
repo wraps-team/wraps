@@ -1,6 +1,6 @@
-import { and, desc, eq, ne } from "drizzle-orm";
+import { and, desc, eq, ilike, ne, or } from "drizzle-orm";
 import type { PgUpdateSetSource } from "drizzle-orm/pg-core";
-import { db } from "../index";
+import { db, escapeIlike } from "../index";
 import { topic } from "../schema/contacts";
 import { inScope, type TenantScope } from "../tenant-scope";
 import type { DbClient } from "./contacts";
@@ -48,6 +48,30 @@ export async function listPublicTopics(
     })
     .from(topic)
     .where(and(inScope(topic, scope), eq(topic.public, true)));
+}
+
+/** The scope's topics whose name or description contains the term, at most `limit`, in no order. */
+export async function searchTopics(
+  scope: TenantScope,
+  term: string,
+  limit: number,
+  dbClient: DbClient = db
+) {
+  const pattern = `%${escapeIlike(term)}%`;
+  return dbClient
+    .select({
+      id: topic.id,
+      name: topic.name,
+      description: topic.description,
+    })
+    .from(topic)
+    .where(
+      and(
+        inScope(topic, scope),
+        or(ilike(topic.name, pattern), ilike(topic.description, pattern))
+      )
+    )
+    .limit(limit);
 }
 
 export async function findTopicWithCreator(id: string, scope: TenantScope) {

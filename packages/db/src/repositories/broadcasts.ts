@@ -1123,6 +1123,26 @@ export async function previewConditionAudience(
   };
 }
 
+/** The scope's broadcasts whose name contains the term, at most `limit`, in no order. */
+export async function searchBroadcasts(
+  scope: TenantScope,
+  term: string,
+  limit: number,
+  dbClient: DbClient = db
+) {
+  const pattern = `%${escapeIlike(term)}%`;
+  return dbClient
+    .select({
+      id: batchSend.id,
+      name: batchSend.name,
+      channel: batchSend.channel,
+      status: batchSend.status,
+    })
+    .from(batchSend)
+    .where(and(inScope(batchSend, scope), ilike(batchSend.name, pattern)))
+    .limit(limit);
+}
+
 /**
  * How many contacts each partition of the condition would send to on this
  * channel: partition number, from 1, to count. A partition without contacts is

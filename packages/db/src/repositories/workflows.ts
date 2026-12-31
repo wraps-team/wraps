@@ -1,4 +1,4 @@
-import { and, count, desc, eq, ilike, inArray, sql } from "drizzle-orm";
+import { and, count, desc, eq, ilike, inArray, or, sql } from "drizzle-orm";
 import type { PgUpdateSetSource } from "drizzle-orm/pg-core";
 import { db, escapeIlike } from "../index";
 import { workflow } from "../schema/workflows";
@@ -54,6 +54,31 @@ export async function listWorkflowsWithCreator(
   });
 
   return { workflows, total: totalResult?.count ?? 0 };
+}
+
+/** The scope's workflows whose name or description contains the term, at most `limit`, in no order. */
+export async function searchWorkflows(
+  scope: TenantScope,
+  term: string,
+  limit: number,
+  dbClient: DbClient = db
+) {
+  const pattern = `%${escapeIlike(term)}%`;
+  return dbClient
+    .select({
+      id: workflow.id,
+      name: workflow.name,
+      description: workflow.description,
+      status: workflow.status,
+    })
+    .from(workflow)
+    .where(
+      and(
+        inScope(workflow, scope),
+        or(ilike(workflow.name, pattern), ilike(workflow.description, pattern))
+      )
+    )
+    .limit(limit);
 }
 
 export function findWorkflowWithCreator(id: string, scope: TenantScope) {
