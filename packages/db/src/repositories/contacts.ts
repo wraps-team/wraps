@@ -81,10 +81,19 @@ const UUID_RE =
 const CONTACT_UNIQUE_CONSTRAINTS = {
   externalId: [
     "contact_unique_org_external_id_idx",
+    "contact_unique_own_external_id_idx",
     "contact_unique_tenant_external_id_idx",
   ],
-  email: ["contact_unique_org_email_idx", "contact_unique_tenant_email_idx"],
-  phone: ["contact_unique_org_phone_idx", "contact_unique_tenant_phone_idx"],
+  email: [
+    "contact_unique_org_email_idx",
+    "contact_unique_own_email_idx",
+    "contact_unique_tenant_email_idx",
+  ],
+  phone: [
+    "contact_unique_org_phone_idx",
+    "contact_unique_own_phone_idx",
+    "contact_unique_tenant_phone_idx",
+  ],
 } as const;
 
 export type ContactUniqueField = keyof typeof CONTACT_UNIQUE_CONSTRAINTS;
@@ -124,6 +133,22 @@ function uniqueViolationConstraint(error: unknown): string | null {
 }
 
 /**
+ * The contact field a unique index guards, by the index's name. Null for any
+ * other name, so callers keep their generic handling.
+ */
+export function contactUniqueFieldForConstraint(
+  constraint: string | null | undefined
+): ContactUniqueField | null {
+  if (!constraint) {
+    return null;
+  }
+  const match = Object.entries(CONTACT_UNIQUE_CONSTRAINTS).find(
+    ([, indexNames]) => indexNames.some((name) => name === constraint)
+  );
+  return match ? (match[0] as ContactUniqueField) : null;
+}
+
+/**
  * Identifies which contact field a Postgres unique violation came from, so
  * callers can answer 409 instead of 500. Returns null for anything else —
  * including unique violations on other indexes — so callers re-throw rather
@@ -132,15 +157,7 @@ function uniqueViolationConstraint(error: unknown): string | null {
 export function contactUniqueViolationField(
   error: unknown
 ): ContactUniqueField | null {
-  const constraint = uniqueViolationConstraint(error);
-  if (!constraint) {
-    return null;
-  }
-
-  const match = Object.entries(CONTACT_UNIQUE_CONSTRAINTS).find(
-    ([, indexNames]) => indexNames.some((name) => name === constraint)
-  );
-  return match ? (match[0] as ContactUniqueField) : null;
+  return contactUniqueFieldForConstraint(uniqueViolationConstraint(error));
 }
 
 /**
