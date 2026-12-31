@@ -12,9 +12,8 @@
  * Naming a topic by id and by slug in the same request is enough to trigger
  * it — the caller never has to repeat itself.
  *
- * The PUT is the destructive one: it deletes every existing subscription
- * before inserting, outside a transaction, so the failed insert left the
- * contact with no subscriptions at all.
+ * The PUT is the one that changes other rows too: it unsubscribes every topic
+ * left out, so a failed write must roll all of it back.
  *
  * File suffix `-db.test.ts` = real Neon test branch. A primary-key violation
  * is only observable against a real database; a mocked client asserts nothing.
@@ -516,9 +515,7 @@ describe("Repeated topics — PUT /v1/contacts/:id/topics", () => {
   });
 
   it("does not wipe out existing subscriptions when the new list repeats a topic", async () => {
-    // The replace deletes every existing row before inserting, and the two
-    // statements are not in one transaction — so a failed insert used to
-    // leave the contact with nothing at all.
+    // A request that fails must leave the contact's rows as they were.
     const contactId = await seedContact(`${P}-put-no-wipe@example.com`);
     await db.insert(contactTopic).values({
       contactId,
@@ -541,21 +538,24 @@ describe("Repeated topics — PUT /v1/contacts/:id/topics", () => {
 
     expect(res.status).toBe(200);
 
-    // Replace semantics: the old topic goes, the named one lands exactly once.
-    // What must never happen is ending up with zero rows.
+    // Replace semantics: the old topic is unsubscribed (its row stays), the
+    // named one lands exactly once.
     const subs = await subscriptionsFor(contactId);
-    expect(subs).toEqual([
-      { topicId: productUpdates.id, status: "subscribed" },
-    ]);
+    expect(subs.sort((a, b) => a.topicId.localeCompare(b.topicId))).toEqual(
+      [
+        { topicId: newsletter.id, status: "unsubscribed" },
+        { topicId: productUpdates.id, status: "subscribed" },
+      ].sort((a, b) => a.topicId.localeCompare(b.topicId))
+    );
   });
 
   it("keeps existing subscriptions when the replacing insert fails", async () => {
-    // The replace deletes every row before inserting. Unless both statements
-    // share a transaction, an insert that fails for any reason leaves the
-    // contact with nothing — the request 500s and the subscriptions are gone.
+    // The replace unsubscribes the topics left out and then writes the listed
+    // ones. Unless all of it shares a transaction, a write that fails leaves
+    // the left-out topics unsubscribed while the request 500s.
     //
-    // The fault is injected upstream of both statements so this asserts the
-    // rollback rather than any particular insert call.
+    // The fault is injected upstream of the writes so this asserts the
+    // rollback rather than any particular statement.
     const contactId = await seedContact(`${P}-put-rollback@example.com`);
     await db.insert(contactTopic).values({
       contactId,
@@ -589,7 +589,7 @@ describe("Repeated topics — PUT /v1/contacts/:id/topics", () => {
 
     expect(res.status).toBeGreaterThanOrEqual(400);
 
-    // The pre-existing subscription must have survived the failed replace.
+    // The pre-existing subscription must be as it was after the failed replace.
     const subs = await subscriptionsFor(contactId);
     expect(subs).toEqual([{ topicId: newsletter.id, status: "subscribed" }]);
   });

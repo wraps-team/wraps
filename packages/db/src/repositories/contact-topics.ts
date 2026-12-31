@@ -300,23 +300,3 @@ export async function updateContactTopics(
       topicId: contactTopic.topicId,
     });
 }
-
-/** Deletes every link of the contact and returns the ones it deleted. */
-export async function deleteContactTopics(
-  scope: TenantScope,
-  contactId: string,
-  dbClient: DbClient = db
-): Promise<ContactTopicKey[]> {
-  return dbClient
-    .delete(contactTopic)
-    .where(
-      and(
-        sql`${contactTopic.contactId} in (select ${contact.id} from ${contact} where ${and(eq(contact.id, contactId), inScope(contact, scope))})`,
-        sql`${contactTopic.topicId} in (select ${topic.id} from ${topic} where ${inScope(topic, scope)})`
-      )
-    )
-    .returning({
-      contactId: contactTopic.contactId,
-      topicId: contactTopic.topicId,
-    });
-}

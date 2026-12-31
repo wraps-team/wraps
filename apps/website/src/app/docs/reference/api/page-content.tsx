@@ -247,7 +247,7 @@ curl -X PATCH https://api.wraps.dev/v1/contacts/:id \\
   -H "Content-Type: application/json" \\
   -d '{ "topicIds": ["topic_new"] }'
 
-# PUT replaces ALL topic subscriptions
+# PUT replaces the topic list (topics left out become unsubscribed)
 curl -X PUT https://api.wraps.dev/v1/contacts/:id/topics \\
   -H "Authorization: Bearer wraps_your_api_key" \\
   -H "Content-Type: application/json" \\
@@ -650,7 +650,7 @@ Topic subscriptions support two update strategies:
 
 ### PUT /v1/contacts/:id/topics
 
-**Replaces all** topic subscriptions. Existing subscriptions not in the new list are removed. Previously confirmed topics keep their confirmation status when re-subscribed. Triggers \`topic_subscribed\` and \`topic_unsubscribed\` workflow events as appropriate.
+**Replaces** the topic list. Topics in the list are subscribed; every other topic the contact has becomes \`unsubscribed\` (the row is kept, so a later import or bulk subscribe does not subscribe them again). A topic that was already \`unsubscribed\` stays as it is, with its date. Previously confirmed topics keep their confirmation status when re-subscribed. Triggers \`topic_subscribed\` and \`topic_unsubscribed\` workflow events as appropriate.
 
 Both endpoints accept \`topicIds\` (UUIDs) and \`topicSlugs\` (human-readable slugs) in the request body.`,
 
@@ -2776,9 +2776,9 @@ export default function PageContent() {
             </CardHeader>
             <CardContent>
               <p className="text-muted-foreground text-sm">
-                <strong>Replaces all</strong> subscriptions. Topics not in the
-                new list are unsubscribed. Triggers workflow events for both
-                additions and removals.
+                <strong>Replaces</strong> the topic list. Topics not in the new
+                list become unsubscribed; their rows are kept. Triggers workflow
+                events for both additions and removals.
               </p>
             </CardContent>
           </Card>

@@ -780,13 +780,6 @@ const scoped: Record<string, PerScope | PerValue> = {
     finds: (row) => [{ contactId: row.contactId, topicId: row.topicId }],
     misses: [],
   },
-  deleteContactTopics: {
-    prepare: async () => undefined,
-    call: (row, scope, client) =>
-      contactTopics.deleteContactTopics(scope, row.contactId, client),
-    finds: (row) => [{ contactId: row.contactId, topicId: row.topicId }],
-    misses: [],
-  },
 
   // topics
   listTopicsWithCreator: {
