@@ -285,21 +285,21 @@ async function insertContactEvent(
   return id;
 }
 
-/** Inserts `number` events that expired yesterday, and returns their ids. */
+/** Inserts `number` events that expired yesterday. */
 async function insertExpiredEvents(
   orgId: string,
   contactId: string,
   number: number
-): Promise<string[]> {
-  const rows = Array.from({ length: number }, () => ({
-    id: `${TEST_PREFIX}-event-${crypto.randomUUID()}`,
-    contactId,
-    organizationId: orgId,
-    eventName: "test.event",
-    expiresAt: daysAgo(1),
-  }));
-  await db.insert(contactEvent).values(rows);
-  return rows.map((row) => row.id);
+): Promise<void> {
+  await db.insert(contactEvent).values(
+    Array.from({ length: number }, () => ({
+      id: `${TEST_PREFIX}-event-${crypto.randomUUID()}`,
+      contactId,
+      organizationId: orgId,
+      eventName: "test.event",
+      expiresAt: daysAgo(1),
+    }))
+  );
 }
 
 async function countContactEvents(orgId: string): Promise<number> {
@@ -672,8 +672,8 @@ describe("message-send-cleanup handler — deletion (RETENTION_DRY_RUN=false)", 
     setTimeoutSpy.mockRestore();
 
     expect(await countContactEvents(orgId)).toBe(0);
-    // No other test leaves a full batch of deletable rows behind, so the pause
-    // is the one between the two batches of events.
+    // No test before this one leaves a full batch of deletable rows behind, so
+    // the pause is the one between the two batches of events.
     expect(pauseCalls.length).toBeGreaterThanOrEqual(1);
   }, 60_000);
 

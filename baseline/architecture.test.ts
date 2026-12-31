@@ -522,8 +522,8 @@ describe("queries without a WHERE", () => {
 // Outside packages/db, a tenant table is reached only through a function in
 // packages/db/src/repositories (packages/db/CLAUDE.md, rule 3).
 //
-// Not found: a query whose table is held in a variable, as in
-// `db.select().from(table)`.
+// The test finds the usual forms of a query, not every possible one: a table
+// held in a variable, for example, goes unseen. The rule holds for all of them.
 
 const TENANT_TABLES = new Set<string>([
   ...tenantOwned,

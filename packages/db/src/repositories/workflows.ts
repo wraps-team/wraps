@@ -274,7 +274,7 @@ export async function findWorkflowBySlugAllTenants(
   return row ?? null;
 }
 
-/** What a caller can pass that hands on only a client that reads. */
+/** A client that can only select, for a caller that has no more than that. */
 type SelectClient = Pick<typeof db, "select">;
 
 /**
