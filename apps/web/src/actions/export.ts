@@ -2,16 +2,13 @@
 
 import {
   auditLog,
-  contact,
-  contactTopic,
-  db,
   type EventFilters,
-  escapeIlike,
   exportContactEvents,
   listBroadcasts,
+  listContactsForExport,
   ownScope,
 } from "@wraps/db";
-import { and, desc, eq, gte, ilike, lt, sql } from "drizzle-orm";
+import { and, desc, eq, gte, lt, sql } from "drizzle-orm";
 import type { AuditLogAction } from "@/lib/audit";
 import type { BatchSendWithMeta, BatchStatus } from "@/lib/batch";
 import type {
@@ -62,72 +59,13 @@ export const exportAllContacts = orgAction(
   > => {
     const { search, emailStatus, topicId } = options;
 
-    // Build where conditions
-    const conditions = [eq(contact.organizationId, organizationId)];
-
-    if (search) {
-      conditions.push(ilike(contact.email, `%${escapeIlike(search)}%`));
-    }
-
-    if (emailStatus) {
-      conditions.push(eq(contact.emailStatus, emailStatus));
-    }
-
-    // If filtering by topic, we need a subquery
-    let topicFilter: ReturnType<typeof sql> | undefined;
-    if (topicId) {
-      const subscribedContactIds = db
-        .select({ contactId: contactTopic.contactId })
-        .from(contactTopic)
-        .where(
-          and(
-            eq(contactTopic.topicId, topicId),
-            eq(contactTopic.status, "subscribed")
-          )
-        );
-      topicFilter = sql`${contact.id} IN (${subscribedContactIds})`;
-    }
-
-    const whereClause = topicFilter
-      ? and(...conditions, topicFilter)
-      : and(...conditions);
-
-    // The real count of everything matching, independent of MAX_EXPORT_ROWS,
-    // so `total` below can be honest instead of reporting the truncated
-    // fetch's own length as if it were the whole match (audit F23 — this was
-    // the same "count that lies" class the broadcast wave removed downstream).
-    // biome-ignore lint/plugin: `whereClause` above always spreads `conditions`, whose first entry is eq(contact.organizationId, organizationId) — the plugin can't trace it through the `whereClause` variable.
-    const [{ value: matchingCount }] = await db
-      .select({ value: sql<number>`count(*)::int` })
-      .from(contact)
-      .where(whereClause);
-
-    // Get contacts without pagination, with safety cap
-    // biome-ignore lint/plugin: `whereClause` always spreads `conditions`, whose first entry is eq(contact.organizationId, organizationId).
-    const contacts = await db.query.contact.findMany({
-      where: whereClause,
-      with: {
-        createdByUser: {
-          columns: {
-            id: true,
-            name: true,
-            email: true,
-          },
-        },
-        topics: {
-          with: {
-            topic: {
-              columns: {
-                id: true,
-                name: true,
-              },
-            },
-          },
-        },
-      },
-      orderBy: [desc(contact.createdAt)],
-      limit: MAX_EXPORT_ROWS,
-    });
+    // `total` counts every match, so it is right even when the rows stop at
+    // MAX_EXPORT_ROWS (audit F23).
+    const { contacts, total } = await listContactsForExport(
+      ownScope(organizationId),
+      { search, emailStatus, topicId },
+      MAX_EXPORT_ROWS
+    );
 
     return {
       success: true,
@@ -179,8 +117,8 @@ export const exportAllContacts = orgAction(
         bouncedAt: c.bouncedAt,
         complainedAt: c.complainedAt,
       })),
-      total: matchingCount,
-      truncated: matchingCount > contacts.length,
+      total,
+      truncated: total > contacts.length,
     };
   }
 );
