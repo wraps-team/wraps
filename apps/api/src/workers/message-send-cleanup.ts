@@ -24,25 +24,16 @@ import { withMonitor, wrapHandler } from "@sentry/aws-serverless";
 import { notifyOrg } from "@wraps/auth/notify";
 import {
   closeDbConnection,
-  contactEvent,
+  countExpiredEventsAllTenants,
   db,
+  deleteExpiredEventsAllTenants,
   messageSend,
   notification,
   organization,
   subscription,
 } from "@wraps/db";
 import type { Handler } from "aws-lambda";
-import {
-  and,
-  count,
-  eq,
-  exists,
-  gte,
-  inArray,
-  isNotNull,
-  lt,
-  sql,
-} from "drizzle-orm";
+import { and, count, eq, exists, gte, inArray, lt, sql } from "drizzle-orm";
 import { flushLogger, log } from "../lib/logger";
 import { CRON_MONITOR_DEFAULTS, CRON_MONITORS } from "./cron-monitors";
 
@@ -354,42 +345,19 @@ async function warnOrgIfNeeded(
  * true total and defeat the step-8 sign-off gate.
  */
 async function cleanupExpiredContactEvents(): Promise<number> {
-  // All tenants: an event's expiry is the only condition.
-  const predicate = and(
-    isNotNull(contactEvent.expiresAt),
-    lt(contactEvent.expiresAt, new Date())
-  );
+  const now = new Date();
 
   if (DRY_RUN) {
-    // biome-ignore lint/plugin: deliberately global, not org-scoped — expires_at is already the contract on these rows (see plans/210 step 4).
-    const [row] = await db
-      .select({ n: count() })
-      .from(contactEvent)
-      .where(predicate);
-
-    return row?.n ?? 0;
+    return countExpiredEventsAllTenants(now);
   }
 
   let rowsDeleted = 0;
 
   while (true) {
-    // biome-ignore lint/plugin: deliberately global, not org-scoped — expires_at is already the contract on these rows (see plans/210 step 4).
-    const batch = await db
-      .select({ id: contactEvent.id })
-      .from(contactEvent)
-      .where(predicate)
-      .limit(BATCH_SIZE);
+    const deleted = await deleteExpiredEventsAllTenants(now, BATCH_SIZE);
+    rowsDeleted += deleted;
 
-    if (batch.length === 0) {
-      break;
-    }
-
-    const ids = batch.map((r) => r.id);
-    // biome-ignore lint/plugin: ids came from the global expires_at select above, which is intentionally not org-scoped.
-    await db.delete(contactEvent).where(inArray(contactEvent.id, ids));
-    rowsDeleted += ids.length;
-
-    if (ids.length < BATCH_SIZE) {
+    if (deleted < BATCH_SIZE) {
       break;
     }
 

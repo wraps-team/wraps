@@ -535,9 +535,7 @@ const TENANT_TABLES = new Set<string>([
 ]);
 
 /** File → number of direct queries on a tenant table that it still has. */
-const DIRECT_QUERY_FILES: Record<string, number> = {
-  "apps/api/src/workers/message-send-cleanup.ts": 3,
-};
+const DIRECT_QUERY_FILES: Record<string, number> = {};
 
 const DIRECT_QUERY_METHODS = new Set([
   "from",

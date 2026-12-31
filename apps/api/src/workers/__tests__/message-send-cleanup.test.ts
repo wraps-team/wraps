@@ -14,8 +14,8 @@
  *
  * WARNING — this file is globally destructive. The expired-contact_event sweep
  * it exercises with RETENTION_DRY_RUN=false is org-agnostic by design
- * (`message-send-cleanup.ts`: "deliberately global, not org-scoped"), so it
- * deletes EVERY `contact_event` row in the test database whose `expires_at` is
+ * (`deleteExpiredEventsAllTenants` in packages/db/src/repositories/events.ts), so
+ * it deletes EVERY `contact_event` row in the test database whose `expires_at` is
  * in the past — including rows owned by suites running concurrently in other
  * packages. That is not hypothetical: apps/web and apps/api share one test
  * database under `pnpm test` and again in CI (test-web and test-api are

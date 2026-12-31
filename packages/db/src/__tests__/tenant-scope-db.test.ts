@@ -2,7 +2,7 @@
  * Every exported function of the thirteen modules below is either called in four
  * scopes here, or listed as exempt with a reason.
  */
-import { and, eq, inArray, sql } from "drizzle-orm";
+import { and, eq, inArray, like, sql } from "drizzle-orm";
 import { PgDialect, type PgInsertValue } from "drizzle-orm/pg-core";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { type DbOrTx, db } from "../index";
@@ -1752,6 +1752,7 @@ const TEMPLATE_USE =
   "a template belongs to the organization, so a tenant's broadcast or workflow counts as use";
 const STUCK_EXECUTION =
   "a stuck execution is failed whoever its contact belongs to";
+const EXPIRED_EVENT = "an event's expiry is the only condition";
 const NO_QUERY = "runs no query";
 
 const exempt: Record<string, string> = {
@@ -1813,6 +1814,8 @@ const exempt: Record<string, string> = {
     "a stalled broadcast is revived whoever owns it",
   listStuckPausedExecutionsAllTenants: STUCK_EXECUTION,
   listExpiredWaitingExecutionsAllTenants: STUCK_EXECUTION,
+  countExpiredEventsAllTenants: EXPIRED_EVENT,
+  deleteExpiredEventsAllTenants: EXPIRED_EVENT,
   listEnabledScheduleWorkflowsAllTenants:
     "it repairs the schedules of every organization",
 
@@ -2626,6 +2629,54 @@ describe("a job over every organization", () => {
       });
     }
   );
+
+  it("the cleanup counts and deletes the expired events of every organization and tenant", async () => {
+    // Long before every other event in the database, so the count, the limit
+    // and the delete see only the events of this test.
+    const now = new Date("2001-01-01T00:00:00Z");
+    const prefix = `job-${suffix}-event`;
+    const idFor = (owner: Owner, kind: string) =>
+      `${prefix}-${owner.label}-${kind}`;
+
+    const result = await rolledBack(async (tx) => {
+      await tx.insert(contactEvent).values(
+        OWNERS.flatMap((owner) => {
+          const event = (kind: string, expiresAt: Date | null) => ({
+            id: idFor(owner, kind),
+            organizationId: owner.scope.organizationId,
+            contactId: owner.rows.contactId,
+            eventName: kind,
+            expiresAt,
+          });
+          return [
+            event("expired", new Date("2000-01-01T00:00:00Z")),
+            event("expires now", now),
+            event("without an expiry", null),
+          ];
+        })
+      );
+      const remove = () => events.deleteExpiredEventsAllTenants(now, 3, tx);
+      return {
+        counted: await events.countExpiredEventsAllTenants(now, tx),
+        deleted: [await remove(), await remove(), await remove()],
+        left: ids(
+          await tx
+            .select({ id: contactEvent.id })
+            .from(contactEvent)
+            .where(like(contactEvent.id, `${prefix}-%`))
+        ),
+      };
+    });
+
+    expect(result).toEqual({
+      counted: 4,
+      deleted: [3, 1, 0],
+      left: OWNERS.flatMap((owner) => [
+        idFor(owner, "expires now"),
+        idFor(owner, "without an expiry"),
+      ]).sort(),
+    });
+  });
 });
 
 describe("findLatestCompletedStep", () => {
