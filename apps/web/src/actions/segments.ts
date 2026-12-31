@@ -1,24 +1,19 @@
 "use server";
 
 import {
-  bucketIndexSQL,
-  buildConditionSQL,
-  channelEligibilitySQL,
-  contact,
   countRecipientsBySegment,
-  db,
+  countSegmentPartitions,
   deleteSegmentRow,
   findSegment,
   insertSegment,
+  insertSegments,
   listContactPropertyKeys,
   listSegmentsForOrg,
   ownScope,
   previewConditionAudience,
   type SegmentUpdate,
-  segment,
   updateSegmentFields,
 } from "@wraps/db";
-import { and, eq, sql } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { serializeError } from "@/lib/logger";
 import { checkFeatureAccess } from "@/lib/plan-limits";
@@ -302,15 +297,8 @@ export const splitSegment = orgAction(
       };
     }
 
-    const [source] = await db
-      .select()
-      .from(segment)
-      .where(
-        and(
-          eq(segment.id, segmentId),
-          eq(segment.organizationId, organizationId)
-        )
-      );
+    const scope = ownScope(organizationId);
+    const source = await findSegment(segmentId, scope);
 
     if (!source) {
       return { success: false, error: "Segment not found" };
@@ -326,8 +314,15 @@ export const splitSegment = orgAction(
       };
     }
 
-    const sourceSQL = buildConditionSQL(source.condition);
-    if (!sourceSQL) {
+    // The same eligibility the send applies, so a partition's stated size is the
+    // size of the broadcast it will become.
+    const countByPartition = await countSegmentPartitions(
+      scope,
+      source.condition,
+      CHANNEL,
+      partitionCount
+    );
+    if (!countByPartition) {
       return {
         success: false,
         error:
@@ -335,36 +330,11 @@ export const splitSegment = orgAction(
       };
     }
 
-    // One grouped scan gives every partition's size — N separate counts would
-    // re-scan the whole contact table N times.
-    const countRows = await db
-      .select({
-        partition: sql<number>`${bucketIndexSQL(partitionCount)}`,
-        count: sql<number>`count(*)::int`,
-      })
-      .from(contact)
-      // Same eligibility predicate the send applies, so a partition's stated
-      // size is the size of the broadcast it will become.
-      .where(
-        and(
-          eq(contact.organizationId, organizationId),
-          channelEligibilitySQL(CHANNEL),
-          sourceSQL
-        )
-      )
-      // Group by ordinal: Postgres matches GROUP BY expressions syntactically,
-      // and a second copy of the hash expression binds different parameter
-      // placeholders, so it would not be recognised as the same expression.
-      .groupBy(sql`1`);
-
-    const countByPartition = new Map(
-      countRows.map((r) => [Number(r.partition), r.count])
-    );
-
     const rows = Array.from({ length: partitionCount }, (_, i) => {
       const index = i + 1;
       return {
         organizationId,
+        tenantId: source.tenantId,
         name: `${source.name} (${index}/${partitionCount})`,
         description: `Partition ${index} of ${partitionCount} of "${source.name}"`,
         condition: withPartitionFilter(source.condition, partitionCount, index),
@@ -376,7 +346,7 @@ export const splitSegment = orgAction(
     });
 
     const created = await ctx.audited(
-      (tx) => tx.insert(segment).values(rows).returning(),
+      (tx) => insertSegments(rows, tx),
       (result) => ({
         action: "segment.split" as const,
         resource: "segment",

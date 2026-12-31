@@ -3,13 +3,17 @@ import {
   count,
   desc,
   eq,
+  gt,
   gte,
   ilike,
   inArray,
+  isNull,
   lte,
+  or,
   sql,
 } from "drizzle-orm";
 import { db, escapeIlike } from "../index";
+import { localTime } from "../local-time";
 import { contact } from "../schema/contacts";
 import { contactEvent } from "../schema/events";
 import { workflow, workflowExecution } from "../schema/workflows";
@@ -176,6 +180,60 @@ export async function exportContactEvents(
     .limit(limit);
 }
 
+/**
+ * The contact's events that have not expired at `now`, newest first. Nothing
+ * for a contact outside the scope.
+ */
+export async function listContactTimelineEvents(
+  contactId: string,
+  scope: TenantScope,
+  limit: number,
+  now: Date,
+  dbClient: DbClient = db
+) {
+  return dbClient
+    .select({
+      id: contactEvent.id,
+      eventName: contactEvent.eventName,
+      eventData: contactEvent.eventData,
+      createdAt: contactEvent.createdAt,
+    })
+    .from(contactEvent)
+    .where(
+      and(
+        eq(contactEvent.contactId, contactId),
+        eq(contactEvent.organizationId, scope.organizationId),
+        contactInScope(contactId, scope),
+        or(isNull(contactEvent.expiresAt), gt(contactEvent.expiresAt, now))
+      )
+    )
+    .orderBy(desc(contactEvent.createdAt))
+    .limit(limit);
+}
+
+/** How many of the contact's events have expired at `now`. */
+export async function countExpiredContactEvents(
+  contactId: string,
+  scope: TenantScope,
+  now: Date,
+  dbClient: DbClient = db
+): Promise<number> {
+  const [result] = await dbClient
+    .select({ count: count() })
+    .from(contactEvent)
+    .where(
+      and(
+        eq(contactEvent.contactId, contactId),
+        eq(contactEvent.organizationId, scope.organizationId),
+        contactInScope(contactId, scope),
+        sql`${contactEvent.expiresAt} IS NOT NULL`,
+        sql`${contactEvent.expiresAt} <= ${now}`
+      )
+    );
+
+  return result?.count ?? 0;
+}
+
 // ─── Analytics Queries ────────────────────────────────────────────────────────
 
 export async function countAllContactEvents(
@@ -195,11 +253,7 @@ export async function countAllContactEvents(
   return result?.count ?? 0;
 }
 
-// tz must be pre-validated via Intl.DateTimeFormat before passing.
-function makeLocalTs(tz: string) {
-  const tzLiteral = sql.raw(`'${tz}'`);
-  return sql`${contactEvent.createdAt} AT TIME ZONE 'UTC' AT TIME ZONE ${tzLiteral}`;
-}
+const makeLocalTs = (tz: string) => localTime(contactEvent.createdAt, tz);
 
 export async function countContactEventsInPeriod(
   scope: TenantScope,

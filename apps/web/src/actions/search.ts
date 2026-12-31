@@ -1,15 +1,16 @@
 "use server";
 
 import {
-  batchSend,
   brandKit,
-  contact,
   db,
   escapeIlike,
-  segment,
+  ownScope,
+  searchBroadcasts,
+  searchContacts,
+  searchSegments,
+  searchTopics,
+  searchWorkflows,
   template,
-  topic,
-  workflow,
 } from "@wraps/db";
 import { and, eq, ilike, or } from "drizzle-orm";
 import { checkFeatureAccess } from "@/lib/plan-limits";
@@ -37,6 +38,8 @@ export type UniversalSearchResult =
   | { success: true; results: Record<SearchEntityType, SearchResultItem[]> }
   | { success: false; error: string };
 
+const RESULTS_PER_TYPE = 5;
+
 /**
  * Universal search across all Wraps entities
  */
@@ -54,8 +57,9 @@ export const universalSearch = orgAction(
     query: string
   ): Promise<UniversalSearchResult> => {
     const { orgSlug } = ctx.access;
-    const escaped = escapeIlike(query.trim());
-    const pattern = `%${escaped}%`;
+    const scope = ownScope(organizationId);
+    const term = query.trim();
+    const pattern = `%${escapeIlike(term)}%`;
 
     // Check feature access for gated entities in parallel
     const [workflowAccess, segmentAccess, topicAccess] = await Promise.all([
@@ -67,25 +71,7 @@ export const universalSearch = orgAction(
     // Build queries array - always include base entities, conditionally include gated ones
     const queries = await Promise.all([
       // Contacts - always available
-      db
-        .select({
-          id: contact.id,
-          email: contact.email,
-          firstName: contact.firstName,
-          lastName: contact.lastName,
-        })
-        .from(contact)
-        .where(
-          and(
-            eq(contact.organizationId, organizationId),
-            or(
-              ilike(contact.email, pattern),
-              ilike(contact.firstName, pattern),
-              ilike(contact.lastName, pattern)
-            )
-          )
-        )
-        .limit(5),
+      searchContacts(scope, term, RESULTS_PER_TYPE),
 
       // Templates - always available
       db
@@ -102,88 +88,24 @@ export const universalSearch = orgAction(
             or(ilike(template.name, pattern), ilike(template.subject, pattern))
           )
         )
-        .limit(5),
+        .limit(RESULTS_PER_TYPE),
 
       // Broadcasts - always available
-      db
-        .select({
-          id: batchSend.id,
-          name: batchSend.name,
-          channel: batchSend.channel,
-          status: batchSend.status,
-        })
-        .from(batchSend)
-        .where(
-          and(
-            eq(batchSend.organizationId, organizationId),
-            ilike(batchSend.name, pattern)
-          )
-        )
-        .limit(5),
+      searchBroadcasts(scope, term, RESULTS_PER_TYPE),
 
       // Workflows - gated
       workflowAccess.allowed
-        ? db
-            .select({
-              id: workflow.id,
-              name: workflow.name,
-              description: workflow.description,
-              status: workflow.status,
-            })
-            .from(workflow)
-            .where(
-              and(
-                eq(workflow.organizationId, organizationId),
-                or(
-                  ilike(workflow.name, pattern),
-                  ilike(workflow.description, pattern)
-                )
-              )
-            )
-            .limit(5)
+        ? searchWorkflows(scope, term, RESULTS_PER_TYPE)
         : Promise.resolve([]),
 
       // Segments - gated
       segmentAccess.allowed
-        ? db
-            .select({
-              id: segment.id,
-              name: segment.name,
-              description: segment.description,
-              memberCount: segment.memberCount,
-            })
-            .from(segment)
-            .where(
-              and(
-                eq(segment.organizationId, organizationId),
-                or(
-                  ilike(segment.name, pattern),
-                  ilike(segment.description, pattern)
-                )
-              )
-            )
-            .limit(5)
+        ? searchSegments(scope, term, RESULTS_PER_TYPE)
         : Promise.resolve([]),
 
       // Topics - gated
       topicAccess.allowed
-        ? db
-            .select({
-              id: topic.id,
-              name: topic.name,
-              description: topic.description,
-            })
-            .from(topic)
-            .where(
-              and(
-                eq(topic.organizationId, organizationId),
-                or(
-                  ilike(topic.name, pattern),
-                  ilike(topic.description, pattern)
-                )
-              )
-            )
-            .limit(5)
+        ? searchTopics(scope, term, RESULTS_PER_TYPE)
         : Promise.resolve([]),
 
       // Brand Kits - always available
@@ -203,7 +125,7 @@ export const universalSearch = orgAction(
             )
           )
         )
-        .limit(5),
+        .limit(RESULTS_PER_TYPE),
     ]);
 
     const [

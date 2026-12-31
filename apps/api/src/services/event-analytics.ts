@@ -26,9 +26,8 @@ export type EventAnalytics = {
 };
 
 /**
- * `timezone` falls back to UTC when it is not a valid IANA name. The check is
- * the guard for `makeLocalTs` in packages/db, which interpolates the zone with
- * sql.raw: keep it before any query runs.
+ * `timezone` falls back to UTC when `Intl` doesn't know it. Without this check,
+ * `localTime` in packages/db would throw.
  */
 export async function computeEventAnalytics(
   organizationId: string,

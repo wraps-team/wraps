@@ -672,6 +672,94 @@ describe("Topics Server Actions", () => {
       }
     });
 
+    it("lists a subscriber without an address with an empty one", async () => {
+      const createResult = await createTopic(testOrganization.id, {
+        name: "Texts",
+      });
+      if (!createResult.success) {
+        throw new Error(createResult.error);
+      }
+      const contactId = `no-address-${crypto.randomUUID()}`;
+      const subscribedAt = new Date("2026-01-02T03:04:05Z");
+      await db.insert(contact).values({
+        id: contactId,
+        organizationId: testOrganization.id,
+        phone: "+15555550123",
+        phoneHash: contactId,
+      });
+      await db.insert(contactTopic).values({
+        contactId,
+        topicId: createResult.topic.id,
+        status: "subscribed",
+        subscribedAt,
+      });
+
+      expect(
+        await getTopicSubscribers(createResult.topic.id, testOrganization.id)
+      ).toEqual({
+        success: true,
+        subscribers: [
+          {
+            contactId,
+            email: "",
+            status: "subscribed",
+            subscribedAt,
+            unsubscribedAt: null,
+          },
+        ],
+        total: 1,
+        page: 1,
+        pageSize: 50,
+      });
+    });
+
+    it("lists subscribers in the order they subscribed, then by contact id", async () => {
+      const createResult = await createTopic(testOrganization.id, {
+        name: "Ordered",
+      });
+      if (!createResult.success) {
+        throw new Error(createResult.error);
+      }
+      const topicId = createResult.topic.id;
+      const suffix = crypto.randomUUID();
+      const early = new Date("2026-01-02T00:00:00Z");
+      const late = new Date("2026-01-03T00:00:00Z");
+      // Inserted in another order than the one expected back.
+      const rows = [
+        { contactId: `a-late-${suffix}`, subscribedAt: late },
+        { contactId: `c-early-${suffix}`, subscribedAt: early },
+        { contactId: `b-early-${suffix}`, subscribedAt: early },
+      ];
+      await db.insert(contact).values(
+        rows.map(({ contactId }) => ({
+          id: contactId,
+          organizationId: testOrganization.id,
+          email: `${contactId}@example.com`,
+          emailHash: contactId,
+        }))
+      );
+      await db
+        .insert(contactTopic)
+        .values(rows.map((row) => ({ ...row, topicId, status: "subscribed" })));
+
+      const pages: string[][] = [];
+      for (const page of [1, 2]) {
+        const result = await getTopicSubscribers(topicId, testOrganization.id, {
+          page,
+          pageSize: 2,
+        });
+        if (!result.success) {
+          throw new Error(result.error);
+        }
+        pages.push(result.subscribers.map((s) => s.contactId));
+      }
+
+      expect(pages).toEqual([
+        [`b-early-${suffix}`, `c-early-${suffix}`],
+        [`a-late-${suffix}`],
+      ]);
+    });
+
     it("should paginate subscribers", async () => {
       const createResult = await createTopic(testOrganization.id, {
         name: "Paginated Topic",

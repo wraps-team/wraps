@@ -149,6 +149,45 @@ export async function listWorkflowExecutions(
 }
 
 /**
+ * The contact's runs of every workflow, newest first, each with its workflow's
+ * name and trigger. Nothing for a contact outside the scope.
+ *
+ * A run's scope is its contact's. The scope of the workflow it names isn't
+ * checked, because a run only starts with a contact of the workflow's scope.
+ */
+export async function listContactWorkflowExecutions(
+  contactId: string,
+  scope: TenantScope,
+  limit: number,
+  dbClient: DbClient = db
+) {
+  return dbClient
+    .select({
+      id: workflowExecution.id,
+      workflowId: workflowExecution.workflowId,
+      workflowName: workflow.name,
+      status: workflowExecution.status,
+      triggerType: workflow.triggerType,
+      triggerConfig: workflow.triggerConfig,
+      triggerData: workflowExecution.triggerData,
+      startedAt: workflowExecution.startedAt,
+      completedAt: workflowExecution.completedAt,
+      createdAt: workflowExecution.createdAt,
+    })
+    .from(workflowExecution)
+    .innerJoin(workflow, eq(workflowExecution.workflowId, workflow.id))
+    .where(
+      and(
+        eq(workflowExecution.contactId, contactId),
+        eq(workflowExecution.organizationId, scope.organizationId),
+        contactInScope(contactId, scope)
+      )
+    )
+    .orderBy(desc(workflowExecution.createdAt))
+    .limit(limit);
+}
+
+/**
  * Makes a failed execution active again at `stepId` and counts the retry.
  * Returns false when it is no longer failed, so of two racing retries one wins.
  */

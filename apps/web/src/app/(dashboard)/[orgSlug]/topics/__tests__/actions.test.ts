@@ -17,6 +17,7 @@ import {
   it,
   vi,
 } from "vitest";
+import { verifyUnsubscribeToken } from "@/lib/unsubscribe-token";
 import {
   generatePreferenceCenterPreviewUrl,
   getTopicSettings,
@@ -663,6 +664,31 @@ describe("Topic Settings Server Actions", () => {
         // URL should contain a JWT token
         expect(result.url.split("/preferences/")[1]).toBeTruthy();
       }
+    });
+
+    it("previews with an unsubscribed contact when there is no other", async () => {
+      const id = `preview-unsubscribed-${crypto.randomUUID()}`;
+      await db.insert(contact).values({
+        id,
+        organizationId: testOrganization.id,
+        email: `${id}@example.com`,
+        emailHash: id,
+        emailStatus: "unsubscribed",
+        status: "unsubscribed",
+      });
+
+      const result = await generatePreferenceCenterPreviewUrl(
+        testOrganization.id
+      );
+      if (!result.success) {
+        throw new Error(result.error);
+      }
+
+      const token = result.url.split("/preferences/")[1] ?? "";
+      expect(await verifyUnsubscribeToken(token)).toMatchObject({
+        cid: id,
+        oid: testOrganization.id,
+      });
     });
 
     it("should allow regular members to generate preview URL", async () => {

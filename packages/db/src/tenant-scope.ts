@@ -56,17 +56,29 @@ export function inScope(
 }
 
 /**
- * The scope of a `contact_event` or `workflow_execution` row, which has no
- * `tenant_id` of its own: the scope of its contact. The query keeps its own
+ * The scope of a `contact_event` or `workflow_execution` row, or of a
+ * `message_send` row that is read for one contact. They have no `tenant_id` of
+ * their own: their scope is their contact's. The query keeps its own
  * `organization_id` condition as well.
  *
  * A query that already joins `contact` can put `inScope(contact, scope)` in the
  * join instead. `listWorkflowExecutions` does neither: it scopes its rows with
  * one condition on the workflow, and the selected contact with a column.
+ *
+ * Pass the id instead of the column when the query is about one contact. The
+ * condition then names no column of the query, so Postgres evaluates it once.
+ * With the column it looks a contact up for every row, and with statistics from
+ * before the table grew, each lookup read all contacts of the scope. The `case`
+ * keeps Postgres from doing that for the one lookup too: it can only use the id.
  */
 export function contactInScope(
-  contactIdColumn: AnyColumn,
+  contactId: AnyColumn | string,
   scope: TenantScope
 ): SQL {
-  return sql`exists (select 1 from ${contact} where ${contact.id} = ${contactIdColumn} and ${inScope(contact, scope)})`;
+  const contactScope = inScope(contact, scope);
+  const condition =
+    typeof contactId === "string"
+      ? sql`case when ${contactScope} then true else false end`
+      : contactScope;
+  return sql`exists (select 1 from ${contact} where ${contact.id} = ${contactId} and ${condition})`;
 }

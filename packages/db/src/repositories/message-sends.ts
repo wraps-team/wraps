@@ -2,7 +2,8 @@ import type { SQL } from "drizzle-orm";
 import { and, count, desc, eq, lt, or } from "drizzle-orm";
 import { db } from "../index";
 import type { MessageSend, MessageSendStatus } from "../schema/batch";
-import { messageSend } from "../schema/batch";
+import { batchSend, messageSend } from "../schema/batch";
+import { contactInScope, type TenantScope } from "../tenant-scope";
 import type { DbClient } from "./events";
 
 export type EmailLogFilters = {
@@ -162,4 +163,50 @@ export async function getEmailLogByMessageId(
     .limit(1);
 
   return row ?? null;
+}
+
+/**
+ * The contact's emails and SMS, newest first, each with the name of its
+ * broadcast. Nothing for a contact outside the scope.
+ *
+ * A send's scope is its contact's. The scope of the broadcast it names isn't
+ * checked, because a broadcast only sends to contacts of its own scope.
+ */
+export async function listContactSends(
+  contactId: string,
+  scope: TenantScope,
+  limit: number,
+  dbClient: DbClient = db
+) {
+  return dbClient
+    .select({
+      id: messageSend.id,
+      channel: messageSend.channel,
+      subject: messageSend.subject,
+      recipient: messageSend.recipient,
+      sourceType: messageSend.sourceType,
+      batchSendId: messageSend.batchSendId,
+      batchName: batchSend.name,
+      messageId: messageSend.messageId,
+      status: messageSend.status,
+      sentAt: messageSend.sentAt,
+      deliveredAt: messageSend.deliveredAt,
+      openedAt: messageSend.openedAt,
+      clickedAt: messageSend.clickedAt,
+      bouncedAt: messageSend.bouncedAt,
+      complainedAt: messageSend.complainedAt,
+      optedOutAt: messageSend.optedOutAt,
+      createdAt: messageSend.createdAt,
+    })
+    .from(messageSend)
+    .leftJoin(batchSend, eq(messageSend.batchSendId, batchSend.id))
+    .where(
+      and(
+        eq(messageSend.contactId, contactId),
+        eq(messageSend.organizationId, scope.organizationId),
+        contactInScope(contactId, scope)
+      )
+    )
+    .orderBy(desc(messageSend.createdAt))
+    .limit(limit);
 }

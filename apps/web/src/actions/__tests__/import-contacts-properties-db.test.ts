@@ -263,3 +263,32 @@ describe("importContacts — deprecated columns", () => {
     expect(row.status).toBe("active");
   });
 });
+
+describe("importContacts — an existing contact found by phone number", () => {
+  it("updates the row's other fields and leaves the rest", async () => {
+    const phone = "+15555550142";
+    await importContacts(testOrg.id, {
+      contacts: [{ phone, firstName: "Ada", company: "Old" }],
+      duplicateStrategy: "skip",
+    });
+
+    const result = await importContacts(testOrg.id, {
+      contacts: [{ phone, company: "New", jobTitle: "Engineer" }],
+      duplicateStrategy: "update",
+    });
+    expect(result).toMatchObject({ success: true, created: 0, updated: 1 });
+
+    const rows = await db
+      .select({
+        phone: contact.phone,
+        firstName: contact.firstName,
+        company: contact.company,
+        jobTitle: contact.jobTitle,
+      })
+      .from(contact)
+      .where(eq(contact.organizationId, testOrg.id));
+    expect(rows).toEqual([
+      { phone, firstName: "Ada", company: "New", jobTitle: "Engineer" },
+    ]);
+  });
+});

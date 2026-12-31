@@ -1,5 +1,5 @@
 /**
- * Every exported function of the twelve modules below is either called in four
+ * Every exported function of the thirteen modules below is either called in four
  * scopes here, or listed as exempt with a reason.
  */
 import { and, eq, inArray, sql } from "drizzle-orm";
@@ -11,6 +11,7 @@ import * as changeMarkers from "../repositories/change-markers";
 import * as contactTopics from "../repositories/contact-topics";
 import * as contacts from "../repositories/contacts";
 import * as events from "../repositories/events";
+import * as messageSends from "../repositories/message-sends";
 import * as references from "../repositories/references";
 import * as segments from "../repositories/segments";
 import * as templateDeleteBlockers from "../repositories/template-delete-blockers";
@@ -47,6 +48,7 @@ const MODULES = [
   broadcasts,
   segments,
   events,
+  messageSends,
   templateDeleteBlockers,
   changeMarkers,
   references,
@@ -123,6 +125,7 @@ function rowsFor(label: string, eventCount: number) {
     eventIds: Array.from({ length: eventCount }, () => crypto.randomUUID()),
     eventName: `signup.${name}`,
     strayEventId: crypto.randomUUID(),
+    strayMessageId: crypto.randomUUID(),
     strayExecutionId: crypto.randomUUID(),
     // Added by `prepareWorkflows`, not in the fixture.
     triggered: Object.fromEntries(
@@ -261,6 +264,14 @@ async function insertRows({ scope, rows }: Owner): Promise<void> {
     eventName: `stray.${rows.name}`,
     createdAt,
   });
+  await db.insert(messageSend).values({
+    id: rows.strayMessageId,
+    organizationId: otherOrganizationId,
+    contactId: rows.contactId,
+    sourceType: "transactional",
+    recipient: rows.email,
+    status: "sent",
+  });
   await db.insert(workflowExecution).values({
     id: rows.strayExecutionId,
     organizationId: otherOrganizationId,
@@ -310,6 +321,47 @@ const prepareWorkflows: Prepare = (client) =>
       ];
     })
   );
+
+/** Makes every event in the fixture an expired one. */
+const prepareExpiredEvents: Prepare = (client) =>
+  client
+    .update(contactEvent)
+    .set({ expiresAt: new Date("2026-02-01T00:00:00Z") })
+    .where(inArray(contactEvent.organizationId, [org1, org2]));
+
+const PERIOD = {
+  timeZone: "UTC",
+  today: "2026-01-31",
+  start: "2026-01-01",
+  previousStart: "2025-12-01",
+};
+
+/** Creates each scope's first contact in the period, the second one before it. */
+const prepareTotals: Prepare = async (client) => {
+  const update = (
+    key: "contactId" | "suppressedId",
+    values: Partial<typeof contact.$inferInsert>
+  ) =>
+    client
+      .update(contact)
+      .set(values)
+      .where(
+        and(
+          inArray(contact.organizationId, [org1, org2]),
+          inArray(
+            contact.id,
+            OWNERS.map(({ rows }) => rows[key])
+          )
+        )
+      );
+  await update("contactId", {
+    createdAt: new Date("2026-01-15T12:00:00Z"),
+    emailsSent: 8,
+    emailsOpened: 4,
+    emailsClicked: 2,
+  });
+  await update("suppressedId", { createdAt: new Date("2025-12-15T12:00:00Z") });
+};
 
 /** Makes each scope's first contact `soft_bounced`. */
 const prepareSoftBounced: Prepare = (client) =>
@@ -569,6 +621,45 @@ const scoped: Record<string, PerScope | PerValue> = {
     returns: (own) => ({ all: bothContacts(own), limited: 1 }),
   },
 
+  getContactTotals: {
+    prepare: prepareTotals,
+    read: async (scope, client) => {
+      const totals = await contacts.getContactTotals(scope, PERIOD, client);
+      return {
+        ...totals,
+        emails: Object.values(totals.emails ?? {}).map(Number),
+        statuses: totals.statuses.map((s) => [s.status, s.count]).sort(),
+      };
+    },
+    returns: () => ({
+      total: 2,
+      created: 1,
+      createdBefore: 1,
+      emails: [8, 4, 2],
+      createdPerDay: [{ date: "2026-01-15", count: 1 }],
+      statuses: [
+        ["active", 1],
+        ["suppressed", 1],
+      ],
+    }),
+  },
+
+  searchContacts: {
+    read: async (scope, client) =>
+      ids(await contacts.searchContacts(scope, suffix, PAGE.pageSize, client)),
+    returns: bothContacts,
+  },
+  findAnyContactId: {
+    // Which of the two it is depends on the database.
+    read: async (scope) => {
+      const id = await contacts.findAnyContactId(scope);
+      const owner = OWNERS.find(({ rows }) =>
+        bothContacts(rows).some((contactId) => contactId === id)
+      );
+      return owner?.rows.name;
+    },
+    returns: (own) => own.name,
+  },
   // contact-topics
   listContactTopics: {
     call: async (row, scope) => {
@@ -577,6 +668,20 @@ const scoped: Record<string, PerScope | PerValue> = {
     },
     finds: (row) => [row.topicId],
     misses: [],
+  },
+  listTopicStatuses: {
+    call: async (row, scope) => {
+      const found = await contactTopics.listTopicStatuses(scope, [
+        row.contactId,
+        row.suppressedId,
+      ]);
+      return Object.fromEntries(found.map((c) => [c.contactId, c.topics]));
+    },
+    finds: (row) => ({
+      [row.contactId]: [{ topicId: row.topicId, status: "subscribed" }],
+      [row.suppressedId]: [],
+    }),
+    misses: {},
   },
   listTopicSubscribers: {
     call: async (row, scope) => {
@@ -695,6 +800,11 @@ const scoped: Record<string, PerScope | PerValue> = {
     changes: (row) => row.topicId,
   },
 
+  searchTopics: {
+    read: async (scope, client) =>
+      ids(await topics.searchTopics(scope, suffix, PAGE.pageSize, client)),
+    returns: (own) => [own.topicId],
+  },
   // broadcasts
   hasBroadcastForSegment: {
     call: (row, scope) =>
@@ -874,6 +984,25 @@ const scoped: Record<string, PerScope | PerValue> = {
       broadcasts.previewConditionAudience(scope, "email", EVERYONE),
     returns: (own) => ({ matched: 2, sendable: 1, sampleEmails: [own.email] }),
   },
+  searchBroadcasts: {
+    read: async (scope, client) =>
+      ids(
+        await broadcasts.searchBroadcasts(scope, suffix, PAGE.pageSize, client)
+      ),
+    returns: allBroadcasts,
+  },
+  countSegmentPartitions: {
+    // One partition holds every contact that a send would reach.
+    read: async (scope) => [
+      ...((await broadcasts.countSegmentPartitions(
+        scope,
+        EVERYONE,
+        "email",
+        1
+      )) ?? []),
+    ],
+    returns: () => [[1, 1]],
+  },
   getSampleBroadcastRecipients: {
     call: async (row, scope) => {
       const sample = await broadcasts.getSampleBroadcastRecipients(
@@ -988,6 +1117,11 @@ const scoped: Record<string, PerScope | PerValue> = {
   },
 
   // segments
+  searchSegments: {
+    read: async (scope, client) =>
+      ids(await segments.searchSegments(scope, suffix, PAGE.pageSize, client)),
+    returns: (own) => [own.segmentId],
+  },
   listSegmentsForOrg: {
     read: async (scope) => {
       const result = await segments.listSegmentsForOrg(scope);
@@ -1057,6 +1191,33 @@ const scoped: Record<string, PerScope | PerValue> = {
     read: async (scope) =>
       ids(await events.exportContactEvents(scope, {}, 100)),
     returns: (own) => [...own.eventIds].sort(),
+  },
+  // The first event is on one contact and the rest on the other.
+  listContactTimelineEvents: {
+    call: async (row, scope) => {
+      const list = async (contactId: string) =>
+        ids(
+          await events.listContactTimelineEvents(
+            contactId,
+            scope,
+            50,
+            new Date()
+          )
+        );
+      return [await list(row.contactId), await list(row.suppressedId)];
+    },
+    finds: (row) => [row.eventIds.slice(0, 1), row.eventIds.slice(1).sort()],
+    misses: [[], []],
+  },
+  countExpiredContactEvents: {
+    prepare: prepareExpiredEvents,
+    call: async (row, scope, client) => {
+      const countOf = (contactId: string) =>
+        events.countExpiredContactEvents(contactId, scope, new Date(), client);
+      return [await countOf(row.contactId), await countOf(row.suppressedId)];
+    },
+    finds: (row) => [1, row.eventIds.length - 1],
+    misses: [0, 0],
   },
   countAllContactEvents: {
     read: (scope) => events.countAllContactEvents(scope),
@@ -1140,6 +1301,20 @@ const scoped: Record<string, PerScope | PerValue> = {
     misses: [],
   },
 
+  // message-sends
+  listContactSends: {
+    call: async (row, scope) => {
+      const sends = await messageSends.listContactSends(
+        row.contactId,
+        scope,
+        50
+      );
+      return sends.map((send) => [send.id, send.batchName]);
+    },
+    finds: (row) => [[row.messageId, row.name]],
+    misses: [],
+  },
+
   // segment-evaluator
   contactMatchesCondition: {
     call: (row, scope) =>
@@ -1191,6 +1366,13 @@ const scoped: Record<string, PerScope | PerValue> = {
   },
 
   // workflows
+  searchWorkflows: {
+    read: async (scope, client) =>
+      ids(
+        await workflows.searchWorkflows(scope, suffix, PAGE.pageSize, client)
+      ),
+    returns: (own) => [own.workflowId],
+  },
   listWorkflowsWithCreator: {
     read: async (scope) => {
       const result = await workflows.listWorkflowsWithCreator(scope, PAGE);
@@ -1320,6 +1502,28 @@ const scoped: Record<string, PerScope | PerValue> = {
     finds: (row) => ({ ids: allExecutions(row), total: 3 }),
     misses: { ids: [], total: 0 },
   },
+  listContactWorkflowExecutions: {
+    call: async (row, scope) => {
+      const list = async (contactId: string) => {
+        const executions =
+          await workflowExecutions.listContactWorkflowExecutions(
+            contactId,
+            scope,
+            50
+          );
+        return executions.map((e) => [e.id, e.workflowName]).sort();
+      };
+      return [await list(row.contactId), await list(row.suppressedId)];
+    },
+    finds: (row) => [
+      [[row.executionId, row.name]],
+      [
+        [row.failedExecutionId, row.name],
+        [row.activeExecutionId, row.name],
+      ].sort(),
+    ],
+    misses: [[], []],
+  },
   // Each guarded update is also called on rows whose status or step it refuses.
   claimFailedExecutionForRetry: {
     call: async (row, scope, client) => {
@@ -1423,6 +1627,8 @@ const RETURNS_TENANT =
   "returns the row's tenant, so the caller can build the scope";
 const EXECUTION_STATE =
   "changes or reads only an execution's own state; the worker checks the contact before a step runs";
+const MESSAGE_LOG =
+  "reads `message_send` by organization, not a tenant's table";
 const NO_QUERY = "runs no query";
 
 const exempt: Record<string, string> = {
@@ -1432,6 +1638,7 @@ const exempt: Record<string, string> = {
   createBroadcast: REQUIRED_FIELD,
   insertDraftBroadcast: REQUIRED_FIELD,
   insertSegment: REQUIRED_FIELD,
+  insertSegments: REQUIRED_FIELD,
   insertWorkflow: REQUIRED_FIELD,
 
   findContactWithTenant: RETURNS_TENANT,
@@ -1454,6 +1661,9 @@ const exempt: Record<string, string> = {
   findTemplateVariables: OTHER_TABLE,
   findTemplateContent: OTHER_TABLE,
   listPublishedTemplates: OTHER_TABLE,
+
+  listEmailLogs: MESSAGE_LOG,
+  getEmailLogByMessageId: MESSAGE_LOG,
 
   fetchContactSubscriptions: SCOPED_IDS,
   insertContactEvent: SCOPED_CONTACT,
@@ -1484,10 +1694,13 @@ const exempt: Record<string, string> = {
   completeWaitStep: EXECUTION_STATE,
   findLatestCompletedStep: EXECUTION_STATE,
 
+  encodeCursor: NO_QUERY,
+  decodeCursor: NO_QUERY,
   hashContactValue: NO_QUERY,
   contactUniqueViolationField: NO_QUERY,
   isContactTopicConflict: NO_QUERY,
   detectContactIdType: NO_QUERY,
+  topicInScope: NO_QUERY,
   channelEligibilitySQL: NO_QUERY,
   describeBlocker: NO_QUERY,
   referencedTemplateIds: NO_QUERY,
@@ -2097,6 +2310,39 @@ describe("failExecutionOfMessage", () => {
   });
 });
 
+describe("getContactTotals", () => {
+  const totalsIn = async (timeZone: string) => {
+    let queries = 0;
+    const counting = new Proxy(db, {
+      get(target, key) {
+        queries += 1;
+        return Reflect.get(target, key);
+      },
+    });
+    const totals = await contacts
+      .getContactTotals(ownScope(org1), { ...PERIOD, timeZone }, counting)
+      .catch((error: unknown) => error);
+    return { totals, queries };
+  };
+
+  it.each(["Mars/Olympus", "UTC' OR '1'='1", ""])(
+    "throws for the time zone %o before it runs a query",
+    async (timeZone) => {
+      const { totals, queries } = await totalsIn(timeZone);
+
+      expect(totals).toBeInstanceOf(RangeError);
+      expect(queries).toBe(0);
+    }
+  );
+
+  it("accepts an offset", async () => {
+    const { totals, queries } = await totalsIn("+05:30");
+
+    expect(totals).toMatchObject({ total: 2 });
+    expect(queries).toBeGreaterThan(0);
+  });
+});
+
 describe("topic filters", () => {
   it.each([
     { operator: "hasTopic", own: 1, foreign: 0 },
@@ -2193,6 +2439,16 @@ describe("a contact linked to another scope's topic", () => {
     listContactTopics: async (row, scope) => {
       const found = await contactTopics.listContactTopics(row.contactId, scope);
       return found.map((t) => t.topicName);
+    },
+    listTopicStatuses: async (row, scope) => {
+      const [found] = await contactTopics.listTopicStatuses(scope, [
+        row.contactId,
+      ]);
+      return found?.topics.map(
+        ({ topicId }) =>
+          OWNERS.find(({ rows }) => rows.topicId === topicId)?.rows.name ??
+          topicId
+      );
     },
     listContactsForExport: async (row, scope) => {
       const found = await contacts.listContactsForExport(scope, {}, 50);

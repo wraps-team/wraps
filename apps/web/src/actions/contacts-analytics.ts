@@ -1,16 +1,15 @@
 "use server";
 
 import {
-  batchSend,
-  contact,
-  contactEvent,
-  db,
+  countExpiredContactEvents,
+  findContactById,
+  getContactTotals,
+  listContactSends,
+  listContactTimelineEvents,
+  listContactWorkflowExecutions,
   type MessageSendStatus,
-  messageSend,
-  workflow,
-  workflowExecution,
+  ownScope,
 } from "@wraps/db";
-import { and, count, desc, eq, gt, isNull, or, sql } from "drizzle-orm";
 import { orgAction } from "./shared/org-action";
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -131,10 +130,8 @@ export const getContactTimeline = orgAction(
     let sourceTruncated = false;
 
     // Verify contact exists and get created date
-    const contactRecord = await db.query.contact.findFirst({
-      where: (c, { and, eq }) =>
-        and(eq(c.id, contactId), eq(c.organizationId, organizationId)),
-    });
+    const scope = ownScope(organizationId);
+    const contactRecord = await findContactById(contactId, scope);
 
     if (!contactRecord) {
       return { success: false, error: "Contact not found" };
@@ -148,36 +145,7 @@ export const getContactTimeline = orgAction(
     });
 
     // Fetch messages sent to this contact
-    const messages = await db
-      .select({
-        id: messageSend.id,
-        channel: messageSend.channel,
-        subject: messageSend.subject,
-        recipient: messageSend.recipient,
-        sourceType: messageSend.sourceType,
-        batchSendId: messageSend.batchSendId,
-        batchName: batchSend.name,
-        messageId: messageSend.messageId,
-        status: messageSend.status,
-        sentAt: messageSend.sentAt,
-        deliveredAt: messageSend.deliveredAt,
-        openedAt: messageSend.openedAt,
-        clickedAt: messageSend.clickedAt,
-        bouncedAt: messageSend.bouncedAt,
-        complainedAt: messageSend.complainedAt,
-        optedOutAt: messageSend.optedOutAt,
-        createdAt: messageSend.createdAt,
-      })
-      .from(messageSend)
-      .leftJoin(batchSend, eq(messageSend.batchSendId, batchSend.id))
-      .where(
-        and(
-          eq(messageSend.contactId, contactId),
-          eq(messageSend.organizationId, organizationId)
-        )
-      )
-      .orderBy(desc(messageSend.createdAt))
-      .limit(depth);
+    const messages = await listContactSends(contactId, scope, depth);
 
     sourceTruncated ||= messages.length >= depth;
 
@@ -211,29 +179,11 @@ export const getContactTimeline = orgAction(
     }
 
     // Fetch workflow executions for this contact
-    const executions = await db
-      .select({
-        id: workflowExecution.id,
-        workflowId: workflowExecution.workflowId,
-        workflowName: workflow.name,
-        status: workflowExecution.status,
-        triggerType: workflow.triggerType,
-        triggerConfig: workflow.triggerConfig,
-        triggerData: workflowExecution.triggerData,
-        startedAt: workflowExecution.startedAt,
-        completedAt: workflowExecution.completedAt,
-        createdAt: workflowExecution.createdAt,
-      })
-      .from(workflowExecution)
-      .innerJoin(workflow, eq(workflowExecution.workflowId, workflow.id))
-      .where(
-        and(
-          eq(workflowExecution.contactId, contactId),
-          eq(workflowExecution.organizationId, organizationId)
-        )
-      )
-      .orderBy(desc(workflowExecution.createdAt))
-      .limit(depth);
+    const executions = await listContactWorkflowExecutions(
+      contactId,
+      scope,
+      depth
+    );
 
     sourceTruncated ||= executions.length >= depth;
 
@@ -277,44 +227,25 @@ export const getContactTimeline = orgAction(
       }
     }
 
-    // Fetch custom events for this contact
-    const customEvents = await db
-      .select({
-        id: contactEvent.id,
-        eventName: contactEvent.eventName,
-        eventData: contactEvent.eventData,
-        createdAt: contactEvent.createdAt,
-      })
-      .from(contactEvent)
-      .where(
-        and(
-          eq(contactEvent.contactId, contactId),
-          eq(contactEvent.organizationId, organizationId),
-          // An event past its expires_at is gone as far as the product is
-          // concerned — it is counted below and reported, never rendered as if
-          // it were still part of the history.
-          or(isNull(contactEvent.expiresAt), gt(contactEvent.expiresAt, now))
-        )
-      )
-      .orderBy(desc(contactEvent.createdAt))
-      .limit(depth);
+    // Fetch custom events for this contact. An event past its expires_at is gone
+    // as far as the product is concerned: it is counted below and reported,
+    // never rendered as if it were still part of the history.
+    const customEvents = await listContactTimelineEvents(
+      contactId,
+      scope,
+      depth,
+      now
+    );
 
     sourceTruncated ||= customEvents.length >= depth;
 
     // Events that have aged out. The timeline can't show them, but it can say
     // they existed instead of claiming nothing ever happened.
-    const [agedOutResult] = await db
-      .select({ count: count() })
-      .from(contactEvent)
-      .where(
-        and(
-          eq(contactEvent.contactId, contactId),
-          eq(contactEvent.organizationId, organizationId),
-          sql`${contactEvent.expiresAt} IS NOT NULL`,
-          sql`${contactEvent.expiresAt} <= ${now}`
-        )
-      );
-    const agedOutEvents = Number(agedOutResult?.count ?? 0);
+    const agedOutEvents = await countExpiredContactEvents(
+      contactId,
+      scope,
+      now
+    );
 
     // Convert custom events to timeline events
     for (const customEvent of customEvents) {
@@ -370,7 +301,7 @@ export const getContactTimeline = orgAction(
 // ═══════════════════════════════════════════════════════════════════════════
 
 /**
- * Contacts by email status, organization-wide.
+ * All own contacts by email status.
  *
  * The card above the contacts table reported one number — total contacts — and
  * nothing about whether that list is healthy. For someone who owns their SES
@@ -390,14 +321,14 @@ export type ContactListHealth = {
 };
 
 export type ContactAnalytics = {
-  /** Organization-wide, never scoped to the table's filters. */
+  /** All own contacts, never scoped to the table's filters. */
   totalContacts: number;
   newContactsThisPeriod: number;
   growthPercent: number;
   avgOpenRate: number;
   avgClickRate: number;
   dailyGrowth: Array<{ date: string; count: number }>;
-  /** Organization-wide, same scope as totalContacts. */
+  /** All own contacts, same as totalContacts. */
   listHealth: ContactListHealth;
 };
 
@@ -460,93 +391,12 @@ export const getContactAnalytics = orgAction(
       .toISOString()
       .split("T")[0];
 
-    // SQL helper: convert stored UTC timestamp to user's timezone
-    // Use sql.raw for the timezone literal so all references produce identical
-    // SQL expressions — parameterized values get unique indices ($1, $3, $5...)
-    // which PostgreSQL treats as distinct in GROUP BY.
-    // Timezone is validated above via Intl.DateTimeFormat so this is injection-safe.
-    const tzLiteral = sql.raw(`'${tz}'`);
-    const createdAtLocal = sql`${contact.createdAt} AT TIME ZONE 'UTC' AT TIME ZONE ${tzLiteral}`;
-
-    // Run all six independent queries concurrently
-    const [
-      [totalResult],
-      [newContactsResult],
-      [previousPeriodResult],
-      [engagementResult],
-      dailyGrowthData,
-      statusRows,
-    ] = await Promise.all([
-      // Total contacts
-      db
-        .select({ count: count() })
-        .from(contact)
-        .where(eq(contact.organizationId, organizationId)),
-
-      // New contacts in this period: [startStr, todayStr], `days` days
-      db
-        .select({ count: count() })
-        .from(contact)
-        .where(
-          and(
-            eq(contact.organizationId, organizationId),
-            sql`DATE(${createdAtLocal}) >= ${startStr}::date`,
-            sql`DATE(${createdAtLocal}) <= ${todayStr}::date`
-          )
-        ),
-
-      // Previous period for growth: [prevStartStr, startStr), also `days` days
-      db
-        .select({ count: count() })
-        .from(contact)
-        .where(
-          and(
-            eq(contact.organizationId, organizationId),
-            sql`DATE(${createdAtLocal}) >= ${prevStartStr}::date`,
-            sql`DATE(${createdAtLocal}) < ${startStr}::date`
-          )
-        ),
-
-      // Average open and click rates
-      db
-        .select({
-          totalSent: sql<number>`COALESCE(SUM(${contact.emailsSent}), 0)`,
-          totalOpened: sql<number>`COALESCE(SUM(${contact.emailsOpened}), 0)`,
-          totalClicked: sql<number>`COALESCE(SUM(${contact.emailsClicked}), 0)`,
-        })
-        .from(contact)
-        .where(
-          and(
-            eq(contact.organizationId, organizationId),
-            sql`${contact.emailsSent} > 0`
-          )
-        ),
-
-      // Daily growth data for chart, grouped by user's local date. Same
-      // window as newContactsThisPeriod, so the chart sums to that number.
-      db
-        .select({
-          date: sql<string>`DATE(${createdAtLocal})::text`,
-          count: count(),
-        })
-        .from(contact)
-        .where(
-          and(
-            eq(contact.organizationId, organizationId),
-            sql`DATE(${createdAtLocal}) >= ${startStr}::date`,
-            sql`DATE(${createdAtLocal}) <= ${todayStr}::date`
-          )
-        )
-        .groupBy(sql`DATE(${createdAtLocal})`)
-        .orderBy(sql`DATE(${createdAtLocal})`),
-
-      // List health: contacts per email status, organization-wide
-      db
-        .select({ status: contact.emailStatus, count: count() })
-        .from(contact)
-        .where(eq(contact.organizationId, organizationId))
-        .groupBy(contact.emailStatus),
-    ]);
+    const totals = await getContactTotals(ownScope(organizationId), {
+      timeZone: tz,
+      today: todayStr,
+      start: startStr,
+      previousStart: prevStartStr,
+    });
 
     const listHealth: ContactListHealth = {
       active: 0,
@@ -557,7 +407,7 @@ export const getContactAnalytics = orgAction(
       suppressed: 0,
       noEmailStatus: 0,
     };
-    for (const row of statusRows) {
+    for (const row of totals.statuses) {
       const bucket = row.status ?? "noEmailStatus";
       if (bucket in listHealth) {
         listHealth[bucket as keyof ContactListHealth] += Number(row.count);
@@ -568,9 +418,9 @@ export const getContactAnalytics = orgAction(
       }
     }
 
-    const totalContacts = totalResult?.count ?? 0;
-    const newContactsThisPeriod = newContactsResult?.count ?? 0;
-    const previousPeriodContacts = previousPeriodResult?.count ?? 0;
+    const totalContacts = totals.total;
+    const newContactsThisPeriod = totals.created;
+    const previousPeriodContacts = totals.createdBefore;
 
     // Calculate growth percent
     const growthPercent =
@@ -582,9 +432,9 @@ export const getContactAnalytics = orgAction(
           ? 100
           : 0;
 
-    const totalSent = Number(engagementResult?.totalSent ?? 0);
-    const totalOpened = Number(engagementResult?.totalOpened ?? 0);
-    const totalClicked = Number(engagementResult?.totalClicked ?? 0);
+    const totalSent = Number(totals.emails?.sent ?? 0);
+    const totalOpened = Number(totals.emails?.opened ?? 0);
+    const totalClicked = Number(totals.emails?.clicked ?? 0);
 
     const avgOpenRate = totalSent > 0 ? (totalOpened / totalSent) * 100 : 0;
     const avgClickRate = totalSent > 0 ? (totalClicked / totalSent) * 100 : 0;
@@ -592,7 +442,7 @@ export const getContactAnalytics = orgAction(
     // Fill in missing dates with 0 counts
     const dailyGrowth: Array<{ date: string; count: number }> = [];
     const dateMap = new Map(
-      dailyGrowthData.map((d) => [
+      totals.createdPerDay.map((d) => [
         String(d.date).split("T")[0],
         Number(d.count),
       ])

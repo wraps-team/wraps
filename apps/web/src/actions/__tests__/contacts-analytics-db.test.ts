@@ -11,6 +11,7 @@
  */
 
 import {
+  batchSend,
   contact,
   contactEvent,
   db,
@@ -19,6 +20,8 @@ import {
   organization,
   subscription,
   user,
+  workflow,
+  workflowExecution,
 } from "@wraps/db";
 import { eq } from "drizzle-orm";
 import {
@@ -33,7 +36,7 @@ import {
 } from "vitest";
 import { getContactAnalytics, getContactTimeline } from "../contacts-analytics";
 
-const PREFIX = "contacts-analytics-db";
+const PREFIX = `contacts-analytics-db-${crypto.randomUUID().slice(0, 8)}`;
 
 const testUser = {
   id: `${PREFIX}-user-1`,
@@ -473,5 +476,188 @@ describe("getContactTimeline — skipped sends (plan 099b)", () => {
 
     expect(result.history.hasUnshowableHistory).toBe(true);
     expect(result.history.recordedEmailsSent).toBe(3);
+  });
+});
+
+describe("getContactTimeline — broadcasts and workflows", () => {
+  const id = `${PREFIX}-c-journey`;
+  const day = (n: number) => new Date(Date.UTC(2026, 0, n));
+
+  beforeAll(async () => {
+    await db.insert(contact).values({
+      id,
+      organizationId: testOrg.id,
+      email: `${id}@example.com`,
+      emailHash: id,
+      createdAt: day(1),
+    });
+    await db.insert(batchSend).values({
+      id: `${id}-broadcast`,
+      organizationId: testOrg.id,
+      name: "Spring sale",
+    });
+    await db.insert(messageSend).values([
+      {
+        id: `${id}-from-broadcast`,
+        organizationId: testOrg.id,
+        contactId: id,
+        batchSendId: `${id}-broadcast`,
+        sourceType: "batch",
+        recipient: `${id}@example.com`,
+        status: "delivered",
+        sentAt: day(2),
+        createdAt: day(2),
+      },
+      {
+        id: `${id}-from-api`,
+        organizationId: testOrg.id,
+        contactId: id,
+        sourceType: "transactional",
+        recipient: `${id}@example.com`,
+        status: "sent",
+        sentAt: day(3),
+        createdAt: day(3),
+      },
+    ]);
+    await db.insert(workflow).values({
+      id: `${id}-workflow`,
+      organizationId: testOrg.id,
+      name: "Welcome",
+      triggerType: "event",
+      triggerConfig: { eventName: "signup" },
+    });
+    const execution = {
+      organizationId: testOrg.id,
+      workflowId: `${id}-workflow`,
+      contactId: id,
+      triggerData: { plan: "pro" },
+    };
+    await db.insert(workflowExecution).values([
+      {
+        ...execution,
+        id: `${id}-done`,
+        status: "completed",
+        startedAt: day(4),
+        completedAt: day(5),
+        createdAt: day(4),
+      },
+      {
+        ...execution,
+        id: `${id}-broken`,
+        status: "failed",
+        startedAt: day(6),
+        completedAt: day(7),
+        createdAt: day(6),
+      },
+    ]);
+  });
+
+  afterAll(async () => {
+    await db.delete(contact).where(eq(contact.id, id));
+    await db
+      .delete(messageSend)
+      .where(eq(messageSend.batchSendId, `${id}-broadcast`));
+    await db.delete(messageSend).where(eq(messageSend.id, `${id}-from-api`));
+    await db.delete(batchSend).where(eq(batchSend.id, `${id}-broadcast`));
+    await db.delete(workflow).where(eq(workflow.id, `${id}-workflow`));
+  });
+
+  it("names the broadcast of a message and the workflow of an execution", async () => {
+    const result = await getContactTimeline(id, testOrg.id);
+    if (!result.success) {
+      throw new Error(result.error);
+    }
+
+    const run = {
+      workflowName: "Welcome",
+      triggerType: "event",
+      eventName: "signup",
+      eventData: { plan: "pro" },
+    };
+    expect(result.events).toMatchObject([
+      { id: `${id}-broken_failed`, type: "workflow_failed", ...run },
+      { id: `${id}-broken_started`, type: "workflow_started", ...run },
+      { id: `${id}-done_completed`, type: "workflow_completed", ...run },
+      { id: `${id}-done_started`, type: "workflow_started", ...run },
+      { id: `${id}-from-api`, type: "message", batchName: null },
+      { id: `${id}-from-broadcast`, type: "message", batchName: "Spring sale" },
+      { id: `contact_created_${id}`, type: "contact_created" },
+    ]);
+    expect(result.hasMore).toBe(false);
+  });
+
+  it("answers that a contact that doesn't exist was not found", async () => {
+    expect(await getContactTimeline(`${id}-missing`, testOrg.id)).toEqual({
+      success: false,
+      error: "Contact not found",
+    });
+  });
+});
+
+describe("getContactAnalytics — time zones and rates", () => {
+  const dayOf = (daysAgo: number) =>
+    new Date(Date.now() - daysAgo * 24 * HOUR).toISOString().split("T")[0];
+  // 20:00 in UTC, so already the next day in India.
+  const evening = {
+    id: `${PREFIX}-c-evening`,
+    organizationId: testOrg.id,
+    email: `${PREFIX}-c-evening@example.com`,
+    emailHash: `${PREFIX}-c-evening`,
+    createdAt: new Date(`${dayOf(5)}T20:00:00Z`),
+    emailsSent: 28,
+    emailsOpened: 10,
+    emailsClicked: 5,
+  };
+
+  beforeAll(async () => {
+    await db.insert(contact).values(evening);
+  });
+  afterAll(async () => {
+    await db.delete(contact).where(eq(contact.id, evening.id));
+  });
+
+  const analyticsIn = async (timezone?: string) => {
+    const result = await getContactAnalytics(testOrg.id, 30, timezone);
+    if (!result.success) {
+      throw new Error(result.error);
+    }
+    return result.analytics;
+  };
+  const daysWithContacts = (
+    { dailyGrowth }: Awaited<ReturnType<typeof analyticsIn>>,
+    days: string[]
+  ) =>
+    dailyGrowth
+      .filter(({ date, count }) => count > 0 && days.includes(date))
+      .map(({ date }) => date);
+
+  it("puts a contact on its day in the user's time zone", async () => {
+    const days = [dayOf(5), dayOf(4)];
+
+    expect(daysWithContacts(await analyticsIn("UTC"), days)).toEqual([
+      dayOf(5),
+    ]);
+    expect(daysWithContacts(await analyticsIn("Asia/Kolkata"), days)).toEqual([
+      dayOf(4),
+    ]);
+  });
+
+  it("accepts an offset as the time zone, and reads an unknown one as UTC", async () => {
+    const inUtc = await analyticsIn("UTC");
+
+    expect((await analyticsIn("+05:30")).totalContacts).toBe(
+      inUtc.totalContacts
+    );
+    expect(await analyticsIn("Mars/Olympus'")).toEqual(inUtc);
+  });
+
+  it("divides all opens and clicks by all sends", async () => {
+    // The aged-out contact has 12 sends and nothing opened.
+    const { avgOpenRate, avgClickRate } = await analyticsIn();
+
+    expect({ avgOpenRate, avgClickRate }).toEqual({
+      avgOpenRate: 25,
+      avgClickRate: 12.5,
+    });
   });
 });

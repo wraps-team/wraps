@@ -2,9 +2,10 @@
 
 import {
   and,
-  contact,
   db,
   eq,
+  findAnyContactId,
+  ownScope,
   type PreferenceCenterTheme,
   template,
   topicSettings,
@@ -203,7 +204,7 @@ export type GeneratePreviewUrlResult =
 
 /**
  * Generate a preview URL for the preference center
- * Uses the first active contact in the organization for preview
+ * Uses any of the organization's own contacts for preview, whatever its status
  */
 export async function generatePreferenceCenterPreviewUrl(
   organizationId: string
@@ -221,14 +222,9 @@ export async function generatePreferenceCenterPreviewUrl(
       };
     }
 
-    // Find the first active contact for this organization to use as preview
-    const [previewContact] = await db
-      .select({ id: contact.id })
-      .from(contact)
-      .where(eq(contact.organizationId, organizationId))
-      .limit(1);
+    const previewContactId = await findAnyContactId(ownScope(organizationId));
 
-    if (!previewContact) {
+    if (!previewContactId) {
       return {
         success: false,
         error:
@@ -236,7 +232,7 @@ export async function generatePreferenceCenterPreviewUrl(
       };
     }
 
-    const url = await generatePreferencesUrl(previewContact.id, organizationId);
+    const url = await generatePreferencesUrl(previewContactId, organizationId);
 
     log.info("Generated preference center preview URL");
     return { success: true, url };

@@ -23,6 +23,7 @@ import {
 import { and, eq, inArray } from "drizzle-orm";
 import {
   afterAll,
+  afterEach,
   beforeAll,
   beforeEach,
   describe,
@@ -477,5 +478,107 @@ describe("dashboard unsubscribes — pending subscription", () => {
 
     expect(result).toEqual({ success: true });
     expect(await readSubscription(testContact.id)).toEqual(PENDING);
+  });
+});
+
+describe("bulkSubscribeContactsToTopics — counts", () => {
+  const extraContact = (name: string) => ({
+    id: `topics-idor-${name}-${runId}`,
+    organizationId: testOrg.id,
+    email: `topics-idor-${name}-${runId}@example.com`,
+    emailHash: `topics-idor-${name}-hash-${runId}`,
+  });
+  const leftTopic = extraContact("left");
+  const alreadyIn = extraContact("already-in");
+  const extraIds = [leftTopic.id, alreadyIn.id];
+
+  beforeEach(async () => {
+    await db.insert(contact).values([leftTopic, alreadyIn]);
+    await db.insert(contactTopic).values([
+      { contactId: leftTopic.id, topicId: ownTopic.id, status: "unsubscribed" },
+      { contactId: alreadyIn.id, topicId: ownTopic.id, status: "subscribed" },
+    ]);
+  });
+  afterEach(async () => {
+    await db.delete(contact).where(inArray(contact.id, extraIds));
+  });
+
+  it("skips a contact that doesn't exist and counts the new subscriptions", async () => {
+    const result = await bulkSubscribeContactsToTopics(
+      testOrg.id,
+      [`missing-${runId}`, testContact.id, leftTopic.id, alreadyIn.id],
+      [ownTopic.id]
+    );
+
+    expect(result).toEqual({ success: true, count: 1, keptUnsubscribed: 1 });
+    expect((await readSubscription(testContact.id)).status).toBe("subscribed");
+    expect((await readSubscription(leftTopic.id)).status).toBe("unsubscribed");
+    expect(await readAuditRows()).toEqual([
+      {
+        action: "contact.topics_bulk_subscribed",
+        metadata: { contactCount: 1, topicIds: [ownTopic.id] },
+      },
+    ]);
+  });
+
+  it("succeeds with a count of 0, and records it, when no contact exists", async () => {
+    const result = await bulkSubscribeContactsToTopics(
+      testOrg.id,
+      [`missing-${runId}`],
+      [ownTopic.id]
+    );
+
+    expect(result).toEqual({ success: true, count: 0, keptUnsubscribed: 0 });
+    expect(await readAuditRows()).toEqual([
+      {
+        action: "contact.topics_bulk_subscribed",
+        metadata: { contactCount: 0, topicIds: [ownTopic.id] },
+      },
+    ]);
+  });
+});
+
+describe("subscribing and unsubscribing one contact", () => {
+  it("answers that a contact that doesn't exist was not found", async () => {
+    const missing = `missing-${runId}`;
+    const notFound = { success: false, error: "Contact not found" };
+
+    expect(
+      await subscribeContactToTopics(missing, testOrg.id, [ownTopic.id])
+    ).toEqual(notFound);
+    expect(
+      await unsubscribeContactFromTopics(missing, testOrg.id, [ownTopic.id])
+    ).toEqual(notFound);
+    expect(await readAuditRows()).toEqual([]);
+  });
+
+  it("subscribes again a contact that had unsubscribed", async () => {
+    await db.insert(contactTopic).values({
+      contactId: testContact.id,
+      topicId: ownTopic.id,
+      status: "unsubscribed",
+      unsubscribedAt: new Date(),
+    });
+
+    expect(
+      await subscribeContactToTopics(testContact.id, testOrg.id, [ownTopic.id])
+    ).toEqual({ success: true });
+    expect(await readSubscription(testContact.id)).toEqual(STILL_SUBSCRIBED);
+  });
+
+  it("doesn't confirm a pending subscription", async () => {
+    await db.insert(contactTopic).values({
+      contactId: testContact.id,
+      topicId: ownTopic.id,
+      status: "pending",
+    });
+
+    expect(
+      await subscribeContactToTopics(testContact.id, testOrg.id, [ownTopic.id])
+    ).toEqual({
+      success: false,
+      error: "This contact hasn't confirmed their subscription yet",
+    });
+    expect((await readSubscription(testContact.id)).status).toBe("pending");
   });
 });

@@ -3,6 +3,7 @@ import {
   type AnyColumn,
   and,
   asc,
+  count,
   desc,
   exists,
   ilike,
@@ -15,6 +16,7 @@ import {
 } from "drizzle-orm";
 import type { PgUpdateSetSource } from "drizzle-orm/pg-core";
 import { db, eq, escapeIlike } from "../index";
+import { localTime } from "../local-time";
 import {
   contact,
   contactTopic,
@@ -639,7 +641,7 @@ export async function fetchContactSubscriptions(
     .where(eq(contactTopic.contactId, contactId));
 }
 
-export type ContactUpdate = Partial<typeof contact.$inferInsert> &
+export type ContactUpdate = PgUpdateSetSource<typeof contact> &
   Record<string, unknown> & {
     /** An update never moves a row to another tenant. */
     tenantId?: never;
@@ -896,7 +898,10 @@ function resolveContactOrderBy(sort?: ContactSort) {
  * statistics it did, and read every subscriber of the topics for each contact.
  * Keep it, although it changes no row.
  */
-function topicInScope(topicIdColumn: AnyColumn, scope: TenantScope): SQL {
+export function topicInScope(
+  topicIdColumn: AnyColumn,
+  scope: TenantScope
+): SQL {
   const topicIds = db
     .select({ id: topic.id })
     .from(topic)
@@ -996,6 +1001,48 @@ export type ContactExportFilters = {
   topicId?: string;
 };
 
+/** The scope's contacts whose address, first or last name contains the term, at most `limit`, in no order. */
+export async function searchContacts(
+  scope: TenantScope,
+  term: string,
+  limit: number,
+  dbClient: DbClient = db
+) {
+  const pattern = `%${escapeIlike(term)}%`;
+  return dbClient
+    .select({
+      id: contact.id,
+      email: contact.email,
+      firstName: contact.firstName,
+      lastName: contact.lastName,
+    })
+    .from(contact)
+    .where(
+      and(
+        inScope(contact, scope),
+        or(
+          ilike(contact.email, pattern),
+          ilike(contact.firstName, pattern),
+          ilike(contact.lastName, pattern)
+        )
+      )
+    )
+    .limit(limit);
+}
+
+/** The id of any contact in the scope, whatever its status, or `null`. */
+export async function findAnyContactId(
+  scope: TenantScope,
+  dbClient: DbClient = db
+): Promise<string | null> {
+  const [row] = await dbClient
+    .select({ id: contact.id })
+    .from(contact)
+    .where(inScope(contact, scope))
+    .limit(1);
+  return row?.id ?? null;
+}
+
 /**
  * The scope's contacts that match the filters, newest first, at most `limit`
  * of them. `total` counts every match.
@@ -1060,4 +1107,91 @@ export async function findContactWithRelations(
       },
     },
   });
+}
+
+export type ContactTotalsPeriod = {
+  /** An IANA name or an offset. It throws for one that `Intl` doesn't know. */
+  timeZone: string;
+  /** The last day of the period. This and the days below are `YYYY-MM-DD`. */
+  today: string;
+  /** The first day of the period. */
+  start: string;
+  /** The first day of the previous period, which ends the day before `start`. */
+  previousStart: string;
+};
+
+/**
+ * The scope's contacts in numbers: all of them, the ones created in the period
+ * and in the one before it, the emails sent to them, the ones created on each
+ * day of the period, and the ones in each email status.
+ */
+export async function getContactTotals(
+  scope: TenantScope,
+  period: ContactTotalsPeriod,
+  dbClient: DbClient = db
+) {
+  const { timeZone, today, start, previousStart } = period;
+  const createdOn = sql`DATE(${localTime(contact.createdAt, timeZone)})`;
+  const inPeriod = and(
+    inScope(contact, scope),
+    sql`${createdOn} >= ${start}::date`,
+    sql`${createdOn} <= ${today}::date`
+  );
+
+  const [[all], [created], [createdBefore], [emails], createdPerDay, statuses] =
+    await Promise.all([
+      dbClient
+        .select({ count: count() })
+        .from(contact)
+        .where(inScope(contact, scope)),
+
+      // biome-ignore lint/plugin: `inPeriod` starts with inScope(contact, scope).
+      dbClient
+        .select({ count: count() })
+        .from(contact)
+        .where(inPeriod),
+
+      dbClient
+        .select({ count: count() })
+        .from(contact)
+        .where(
+          and(
+            inScope(contact, scope),
+            sql`${createdOn} >= ${previousStart}::date`,
+            sql`${createdOn} < ${start}::date`
+          )
+        ),
+
+      dbClient
+        .select({
+          sent: sql<string>`COALESCE(SUM(${contact.emailsSent}), 0)`,
+          opened: sql<string>`COALESCE(SUM(${contact.emailsOpened}), 0)`,
+          clicked: sql<string>`COALESCE(SUM(${contact.emailsClicked}), 0)`,
+        })
+        .from(contact)
+        .where(and(inScope(contact, scope), sql`${contact.emailsSent} > 0`)),
+
+      // biome-ignore lint/plugin: `inPeriod` starts with inScope(contact, scope).
+      dbClient
+        .select({ date: sql<string>`${createdOn}::text`, count: count() })
+        .from(contact)
+        .where(inPeriod)
+        .groupBy(createdOn)
+        .orderBy(createdOn),
+
+      dbClient
+        .select({ status: contact.emailStatus, count: count() })
+        .from(contact)
+        .where(inScope(contact, scope))
+        .groupBy(contact.emailStatus),
+    ]);
+
+  return {
+    total: all?.count ?? 0,
+    created: created?.count ?? 0,
+    createdBefore: createdBefore?.count ?? 0,
+    emails,
+    createdPerDay,
+    statuses,
+  };
 }

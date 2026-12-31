@@ -31,7 +31,7 @@ import {
 } from "../schema/contacts";
 import { type FilterCondition, segment } from "../schema/segments";
 import { template } from "../schema/templates";
-import { buildConditionSQL } from "../segment-filter";
+import { bucketIndexSQL, buildConditionSQL } from "../segment-filter";
 import { inScope, type TenantScope } from "../tenant-scope";
 
 type DrizzleTransaction = Parameters<Parameters<typeof db.transaction>[0]>[0];
@@ -1121,6 +1121,64 @@ export async function previewConditionAudience(
       .map((s) => s.email)
       .filter((e): e is string => e !== null),
   };
+}
+
+/** The scope's broadcasts whose name contains the term, at most `limit`, in no order. */
+export async function searchBroadcasts(
+  scope: TenantScope,
+  term: string,
+  limit: number,
+  dbClient: DbClient = db
+) {
+  const pattern = `%${escapeIlike(term)}%`;
+  return dbClient
+    .select({
+      id: batchSend.id,
+      name: batchSend.name,
+      channel: batchSend.channel,
+      status: batchSend.status,
+    })
+    .from(batchSend)
+    .where(and(inScope(batchSend, scope), ilike(batchSend.name, pattern)))
+    .limit(limit);
+}
+
+/**
+ * How many contacts each partition of the condition would send to on this
+ * channel: partition number, from 1, to count. A partition without contacts is
+ * missing. One grouped scan, since a count per partition would read all the
+ * scope's contacts each time.
+ *
+ * Returns `null` when the condition does not compile, like
+ * `previewConditionAudience`.
+ */
+export async function countSegmentPartitions(
+  scope: TenantScope,
+  condition: FilterCondition,
+  channel: Channel,
+  partitionCount: number,
+  dbClient: DbClient = db
+): Promise<Map<number, number> | null> {
+  const conditionSQL = buildConditionSQL(condition);
+  if (!conditionSQL) {
+    return null;
+  }
+
+  const rows = await dbClient
+    .select({
+      partition: sql<number>`${bucketIndexSQL(partitionCount)}`,
+      count: sql<number>`count(*)::int`,
+    })
+    .from(contact)
+    .where(
+      and(inScope(contact, scope), channelEligibilitySQL(channel), conditionSQL)
+    )
+    // Group by ordinal: Postgres matches GROUP BY expressions syntactically,
+    // and a second copy of the hash expression binds different parameter
+    // placeholders, so it would not be recognised as the same expression.
+    .groupBy(sql`1`);
+
+  return new Map(rows.map((row) => [Number(row.partition), row.count]));
 }
 
 /**
