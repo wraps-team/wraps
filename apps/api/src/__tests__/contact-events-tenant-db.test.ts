@@ -280,7 +280,7 @@ beforeAll(async () => {
       email: SHARED_EMAIL,
       emailHash: hashContactValue(SHARED_EMAIL),
     },
-    // No hash: the organization's unique index refuses the same one twice.
+    // No hash: it keeps the row clear of the unique indexes.
     { ...a.scope, id: a.contactId, email: SHARED_EMAIL },
     {
       ...a.scope,

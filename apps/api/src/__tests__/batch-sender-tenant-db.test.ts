@@ -136,7 +136,7 @@ const OWN = [
   { id: `${PREFIX}-segment-only`, plan: "pro", inTopic: false },
 ];
 const TENANT_CONTACTS = [
-  // No hash: the organization's unique index still refuses one twice.
+  // No hash: it keeps the row clear of the unique indexes.
   { id: `${PREFIX}-a-shared`, email: SHARED_ADDRESS, inTopic: false },
   {
     id: `${PREFIX}-a-topic`,

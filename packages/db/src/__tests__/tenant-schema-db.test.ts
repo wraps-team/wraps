@@ -3,6 +3,13 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { CONCURRENT_INDEXES } from "../../scripts/index-manifest";
 import { db } from "../index";
 import {
+  findContactByEmailHash,
+  findContactByExternalId,
+  findContactByPhoneHash,
+  insertContact,
+} from "../repositories/contacts";
+import { findTopicBySlug } from "../repositories/topics";
+import {
   batchSend,
   contact,
   organization,
@@ -11,6 +18,7 @@ import {
   topic,
   workflow,
 } from "../schema";
+import { ownScope } from "../tenant-scope";
 
 const suffix = crypto.randomUUID().slice(0, 8);
 
@@ -165,99 +173,121 @@ describe("tenant schema", () => {
   });
 
   describe("unique indexes", () => {
-    // The four existing unique indexes still key on (organization_id, <value>)
-    // alone, so the cases where the same address fits in tenant A, in tenant B
-    // and in the organization's own contacts cannot be tested yet: add them in
-    // the change that replaces those indexes. What holds today is the old
-    // behavior: one row per value per organization, whatever its tenant.
-    const placements: Array<[string, string | null, string | null]> = [
-      ["own, then own", null, null],
+    // A value is unique among the organization's own rows, and again within
+    // each tenant. The same value may sit in the organization and in any tenant.
+    type Scope = string | null;
+    const allowed: Array<[string, Scope, Scope]> = [
       ["own, then tenant", null, tenantA1],
       ["tenant, then own", tenantA1, null],
-      ["tenant, then same tenant", tenantA1, tenantA1],
-      ["tenant, then another tenant", tenantA1, tenantA2],
+      ["tenant A, then tenant B", tenantA1, tenantA2],
+    ];
+    const refused: Array<[string, Scope, string]> = [
+      ["own, then own", null, "own"],
+      ["tenant, then the same tenant", tenantA1, "tenant"],
     ];
 
-    it.each(placements)(
-      "still refuses a second contact with the same email hash (%s)",
-      async (_label, first, second) => {
-        const emailHash = `dup-email-${crypto.randomUUID()}`;
-        await db
-          .insert(contact)
-          .values({ organizationId: orgA, tenantId: first, emailHash });
-        const failure = await pgFailure(() =>
-          db
-            .insert(contact)
-            .values({ organizationId: orgA, tenantId: second, emailHash })
-        );
-        expect(failure).toMatchObject({
-          code: "23505",
-          constraint: "contact_unique_org_email_idx",
-        });
-      }
-    );
+    const contactFields = [
+      ["email hash", "emailHash", "dup-email", "email"],
+      ["phone hash", "phoneHash", "dup-phone", "phone"],
+      ["external id", "externalId", "dup-ext", "external_id"],
+    ] as const;
 
-    it.each(placements)(
-      "still refuses a second contact with the same phone hash (%s)",
-      async (_label, first, second) => {
-        const phoneHash = `dup-phone-${crypto.randomUUID()}`;
-        await db
-          .insert(contact)
-          .values({ organizationId: orgA, tenantId: first, phoneHash });
-        const failure = await pgFailure(() =>
-          db
-            .insert(contact)
-            .values({ organizationId: orgA, tenantId: second, phoneHash })
+    for (const [label, field, prefix, column] of contactFields) {
+      describe(`contact ${label}`, () => {
+        it.each(refused)(
+          "refuses a second contact (%s)",
+          async (_l, tenantId, kind) => {
+            const value = `${prefix}-${crypto.randomUUID()}`;
+            await db
+              .insert(contact)
+              .values({ organizationId: orgA, tenantId, [field]: value });
+            const failure = await pgFailure(() =>
+              db
+                .insert(contact)
+                .values({ organizationId: orgA, tenantId, [field]: value })
+            );
+            expect(failure).toMatchObject({
+              code: "23505",
+              constraint: `contact_unique_${kind}_${column}_idx`,
+            });
+          }
         );
-        expect(failure).toMatchObject({
-          code: "23505",
-          constraint: "contact_unique_org_phone_idx",
-        });
-      }
-    );
 
-    it.each(placements)(
-      "still refuses a second contact with the same external id (%s)",
-      async (_label, first, second) => {
-        const externalId = `dup-ext-${crypto.randomUUID()}`;
-        await db
-          .insert(contact)
-          .values({ organizationId: orgA, tenantId: first, externalId });
-        const failure = await pgFailure(() =>
-          db
-            .insert(contact)
-            .values({ organizationId: orgA, tenantId: second, externalId })
+        it.each(allowed)(
+          "accepts a second contact (%s)",
+          async (_l, first, second) => {
+            const value = `${prefix}-${crypto.randomUUID()}`;
+            await db.insert(contact).values({
+              organizationId: orgA,
+              tenantId: first,
+              [field]: value,
+            });
+            await db.insert(contact).values({
+              organizationId: orgA,
+              tenantId: second,
+              [field]: value,
+            });
+          }
         );
-        expect(failure).toMatchObject({
-          code: "23505",
-          constraint: "contact_unique_org_external_id_idx",
-        });
-      }
-    );
 
-    it.each(placements)(
-      "still refuses a second topic with the same slug (%s)",
-      async (_label, first, second) => {
-        const slug = `dup-slug-${crypto.randomUUID()}`;
-        await db
-          .insert(topic)
-          .values({ organizationId: orgA, tenantId: first, name: slug, slug });
-        const failure = await pgFailure(() =>
-          db.insert(topic).values({
-            organizationId: orgA,
-            tenantId: second,
-            name: slug,
-            slug,
-          })
-        );
-        expect(failure).toEqual({
-          code: "23505",
-          constraint: "topic_unique_org_slug_idx",
+        it("accepts any number of contacts without the value", async () => {
+          for (const tenantId of [null, null, tenantA1, tenantA1]) {
+            await db.insert(contact).values({ organizationId: orgA, tenantId });
+          }
         });
-      }
-    );
+      });
+    }
 
-    it("keeps the four existing unique indexes", async () => {
+    describe("topic slug", () => {
+      const values = (tenantId: Scope, slug: string) => ({
+        organizationId: orgA,
+        tenantId,
+        name: slug,
+        slug,
+      });
+
+      it.each(refused)(
+        "refuses a second topic (%s)",
+        async (_l, tenantId, kind) => {
+          const slug = `dup-slug-${crypto.randomUUID()}`;
+          await db.insert(topic).values(values(tenantId, slug));
+          const failure = await pgFailure(() =>
+            db.insert(topic).values(values(tenantId, slug))
+          );
+          expect(failure).toEqual({
+            code: "23505",
+            constraint: `topic_unique_${kind}_slug_idx`,
+          });
+        }
+      );
+
+      it.each(allowed)(
+        "accepts a second topic (%s)",
+        async (_l, first, second) => {
+          const slug = `dup-slug-${crypto.randomUUID()}`;
+          await db.insert(topic).values(values(first, slug));
+          await db.insert(topic).values(values(second, slug));
+        }
+      );
+    });
+
+    it("lets one of two simultaneous inserts of an own email hash win", async () => {
+      const emailHash = `race-${crypto.randomUUID()}`;
+      // Both start before either transaction opens: the pool has 2 connections.
+      const results = await Promise.all([
+        insertContact({ organizationId: orgA, tenantId: null, emailHash }),
+        insertContact({ organizationId: orgA, tenantId: null, emailHash }),
+      ]);
+      expect(results.filter((row) => row !== null)).toHaveLength(1);
+      expect(results.filter((row) => row === null)).toHaveLength(1);
+      const rows = await db
+        .select({ id: contact.id })
+        .from(contact)
+        .where(eq(contact.emailHash, emailHash));
+      expect(rows).toHaveLength(1);
+    });
+
+    it("has dropped the four organization-wide unique indexes", async () => {
       const result = await db.execute(
         sql`select indexname from pg_indexes
             where indexname in (
@@ -266,12 +296,21 @@ describe("tenant schema", () => {
               'contact_unique_org_external_id_idx',
               'topic_unique_org_slug_idx')`
       );
-      expect(result.rows).toHaveLength(4);
+      expect(result.rows).toEqual([]);
     });
+
+    // Postgres prints the case over several lines.
+    const ownWhere = (extra: string) =>
+      `WHERE (\nCASE\n    WHEN (tenant_id IS NULL) THEN true\n    ELSE false\nEND AND (${extra} IS NOT NULL))`;
 
     // The test database is built from the schema (drizzle-kit push), production
     // from the manifest. Both are checked against this one expected list.
     const expectedIndexes: Record<string, string> = {
+      contact_unique_own_email_idx: `CREATE UNIQUE INDEX contact_unique_own_email_idx ON public.contact USING btree (organization_id, email_hash) ${ownWhere("email_hash")}`,
+      contact_unique_own_phone_idx: `CREATE UNIQUE INDEX contact_unique_own_phone_idx ON public.contact USING btree (organization_id, phone_hash) ${ownWhere("phone_hash")}`,
+      contact_unique_own_external_id_idx: `CREATE UNIQUE INDEX contact_unique_own_external_id_idx ON public.contact USING btree (organization_id, external_id) ${ownWhere("external_id")}`,
+      topic_unique_own_slug_idx:
+        "CREATE UNIQUE INDEX topic_unique_own_slug_idx ON public.topic USING btree (organization_id, slug) WHERE \nCASE\n    WHEN (tenant_id IS NULL) THEN true\n    ELSE false\nEND",
       contact_unique_tenant_email_idx:
         "CREATE UNIQUE INDEX contact_unique_tenant_email_idx ON public.contact USING btree (organization_id, tenant_id, email_hash) WHERE ((tenant_id IS NOT NULL) AND (email_hash IS NOT NULL))",
       contact_unique_tenant_phone_idx:
@@ -290,7 +329,7 @@ describe("tenant schema", () => {
         "CREATE INDEX workflow_org_tenant_idx ON public.workflow USING btree (organization_id, tenant_id) WHERE (tenant_id IS NOT NULL)",
     };
 
-    it("builds each per-tenant index exactly as expected", async () => {
+    it("builds each own and per-tenant index exactly as expected", async () => {
       const names = Object.keys(expectedIndexes);
       const result = await db.execute(
         sql`select c.relname as name, pg_get_indexdef(i.indexrelid) as def
@@ -370,6 +409,114 @@ describe("tenant schema", () => {
           ])
         )
       );
+    });
+
+    describe("an own lookup can use its index", () => {
+      // The lookups filter with inScope's `case`, so an index serves them only
+      // when its WHERE holds the same expression. Each one is planned on a
+      // temporary copy of its table that has just this index, with sequential
+      // scans off: nothing but the WHERE decides whether the plan names it.
+      type Capture = { query: string; params: unknown[] };
+      async function captureSql(run: () => Promise<unknown>): Promise<Capture> {
+        const session = (
+          db as unknown as { _: { session: { logger: unknown } } }
+        )._.session;
+        const seen: Capture[] = [];
+        const previous = session.logger;
+        session.logger = {
+          logQuery: (query: string, params: unknown[]) =>
+            seen.push({ query, params }),
+        };
+        try {
+          await run();
+        } finally {
+          session.logger = previous;
+        }
+        const main = seen.find((entry) =>
+          /"(contact|topic)"/.test(entry.query)
+        );
+        if (!main) {
+          throw new Error("the lookup sent no query on contact or topic");
+        }
+        return main;
+      }
+
+      const literal = (value: unknown) =>
+        `'${String(value).replaceAll("'", "''")}'`;
+      const scope = ownScope(orgA);
+      const cases: Array<[string, string, string, () => Promise<unknown>]> = [
+        [
+          "findContactByEmailHash",
+          "contact_unique_own_email_idx",
+          "contact",
+          () => findContactByEmailHash("h", scope),
+        ],
+        [
+          "findContactByPhoneHash",
+          "contact_unique_own_phone_idx",
+          "contact",
+          () => findContactByPhoneHash("h", scope),
+        ],
+        [
+          "findContactByExternalId",
+          "contact_unique_own_external_id_idx",
+          "contact",
+          () => findContactByExternalId("h", scope),
+        ],
+        [
+          "findTopicBySlug",
+          "topic_unique_own_slug_idx",
+          "topic",
+          () => findTopicBySlug("h", scope),
+        ],
+      ];
+
+      it.each(cases)("%s uses %s", async (_name, indexName, table, run) => {
+        const { query, params } = await captureSql(run);
+        const entry = CONCURRENT_INDEXES.find((e) => e.name === indexName);
+        if (!entry) {
+          throw new Error(`${indexName} is not in the manifest`);
+        }
+        const tempName = `cmp_plan_${indexName}`;
+        const ddl = entry.ddl
+          .replace(" CONCURRENTLY", "")
+          .replace(" IF NOT EXISTS", "")
+          .replace(`"${indexName}"`, `"${tempName}"`);
+        let plan = "";
+        await db
+          .transaction(async (tx) => {
+            // The temporary table shadows public.<table> for the unqualified
+            // name in the query.
+            await tx.execute(
+              sql.raw(`create temp table ${table} (like public.${table})`)
+            );
+            await tx.execute(sql.raw(ddl));
+            await tx.execute(sql`set local enable_seqscan = off`);
+            await tx.execute(
+              sql`set local plan_cache_mode = force_custom_plan`
+            );
+            await tx.execute(sql.raw(`prepare cmp_plan_stmt as ${query}`));
+            try {
+              const explained = await tx.execute(
+                sql.raw(
+                  `explain execute cmp_plan_stmt${params.length ? `(${params.map(literal).join(",")})` : ""}`
+                )
+              );
+              plan = (explained.rows as Array<Record<string, string>>)
+                .map((row) => Object.values(row)[0])
+                .join("\n");
+            } finally {
+              await tx.execute(sql`deallocate cmp_plan_stmt`);
+            }
+            tx.rollback();
+          })
+          .catch((error: unknown) => {
+            if ((error as Error).message !== "Rollback") {
+              throw error;
+            }
+          });
+        expect(plan).toContain(tempName);
+      });
     });
   });
 

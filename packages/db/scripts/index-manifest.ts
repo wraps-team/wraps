@@ -150,6 +150,30 @@ export const CONCURRENT_INDEXES: ConcurrentIndex[] = [
     ddl: 'CREATE INDEX CONCURRENTLY IF NOT EXISTS "audit_log_org_resource_idx" ON "audit_log" ("organization_id", "resource_id")',
   },
   {
+    name: "contact_unique_own_email_idx",
+    purpose:
+      "One own contact per email address: UNIQUE on (organization_id, email_hash) for the organization's own rows. The WHERE holds the same case expression as inScope, so own lookups can use it. Losing it lets an organization hold the same value twice.",
+    ddl: 'CREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS "contact_unique_own_email_idx" ON "contact" ("organization_id", "email_hash") WHERE (case when tenant_id is null then true else false end) AND email_hash IS NOT NULL',
+  },
+  {
+    name: "contact_unique_own_phone_idx",
+    purpose:
+      "One own contact per phone number: UNIQUE on (organization_id, phone_hash) for the organization's own rows. The WHERE holds the same case expression as inScope, so own lookups can use it. Losing it lets an organization hold the same value twice.",
+    ddl: 'CREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS "contact_unique_own_phone_idx" ON "contact" ("organization_id", "phone_hash") WHERE (case when tenant_id is null then true else false end) AND phone_hash IS NOT NULL',
+  },
+  {
+    name: "contact_unique_own_external_id_idx",
+    purpose:
+      "One own contact per external id: UNIQUE on (organization_id, external_id) for the organization's own rows. The WHERE holds the same case expression as inScope, so own lookups can use it. Losing it lets an organization hold the same value twice.",
+    ddl: 'CREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS "contact_unique_own_external_id_idx" ON "contact" ("organization_id", "external_id") WHERE (case when tenant_id is null then true else false end) AND external_id IS NOT NULL',
+  },
+  {
+    name: "topic_unique_own_slug_idx",
+    purpose:
+      "One own topic per slug: UNIQUE on (organization_id, slug) for the organization's own rows. The WHERE holds the same case expression as inScope, so own lookups can use it. Losing it lets an organization hold the same value twice.",
+    ddl: 'CREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS "topic_unique_own_slug_idx" ON "topic" ("organization_id", "slug") WHERE case when tenant_id is null then true else false end',
+  },
+  {
     name: "contact_unique_tenant_email_idx",
     purpose:
       "One contact per email address within a tenant: UNIQUE on (organization_id, tenant_id, email_hash) for tenant contacts. Nothing writes tenant contacts yet; losing it later lets a tenant hold the same address twice.",
@@ -242,6 +266,30 @@ export const DROPPED_INDEXES: DroppedIndex[] = [
     reason:
       "(created_at): every created_at query also filters organization_id, which message_send_org_created_idx serves.",
     ddl: 'DROP INDEX CONCURRENTLY IF EXISTS "message_send_created_at_idx"',
+  },
+  {
+    name: "contact_unique_org_email_idx",
+    reason:
+      "(organization_id, email_hash): unique across every tenant. Replaced by the matching *_unique_own_* index, which covers only the organization's own rows so a tenant can hold the same value.",
+    ddl: 'DROP INDEX CONCURRENTLY IF EXISTS "contact_unique_org_email_idx"',
+  },
+  {
+    name: "contact_unique_org_phone_idx",
+    reason:
+      "(organization_id, phone_hash): unique across every tenant. Replaced by the matching *_unique_own_* index, which covers only the organization's own rows so a tenant can hold the same value.",
+    ddl: 'DROP INDEX CONCURRENTLY IF EXISTS "contact_unique_org_phone_idx"',
+  },
+  {
+    name: "contact_unique_org_external_id_idx",
+    reason:
+      "(organization_id, external_id): unique across every tenant. Replaced by the matching *_unique_own_* index, which covers only the organization's own rows so a tenant can hold the same value.",
+    ddl: 'DROP INDEX CONCURRENTLY IF EXISTS "contact_unique_org_external_id_idx"',
+  },
+  {
+    name: "topic_unique_org_slug_idx",
+    reason:
+      "(organization_id, slug): unique across every tenant. Replaced by the matching *_unique_own_* index, which covers only the organization's own rows so a tenant can hold the same value.",
+    ddl: 'DROP INDEX CONCURRENTLY IF EXISTS "topic_unique_org_slug_idx"',
   },
 ];
 

@@ -30,8 +30,11 @@ export function ownScopeForNow(organizationId: string): TenantScope {
  * tenant_id is null then true else false end`, which has the same result as
  * `IS NULL`. Without statistics for `tenant_id`, Postgres guesses that `IS NULL`
  * keeps almost no rows and picks a plan that takes minutes on a large table;
- * the `case` makes it guess a half, which avoids those plans. It can't be used
- * as an index condition, and an index `WHERE tenant_id IS NULL` can't serve it.
+ * the `case` makes it guess a half, which avoids those plans. A partial index
+ * serves it only when its `WHERE` holds the same expression: the four
+ * `*_unique_own_*` indexes (email, phone, external id, topic slug) do, so a
+ * change to the `case` here needs the same change in each of them. An index
+ * `WHERE tenant_id IS NULL` can't serve it.
  * Don't simplify it back to `IS NULL`, and don't use `IS NOT DISTINCT FROM`.
  */
 export function inScope(

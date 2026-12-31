@@ -255,7 +255,7 @@ describe("Workflow workers and tenants (real DB)", () => {
       .where(
         and(eq(contact.id, OWN_CONTACT), eq(contact.organizationId, ids.org))
       );
-    // No `emailHash`: a unique index refuses the same one twice.
+    // No `emailHash`: it keeps the row clear of the unique indexes.
     await db.insert(contact).values({
       id: A_CONTACT,
       organizationId: ids.org,
