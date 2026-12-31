@@ -1,6 +1,8 @@
 // Which organization check each database table needs. Every pgTable in
-// packages/db/src/schema is in exactly one of the three lists below, by its
-// export name; architecture.test.ts fails when one is missing or misplaced.
+// packages/db/src/schema is in exactly one of `orgScoped`, `child` and `global`,
+// by its export name; architecture.test.ts fails when one is missing or
+// misplaced. `tenantOwned` and `throughTenantRow` name some of the same tables
+// again.
 //
 // The org-scoped-*.grit rules carry their own copy of these names, because Grit
 // can't import. The same test compares the copies with this file.
@@ -77,8 +79,9 @@ export const tenantOwned = [
 ] as const;
 
 /**
- * Tables without a `tenantId` column whose rows belong to a row of a
- * tenant-owned table, or to a row of one of these: table → that table.
+ * Tables without a `tenantId` column whose rows are deleted with a row of a
+ * tenant-owned table, or of one of these: table → that table. `messageSend`
+ * isn't here: a send stays when its contact is deleted.
  */
 export const throughTenantRow: Record<string, string> = {
   contactEvent: "contact",

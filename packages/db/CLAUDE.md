@@ -81,11 +81,11 @@ the workflow's scope when an execution starts and before each step.
 Write `contact_topic` only through `contact-topics.ts`: each function checks in the same
 statement that the contact and the topic are in the scope.
 
-Outside `packages/db`, reach these tables, `contact_topic`, `contact_event`,
-`workflow_execution` and `workflow_step_execution` only through a function in
-`src/repositories`; `baseline/architecture.test.ts` fails on a new direct query. Its
-`DIRECT_QUERY_FILES` names the files that still have direct queries and each number: lower it
-when you move one, and don't add a file.
+Outside `packages/db`, reach the five tables with a `tenant_id`, and also `contact_topic`,
+`contact_event`, `workflow_execution` and `workflow_step_execution`, only through a function in
+`src/repositories`. `baseline/architecture.test.ts` fails on a new direct query; its
+`DIRECT_QUERY_FILES` lists the files that still have some, with the number in each. Lower the
+number when you move one, and don't add a file.
 
 `ownScopeForNow` is temporary: it marks a caller that doesn't know the row's tenant yet.
 Don't add a use.

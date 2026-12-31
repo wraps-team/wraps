@@ -26,11 +26,11 @@ await Promise.all([
 
 ```typescript
 // BAD - Security hole
-const contact = await db.select().from(contact).where(eq(contact.id, id));
+const row = await db.select().from(template).where(eq(template.id, id));
 
 // GOOD - Scoped
-const contact = await db.select().from(contact).where(
-  and(eq(contact.id, id), eq(contact.organizationId, authContext.organizationId))
+const row = await db.select().from(template).where(
+  and(eq(template.id, id), eq(template.organizationId, authContext.organizationId))
 );
 ```
 
