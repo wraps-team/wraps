@@ -694,14 +694,20 @@ function removeClassName(s: Session, n: IElement): OpOutcome | null {
   while (/[ \t\r\n]/.test(src[start - 1] as string)) {
     start -= 1;
   }
-  // After a `//` comment the line break is what ends it, so it stays.
-  if (src.slice(lineStart(src, start), start).includes("//")) {
+  // A line break ends a `//` comment, so it stays. A URL on that line reads
+  // the same here and only leaves a blank line.
+  if (
+    src.slice(start, from).includes("\n") &&
+    src.slice(lineStart(src, start), start).includes("//")
+  ) {
     start = from;
   }
+  // An attribute written right against this one keeps a space before it.
+  const joins = !/[ \t\r\n/>]/.test(src[end] as string);
   return openingTagOutcome(
     s,
     n,
-    [{ start, end, text: "" }],
+    [{ start, end, text: joins ? " " : "" }],
     (el) => !el.props.some((x) => x.name === "className")
   );
 }

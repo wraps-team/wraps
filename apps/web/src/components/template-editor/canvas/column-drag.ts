@@ -62,7 +62,7 @@ const percentOrAuto = (value: string): DeclaredWidth | Fixed => {
 /**
  * The last `w-` class, or null. Fixed for a width class with `!` or behind a
  * variant, an arbitrary `[width:...]` and any `size-` class. The stack-on-phones
- * width is passed over: it holds under 480px only, so a drag's width still shows.
+ * width is passed over: it holds at 480px and under, so a drag's width still shows.
  */
 function widthClass(className: string): string | null | Fixed {
   let last: string | null = null;

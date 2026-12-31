@@ -322,14 +322,9 @@ describe("stack on phones", () => {
     expect(isOn()).toBe(true);
   });
 
-  it("is there from a selected Column too, which stays selected", async () => {
-    const session = inspect(can(col(), col()), (t) => byTag(t, "Column", 1));
-    const column = byTag(canvasTree(can(col(), col())), "Column", 1);
+  it("is there from a selected Column too", async () => {
+    inspect(can(col(), col()), (t) => byTag(t, "Column", 1));
     await press();
-    expect(session.edits[0]?.select).toEqual({
-      kind: "path",
-      path: pathOf(column.id),
-    });
     expect(isOn()).toBe(true);
   });
 

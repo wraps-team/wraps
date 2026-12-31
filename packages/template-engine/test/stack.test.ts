@@ -355,6 +355,96 @@ describe('setProp className "null"', () => {
     expect(src(r.moduleSet)).not.toContain("className");
   });
 
+  const removeFrom = (ms: ModuleSet, tag: string) => ({
+    op: "setProp",
+    id: find(ms, tag).id,
+    name: "className",
+    value: null,
+  });
+  const inRow = (column: string) => `<Row>\n${column}\n</Row>`;
+
+  it.each([
+    [
+      "a braced string",
+      "Text",
+      '<Text className={"m-0"}>x</Text>',
+      "<Text>x</Text>",
+    ],
+    [
+      "a template literal",
+      "Text",
+      "<Text className={`m-0`}>x</Text>",
+      "<Text>x</Text>",
+    ],
+    [
+      "the bare attribute",
+      "Text",
+      "<Text className>x</Text>",
+      "<Text>x</Text>",
+    ],
+    [
+      "a self-closing tag",
+      "Column",
+      inRow('<Column className="m-0" />'),
+      "<Column />",
+    ],
+    [
+      "one attribute per line",
+      "Text",
+      '<Text\n  id="a"\n  className="m-0"\n>x</Text>',
+      '<Text\n  id="a"\n>x</Text>',
+    ],
+    [
+      "a block comment before it",
+      "Text",
+      '<Text /* c */ className="m-0">x</Text>',
+      "<Text /* c */>x</Text>",
+    ],
+    [
+      "a URL earlier on the line",
+      "Text",
+      '<Text title="https://wraps.dev" className="m-0">x</Text>',
+      '<Text title="https://wraps.dev">x</Text>',
+    ],
+    [
+      "nothing after it but the next attribute",
+      "Text",
+      '<Text className="m-0"id="a">x</Text>',
+      '<Text id="a">x</Text>',
+    ],
+    [
+      "no space on either side",
+      "Text",
+      '<Text id="b"className="m-0"title="t">x</Text>',
+      '<Text id="b" title="t">x</Text>',
+    ],
+    [
+      "nothing between it and style",
+      "Column",
+      inRow('<Column className="m-0"style={{ width: "50%" }} />'),
+      '<Column style={{ width: "50%" }} />',
+    ],
+  ])("removes a className written as %s", async (_name, tag, jsx, left) => {
+    const ms = stacking(jsx);
+    // roundTrip requires Undo to restore the exact bytes.
+    const r = await roundTrip(ms, [removeFrom(ms, tag)]);
+    expect(src(r.moduleSet)).toContain(left);
+    expect(src(r.moduleSet)).not.toContain("className");
+  });
+
+  it("writes null over a className that is a reference, as for any prop", async () => {
+    const ms = stacking("<Text className={x}>x</Text>");
+    const r = await roundTrip(ms, [removeFrom(ms, "Text")]);
+    expect(src(r.moduleSet)).toContain("<Text className={null}>");
+  });
+
+  it("refuses a computed className, as for any prop", () => {
+    const ms = stacking('<Text className={"a" + "b"}>x</Text>');
+    expect(() =>
+      apply(ms, [removeFrom(ms, "Text")], { bundleHash: bundleHash(ms) })
+    ).toThrow('prop "className" is code');
+  });
+
   it("leaves other props as they were: null is written", async () => {
     const ms = stacking(`<Text id="a">x</Text>`);
     const r = await roundTrip(ms, [

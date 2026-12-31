@@ -142,9 +142,8 @@ function StackSwitch({ tree, row, onSelected }: ColumnsSectionProps) {
         return null;
       }
       const ops = stackOps(columnsOf(t, target), next === "on");
-      return ops.length > 0
-        ? { ops, select: { kind: "path", path: pathOf(n.id) } }
-        : null;
+      // No `select`: a block picked while this is out stays picked.
+      return ops.length > 0 ? { ops } : null;
     })
   );
   return (
