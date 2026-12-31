@@ -49,6 +49,10 @@ function notFound(name: string): TenantFailure {
   };
 }
 
+/** The 404 of an insert that `holdLiveTenant` stopped. */
+export const TENANT_JUST_DELETED =
+  "The tenant was deleted while this request was running.";
+
 function nameWasDeleted(name: string): TenantFailure {
   return {
     ok: false,

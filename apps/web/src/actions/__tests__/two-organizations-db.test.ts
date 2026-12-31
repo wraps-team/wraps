@@ -1499,13 +1499,13 @@ const ACTION_ROWS: Record<string, Row | Row[]> = {
     found: async ({ segment }) =>
       (segment as Sized).memberCount === (await reachable()),
   },
-  // A condition stores a topic id as sent, on purpose: it is only ever read
-  // inside the organization's own contacts, which the preview row checks. So
-  // these two send a condition without one.
   "actions/segments#createSegment": {
-    needs: [],
+    needs: ["topic"],
     writes: "segment",
-    args: (_own, _other, org) => [org.id, SEGMENT],
+    args: (_own, other, org) => [
+      org.id,
+      { ...SEGMENT, condition: inTopic(other.topic) },
+    ],
   },
   "actions/segments#splitSegment": {
     ...idFirst("segment", 2),
@@ -1513,10 +1513,18 @@ const ACTION_ROWS: Record<string, Row | Row[]> = {
       sum((segments as Sized[]).map(({ memberCount }) => memberCount)) ===
       (await reachable()),
   },
-  "actions/segments#updateSegment": idFirst("segment", {
-    ...SEGMENT,
-    name: "Changed",
-  }),
+  "actions/segments#updateSegment": [
+    { ...idFirst("segment", { ...SEGMENT, name: "Changed" }), id: "segmentId" },
+    {
+      id: "condition",
+      needs: ["segment", "topic"],
+      args: (own, other, org) => [
+        own.segment,
+        org.id,
+        { condition: inTopic(other.topic) },
+      ],
+    },
+  ],
   "actions/segments#deleteSegment": idFirst("segment"),
   "actions/segments#previewSegment": {
     // Only the topic owner's contact is subscribed to it.

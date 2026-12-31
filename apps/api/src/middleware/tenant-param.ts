@@ -1,0 +1,41 @@
+import { Elysia } from "elysia";
+
+/** What a request says about `tenant`, before the route's schemas strip it. */
+export type TenantParam = {
+  /** Every `tenant` in the query string. */
+  query: string[];
+  /** The body is a JSON object with a `tenant` key at its top level. */
+  inBody: boolean;
+};
+
+/**
+ * Records `tenant` for `requestScope` (`lib/request-scope.ts`), which decides
+ * what it means. Elysia drops a field that a route's schema doesn't name, so a
+ * handler alone can't tell that the caller sent one.
+ *
+ * Use it on every route group whose handlers call `requestScope`. It also runs
+ * for a request that then gets a 401, so it looks nothing up.
+ */
+export const tenantParam = new Elysia({ name: "tenant-param" }).derive(
+  { as: "scoped" },
+  ({ request, body }): { tenantParam: TenantParam } => ({
+    tenantParam: {
+      query: new URL(request.url).searchParams.getAll("tenant"),
+      inBody:
+        typeof body === "object" &&
+        body !== null &&
+        Object.hasOwn(body, "tenant"),
+    },
+  })
+);
+
+/** Throws in a route group without the plugin: never assume no `tenant`. */
+export function getTenantParam(ctx: unknown): TenantParam {
+  const param = (ctx as { tenantParam?: TenantParam }).tenantParam;
+  if (!param) {
+    throw new Error(
+      "getTenantParam() called in a route group that doesn't use tenantParam"
+    );
+  }
+  return param;
+}

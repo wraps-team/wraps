@@ -752,18 +752,29 @@ const ISOLATION_ROWS: Record<string, Row | Row[]> = {
     body: { events: [{ name: "isolation.sent", ...ref }] },
   })),
 
-  // Segments. A condition stores a topic id as sent, on purpose: it is only
-  // ever read inside the organization's own contacts, which the preview row
-  // checks. So the first two rows send a condition without one.
+  // Segments
   "POST /v1/segments/": {
-    needs: [],
-    request: () => ({
-      body: { name: "Isolation segment", condition: HAS_EMAIL },
+    needs: ["topic"],
+    request: (_own, other) => ({
+      body: { name: "Isolation segment", condition: inTopic(other.topic) },
     }),
   },
-  "PATCH /v1/segments/:id": oneId("id", "segment", {
-    body: { name: "Changed", condition: HAS_EMAIL },
-  }),
+  "PATCH /v1/segments/:id": [
+    {
+      id: "id",
+      ...oneId("id", "segment", {
+        body: { name: "Changed", condition: HAS_EMAIL },
+      }),
+    },
+    {
+      id: "condition",
+      needs: ["segment", "topic"],
+      request: (own, other) => ({
+        params: { id: own.segment },
+        body: { condition: inTopic(other.topic) },
+      }),
+    },
+  ],
   "GET /v1/segments/:id": oneId("id", "segment"),
   "DELETE /v1/segments/:id": oneId("id", "segment"),
   // Only the topic owner's contact is subscribed to it.

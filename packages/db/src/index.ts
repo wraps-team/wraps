@@ -117,7 +117,9 @@ export * from "./repositories";
 export * from "./schema";
 // Re-export segment condition validation
 export {
+  listTopicFilters,
   MAX_BUCKETS,
+  type TopicFilter,
   validateBucketValue,
   validateCondition,
 } from "./segment-condition";

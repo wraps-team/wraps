@@ -831,6 +831,25 @@ const scoped: Record<string, PerScope | PerValue> = {
     misses: undefined,
     changes: (row) => row.topicId,
   },
+  listMissingTopicIds: {
+    call: async (row, scope, client) =>
+      (await topics.listMissingTopicIds(scope, [row.topicId], client)).length,
+    finds: () => 0,
+    misses: 1,
+  },
+  findConditionTopicError: {
+    call: async (row, scope) =>
+      (await topics.findConditionTopicError(
+        scope,
+        oneFilter({
+          field: "topics",
+          operator: "hasTopic",
+          value: row.topicId,
+        })
+      )) === null,
+    finds: () => true,
+    misses: false,
+  },
 
   listTopicNames: {
     read: async (scope, client) =>
