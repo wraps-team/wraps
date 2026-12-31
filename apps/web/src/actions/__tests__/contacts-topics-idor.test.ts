@@ -444,3 +444,38 @@ describe("unsubscribeContactFromTopics — empty topic list", () => {
     expect.soft(await readAuditRows()).toEqual([]);
   });
 });
+
+describe("dashboard unsubscribes — pending subscription", () => {
+  beforeEach(async () => {
+    await db.insert(contactTopic).values({
+      contactId: testContact.id,
+      topicId: ownTopic.id,
+      status: "pending",
+      subscribedAt: null,
+    });
+  });
+
+  const PENDING = { status: "pending", unsubscribedAt: null };
+
+  it("bulk unsubscribe leaves it as it is and counts nobody", async () => {
+    const result = await bulkUnsubscribeContactsFromTopics(
+      testOrg.id,
+      [testContact.id],
+      [ownTopic.id]
+    );
+
+    expect(result).toEqual({ success: true, count: 0 });
+    expect(await readSubscription(testContact.id)).toEqual(PENDING);
+  });
+
+  it("unsubscribing one contact leaves it as it is", async () => {
+    const result = await unsubscribeContactFromTopics(
+      testContact.id,
+      testOrg.id,
+      [ownTopic.id]
+    );
+
+    expect(result).toEqual({ success: true });
+    expect(await readSubscription(testContact.id)).toEqual(PENDING);
+  });
+});

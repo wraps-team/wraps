@@ -143,4 +143,26 @@ describe("POST /unsubscribe/:token org scope (real DB)", () => {
     expect(await emailStatusOf(ids.otherContact)).toBe("active");
     expect(await topicStatusOf(ids.otherContact, topicB)).toBe("subscribed");
   });
+
+  it("a global unsubscribe gives an already unsubscribed topic a new unsubscribedAt", async () => {
+    const { ids } = fixture;
+    const past = new Date("2026-01-02T03:04:05.678Z");
+    await db
+      .update(contactTopic)
+      .set({ status: "unsubscribed", unsubscribedAt: past })
+      .where(eq(contactTopic.contactId, ids.contact));
+    const before = Date.now();
+
+    const res = await postUnsubscribe(
+      await generateUnsubscribeToken(ids.contact, ids.org)
+    );
+
+    expect(res.status).toBe(200);
+    const [link] = await db
+      .select()
+      .from(contactTopic)
+      .where(eq(contactTopic.contactId, ids.contact));
+    expect(link.status).toBe("unsubscribed");
+    expect(link.unsubscribedAt?.getTime()).toBeGreaterThanOrEqual(before);
+  });
 });

@@ -1900,6 +1900,96 @@ describe("Contacts API Integration", () => {
       expect(subscriptions[0].status).toBe("pending");
     });
 
+    it("keeps unsubscribedAt when it resubscribes, and moves only subscribedAt", async () => {
+      const past = new Date("2026-01-02T03:04:05.678Z");
+      const unsubscribedAt = new Date("2026-02-03T04:05:06.789Z");
+      const [existing] = await db
+        .insert(contact)
+        .values({
+          organizationId: testOrg.id,
+          email: "resubscribe-timestamps@example.com",
+          emailHash: "hash-resubscribe-timestamps",
+          properties: {},
+        })
+        .returning();
+      await db.insert(contactTopic).values({
+        contactId: existing.id,
+        topicId: testTopic.id,
+        status: "unsubscribed",
+        subscribedAt: past,
+        confirmedAt: past,
+        unsubscribedAt,
+      });
+
+      const before = Date.now();
+      const response = await createTestApp().handle(
+        new Request(`http://localhost/v1/contacts/${existing.id}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ topicIds: [testTopic.id] }),
+        })
+      );
+
+      expect(response.status).toBe(200);
+      const [link] = await db
+        .select()
+        .from(contactTopic)
+        .where(eq(contactTopic.contactId, existing.id));
+      expect(link).toEqual({
+        contactId: existing.id,
+        topicId: testTopic.id,
+        status: "subscribed",
+        subscribedAt: expect.any(Date),
+        confirmedAt: past,
+        unsubscribedAt,
+      });
+      expect(link.subscribedAt?.getTime()).toBeGreaterThanOrEqual(before);
+    });
+
+    it("clears subscribedAt when it sets a subscription to pending", async () => {
+      const past = new Date("2026-01-02T03:04:05.678Z");
+      const unsubscribedAt = new Date("2026-02-03T04:05:06.789Z");
+      const [existing] = await db
+        .insert(contact)
+        .values({
+          organizationId: testOrg.id,
+          email: "pending-timestamps@example.com",
+          emailHash: "hash-pending-timestamps",
+          properties: {},
+        })
+        .returning();
+      await db.insert(contactTopic).values({
+        contactId: existing.id,
+        topicId: testDoubleOptInTopic.id,
+        status: "unsubscribed",
+        subscribedAt: past,
+        confirmedAt: null,
+        unsubscribedAt,
+      });
+
+      const response = await createTestApp().handle(
+        new Request(`http://localhost/v1/contacts/${existing.id}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ topicIds: [testDoubleOptInTopic.id] }),
+        })
+      );
+
+      expect(response.status).toBe(200);
+      const [link] = await db
+        .select()
+        .from(contactTopic)
+        .where(eq(contactTopic.contactId, existing.id));
+      expect(link).toEqual({
+        contactId: existing.id,
+        topicId: testDoubleOptInTopic.id,
+        status: "pending",
+        subscribedAt: null,
+        confirmedAt: null,
+        unsubscribedAt,
+      });
+    });
+
     it("handles mixed topics with and without previous confirmation", async () => {
       const confirmedAt = new Date(Date.now() - 86_400_000);
 
