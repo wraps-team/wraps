@@ -6,13 +6,18 @@ import { isSesPricingPlan } from "@wraps/core/ses-plans";
 import {
   auditLog,
   awsAccount,
+  type ContactUpdate,
   contact,
   db,
+  fetchTopicsForSubscription,
+  findContactIdsByEmailHashes,
+  findContactIdsByPhoneHashes,
+  insertContacts,
   insertContactTopics,
   ownScope,
-  topic,
+  updateContactFields,
 } from "@wraps/db";
-import { and, eq, inArray, sql } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { trackContactsImported } from "@/lib/activation-tracking";
 import { auditLogEntry, getAuditContext } from "@/lib/audit";
 import { getOrAssumeRole } from "@/lib/aws/credential-cache";
@@ -200,18 +205,15 @@ export async function importContacts(
       };
     }
 
+    const scope = ownScope(organizationId);
+
     // Validate topicIds belong to this organization to prevent cross-org IDOR
     let validatedTopicIds: string[] = [];
     if (data.topicIds && data.topicIds.length > 0) {
-      const ownedTopics = await db
-        .select({ id: topic.id })
-        .from(topic)
-        .where(
-          and(
-            inArray(topic.id, data.topicIds),
-            eq(topic.organizationId, organizationId)
-          )
-        );
+      const ownedTopics = await fetchTopicsForSubscription(
+        data.topicIds,
+        scope
+      );
       validatedTopicIds = ownedTopics.map((t) => t.id);
     }
 
@@ -518,17 +520,10 @@ export async function importContacts(
         .map((r) => r.emailHash)
         .filter((h): h is string => h !== null);
 
-      const existingByEmail =
-        emailHashes.length > 0
-          ? await db.query.contact.findMany({
-              where: (c, { and: a, eq: e, inArray: iA }) =>
-                a(
-                  e(c.organizationId, organizationId),
-                  iA(c.emailHash, emailHashes)
-                ),
-              columns: { id: true, emailHash: true },
-            })
-          : [];
+      const existingByEmail = await findContactIdsByEmailHashes(
+        scope,
+        emailHashes
+      );
 
       const existingEmailHashMap = new Map(
         existingByEmail.map((c) => [c.emailHash, c.id])
@@ -539,17 +534,10 @@ export async function importContacts(
         .map((r) => r.phoneHash)
         .filter((h): h is string => h !== null);
 
-      const existingByPhone =
-        phoneHashes.length > 0
-          ? await db.query.contact.findMany({
-              where: (c, { and: a, eq: e, inArray: iA }) =>
-                a(
-                  e(c.organizationId, organizationId),
-                  iA(c.phoneHash, phoneHashes)
-                ),
-              columns: { id: true, phoneHash: true },
-            })
-          : [];
+      const existingByPhone = await findContactIdsByPhoneHashes(
+        scope,
+        phoneHashes
+      );
 
       const existingPhoneHashMap = new Map(
         existingByPhone.map((c) => [c.phoneHash, c.id])
@@ -595,38 +583,36 @@ export async function importContacts(
       await db.transaction(async (tx) => {
         // Batch INSERT new contacts
         if (newRows.length > 0) {
-          const insertedContacts = await tx
-            .insert(contact)
-            .values(
-              newRows.map((row) => ({
-                organizationId,
-                email: row.email,
-                emailHash: row.emailHash,
-                emailStatus: row.email ? ("active" as const) : null,
-                emailVerifiedAt: row.email ? new Date() : null,
-                phone: row.phone,
-                phoneHash: row.phoneHash,
-                smsStatus: row.phone
-                  ? (row.smsStatus ?? ("pending_consent" as const))
-                  : null,
-                smsConsentedAt: row.smsConsentedAt,
-                smsOptedOutAt:
-                  row.smsStatus === "opted_out" ? new Date() : null,
-                smsInvalidAt: row.smsStatus === "invalid" ? new Date() : null,
-                firstName: row.firstName,
-                lastName: row.lastName,
-                company: row.company,
-                jobTitle: row.jobTitle,
-                properties: row.properties,
-                createdBy: access.userId,
-                // The deprecated `status`/`confirmedAt` columns are not written
-                // here. `status` keeps its schema default; `confirmedAt` stays
-                // null because nobody confirmed anything — an import is not an
-                // opt-in. Read sendability from `emailStatus`.
-                ...(row.createdAt ? { createdAt: row.createdAt } : {}),
-              }))
-            )
-            .returning({ id: contact.id });
+          const insertedContacts = await insertContacts(
+            newRows.map((row) => ({
+              organizationId,
+              tenantId: null,
+              email: row.email,
+              emailHash: row.emailHash,
+              emailStatus: row.email ? ("active" as const) : null,
+              emailVerifiedAt: row.email ? new Date() : null,
+              phone: row.phone,
+              phoneHash: row.phoneHash,
+              smsStatus: row.phone
+                ? (row.smsStatus ?? ("pending_consent" as const))
+                : null,
+              smsConsentedAt: row.smsConsentedAt,
+              smsOptedOutAt: row.smsStatus === "opted_out" ? new Date() : null,
+              smsInvalidAt: row.smsStatus === "invalid" ? new Date() : null,
+              firstName: row.firstName,
+              lastName: row.lastName,
+              company: row.company,
+              jobTitle: row.jobTitle,
+              properties: row.properties,
+              createdBy: access.userId,
+              // The deprecated `status`/`confirmedAt` columns are not written
+              // here. `status` keeps its schema default; `confirmedAt` stays
+              // null because nobody confirmed anything — an import is not an
+              // opt-in. Read sendability from `emailStatus`.
+              ...(row.createdAt ? { createdAt: row.createdAt } : {}),
+            })),
+            tx
+          );
 
           created += insertedContacts.length;
           allCreatedContactIds.push(...insertedContacts.map((c) => c.id));
@@ -635,7 +621,7 @@ export async function importContacts(
         // UPDATE duplicate contacts (individual updates for varied data)
         for (const { row, existingContactId } of duplicateRows) {
           try {
-            const updateData: Record<string, unknown> = {};
+            const updateData: ContactUpdate = {};
             if (row.firstName) {
               updateData.firstName = row.firstName;
             }
@@ -672,15 +658,12 @@ export async function importContacts(
             }
 
             if (Object.keys(updateData).length > 0) {
-              await tx
-                .update(contact)
-                .set(updateData)
-                .where(
-                  and(
-                    eq(contact.id, existingContactId),
-                    eq(contact.organizationId, organizationId)
-                  )
-                );
+              await updateContactFields(
+                existingContactId,
+                scope,
+                updateData,
+                tx
+              );
             }
             updated++;
             allUpdatedContactIds.push(existingContactId);
@@ -724,7 +707,7 @@ export async function importContacts(
         const TOPIC_BATCH = 500;
         for (let i = 0; i < topicValues.length; i += TOPIC_BATCH) {
           await insertContactTopics(
-            ownScope(organizationId),
+            scope,
             topicValues.slice(i, i + TOPIC_BATCH),
             "ignore",
             tx
