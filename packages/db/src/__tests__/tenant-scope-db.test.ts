@@ -1750,6 +1750,8 @@ const PLAN_LIMIT =
   "the plan limit counts every row of the organization, and onboarding asks whether the organization has any";
 const TEMPLATE_USE =
   "a template belongs to the organization, so a tenant's broadcast or workflow counts as use";
+const STUCK_EXECUTION =
+  "a stuck execution is failed whoever its contact belongs to";
 const NO_QUERY = "runs no query";
 
 const exempt: Record<string, string> = {
@@ -1809,6 +1811,8 @@ const exempt: Record<string, string> = {
   countBroadcastsPerTemplateAllTenants: TEMPLATE_USE,
   listStalledBroadcastsAllTenants:
     "a stalled broadcast is revived whoever owns it",
+  listStuckPausedExecutionsAllTenants: STUCK_EXECUTION,
+  listExpiredWaitingExecutionsAllTenants: STUCK_EXECUTION,
   listEnabledScheduleWorkflowsAllTenants:
     "it repairs the schedules of every organization",
 
@@ -2478,6 +2482,22 @@ type Job = {
   finds: string[];
 };
 
+/** Executions of the owner's workflow with the owner's contact. */
+const insertExecutions = (
+  { scope, rows }: Owner,
+  tx: Transaction,
+  executions: Partial<PgInsertValue<typeof workflowExecution>>[]
+) =>
+  tx.insert(workflowExecution).values(
+    executions.map((execution) => ({
+      organizationId: scope.organizationId,
+      workflowId: rows.workflowId,
+      contactId: rows.contactId,
+      allowReentry: true,
+      ...execution,
+    }))
+  );
+
 const jobs: Record<string, Job> = {
   listEnabledScheduleWorkflowsAllTenants: {
     insert: ({ scope }, id, tx) => {
@@ -2539,6 +2559,44 @@ const jobs: Record<string, Job> = {
     list: (tx, limit) => broadcasts.listStalledBroadcastsAllTenants(limit, tx),
     limited: true,
     finds: ["lost pause", "stalled"],
+  },
+  listStuckPausedExecutionsAllTenants: {
+    insert: (owner, id, tx) =>
+      insertExecutions(owner, tx, [
+        {
+          id: id("stuck"),
+          status: "paused",
+          nextStepScheduledAt: minutesAgo(31),
+        },
+        {
+          id: id("due"),
+          status: "paused",
+          nextStepScheduledAt: minutesAgo(29),
+        },
+        { id: id("without a time"), status: "paused" },
+        {
+          id: id("active"),
+          status: "active",
+          nextStepScheduledAt: minutesAgo(600),
+        },
+      ]),
+    list: (tx, limit) =>
+      workflowExecutions.listStuckPausedExecutionsAllTenants(limit, tx),
+    limited: true,
+    finds: ["stuck"],
+  },
+  listExpiredWaitingExecutionsAllTenants: {
+    insert: (owner, id, tx) =>
+      insertExecutions(owner, tx, [
+        { id: id("expired"), status: "waiting", waitTimeoutAt: minutesAgo(6) },
+        { id: id("due"), status: "waiting", waitTimeoutAt: minutesAgo(4) },
+        { id: id("without a time"), status: "waiting" },
+        { id: id("active"), status: "active", waitTimeoutAt: minutesAgo(600) },
+      ]),
+    list: (tx, limit) =>
+      workflowExecutions.listExpiredWaitingExecutionsAllTenants(limit, tx),
+    limited: true,
+    finds: ["expired"],
   },
 };
 
