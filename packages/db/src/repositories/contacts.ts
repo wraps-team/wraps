@@ -898,7 +898,10 @@ function resolveContactOrderBy(sort?: ContactSort) {
  * statistics it did, and read every subscriber of the topics for each contact.
  * Keep it, although it changes no row.
  */
-function topicInScope(topicIdColumn: AnyColumn, scope: TenantScope): SQL {
+export function topicInScope(
+  topicIdColumn: AnyColumn,
+  scope: TenantScope
+): SQL {
   const topicIds = db
     .select({ id: topic.id })
     .from(topic)

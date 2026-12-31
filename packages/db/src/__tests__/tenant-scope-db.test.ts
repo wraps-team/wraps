@@ -1700,6 +1700,7 @@ const exempt: Record<string, string> = {
   contactUniqueViolationField: NO_QUERY,
   isContactTopicConflict: NO_QUERY,
   detectContactIdType: NO_QUERY,
+  topicInScope: NO_QUERY,
   channelEligibilitySQL: NO_QUERY,
   describeBlocker: NO_QUERY,
   referencedTemplateIds: NO_QUERY,

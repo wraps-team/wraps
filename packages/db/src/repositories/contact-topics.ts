@@ -2,7 +2,7 @@ import { and, asc, eq, inArray, ne, sql } from "drizzle-orm";
 import { db } from "../index";
 import { contact, contactTopic, topic } from "../schema/contacts";
 import { inScope, type TenantScope } from "../tenant-scope";
-import type { DbClient } from "./contacts";
+import { type DbClient, topicInScope } from "./contacts";
 
 // `contact_topic` has no organization or tenant column, so every read and
 // write here checks both the contact and the topic in the scope.
@@ -64,33 +64,17 @@ export async function listTopicStatuses(
   dbClient: DbClient = db
 ): Promise<ContactTopicStatuses[]> {
   if (contactIds.length === 0) return [];
-  const rows = await dbClient
-    .select({
-      contactId: contact.id,
-      topicId: topic.id,
-      status: contactTopic.status,
-    })
-    .from(contact)
-    .leftJoin(contactTopic, eq(contactTopic.contactId, contact.id))
-    .leftJoin(
-      topic,
-      and(eq(topic.id, contactTopic.topicId), inScope(topic, scope))
-    )
-    .where(and(inScope(contact, scope), inArray(contact.id, contactIds)));
-
-  const topicsByContact = new Map<string, ContactTopicStatuses["topics"]>();
-  for (const { contactId, topicId, status } of rows) {
-    const topics = topicsByContact.get(contactId) ?? [];
-    topicsByContact.set(contactId, topics);
-    // Without a topic id, the contact has no topics or this one is another scope's.
-    if (topicId !== null && status !== null) {
-      topics.push({ topicId, status });
-    }
-  }
-  return [...topicsByContact].map(([contactId, topics]) => ({
-    contactId,
-    topics,
-  }));
+  const contacts = await dbClient.query.contact.findMany({
+    where: and(inScope(contact, scope), inArray(contact.id, contactIds)),
+    columns: { id: true },
+    with: {
+      topics: {
+        columns: { topicId: true, status: true },
+        where: (link) => topicInScope(link.topicId, scope),
+      },
+    },
+  });
+  return contacts.map(({ id, topics }) => ({ contactId: id, topics }));
 }
 
 export type TopicSubscriber = {
