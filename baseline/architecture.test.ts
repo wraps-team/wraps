@@ -526,9 +526,8 @@ describe("queries without a WHERE", () => {
 // direct queries than its number, and also when it has fewer, so the list
 // can only shrink.
 //
-// Not counted: a table chosen at run time or held in a variable, as in
-// `db.select().from(table)` in apps/api/src/lib/activation-tracking.ts, a
-// relation loaded with `with:` from another table, and raw SQL.
+// Not counted: a query whose table is chosen at run time, as in
+// `db.select().from(table)` in apps/api/src/lib/activation-tracking.ts.
 
 const TENANT_TABLES = new Set<string>([
   ...tenantOwned,
