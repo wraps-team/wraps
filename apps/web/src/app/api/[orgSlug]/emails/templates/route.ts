@@ -2,13 +2,13 @@ import { auth } from "@wraps/auth";
 import type { WorkflowStep } from "@wraps/db";
 import {
   auditLog,
-  batchSend,
+  countBroadcastsPerTemplateAllTenants,
   db,
   listWorkflowStepsAllTenants,
   template,
 } from "@wraps/db";
 import { createTemplate } from "@wraps/template-store";
-import { and, desc, eq, ne, sql } from "drizzle-orm";
+import { and, desc, eq } from "drizzle-orm";
 import { headers } from "next/headers";
 import { NextResponse } from "next/server";
 import { checkPermission } from "@/actions/shared/permissions";
@@ -86,19 +86,9 @@ export async function GET(request: Request, context: RouteContext) {
     });
 
     // Get broadcast (batchSend) counts per template
-    const broadcastCounts = await db
-      .select({
-        templateId: batchSend.emailTemplateId,
-        count: sql<number>`count(*)::int`,
-      })
-      .from(batchSend)
-      .where(
-        and(
-          eq(batchSend.organizationId, orgWithMembership.id),
-          ne(batchSend.status, "draft")
-        )
-      )
-      .groupBy(batchSend.emailTemplateId);
+    const broadcastCounts = await countBroadcastsPerTemplateAllTenants(
+      orgWithMembership.id
+    );
 
     const broadcastCountMap = new Map(
       broadcastCounts.map((b) => [b.templateId, b.count])

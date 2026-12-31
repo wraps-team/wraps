@@ -1,9 +1,9 @@
 import {
   apiKey,
   awsAccount,
-  batchSend,
   claimFirstEmailMilestone,
   countContactsAllTenants,
+  countStartedBroadcastsAllTenants,
   countWorkflowsAllTenants,
   db,
   invitation,
@@ -12,7 +12,7 @@ import {
 } from "@wraps/db";
 import { member, user } from "@wraps/db/schema/auth";
 import { createPlatformClient } from "@wraps.dev/client";
-import { and, count, eq, ne } from "drizzle-orm";
+import { and, count, eq } from "drizzle-orm";
 import { logger } from "./logger";
 import { getPostHogClient } from "./posthog-server";
 
@@ -208,19 +208,6 @@ async function countTemplates(organizationId: string): Promise<number> {
     .select({ count: count() })
     .from(template)
     .where(eq(template.organizationId, organizationId));
-  return r?.count ?? 0;
-}
-
-async function countBatchSends(organizationId: string): Promise<number> {
-  const [r] = await db
-    .select({ count: count() })
-    .from(batchSend)
-    .where(
-      and(
-        eq(batchSend.organizationId, organizationId),
-        ne(batchSend.status, "draft")
-      )
-    );
   return r?.count ?? 0;
 }
 
@@ -590,7 +577,7 @@ export async function trackBroadcastCreated(
   properties: { channel: string; recipientCount: number; templateId?: string }
 ) {
   try {
-    const existing = await countBatchSends(organizationId);
+    const existing = await countStartedBroadcastsAllTenants(organizationId);
     const props = {
       organization_id: organizationId,
       channel: properties.channel,

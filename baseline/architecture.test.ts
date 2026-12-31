@@ -537,11 +537,7 @@ const TENANT_TABLES = new Set<string>([
 /** File → number of direct queries on a tenant table that it still has. */
 const DIRECT_QUERY_FILES: Record<string, number> = {
   "apps/api/src/(ee)/workers/workflow-reaper.ts": 2,
-  "apps/api/src/workers/broadcast-reaper.ts": 1,
   "apps/api/src/workers/message-send-cleanup.ts": 3,
-  "apps/web/src/app/api/[orgSlug]/emails/templates/route.ts": 1,
-  "apps/web/src/lib/activation-tracking.ts": 1,
-  "apps/web/src/lib/setup-status.ts": 1,
 };
 
 const DIRECT_QUERY_METHODS = new Set([

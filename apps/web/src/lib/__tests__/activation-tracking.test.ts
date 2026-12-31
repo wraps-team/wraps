@@ -120,10 +120,10 @@ vi.mock("@wraps/db", () => ({
     Promise.resolve(mockClaimResult().length > 0)
   ),
   countContactsAllTenants: vi.fn(() => countFromQueue()),
+  countStartedBroadcastsAllTenants: vi.fn(() => countFromQueue()),
   countWorkflowsAllTenants: vi.fn(() => countFromQueue()),
   awsAccount: { organizationId: "organizationId", isVerified: "isVerified" },
   template: { organizationId: "organizationId" },
-  batchSend: { organizationId: "organizationId", status: "status" },
   apiKey: { organizationId: "organizationId" },
   messageSend: { organizationId: "organizationId", status: "status" },
   invitation: { organizationId: "organizationId", status: "status" },

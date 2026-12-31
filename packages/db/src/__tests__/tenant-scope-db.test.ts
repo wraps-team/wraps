@@ -27,6 +27,7 @@ import {
   messageSend,
   organization,
   segment,
+  template,
   tenant,
   topic,
   workflow,
@@ -1803,6 +1804,11 @@ const exempt: Record<string, string> = {
   listExistingSlugsAllTenants:
     "a slug is unique in the organization, so a tenant's workflow with that slug isn't a new one",
   listWorkflowStepsAllTenants: TEMPLATE_USE,
+  countStartedBroadcastsAllTenants:
+    "onboarding asks whether the organization has sent any",
+  countBroadcastsPerTemplateAllTenants: TEMPLATE_USE,
+  listStalledBroadcastsAllTenants:
+    "a stalled broadcast is revived whoever owns it",
   listEnabledScheduleWorkflowsAllTenants:
     "it repairs the schedules of every organization",
 
@@ -2322,6 +2328,42 @@ const prepareSlugs: Prepare = (client) =>
     .set({ slug: sql`${workflow.name}` })
     .where(inArray(workflow.organizationId, [org1, org2]));
 
+const TEMPLATE = `template-${suffix}`;
+
+/** Sends each scope's scheduled broadcast as an SMS. */
+const prepareSms: Prepare = (client) =>
+  client
+    .update(batchSend)
+    .set({ channel: "sms" })
+    .where(
+      and(
+        inArray(batchSend.organizationId, [org1, org2]),
+        eq(batchSend.status, "scheduled")
+      )
+    );
+
+/**
+ * Gives each scope's draft and its processing broadcast the same template, also
+ * the ones of the other organization.
+ */
+const prepareTemplate: Prepare = async (client) => {
+  await client.insert(template).values({
+    id: TEMPLATE,
+    organizationId: org1,
+    name: "News",
+    content: {},
+  });
+  await client
+    .update(batchSend)
+    .set({ emailTemplateId: TEMPLATE })
+    .where(
+      and(
+        inArray(batchSend.organizationId, [org1, org2]),
+        inArray(batchSend.status, ["draft", "processing"])
+      )
+    );
+};
+
 const ofOrganization: Record<string, OfOrganization> = {
   // The fixture has two contacts per scope.
   countContactsAllTenants: {
@@ -2361,6 +2403,35 @@ const ofOrganization: Record<string, OfOrganization> = {
     },
     returns: (owners) =>
       owners.map(({ rows }) => [rows.workflowId, rows.name, []]).sort(),
+  },
+  // The fixture has a draft, a scheduled and a processing broadcast per scope.
+  countStartedBroadcastsAllTenants: {
+    prepare: prepareSms,
+    call: async (organizationId, client) => {
+      const started = (channel?: "email" | "sms") =>
+        broadcasts.countStartedBroadcastsAllTenants(
+          organizationId,
+          channel,
+          client
+        );
+      return [await started(), await started("email"), await started("sms")];
+    },
+    returns: ({ length }) => [2 * length, length, length],
+  },
+  countBroadcastsPerTemplateAllTenants: {
+    prepare: prepareTemplate,
+    call: async (organizationId, client) => {
+      const rows = await broadcasts.countBroadcastsPerTemplateAllTenants(
+        organizationId,
+        client
+      );
+      return new Map(rows.map(({ templateId, count }) => [templateId, count]));
+    },
+    returns: ({ length }) =>
+      new Map([
+        [TEMPLATE, length],
+        [null, length],
+      ]),
   },
 };
 
@@ -2434,6 +2505,40 @@ const jobs: Record<string, Job> = {
     list: (tx) => workflows.listEnabledScheduleWorkflowsAllTenants(tx),
     limited: false,
     finds: ["due"],
+  },
+  listStalledBroadcastsAllTenants: {
+    insert: ({ scope }, id, tx) => {
+      const row = (
+        kind: string,
+        overrides: Partial<PgInsertValue<typeof batchSend>>
+      ) => ({
+        ...scope,
+        id: id(kind),
+        name: kind,
+        status: "processing" as const,
+        ...overrides,
+      });
+      return tx.insert(batchSend).values([
+        row("stalled", { lastChunkAt: minutesAgo(31) }),
+        row("sending", { lastChunkAt: minutesAgo(29) }),
+        row("lost pause", {
+          pausedReason: "daily_quota",
+          pausedAt: minutesAgo(46),
+        }),
+        row("pause", {
+          pausedReason: "daily_quota",
+          pausedAt: minutesAgo(44),
+          lastChunkAt: minutesAgo(600),
+        }),
+        row("finished", {
+          status: "completed",
+          lastChunkAt: minutesAgo(600),
+        }),
+      ]);
+    },
+    list: (tx, limit) => broadcasts.listStalledBroadcastsAllTenants(limit, tx),
+    limited: true,
+    finds: ["lost pause", "stalled"],
   },
 };
 
