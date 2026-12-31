@@ -32,7 +32,7 @@ const ABOVE_LATIN1 = /[\u0100-\uffff]/;
 /**
  * API Gateway hands us decoded header strings, but `Headers` only takes
  * characters up to U+00FF and throws on the rest. Write such a value as its
- * UTF-8 bytes, which is how Node's own HTTP server would have read it.
+ * UTF-8 bytes, one character per byte.
  */
 function toHeaderValue(value: string): string {
   return ABOVE_LATIN1.test(value)
