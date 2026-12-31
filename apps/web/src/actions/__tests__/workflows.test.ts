@@ -472,6 +472,39 @@ describe("Workflows Server Actions", () => {
       }
     });
 
+    it("should list the last updated workflow first, page by page", async () => {
+      const all = await db.query.workflow.findMany({
+        where: eq(workflow.organizationId, testOrganization.id),
+      });
+      const updated: Record<string, string> = {
+        "Workflow A": "2026-03-02",
+        "Workflow B": "2026-03-03",
+        "Workflow C": "2026-03-01",
+      };
+      for (const { id, name } of all) {
+        await db
+          .update(workflow)
+          .set({ updatedAt: new Date(updated[name] ?? "") })
+          .where(eq(workflow.id, id));
+      }
+
+      const page = async (n: number) => {
+        const result = await listWorkflows(testOrganization.id, {
+          page: n,
+          pageSize: 2,
+        });
+        return result.success
+          ? { names: result.workflows.map((w) => w.name), total: result.total }
+          : result;
+      };
+
+      expect(await page(1)).toEqual({
+        names: ["Workflow B", "Workflow A"],
+        total: 3,
+      });
+      expect(await page(2)).toEqual({ names: ["Workflow C"], total: 3 });
+    });
+
     it("should paginate results", async () => {
       const result = await listWorkflows(testOrganization.id, {
         page: 1,
@@ -772,6 +805,26 @@ describe("Workflows Server Actions", () => {
           (result.workflow.transitions as WorkflowTransition[]).length
         ).toBe(1);
       }
+    });
+
+    it("should bump the version only when the definition changes", async () => {
+      const created = await createWorkflow(testOrganization.id, {
+        name: "Versioned",
+      });
+      if (!created.success) {
+        throw new Error(created.error);
+      }
+      const { id, steps } = created.workflow;
+      const versionAfter = async (
+        data: Parameters<typeof updateWorkflow>[2]
+      ) => {
+        const result = await updateWorkflow(id, testOrganization.id, data);
+        return result.success ? result.workflow.version : result.error;
+      };
+
+      expect(await versionAfter({ name: "Renamed" })).toBe(1);
+      expect(await versionAfter({ steps: steps as WorkflowStep[] })).toBe(2);
+      expect(await versionAfter({ transitions: [] })).toBe(3);
     });
 
     it("should reject empty name", async () => {
@@ -1202,6 +1255,51 @@ describe("Workflows Server Actions", () => {
       await db.delete(contact).where(eq(contact.id, testContactId));
     });
 
+    it("should count every execution that has not ended", async () => {
+      const created = await createWorkflow(testOrganization.id, {
+        name: "Has Unfinished Executions",
+      });
+      if (!created.success) {
+        throw new Error(created.error);
+      }
+      const { id } = created.workflow;
+      const statuses = [
+        "pending",
+        "active",
+        "paused",
+        "waiting",
+        "completed",
+        "failed",
+        "cancelled",
+      ] as const;
+      await db.insert(workflowExecution).values(
+        statuses.map((status) => ({
+          workflowId: id,
+          organizationId: testOrganization.id,
+          contactId: testContact.id,
+          allowReentry: true,
+          status,
+        }))
+      );
+
+      expect(await deleteWorkflow(id, testOrganization.id)).toEqual({
+        success: false,
+        error:
+          "Cannot delete workflow with 4 active execution(s). Disable the workflow first and wait for executions to complete.",
+      });
+
+      await db
+        .update(workflowExecution)
+        .set({ status: "completed" })
+        .where(eq(workflowExecution.workflowId, id));
+      expect(await deleteWorkflow(id, testOrganization.id)).toEqual({
+        success: true,
+      });
+      expect(
+        await db.query.workflow.findFirst({ where: eq(workflow.id, id) })
+      ).toBeUndefined();
+    });
+
     it("should return error for non-existent workflow", async () => {
       const result = await deleteWorkflow(
         "00000000-0000-0000-0000-000000000000",
@@ -1274,6 +1372,49 @@ describe("Workflows Server Actions", () => {
           originalStepIds.some((id) => duplicateStepIds.includes(id))
         ).toBe(false);
       }
+    });
+
+    it("should copy the settings and start the version and counters again", async () => {
+      const created = await createWorkflow(testOrganization.id, {
+        name: "With Settings",
+      });
+      if (!created.success) {
+        throw new Error(created.error);
+      }
+      const { id } = created.workflow;
+      const settings = {
+        awsAccountId: testAwsAccount.id,
+        triggerType: "event" as const,
+        triggerConfig: { eventName: "signup" },
+        canvasViewport: { x: 1, y: 2, zoom: 3 },
+        allowReentry: true,
+        reentryDelaySeconds: 60,
+        maxConcurrentExecutions: 5,
+        contactCooldownSeconds: 120,
+      };
+      await db
+        .update(workflow)
+        .set({
+          ...settings,
+          version: 7,
+          totalExecutions: 3,
+          defaultFrom: "hello@example.com",
+        })
+        .where(eq(workflow.id, id));
+
+      const result = await duplicateWorkflow(id, testOrganization.id);
+      if (!result.success) {
+        throw new Error(result.error);
+      }
+
+      expect(result.workflow).toMatchObject({
+        ...settings,
+        organizationId: testOrganization.id,
+        createdBy: testUser.id,
+        version: 1,
+        totalExecutions: 0,
+        defaultFrom: null,
+      });
     });
 
     it("should return error for non-existent workflow", async () => {
@@ -1632,6 +1773,41 @@ describe("Workflows Server Actions", () => {
       expect(exec).toBeDefined();
       expect(exec?.contact?.email).toBe("contact@example.com");
       expect(exec?.contact?.firstName).toBe("Jane");
+    });
+
+    it("should list the execution that started last first, page by page", async () => {
+      const created = await createWorkflow(testOrganization.id, {
+        name: "Execution Order Test",
+      });
+      if (!created.success) {
+        throw new Error(created.error);
+      }
+      const { id } = created.workflow;
+      await db.insert(workflowExecution).values(
+        [2, 3, 1].map((day) => ({
+          workflowId: id,
+          contactId: testContact.id,
+          organizationId: testOrganization.id,
+          status: "completed" as const,
+          startedAt: new Date(`2026-03-0${day}`),
+        }))
+      );
+
+      const page = async (n: number) => {
+        const result = await listWorkflowExecutions(id, testOrganization.id, {
+          page: n,
+          pageSize: 2,
+        });
+        return result.success
+          ? {
+              days: result.executions.map((e) => e.startedAt?.getUTCDate()),
+              total: result.total,
+            }
+          : result;
+      };
+
+      expect(await page(1)).toEqual({ days: [3, 2], total: 3 });
+      expect(await page(2)).toEqual({ days: [1], total: 3 });
     });
 
     it("should filter by status when provided", async () => {

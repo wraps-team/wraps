@@ -29,6 +29,7 @@ import {
   it,
   vi,
 } from "vitest";
+import { trackWorkflowCreated } from "@/lib/activation-tracking";
 import {
   createWorkflow,
   deleteWorkflow,
@@ -250,10 +251,31 @@ describe("createWorkflow — writes workflow.created audit log", () => {
     expect(row.action).toBe("workflow.created");
     expect(row.resource).toBe("workflow");
     expect(row.resourceId).toBe(result.workflow.id);
-    expect(row.metadata).toMatchObject({
+    expect(row.metadata).toEqual({
       workflowId: result.workflow.id,
       name: "Audit Create WF",
     });
+  });
+
+  it("uses the trimmed name in the audit log and the activation event", async () => {
+    await db.delete(auditLog).where(eq(auditLog.organizationId, testOrg.id));
+    vi.mocked(trackWorkflowCreated).mockClear();
+
+    const result = await createWorkflow(testOrg.id, { name: "  Trimmed  " });
+
+    expect(result.success).toBe(true);
+    if (!result.success) return;
+
+    const rows = await db
+      .select({ metadata: auditLog.metadata })
+      .from(auditLog)
+      .where(eq(auditLog.organizationId, testOrg.id));
+    expect(rows).toEqual([
+      { metadata: { workflowId: result.workflow.id, name: "Trimmed" } },
+    ]);
+    expect(vi.mocked(trackWorkflowCreated).mock.calls).toEqual([
+      [testUser.email, testOrg.id, { workflowName: "Trimmed" }],
+    ]);
   });
 });
 
@@ -507,7 +529,7 @@ describe("duplicateWorkflow — writes workflow.duplicated audit log", () => {
     expect(row.action).toBe("workflow.duplicated");
     expect(row.resource).toBe("workflow");
     expect(row.resourceId).toBe(result.workflow.id);
-    expect(row.metadata).toMatchObject({
+    expect(row.metadata).toEqual({
       workflowId: result.workflow.id,
       sourceId,
     });
