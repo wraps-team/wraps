@@ -1044,6 +1044,21 @@ export async function findAnyContactId(
 }
 
 /**
+ * All tenants: the plan limit counts every row of the organization, and
+ * onboarding asks whether the organization has any.
+ */
+export async function countContactsAllTenants(
+  organizationId: string,
+  dbClient: DbClient = db
+): Promise<number> {
+  const [row] = await dbClient
+    .select({ count: count() })
+    .from(contact)
+    .where(eq(contact.organizationId, organizationId));
+  return row?.count ?? 0;
+}
+
+/**
  * The scope's contacts that match the filters, newest first, at most `limit`
  * of them. `total` counts every match.
  */

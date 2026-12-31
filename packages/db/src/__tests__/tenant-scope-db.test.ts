@@ -1745,6 +1745,8 @@ const EXECUTION_STATE =
   "changes or reads only an execution's own state; the worker checks the contact before a step runs";
 const MESSAGE_LOG =
   "reads `message_send` by organization, not a tenant's table";
+const PLAN_LIMIT =
+  "the plan limit counts every row of the organization, and onboarding asks whether the organization has any";
 const NO_QUERY = "runs no query";
 
 const exempt: Record<string, string> = {
@@ -1793,6 +1795,8 @@ const exempt: Record<string, string> = {
   findWaitingExecutionsAllTenants: LOADED_ID,
   failExecutionOfMessage:
     "the id comes from a message tag; the execution must belong to the message's contact, or be in the given scope when the message has none",
+
+  countContactsAllTenants: PLAN_LIMIT,
 
   findExecutionAllTenants: EXECUTION_STATE,
   hasCompletedExecutionSince: EXECUTION_STATE,
@@ -2293,6 +2297,43 @@ describe("a function that takes the id of a loaded row", () => {
     }
     expect(actual).toEqual(expected);
   });
+});
+
+/** Answers for one organization, whatever the tenant of a row. */
+type OfOrganization = {
+  prepare?: Prepare;
+  call: (organizationId: string, client: DbOrTx) => Promise<unknown>;
+  /** `owners`: the organization itself and its tenants. */
+  returns: (owners: Owner[]) => unknown;
+};
+
+const ofOrganization: Record<string, OfOrganization> = {
+  // The fixture has two contacts per scope.
+  countContactsAllTenants: {
+    call: contacts.countContactsAllTenants,
+    returns: (owners) => 2 * owners.length,
+  },
+};
+
+describe("a function that answers for the whole organization", () => {
+  it.each(Object.entries(ofOrganization))(
+    "%s sees the rows of the organization and its tenants, and no other's",
+    async (_name, { prepare, call, returns }) => {
+      const actual: Record<string, unknown> = {};
+      const expected: Record<string, unknown> = {};
+      for (const organizationId of [org1, org2]) {
+        actual[organizationId] = await runRead(prepare, (client) =>
+          call(organizationId, client)
+        );
+        expected[organizationId] = returns(
+          OWNERS.filter(
+            (owner) => owner.scope.organizationId === organizationId
+          )
+        );
+      }
+      expect(actual).toEqual(expected);
+    }
+  );
 });
 
 describe("findLatestCompletedStep", () => {

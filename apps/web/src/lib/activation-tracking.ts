@@ -3,7 +3,7 @@ import {
   awsAccount,
   batchSend,
   claimFirstEmailMilestone,
-  contact,
+  countContactsAllTenants,
   db,
   invitation,
   organizationExtension,
@@ -201,14 +201,6 @@ async function countVerifiedDomains(organizationId: string): Promise<number> {
     }
   }
   return domains.size;
-}
-
-async function countContacts(organizationId: string): Promise<number> {
-  const [r] = await db
-    .select({ count: count() })
-    .from(contact)
-    .where(eq(contact.organizationId, organizationId));
-  return r?.count ?? 0;
 }
 
 async function countTemplates(organizationId: string): Promise<number> {
@@ -479,7 +471,7 @@ export async function trackContactCreated(
   contactInfo?: ContactNameInfo
 ) {
   try {
-    const existing = await countContacts(organizationId);
+    const existing = await countContactsAllTenants(organizationId);
     const props = {
       organization_id: organizationId,
       method: "manual",
@@ -508,7 +500,7 @@ export async function trackContactsImported(
   properties: { count: number; firstContact?: ContactNameInfo }
 ) {
   try {
-    const existing = await countContacts(organizationId);
+    const existing = await countContactsAllTenants(organizationId);
     const props = { organization_id: organizationId, count: properties.count };
     capture(userId, "contacts_imported", props);
     await emit(userId, "contacts.imported", props);
@@ -745,7 +737,7 @@ export async function computeActivationScore(
   const { getSetupStatus } = await import("@/lib/setup-status");
   const [setupResult, contactCount, invitationCount] = await Promise.all([
     getSetupStatus(organizationId),
-    countContacts(organizationId),
+    countContactsAllTenants(organizationId),
     countInvitations(organizationId),
   ]);
 

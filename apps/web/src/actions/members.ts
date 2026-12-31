@@ -1,7 +1,13 @@
 "use server";
 
 import { notifyUser } from "@wraps/auth/notify";
-import { awsAccount, contact, db, messageSend, template } from "@wraps/db";
+import {
+  awsAccount,
+  countContactsAllTenants,
+  db,
+  messageSend,
+  template,
+} from "@wraps/db";
 import { invitation, member, user } from "@wraps/db/schema/auth";
 import { sendInvitationEmail } from "@wraps/email/emails/invitation";
 import { resolveAppUrl } from "@wraps/email/lib/app-url";
@@ -385,16 +391,13 @@ export const inviteMember = orgAction(
 
     // Gather workspace context for the enriched invite email
     try {
-      const [templateResult, contactResult, sentResult, accounts] =
+      const [templateResult, contactCount, sentResult, accounts] =
         await Promise.all([
           db
             .select({ count: count() })
             .from(template)
             .where(eq(template.organizationId, organizationId)),
-          db
-            .select({ count: count() })
-            .from(contact)
-            .where(eq(contact.organizationId, organizationId)),
+          countContactsAllTenants(organizationId),
           db
             .select({ count: count() })
             .from(messageSend)
@@ -431,7 +434,7 @@ export const inviteMember = orgAction(
         role,
         workspaceContext: {
           templateCount: templateResult[0]?.count ?? 0,
-          contactCount: contactResult[0]?.count ?? 0,
+          contactCount,
           hasAwsAccount: accounts.length > 0,
           verifiedDomains,
           hasSentEmail: (sentResult[0]?.count ?? 0) > 0,

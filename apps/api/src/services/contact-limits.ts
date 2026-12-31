@@ -1,5 +1,4 @@
-import { contact, db } from "@wraps/db";
-import { count, eq } from "drizzle-orm";
+import { countContactsAllTenants } from "@wraps/db";
 import { isSelfHosted } from "../(ee)/lib/license";
 import { isPlanId, type PlanId } from "../lib/plan-ids";
 
@@ -35,13 +34,7 @@ export async function checkContactLimitForOrg(
   planId: string | null
 ): Promise<ContactLimitCheck> {
   const plan: PlanId = isPlanId(planId) ? planId : "free";
-  // All tenants: counts every contact of the organization.
-  const [row] = await db
-    .select({ count: count() })
-    .from(contact)
-    .where(eq(contact.organizationId, organizationId));
-
-  const current = row?.count ?? 0;
+  const current = await countContactsAllTenants(organizationId);
   const limit = isSelfHosted() ? -1 : CONTACT_LIMITS[plan];
   const allowed = limit === -1 || current < limit;
 

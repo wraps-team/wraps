@@ -1,7 +1,7 @@
 import {
   awsAccount,
   batchSend,
-  contact,
+  countContactsAllTenants,
   db,
   messageSend,
   template,
@@ -248,11 +248,7 @@ export const getEmailsListStatus = cache(
 
 /** Check if organization has any contacts */
 async function checkHasContacts(organizationId: string): Promise<boolean> {
-  const [result] = await db
-    .select({ count: count() })
-    .from(contact)
-    .where(eq(contact.organizationId, organizationId));
-  return (result?.count ?? 0) > 0;
+  return (await countContactsAllTenants(organizationId)) > 0;
 }
 
 /** Check if organization has any templates */

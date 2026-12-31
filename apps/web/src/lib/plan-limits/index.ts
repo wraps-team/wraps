@@ -13,7 +13,7 @@
 import { createPublicKey, verify } from "node:crypto";
 import {
   awsAccount,
-  contact,
+  countContactsAllTenants,
   db,
   eq,
   member,
@@ -189,12 +189,7 @@ export async function checkContactLimit(
   const planId = await getOrganizationPlan(organizationId);
   const plan = PLANS[planId];
 
-  const [row] = await db
-    .select({ count: count() })
-    .from(contact)
-    .where(eq(contact.organizationId, organizationId));
-
-  const current = row?.count ?? 0;
+  const current = await countContactsAllTenants(organizationId);
   const limit = isSelfHosted() ? -1 : plan.maxContacts;
   const allowed = limit === -1 || current < limit;
 
