@@ -90,6 +90,15 @@ export async function findWorkflowExecutionWithSteps(
 }
 
 /**
+ * Whether the one workflow a query is about is in the scope. The condition names
+ * no column of the execution, so Postgres checks it once per query, not once per
+ * execution. Use it next to `workflow_id = workflowId`, with the same id.
+ */
+function oneWorkflowInScope(workflowId: string, scope: TenantScope) {
+  return sql`exists (select 1 from ${workflow} where ${workflow.id} = ${workflowId} and ${inScope(workflow, scope)})`;
+}
+
+/**
  * One page of a workflow's executions, newest first, each with its contact, and
  * how many match.
  *
@@ -111,7 +120,7 @@ export async function listWorkflowExecutions(
     eq(workflowExecution.workflowId, workflowId),
     eq(workflowExecution.organizationId, scope.organizationId),
     status ? eq(workflowExecution.status, status) : undefined,
-    sql`exists (select 1 from ${workflow} where ${workflow.id} = ${workflowId} and ${inScope(workflow, scope)})`
+    oneWorkflowInScope(workflowId, scope)
   );
 
   // biome-ignore lint/plugin: `where`, built above, always has eq(workflowExecution.organizationId, ...); the plugin cannot trace it through the variable.
@@ -146,6 +155,86 @@ export async function listWorkflowExecutions(
     })),
     total: totalResult?.count ?? 0,
   };
+}
+
+/** The executions of one workflow whose steps are counted or listed. */
+const executionsOfWorkflow = (workflowId: string, scope: TenantScope) =>
+  and(
+    eq(workflowExecution.workflowId, workflowId),
+    eq(workflowExecution.organizationId, scope.organizationId),
+    oneWorkflowInScope(workflowId, scope)
+  );
+
+/**
+ * How often the workflow's executions reached each step, by outcome and branch.
+ * The scope condition is on the workflow and names no column of the execution,
+ * so Postgres evaluates it once, as in `listWorkflowExecutions`: a workflow can
+ * have hundreds of thousands of executions, each with several steps.
+ */
+export async function countStepsOfWorkflow(
+  workflowId: string,
+  scope: TenantScope,
+  dbClient: DbClient = db
+) {
+  // biome-ignore lint/plugin: executionsOfWorkflow adds eq(workflowExecution.organizationId, ...).
+  return dbClient
+    .select({
+      stepId: workflowStepExecution.stepId,
+      stepType: workflowStepExecution.stepType,
+      totalCount: count(),
+      completedCount: count(
+        sql`CASE WHEN ${workflowStepExecution.status} = 'completed' THEN 1 END`
+      ),
+      failedCount: count(
+        sql`CASE WHEN ${workflowStepExecution.status} = 'failed' THEN 1 END`
+      ),
+      skippedCount: count(
+        sql`CASE WHEN ${workflowStepExecution.status} = 'skipped' THEN 1 END`
+      ),
+      yesBranchCount: count(
+        sql`CASE WHEN ${workflowStepExecution.branch} = 'yes' THEN 1 END`
+      ),
+      noBranchCount: count(
+        sql`CASE WHEN ${workflowStepExecution.branch} = 'no' THEN 1 END`
+      ),
+    })
+    .from(workflowStepExecution)
+    .innerJoin(
+      workflowExecution,
+      eq(workflowStepExecution.executionId, workflowExecution.id)
+    )
+    .where(executionsOfWorkflow(workflowId, scope))
+    .groupBy(workflowStepExecution.stepId, workflowStepExecution.stepType);
+}
+
+/**
+ * The message each of these steps sent, one row per execution that has one. The
+ * scope condition is evaluated once, as in `countStepsOfWorkflow`.
+ */
+export async function listStepMessageIds(
+  workflowId: string,
+  scope: TenantScope,
+  stepIds: string[],
+  dbClient: DbClient = db
+) {
+  // biome-ignore lint/plugin: executionsOfWorkflow adds eq(workflowExecution.organizationId, ...).
+  return dbClient
+    .select({
+      stepId: workflowStepExecution.stepId,
+      messageId: sql<string>`${workflowStepExecution.result}->>'messageId'`,
+    })
+    .from(workflowStepExecution)
+    .innerJoin(
+      workflowExecution,
+      eq(workflowStepExecution.executionId, workflowExecution.id)
+    )
+    .where(
+      and(
+        executionsOfWorkflow(workflowId, scope),
+        inArray(workflowStepExecution.stepId, stepIds),
+        sql`${workflowStepExecution.result}->>'messageId' IS NOT NULL`
+      )
+    );
 }
 
 /**

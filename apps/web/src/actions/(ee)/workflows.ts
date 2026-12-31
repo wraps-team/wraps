@@ -5,14 +5,17 @@ import * as Sentry from "@sentry/nextjs";
 import { auth } from "@wraps/auth";
 import {
   type CanvasViewport,
-  contact,
+  countStepsOfWorkflow,
   countUnfinishedExecutions,
   db,
   deleteWorkflow as deleteWorkflowRow,
   findUnresolvedReference,
   findWorkflow,
+  findWorkflowExecutionWithSteps,
   findWorkflowWithCreator,
   insertWorkflow,
+  listWorkflowExecutions as listExecutionRows,
+  listStepMessageIds,
   listWorkflowsWithCreator,
   messageSend,
   ownScope,
@@ -28,11 +31,9 @@ import {
   type WorkflowTriggerType,
   type WorkflowUpdate,
   workflow,
-  workflowExecution,
   workflowExists,
-  workflowStepExecution,
 } from "@wraps/db";
-import { and, asc, count, desc, eq, inArray, sql } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { headers } from "next/headers";
 import { z } from "zod";
@@ -1368,51 +1369,16 @@ export const listWorkflowExecutions = orgAction(
     } = {}
   ): Promise<ListWorkflowExecutionsResult> => {
     const { page = 1, pageSize = 50, status } = options;
-    const offset = (page - 1) * pageSize;
 
-    const conditions = [
-      eq(workflowExecution.workflowId, workflowId),
-      eq(workflowExecution.organizationId, organizationId),
-    ];
-
-    if (status) {
-      conditions.push(eq(workflowExecution.status, status));
-    }
-
-    // biome-ignore lint/plugin: the org predicate built above is always the second entry in `conditions` — the plugin can't trace `organizationId` through the `...conditions` spread.
-    const [totalResult] = await db
-      .select({ count: count() })
-      .from(workflowExecution)
-      .where(and(...conditions));
-
-    const total = totalResult?.count ?? 0;
-
-    // biome-ignore lint/plugin: the second entry in `conditions` is always eq(workflowExecution.organizationId, organizationId).
-    const executions = await db
-      .select({
-        execution: workflowExecution,
-        contact: {
-          id: contact.id,
-          email: contact.email,
-          firstName: contact.firstName,
-          lastName: contact.lastName,
-        },
-      })
-      .from(workflowExecution)
-      .leftJoin(contact, eq(workflowExecution.contactId, contact.id))
-      .where(and(...conditions))
-      .orderBy(desc(workflowExecution.startedAt))
-      .limit(pageSize)
-      .offset(offset);
-
-    const mapped: ExecutionWithContact[] = executions.map((row) => ({
-      ...row.execution,
-      contact: row.contact,
-    }));
+    const { executions, total } = await listExecutionRows(
+      workflowId,
+      ownScope(organizationId),
+      { page, pageSize, status }
+    );
 
     return {
       success: true,
-      executions: mapped,
+      executions,
       total,
       page,
       pageSize,
@@ -1436,30 +1402,10 @@ export const getWorkflowExecution = orgAction(
     executionId: string,
     organizationId: string
   ): Promise<GetWorkflowExecutionResult> => {
-    const exec = await db.query.workflowExecution.findFirst({
-      where: and(
-        eq(workflowExecution.id, executionId),
-        eq(workflowExecution.organizationId, organizationId)
-      ),
-      with: {
-        contact: {
-          columns: {
-            id: true,
-            email: true,
-            firstName: true,
-            lastName: true,
-          },
-        },
-        workflow: {
-          columns: {
-            name: true,
-          },
-        },
-        stepExecutions: {
-          orderBy: [asc(workflowStepExecution.startedAt)],
-        },
-      },
-    });
+    const exec = await findWorkflowExecutionWithSteps(
+      executionId,
+      ownScope(organizationId)
+    );
 
     if (!exec) {
       return { success: false, error: "Execution not found" };
@@ -1692,44 +1638,13 @@ export const getWorkflowNodeStats = orgAction(
     organizationId: string
   ): Promise<GetWorkflowNodeStatsResult> => {
     // Verify workflow ownership (prevents cross-org IDOR)
-    if (!(await workflowExists(workflowId, ownScope(organizationId)))) {
+    const scope = ownScope(organizationId);
+    if (!(await workflowExists(workflowId, scope))) {
       return { success: false, error: "Workflow not found" };
     }
 
     // Aggregate step executions by stepId
-    const stepStats = await db
-      .select({
-        stepId: workflowStepExecution.stepId,
-        stepType: workflowStepExecution.stepType,
-        totalCount: count(),
-        completedCount: count(
-          sql`CASE WHEN ${workflowStepExecution.status} = 'completed' THEN 1 END`
-        ),
-        failedCount: count(
-          sql`CASE WHEN ${workflowStepExecution.status} = 'failed' THEN 1 END`
-        ),
-        skippedCount: count(
-          sql`CASE WHEN ${workflowStepExecution.status} = 'skipped' THEN 1 END`
-        ),
-        yesBranchCount: count(
-          sql`CASE WHEN ${workflowStepExecution.branch} = 'yes' THEN 1 END`
-        ),
-        noBranchCount: count(
-          sql`CASE WHEN ${workflowStepExecution.branch} = 'no' THEN 1 END`
-        ),
-      })
-      .from(workflowStepExecution)
-      .innerJoin(
-        workflowExecution,
-        eq(workflowStepExecution.executionId, workflowExecution.id)
-      )
-      .where(
-        and(
-          eq(workflowExecution.workflowId, workflowId),
-          eq(workflowExecution.organizationId, organizationId)
-        )
-      )
-      .groupBy(workflowStepExecution.stepId, workflowStepExecution.stepType);
+    const stepStats = await countStepsOfWorkflow(workflowId, scope);
 
     // Build engagement map for send steps
     const sendStepIds = stepStats
@@ -1748,24 +1663,11 @@ export const getWorkflowNodeStats = orgAction(
     > = {};
 
     if (sendStepIds.length > 0) {
-      const messageRows = await db
-        .select({
-          stepId: workflowStepExecution.stepId,
-          messageId: sql<string>`${workflowStepExecution.result}->>'messageId'`,
-        })
-        .from(workflowStepExecution)
-        .innerJoin(
-          workflowExecution,
-          eq(workflowStepExecution.executionId, workflowExecution.id)
-        )
-        .where(
-          and(
-            eq(workflowExecution.workflowId, workflowId),
-            eq(workflowExecution.organizationId, organizationId),
-            inArray(workflowStepExecution.stepId, sendStepIds),
-            sql`${workflowStepExecution.result}->>'messageId' IS NOT NULL`
-          )
-        );
+      const messageRows = await listStepMessageIds(
+        workflowId,
+        scope,
+        sendStepIds
+      );
 
       const messageIdsByStep = new Map<string, string[]>();
       for (const row of messageRows) {

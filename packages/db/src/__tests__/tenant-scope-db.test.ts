@@ -363,6 +363,44 @@ const prepareTotals: Prepare = async (client) => {
   await update("suppressedId", { createdAt: new Date("2025-12-15T12:00:00Z") });
 };
 
+/**
+ * Gives three executions of each scope's workflow the same step, with a message
+ * on the first one, and the execution under the other organization one too.
+ */
+const prepareSteps: Prepare = (client) =>
+  client.insert(workflowStepExecution).values(
+    OWNERS.flatMap(({ rows }) => {
+      const step = (executionId: string) => ({
+        executionId,
+        stepId: STEP,
+        stepType: "send_email" as const,
+        status: "completed" as const,
+        idempotencyKey: `${executionId}-${STEP}`,
+      });
+      return [
+        {
+          ...step(rows.executionId),
+          branch: "yes",
+          result: { messageId: rows.messageId },
+        },
+        {
+          ...step(rows.failedExecutionId),
+          branch: "yes",
+          status: "failed" as const,
+        },
+        {
+          ...step(rows.activeExecutionId),
+          branch: "no",
+          status: "skipped" as const,
+        },
+        {
+          ...step(rows.strayExecutionId),
+          result: { messageId: rows.strayMessageId },
+        },
+      ];
+    })
+  );
+
 /** Makes each scope's first contact `soft_bounced`. */
 const prepareSoftBounced: Prepare = (client) =>
   client
@@ -1508,6 +1546,39 @@ const scoped: Record<string, PerScope | PerValue> = {
     },
     finds: (row) => ({ ids: allExecutions(row), total: 3 }),
     misses: { ids: [], total: 0 },
+  },
+  countStepsOfWorkflow: {
+    prepare: prepareSteps,
+    call: (row, scope, client) =>
+      workflowExecutions.countStepsOfWorkflow(row.workflowId, scope, client),
+    finds: () => [
+      {
+        stepId: STEP,
+        stepType: "send_email",
+        totalCount: 3,
+        completedCount: 1,
+        failedCount: 1,
+        skippedCount: 1,
+        yesBranchCount: 2,
+        noBranchCount: 1,
+      },
+    ],
+    misses: [],
+  },
+  listStepMessageIds: {
+    prepare: prepareSteps,
+    call: async (row, scope, client) => {
+      const list = (stepId: string) =>
+        workflowExecutions.listStepMessageIds(
+          row.workflowId,
+          scope,
+          [stepId],
+          client
+        );
+      return [await list(STEP), await list("another-step")];
+    },
+    finds: (row) => [[{ stepId: STEP, messageId: row.messageId }], []],
+    misses: [[], []],
   },
   listContactWorkflowExecutions: {
     call: async (row, scope) => {
