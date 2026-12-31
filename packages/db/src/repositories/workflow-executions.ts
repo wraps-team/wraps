@@ -413,7 +413,8 @@ export async function failExecutionOfMessage(
 //
 // All tenants: these functions change or read only an execution's own state and
 // the counters of its workflow, and take the organization but no scope. The ids
-// come from a queue job or from a row the worker loaded, never from a request.
+// come from a queue job or from a row the worker loaded, never from a request;
+// `countUnfinishedExecutions` also takes one that a request found in its scope.
 // The worker checks the contact in the workflow's scope when an execution
 // starts and before each step.
 // ═══════════════════════════════════════════════════════════════════════════
@@ -474,7 +475,10 @@ export async function hasContactExecutionSince(
   return row != null;
 }
 
-/** How many executions of the workflow have not ended. */
+/**
+ * How many executions of the workflow have not ended. Not only for the workers:
+ * the id comes from a job, or from a scoped lookup in the same request.
+ */
 export async function countUnfinishedExecutions(
   workflowId: string,
   organizationId: string,

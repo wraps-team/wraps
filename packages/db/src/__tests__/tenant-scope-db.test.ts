@@ -1469,6 +1469,13 @@ const scoped: Record<string, PerScope | PerValue> = {
     misses: undefined,
     changes: (row) => row.workflowId,
   },
+  deleteWorkflow: {
+    call: (row, scope, client) =>
+      workflows.deleteWorkflow(row.workflowId, scope, client),
+    finds: () => undefined,
+    misses: undefined,
+    changes: (row) => row.workflowId,
+  },
 
   // workflow-executions
   findWorkflowExecution: {
@@ -1681,7 +1688,8 @@ const exempt: Record<string, string> = {
   findExecutionAllTenants: EXECUTION_STATE,
   hasCompletedExecutionSince: EXECUTION_STATE,
   hasContactExecutionSince: EXECUTION_STATE,
-  countUnfinishedExecutions: EXECUTION_STATE,
+  countUnfinishedExecutions:
+    "reads only a count; the id comes from a job, or from a scoped lookup in the same request",
   countExecutionsByStatus: EXECUTION_STATE,
   findLatestUnfinishedExecution: EXECUTION_STATE,
   insertWorkflowExecution: EXECUTION_STATE,
