@@ -641,7 +641,7 @@ export async function fetchContactSubscriptions(
     .where(eq(contactTopic.contactId, contactId));
 }
 
-export type ContactUpdate = Partial<typeof contact.$inferInsert> &
+export type ContactUpdate = PgUpdateSetSource<typeof contact> &
   Record<string, unknown> & {
     /** An update never moves a row to another tenant. */
     tenantId?: never;
