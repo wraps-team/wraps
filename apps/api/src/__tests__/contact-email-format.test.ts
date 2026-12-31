@@ -109,7 +109,7 @@ vi.mock("@wraps/db", async () => ({
   }),
   resolveTopicSlugs: vi.fn().mockResolvedValue([]),
   fetchTopicsForSubscription: vi.fn().mockResolvedValue([]),
-  insertContactTopics: vi.fn().mockResolvedValue(undefined),
+  insertContactTopics: vi.fn().mockResolvedValue([]),
   fetchTopicNamesByIds: vi.fn().mockResolvedValue(new Map()),
   resolveContactId: vi.fn().mockResolvedValue("contact-123"),
   fetchContactSubscriptions: vi.fn().mockResolvedValue([]),
@@ -130,8 +130,7 @@ vi.mock("@wraps/db", async () => ({
   }),
   listContacts: vi.fn().mockResolvedValue({ contacts: [], total: 0 }),
   findContact: vi.fn().mockResolvedValue(null),
-  reactivateContactSubscriptions: vi.fn().mockResolvedValue(undefined),
-  setPendingContactSubscriptions: vi.fn().mockResolvedValue(undefined),
+  updateContactTopics: vi.fn().mockResolvedValue([]),
   deleteContact: vi.fn().mockResolvedValue(undefined),
   bulkDeleteContacts: vi.fn().mockResolvedValue(0),
 }));

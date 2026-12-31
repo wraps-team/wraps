@@ -22,12 +22,12 @@ import {
   awsAccount,
   type ContactExportFilters,
   contact,
-  contactTopic,
   db,
   fetchTopicsForSubscription,
   findContactIdsByEmailHashes,
   findContactIdsByPhoneHashes,
   insertContacts,
+  insertContactTopics,
   listContactsForExport,
   member,
   organization,
@@ -724,12 +724,12 @@ export async function importContactsForOrg(
         );
         const TOPIC_BATCH = 500;
         for (let i = 0; i < topicValues.length; i += TOPIC_BATCH) {
-          await tx
-            .insert(contactTopic)
-            .values(topicValues.slice(i, i + TOPIC_BATCH))
-            .onConflictDoNothing({
-              target: [contactTopic.contactId, contactTopic.topicId],
-            });
+          await insertContactTopics(
+            scope,
+            topicValues.slice(i, i + TOPIC_BATCH),
+            "ignore",
+            tx
+          );
         }
       }
 

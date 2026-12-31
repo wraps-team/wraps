@@ -29,25 +29,14 @@ const mockContact = {
   id: "contact-123",
   email: "user@example.com",
   emailStatus: "active",
+  tenantId: null,
 };
 
 vi.mock("@wraps/db", () => ({
-  db: {
-    update: vi.fn(() => ({
-      set: vi.fn(() => ({ where: vi.fn() })),
-    })),
-  },
   findContactWithTenant: vi.fn(async () => mockContact),
   listContactTopics: vi.fn(async () => []),
   unsubscribeContactFromEmail: vi.fn(async () => true),
-  contactTopic: "contact_topic",
-  topic: "topic",
-  eq: vi.fn(),
-}));
-
-vi.mock("drizzle-orm", () => ({
-  and: vi.fn(),
-  sql: vi.fn(),
+  updateContactTopics: vi.fn(async () => []),
 }));
 
 vi.mock("../services/workflow-events", () => ({

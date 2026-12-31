@@ -1,11 +1,9 @@
 /**
  * Unsubscribe org scope (real DB)
  *
- * The global POST /unsubscribe/:token path writes `contact_topic` rows with
- * no org predicate of its own — the SELECT gate that pairs the token's
- * contact with the token's org is the only thing protecting them. These tests
- * drive the real route and re-read persisted state, so a gate that loses its
- * org scope fails here.
+ * The global POST /unsubscribe/:token path changes a contact and its topics
+ * only when the token's contact belongs to the token's org. These tests drive
+ * the real route and re-read persisted state.
  *
  * Only the SQS queue is mocked; `@wraps/db` and the token library are real.
  */
@@ -142,5 +140,27 @@ describe("POST /unsubscribe/:token org scope (real DB)", () => {
     expect(await topicStatusOf(ids.contact, topicA)).toBe("unsubscribed");
     expect(await emailStatusOf(ids.otherContact)).toBe("active");
     expect(await topicStatusOf(ids.otherContact, topicB)).toBe("subscribed");
+  });
+
+  it("a global unsubscribe gives an already unsubscribed topic a new unsubscribedAt", async () => {
+    const { ids } = fixture;
+    const past = new Date("2026-01-02T03:04:05.678Z");
+    await db
+      .update(contactTopic)
+      .set({ status: "unsubscribed", unsubscribedAt: past })
+      .where(eq(contactTopic.contactId, ids.contact));
+    const before = Date.now();
+
+    const res = await postUnsubscribe(
+      await generateUnsubscribeToken(ids.contact, ids.org)
+    );
+
+    expect(res.status).toBe(200);
+    const [link] = await db
+      .select()
+      .from(contactTopic)
+      .where(eq(contactTopic.contactId, ids.contact));
+    expect(link.status).toBe("unsubscribed");
+    expect(link.unsubscribedAt?.getTime()).toBeGreaterThanOrEqual(before);
   });
 });

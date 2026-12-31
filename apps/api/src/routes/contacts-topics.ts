@@ -5,11 +5,11 @@
  */
 
 import {
-  contactTopic,
   db,
-  eq,
+  deleteContactTopics,
   fetchTopicsForSubscription,
   findContactById,
+  insertContactTopics,
   listContactTopics,
   ownScope,
   resolveTopicSlugs,
@@ -138,13 +138,8 @@ export const contactsTopicsRoutes = createAuthenticatedRoutes("/v1/contacts")
         // client: the delete committed on its own, so an insert that failed
         // for any reason left the contact with no subscriptions at all.
         await db.transaction(async (tx) => {
-          // biome-ignore lint/plugin: the contact was found by params.id and the caller's organizationId at the top of this handler.
-          await tx
-            .delete(contactTopic)
-            .where(eq(contactTopic.contactId, params.id));
-          if (rows.length > 0) {
-            await tx.insert(contactTopic).values(rows);
-          }
+          await deleteContactTopics(scope, params.id, tx);
+          await insertContactTopics(scope, rows, "throw", tx);
         });
 
         // Send confirmation emails for newly pending topics
@@ -197,10 +192,7 @@ export const contactsTopicsRoutes = createAuthenticatedRoutes("/v1/contacts")
       } else {
         // Replacing with an empty list unsubscribes from everything. Nothing
         // follows the delete here, so it needs no transaction of its own.
-        // biome-ignore lint/plugin: the contact was found by params.id and the caller's organizationId at the top of this handler.
-        await db
-          .delete(contactTopic)
-          .where(eq(contactTopic.contactId, params.id));
+        await deleteContactTopics(scope, params.id);
       }
 
       // Emit topic_unsubscribed events for removed topics (were actively subscribed, not in new list)

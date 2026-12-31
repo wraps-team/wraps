@@ -18,10 +18,12 @@ type MockedModule = Pick<
   | "findWorkflowWithTenant"
   | "hasCompletedExecutionSince"
   | "hasContactExecutionSince"
+  | "insertContactTopics"
   | "listActiveContactIds"
   | "recordEmailSentToContacts"
   | "recordSmsSentToContacts"
   | "updateContactFields"
+  | "updateContactTopics"
   | "updateExecutionFields"
   | "updateStepExecution"
   | "updateWorkflowFields"
@@ -41,51 +43,86 @@ export function withWorkflowQueries<T extends Record<string, unknown>>(
   const client = real.db as typeof Database.db;
   return {
     ...mocked,
-    claimExecutionForStep: (id, organizationId, stepId) =>
-      real.claimExecutionForStep(id, organizationId, stepId, client),
-    claimStepExecution: (step, timeoutMinutes) =>
-      real.claimStepExecution(step, timeoutMinutes, client),
-    claimWaitingExecution: (id, organizationId) =>
-      real.claimWaitingExecution(id, organizationId, client),
-    completeWaitStep: (executionId, stepId, branch) =>
-      real.completeWaitStep(executionId, stepId, branch, client),
-    countExecutionsByStatus: (workflowId, organizationId) =>
-      real.countExecutionsByStatus(workflowId, organizationId, client),
-    countUnfinishedExecutions: (workflowId, organizationId) =>
-      real.countUnfinishedExecutions(workflowId, organizationId, client),
-    findContactById: (id, scope) => real.findContactById(id, scope, client),
-    findExecutionAllTenants: (id, organizationId) =>
-      real.findExecutionAllTenants(id, organizationId, client),
-    findLatestCompletedStep: (executionId, stepType, stepIdPattern) =>
+    claimExecutionForStep: (id, organizationId, stepId, dbClient = client) =>
+      real.claimExecutionForStep(id, organizationId, stepId, dbClient),
+    claimStepExecution: (step, timeoutMinutes, dbClient = client) =>
+      real.claimStepExecution(step, timeoutMinutes, dbClient),
+    claimWaitingExecution: (id, organizationId, dbClient = client) =>
+      real.claimWaitingExecution(id, organizationId, dbClient),
+    completeWaitStep: (executionId, stepId, branch, dbClient = client) =>
+      real.completeWaitStep(executionId, stepId, branch, dbClient),
+    countExecutionsByStatus: (workflowId, organizationId, dbClient = client) =>
+      real.countExecutionsByStatus(workflowId, organizationId, dbClient),
+    countUnfinishedExecutions: (
+      workflowId,
+      organizationId,
+      dbClient = client
+    ) => real.countUnfinishedExecutions(workflowId, organizationId, dbClient),
+    findContactById: (id, scope, dbClient = client) =>
+      real.findContactById(id, scope, dbClient),
+    findExecutionAllTenants: (id, organizationId, dbClient = client) =>
+      real.findExecutionAllTenants(id, organizationId, dbClient),
+    findLatestCompletedStep: (
+      executionId,
+      stepType,
+      stepIdPattern,
+      dbClient = client
+    ) =>
       real.findLatestCompletedStep(
         executionId,
         stepType,
         stepIdPattern,
-        client
+        dbClient
       ),
-    findLatestUnfinishedExecution: (execution, organizationId) =>
-      real.findLatestUnfinishedExecution(execution, organizationId, client),
-    findSegment: (id, scope) => real.findSegment(id, scope, client),
-    findTopic: (id, scope) => real.findTopic(id, scope, client),
-    findWorkflow: (id, scope) => real.findWorkflow(id, scope, client),
-    findWorkflowWithTenant: (id, organizationId) =>
-      real.findWorkflowWithTenant(id, organizationId, client),
-    hasCompletedExecutionSince: (execution, organizationId, since) =>
-      real.hasCompletedExecutionSince(execution, organizationId, since, client),
-    hasContactExecutionSince: (contactId, organizationId, since) =>
-      real.hasContactExecutionSince(contactId, organizationId, since, client),
-    listActiveContactIds: (scope, limit) =>
-      real.listActiveContactIds(scope, limit, client),
-    recordEmailSentToContacts: (contactIds, scope) =>
-      real.recordEmailSentToContacts(contactIds, scope, client),
-    recordSmsSentToContacts: (contactIds, scope) =>
-      real.recordSmsSentToContacts(contactIds, scope, client),
-    updateContactFields: (id, scope, fields) =>
-      real.updateContactFields(id, scope, fields, client),
-    updateExecutionFields: (id, organizationId, fields) =>
-      real.updateExecutionFields(id, organizationId, fields, client),
-    updateStepExecution: (id, fields) =>
-      real.updateStepExecution(id, fields, client),
+    findLatestUnfinishedExecution: (
+      execution,
+      organizationId,
+      dbClient = client
+    ) =>
+      real.findLatestUnfinishedExecution(execution, organizationId, dbClient),
+    findSegment: (id, scope, dbClient = client) =>
+      real.findSegment(id, scope, dbClient),
+    findTopic: (id, scope, dbClient = client) =>
+      real.findTopic(id, scope, dbClient),
+    findWorkflow: (id, scope, dbClient = client) =>
+      real.findWorkflow(id, scope, dbClient),
+    findWorkflowWithTenant: (id, organizationId, dbClient = client) =>
+      real.findWorkflowWithTenant(id, organizationId, dbClient),
+    hasCompletedExecutionSince: (
+      execution,
+      organizationId,
+      since,
+      dbClient = client
+    ) =>
+      real.hasCompletedExecutionSince(
+        execution,
+        organizationId,
+        since,
+        dbClient
+      ),
+    hasContactExecutionSince: (
+      contactId,
+      organizationId,
+      since,
+      dbClient = client
+    ) =>
+      real.hasContactExecutionSince(contactId, organizationId, since, dbClient),
+    insertContactTopics: (scope, rows, onConflict, dbClient = client) =>
+      real.insertContactTopics(scope, rows, onConflict, dbClient),
+    listActiveContactIds: (scope, limit, dbClient = client) =>
+      real.listActiveContactIds(scope, limit, dbClient),
+    recordEmailSentToContacts: (contactIds, scope, dbClient = client) =>
+      real.recordEmailSentToContacts(contactIds, scope, dbClient),
+    recordSmsSentToContacts: (contactIds, scope, dbClient = client) =>
+      real.recordSmsSentToContacts(contactIds, scope, dbClient),
+    updateContactFields: (id, scope, fields, dbClient = client) =>
+      real.updateContactFields(id, scope, fields, dbClient),
+    updateContactTopics: (scope, target, values, dbClient = client) =>
+      real.updateContactTopics(scope, target, values, dbClient),
+    updateExecutionFields: (id, organizationId, fields, dbClient = client) =>
+      real.updateExecutionFields(id, organizationId, fields, dbClient),
+    updateStepExecution: (id, fields, dbClient = client) =>
+      real.updateStepExecution(id, fields, dbClient),
     updateWorkflowFields: (id, scope, fields, dbClient = client) =>
       real.updateWorkflowFields(id, scope, fields, dbClient),
   } satisfies Omit<MockedModule, "db"> & T;

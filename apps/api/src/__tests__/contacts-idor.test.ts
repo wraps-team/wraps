@@ -25,8 +25,7 @@ const {
   mockFetchTopicsForSubscription,
   mockFetchTopicNamesByIds,
   mockResolveTopicSlugs,
-  mockReactivateContactSubscriptions,
-  mockSetPendingContactSubscriptions,
+  mockUpdateContactTopics,
 } = vi.hoisted(() => ({
   mockListContacts: vi.fn(),
   mockFindContact: vi.fn(),
@@ -34,7 +33,7 @@ const {
   mockFindContactByExternalId: vi.fn(),
   mockFindContactByPhoneHash: vi.fn(),
   mockInsertContact: vi.fn(),
-  mockInsertContactTopics: vi.fn(async () => {}),
+  mockInsertContactTopics: vi.fn(async () => []),
   mockResolveContactId: vi.fn(),
   mockUpdateContactFields: vi.fn(),
   mockDeleteContact: vi.fn(async () => {}),
@@ -43,8 +42,7 @@ const {
   mockFetchTopicsForSubscription: vi.fn(),
   mockFetchTopicNamesByIds: vi.fn(),
   mockResolveTopicSlugs: vi.fn(),
-  mockReactivateContactSubscriptions: vi.fn(async () => {}),
-  mockSetPendingContactSubscriptions: vi.fn(async () => {}),
+  mockUpdateContactTopics: vi.fn(async () => []),
 }));
 
 vi.mock("@wraps/db", async () => ({
@@ -80,8 +78,7 @@ vi.mock("@wraps/db", async () => ({
   fetchTopicsForSubscription: mockFetchTopicsForSubscription,
   fetchTopicNamesByIds: mockFetchTopicNamesByIds,
   resolveTopicSlugs: mockResolveTopicSlugs,
-  reactivateContactSubscriptions: mockReactivateContactSubscriptions,
-  setPendingContactSubscriptions: mockSetPendingContactSubscriptions,
+  updateContactTopics: mockUpdateContactTopics,
   // contact Drizzle table object — only used in sql`` template on properties PATCH path
   contact: { properties: {} },
 }));
@@ -165,8 +162,7 @@ describe("Contacts IDOR Prevention", () => {
     mockFetchTopicsForSubscription.mockReset();
     mockFetchTopicNamesByIds.mockReset();
     mockResolveTopicSlugs.mockReset();
-    mockReactivateContactSubscriptions.mockReset();
-    mockSetPendingContactSubscriptions.mockReset();
+    mockUpdateContactTopics.mockReset();
   });
 
   // 1. Cross-org GET /:id — findContact returns null → 404

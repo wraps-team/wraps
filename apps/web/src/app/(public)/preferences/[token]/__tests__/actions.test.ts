@@ -1360,6 +1360,33 @@ describe("unsubscribeGlobally — API first, local fallback", () => {
     );
   });
 
+  it("a fallback gives an already unsubscribed topic a new unsubscribedAt", async () => {
+    stubApi(() => Promise.resolve(new Response("boom", { status: 500 })));
+    const past = new Date("2026-01-02T03:04:05.678Z");
+    await db
+      .update(contactTopic)
+      .set({ status: "unsubscribed", unsubscribedAt: past })
+      .where(eq(contactTopic.contactId, testContact.id));
+    const before = Date.now();
+
+    const result = await unsubscribeGlobally(
+      await generateUnsubscribeToken(testContact.id, testOrganization.id),
+      testContact.id,
+      testOrganization.id
+    );
+
+    expect(result).toEqual({ success: true });
+    const links = await db
+      .select()
+      .from(contactTopic)
+      .where(eq(contactTopic.contactId, testContact.id));
+    expect(links).toHaveLength(2);
+    for (const link of links) {
+      expect(link.status).toBe("unsubscribed");
+      expect(link.unsubscribedAt?.getTime()).toBeGreaterThanOrEqual(before);
+    }
+  });
+
   it("a fallback leaves a subscription to another org's topic alone", async () => {
     // Bad data on purpose: contact_topic has no org column, so nothing stops
     // a row for this org's contact pointing at another org's topic.

@@ -78,6 +78,9 @@ The workflow workers' functions on an execution or a step execution are the same
 touch only that execution's state and its workflow's counters, and the worker checks the contact in
 the workflow's scope when an execution starts and before each step.
 
+Write `contact_topic` only through `contact-topics.ts`: each function checks in the same
+statement that the contact and the topic are in the scope.
+
 `ownScopeForNow` is temporary: it marks a caller that doesn't know the row's tenant yet.
 Don't add a use.
 

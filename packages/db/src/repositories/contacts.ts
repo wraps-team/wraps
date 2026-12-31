@@ -54,13 +54,6 @@ export type ContactListResult = {
   contacts: ContactRecord[];
   total: number;
 };
-export type ContactTopicInsert = {
-  contactId: string;
-  topicId: string;
-  status: string;
-  subscribedAt: Date | null;
-  confirmedAt: Date | null;
-};
 
 export function hashContactValue(value: string): string {
   return createHash("sha256").update(value.toLowerCase().trim()).digest("hex");
@@ -632,14 +625,6 @@ export async function fetchTopicsForSubscription(
     .where(and(inScope(topic, scope), inArray(topic.id, topicIds)));
 }
 
-export async function insertContactTopics(
-  values: ContactTopicInsert[],
-  dbClient: DbClient = db
-): Promise<void> {
-  if (values.length === 0) return;
-  await dbClient.insert(contactTopic).values(values);
-}
-
 export async function fetchContactSubscriptions(
   contactId: string,
   dbClient: DbClient = db
@@ -652,43 +637,6 @@ export async function fetchContactSubscriptions(
     })
     .from(contactTopic)
     .where(eq(contactTopic.contactId, contactId));
-}
-
-export async function reactivateContactSubscriptions(
-  contactId: string,
-  topicIds: string[],
-  now: Date,
-  dbClient: DbClient = db
-): Promise<void> {
-  if (topicIds.length === 0) return;
-  // biome-ignore lint/plugin: the caller, PATCH /v1/contacts/:id, resolves contactId and the topic ids by organizationId first.
-  await dbClient
-    .update(contactTopic)
-    .set({ status: "subscribed", subscribedAt: now })
-    .where(
-      and(
-        eq(contactTopic.contactId, contactId),
-        inArray(contactTopic.topicId, topicIds)
-      )
-    );
-}
-
-export async function setPendingContactSubscriptions(
-  contactId: string,
-  topicIds: string[],
-  dbClient: DbClient = db
-): Promise<void> {
-  if (topicIds.length === 0) return;
-  // biome-ignore lint/plugin: the caller, PATCH /v1/contacts/:id, resolves contactId and the topic ids by organizationId first.
-  await dbClient
-    .update(contactTopic)
-    .set({ status: "pending", subscribedAt: null })
-    .where(
-      and(
-        eq(contactTopic.contactId, contactId),
-        inArray(contactTopic.topicId, topicIds)
-      )
-    );
 }
 
 export type ContactUpdate = Partial<typeof contact.$inferInsert> &
@@ -885,19 +833,6 @@ export async function findContactsByEmailHashes(
     .from(contact)
     .where(
       and(inScope(contact, scope), inArray(contact.emailHash, emailHashes))
-    );
-}
-
-export async function subscribeContactToTopicsOnCreate(
-  contactId: string,
-  topicIds: string[],
-  dbClient: DbClient = db
-): Promise<void> {
-  if (topicIds.length === 0) return;
-  await dbClient
-    .insert(contactTopic)
-    .values(
-      topicIds.map((topicId) => ({ contactId, topicId, status: "subscribed" }))
     );
 }
 
