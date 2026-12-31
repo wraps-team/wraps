@@ -47,9 +47,12 @@ const plainText = z
     "line breaks, control characters and direction overrides are not allowed"
   );
 
-/** `plainText` that shows something: not only zero-width characters. */
-const visibleText = plainText.regex(
-  /[\p{L}\p{N}\p{P}\p{S}]/u,
+/** `plainText` that shows something: not only zero-width or blank characters. */
+const visibleText = plainText.refine(
+  (value) =>
+    /[\p{L}\p{N}\p{P}\p{S}]/u.test(
+      value.replace(/[\p{Default_Ignorable_Code_Point}\u2800]/gu, "")
+    ),
   "use at least one visible character"
 );
 
