@@ -13,10 +13,12 @@
 
 import {
   contact,
+  contactTopic,
   db,
   member,
   organization,
   subscription,
+  topic,
   user,
 } from "@wraps/db";
 import { eq } from "drizzle-orm";
@@ -204,5 +206,64 @@ describe("exportAllContacts — honest totals (F23)", () => {
 
     expect(result.total).toBe(1);
     expect(result.contacts).toHaveLength(1);
+  });
+});
+
+describe("exportAllContacts — topic filter", () => {
+  const news = `${PREFIX}-news-${crypto.randomUUID()}`;
+  const subscribedAt = new Date("2026-01-02T03:04:05Z");
+
+  beforeAll(async () => {
+    await db.insert(topic).values({
+      id: news,
+      organizationId: testOrg.id,
+      name: "News",
+      slug: news,
+    });
+    await db.insert(contactTopic).values([
+      {
+        contactId: activeContacts[0].id,
+        topicId: news,
+        status: "subscribed",
+        subscribedAt,
+      },
+      { contactId: activeContacts[1].id, topicId: news, status: "pending" },
+      {
+        contactId: activeContacts[2].id,
+        topicId: news,
+        status: "unsubscribed",
+      },
+    ]);
+  });
+  afterAll(async () => {
+    await db.delete(topic).where(eq(topic.id, news));
+  });
+
+  it("exports only the subscribed contacts, each with its topics", async () => {
+    const result = await exportAllContacts(testOrg.id, { topicId: news });
+    if (!result.success) {
+      throw new Error(result.error);
+    }
+
+    expect(result.total).toBe(1);
+    expect(result.contacts.map(({ id, topics }) => ({ id, topics }))).toEqual([
+      {
+        id: activeContacts[0].id,
+        topics: [
+          {
+            topicId: news,
+            topicName: "News",
+            status: "subscribed",
+            subscribedAt,
+          },
+        ],
+      },
+    ]);
+  });
+
+  it("exports nobody for a topic that doesn't exist", async () => {
+    expect(
+      await exportAllContacts(testOrg.id, { topicId: `${news}-missing` })
+    ).toEqual({ success: true, contacts: [], total: 0, truncated: false });
   });
 });

@@ -672,6 +672,47 @@ describe("Topics Server Actions", () => {
       }
     });
 
+    it("lists a subscriber without an address with an empty one", async () => {
+      const createResult = await createTopic(testOrganization.id, {
+        name: "Texts",
+      });
+      if (!createResult.success) {
+        throw new Error(createResult.error);
+      }
+      const contactId = `no-address-${crypto.randomUUID()}`;
+      const subscribedAt = new Date("2026-01-02T03:04:05Z");
+      await db.insert(contact).values({
+        id: contactId,
+        organizationId: testOrganization.id,
+        phone: "+15555550123",
+        phoneHash: contactId,
+      });
+      await db.insert(contactTopic).values({
+        contactId,
+        topicId: createResult.topic.id,
+        status: "subscribed",
+        subscribedAt,
+      });
+
+      expect(
+        await getTopicSubscribers(createResult.topic.id, testOrganization.id)
+      ).toEqual({
+        success: true,
+        subscribers: [
+          {
+            contactId,
+            email: "",
+            status: "subscribed",
+            subscribedAt,
+            unsubscribedAt: null,
+          },
+        ],
+        total: 1,
+        page: 1,
+        pageSize: 50,
+      });
+    });
+
     it("should paginate subscribers", async () => {
       const createResult = await createTopic(testOrganization.id, {
         name: "Paginated Topic",

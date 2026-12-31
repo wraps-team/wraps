@@ -1,4 +1,5 @@
 import {
+  auditLog,
   contact,
   countBroadcastRecipients,
   db,
@@ -9,7 +10,7 @@ import {
   subscription,
   user,
 } from "@wraps/db";
-import { eq } from "drizzle-orm";
+import { desc, eq, inArray } from "drizzle-orm";
 import {
   afterAll,
   beforeAll,
@@ -1144,6 +1145,121 @@ describe("Segments Server Actions", () => {
         "Split Source Names (2/3)",
         "Split Source Names (3/3)",
       ]);
+    });
+
+    it("gives each partition the size of its broadcast, and records the split", async () => {
+      await seedContacts(40, "sizes");
+      const crypto = await import("node:crypto");
+      await db.insert(contact).values(
+        Array.from({ length: 10 }, (_, i) => ({
+          organizationId: testOrganization.id,
+          email: `split-sizes-gone-${i}@example.com`,
+          emailHash: crypto.randomUUID(),
+          emailStatus: "unsubscribed" as const,
+        }))
+      );
+      const source = await createSegment(testOrganization.id, {
+        name: "Split Source Sizes",
+        trackMembership: true,
+        condition: {
+          logic: "AND",
+          groups: [
+            {
+              filters: [
+                { field: "email", operator: "contains", value: "split-sizes-" },
+              ],
+            },
+          ],
+        },
+      });
+      if (!source.success) {
+        throw new Error(source.error);
+      }
+
+      const result = await splitSegment(
+        source.segment.id,
+        testOrganization.id,
+        3
+      );
+      if (!result.success) {
+        throw new Error(result.error);
+      }
+
+      const sizes = result.segments.map((s) => s.memberCount);
+      expect(sizes.reduce((sum, size) => sum + size, 0)).toBe(40);
+      expect(sizes).toEqual(
+        await Promise.all(
+          result.segments.map((s) =>
+            countBroadcastRecipients(
+              { organizationId: testOrganization.id, tenantId: null },
+              "email",
+              { audienceType: "segment", segmentId: s.id }
+            )
+          )
+        )
+      );
+
+      const createdIds = result.segments.map((s) => s.id);
+      const rows = await db
+        .select()
+        .from(segment)
+        .where(inArray(segment.id, createdIds));
+      const third = rows.find((row) => row.id === createdIds[2]);
+      expect(third).toMatchObject({
+        organizationId: testOrganization.id,
+        tenantId: null,
+        description: 'Partition 3 of 3 of "Split Source Sizes"',
+        trackMembership: true,
+        createdBy: testUser.id,
+      });
+
+      const [audit] = await db
+        .select({ metadata: auditLog.metadata })
+        .from(auditLog)
+        .where(eq(auditLog.resourceId, source.segment.id))
+        .orderBy(desc(auditLog.createdAt))
+        .limit(1);
+      expect(audit?.metadata).toEqual({
+        sourceSegmentId: source.segment.id,
+        sourceName: "Split Source Sizes",
+        partitionCount: 3,
+        createdSegmentIds: createdIds,
+      });
+    });
+
+    it("refuses to split a segment whose filters can't be evaluated", async () => {
+      const id = `split-broken-${testOrganization.id}`;
+      await db.insert(segment).values({
+        id,
+        organizationId: testOrganization.id,
+        name: "Broken",
+        condition: {
+          logic: "AND",
+          groups: [
+            {
+              filters: [
+                {
+                  field: "email",
+                  operator: "unknown" as "equals",
+                  value: "a",
+                },
+              ],
+            },
+          ],
+        },
+      });
+
+      expect(await splitSegment(id, testOrganization.id, 2)).toEqual({
+        success: false,
+        error:
+          "This segment has no valid filters, so it cannot be split. Check its filters first.",
+      });
+    });
+
+    it("answers that a segment that doesn't exist was not found", async () => {
+      expect(
+        await splitSegment("missing-segment", testOrganization.id, 2)
+      ).toEqual({ success: false, error: "Segment not found" });
     });
 
     it("refuses to split a segment that is already a partition", async () => {
