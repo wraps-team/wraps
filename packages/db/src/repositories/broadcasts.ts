@@ -1123,6 +1123,27 @@ export async function previewConditionAudience(
   };
 }
 
+/** The scope's newest broadcasts, at most `limit`, without a count. */
+export async function listRecentBroadcasts(
+  scope: TenantScope,
+  limit: number,
+  dbClient: DbClient = db
+) {
+  return dbClient
+    .select({
+      id: batchSend.id,
+      name: batchSend.name,
+      channel: batchSend.channel,
+      status: batchSend.status,
+      totalRecipients: batchSend.totalRecipients,
+      createdAt: batchSend.createdAt,
+    })
+    .from(batchSend)
+    .where(inScope(batchSend, scope))
+    .orderBy(desc(batchSend.createdAt))
+    .limit(limit);
+}
+
 /** The scope's broadcasts whose name contains the term, at most `limit`, in no order. */
 export async function searchBroadcasts(
   scope: TenantScope,

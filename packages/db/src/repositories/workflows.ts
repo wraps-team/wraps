@@ -293,3 +293,14 @@ export async function updateWorkflowFields(
     .set(fields)
     .where(and(eq(workflow.id, id), inScope(workflow, scope)));
 }
+
+/** Its executions go with it (`workflow_execution` cascades). */
+export async function deleteWorkflow(
+  id: string,
+  scope: TenantScope,
+  dbClient: DbClient = db
+): Promise<void> {
+  await dbClient
+    .delete(workflow)
+    .where(and(eq(workflow.id, id), inScope(workflow, scope)));
+}

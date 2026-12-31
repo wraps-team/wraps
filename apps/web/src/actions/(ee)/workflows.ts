@@ -5,14 +5,23 @@ import * as Sentry from "@sentry/nextjs";
 import { auth } from "@wraps/auth";
 import {
   type CanvasViewport,
-  contact,
+  countStepsOfWorkflow,
+  countUnfinishedExecutions,
   db,
-  escapeIlike,
+  deleteWorkflow as deleteWorkflowRow,
   findUnresolvedReference,
+  findWorkflow,
+  findWorkflowExecutionWithSteps,
+  findWorkflowWithCreator,
+  insertWorkflow,
+  listWorkflowExecutions as listExecutionRows,
+  listStepMessageIds,
+  listWorkflowsWithCreator,
   messageSend,
   ownScope,
   type TriggerConfig,
   template,
+  updateWorkflowFields,
   type Workflow,
   type WorkflowExecution,
   type WorkflowExecutionStatus,
@@ -20,11 +29,11 @@ import {
   type WorkflowStepExecutionRecord,
   type WorkflowTransition,
   type WorkflowTriggerType,
+  type WorkflowUpdate,
   workflow,
-  workflowExecution,
-  workflowStepExecution,
+  workflowExists,
 } from "@wraps/db";
-import { and, asc, count, desc, eq, ilike, inArray, sql } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { headers } from "next/headers";
 import { z } from "zod";
@@ -289,45 +298,11 @@ export const listWorkflows = orgAction(
     } = {}
   ): Promise<ListWorkflowsResult> => {
     const { page = 1, pageSize = 50, search, status } = options;
-    const offset = (page - 1) * pageSize;
 
-    // Build where conditions
-    const conditions = [eq(workflow.organizationId, organizationId)];
-
-    if (search) {
-      conditions.push(ilike(workflow.name, `%${escapeIlike(search)}%`));
-    }
-
-    if (status) {
-      conditions.push(eq(workflow.status, status));
-    }
-
-    // Get total count
-    // biome-ignore lint/plugin: the org predicate built above is always the first entry in `conditions` — the plugin can't trace `organizationId` through the `...conditions` spread.
-    const [totalResult] = await db
-      .select({ count: count() })
-      .from(workflow)
-      .where(and(...conditions));
-
-    const total = totalResult?.count ?? 0;
-
-    // Get workflows with pagination
-    // biome-ignore lint/plugin: the first entry in `conditions` is always eq(workflow.organizationId, organizationId).
-    const workflows = await db.query.workflow.findMany({
-      where: and(...conditions),
-      with: {
-        createdByUser: {
-          columns: {
-            id: true,
-            name: true,
-            email: true,
-          },
-        },
-      },
-      orderBy: [desc(workflow.updatedAt)],
-      limit: pageSize,
-      offset,
-    });
+    const { workflows, total } = await listWorkflowsWithCreator(
+      ownScope(organizationId),
+      { page, pageSize, search, status }
+    );
 
     return {
       success: true,
@@ -355,21 +330,10 @@ export const getWorkflow = orgAction(
     workflowId: string,
     organizationId: string
   ): Promise<GetWorkflowResult> => {
-    const w = await db.query.workflow.findFirst({
-      where: and(
-        eq(workflow.id, workflowId),
-        eq(workflow.organizationId, organizationId)
-      ),
-      with: {
-        createdByUser: {
-          columns: {
-            id: true,
-            name: true,
-            email: true,
-          },
-        },
-      },
-    });
+    const w = await findWorkflowWithCreator(
+      workflowId,
+      ownScope(organizationId)
+    );
 
     if (!w) {
       return { success: false, error: "Workflow not found" };
@@ -459,13 +423,16 @@ export const createWorkflow = orgAction(
       },
     ];
 
-    const [newWorkflow] = await ctx.audited(
-      async (tx) => {
-        const [created] = await tx
-          .insert(workflow)
-          .values({
+    const id = crypto.randomUUID();
+    const name = data.name.trim();
+    await ctx.audited(
+      (tx) =>
+        insertWorkflow(
+          {
+            id,
             organizationId,
-            name: data.name.trim(),
+            tenantId: null,
+            name,
             description: data.description?.trim() || null,
             awsAccountId: data.awsAccountId || null,
             topicId: data.topicId || null,
@@ -475,33 +442,28 @@ export const createWorkflow = orgAction(
             steps: defaultSteps,
             transitions: [],
             createdBy: ctx.access.userId,
-          })
-          .returning();
-        return [created];
-      },
-      ([created]) => ({
+          },
+          tx
+        ),
+      () => ({
         action: "workflow.created" as const,
         resource: "workflow",
-        resourceId: created?.id,
-        metadata: { workflowId: created?.id, name: created?.name },
+        resourceId: id,
+        metadata: { workflowId: id, name },
       })
     );
-
-    if (!newWorkflow) {
-      return { success: false, error: "Failed to create workflow" };
-    }
 
     // Revalidate
     revalidatePath(`/${ctx.access.orgSlug}/automations`, "page");
 
     // Track activation event
     await trackWorkflowCreated(ctx.access.userEmail, organizationId, {
-      workflowName: newWorkflow.name,
+      workflowName: name,
     }).catch((err) => {
       ctx.log.error({ err }, "Failed to track workflow created");
     });
 
-    return await getWorkflow(newWorkflow.id, organizationId);
+    return await getWorkflow(id, organizationId);
   }
 );
 
@@ -574,12 +536,8 @@ export const updateWorkflow = orgAction(
     }
 
     // Verify workflow exists
-    const existing = await db.query.workflow.findFirst({
-      where: and(
-        eq(workflow.id, workflowId),
-        eq(workflow.organizationId, organizationId)
-      ),
-    });
+    const scope = ownScope(organizationId);
+    const existing = await findWorkflow(workflowId, scope);
 
     if (!existing) {
       return { success: false, error: "Workflow not found" };
@@ -618,7 +576,7 @@ export const updateWorkflow = orgAction(
     }
 
     // Build update data
-    const updateData: Partial<typeof workflow.$inferInsert> = {
+    const updateData: WorkflowUpdate = {
       updatedAt: new Date(),
     };
 
@@ -660,8 +618,7 @@ export const updateWorkflow = orgAction(
     // Bump version when the definition (steps or transitions) changes
     // so new executions get a fresh snapshot and existing snapshots stay valid
     if (data.steps !== undefined || data.transitions !== undefined) {
-      (updateData as Record<string, unknown>).version =
-        sql`${workflow.version} + 1`;
+      updateData.version = sql`${workflow.version} + 1`;
     }
 
     if (data.canvasViewport !== undefined) {
@@ -765,15 +722,7 @@ export const updateWorkflow = orgAction(
     // Update workflow + audit log in one transaction
     await ctx.audited(
       async (tx) => {
-        await tx
-          .update(workflow)
-          .set(updateData)
-          .where(
-            and(
-              eq(workflow.id, workflowId),
-              eq(workflow.organizationId, organizationId)
-            )
-          );
+        await updateWorkflowFields(workflowId, scope, updateData, tx);
         return updateData.name ?? existing.name;
       },
       (effectiveName) => ({
@@ -866,38 +815,23 @@ export const deleteWorkflow = orgAction(
     }
 
     // Verify workflow exists
-    const existing = await db.query.workflow.findFirst({
-      where: and(
-        eq(workflow.id, workflowId),
-        eq(workflow.organizationId, organizationId)
-      ),
-    });
+    const scope = ownScope(organizationId);
+    const existing = await findWorkflow(workflowId, scope);
 
     if (!existing) {
       return { success: false, error: "Workflow not found" };
     }
 
     // Check for active executions
-    // biome-ignore lint/plugin: workflowId already verified org-scoped by the "Verify workflow exists" fetch above.
-    const [activeCount] = await db
-      .select({ count: count() })
-      .from(workflowExecution)
-      .where(
-        and(
-          eq(workflowExecution.workflowId, workflowId),
-          inArray(workflowExecution.status, [
-            "pending",
-            "active",
-            "paused",
-            "waiting",
-          ])
-        )
-      );
+    const unfinished = await countUnfinishedExecutions(
+      workflowId,
+      organizationId
+    );
 
-    if ((activeCount?.count ?? 0) > 0) {
+    if (unfinished > 0) {
       return {
         success: false,
-        error: `Cannot delete workflow with ${activeCount?.count} active execution(s). Disable the workflow first and wait for executions to complete.`,
+        error: `Cannot delete workflow with ${unfinished} active execution(s). Disable the workflow first and wait for executions to complete.`,
       };
     }
 
@@ -908,16 +842,7 @@ export const deleteWorkflow = orgAction(
 
     // Delete workflow (cascades to executions) + audit log in one transaction
     await ctx.audited(
-      async (tx) => {
-        await tx
-          .delete(workflow)
-          .where(
-            and(
-              eq(workflow.id, workflowId),
-              eq(workflow.organizationId, organizationId)
-            )
-          );
-      },
+      (tx) => deleteWorkflowRow(workflowId, scope, tx),
       () => ({
         action: "workflow.deleted" as const,
         resource: "workflow",
@@ -964,12 +889,8 @@ export const enableWorkflow = orgAction(
     }
 
     // Get workflow
-    const existing = await db.query.workflow.findFirst({
-      where: and(
-        eq(workflow.id, workflowId),
-        eq(workflow.organizationId, organizationId)
-      ),
-    });
+    const scope = ownScope(organizationId);
+    const existing = await findWorkflow(workflowId, scope);
 
     if (!existing) {
       return { success: false, error: "Workflow not found" };
@@ -1144,20 +1065,13 @@ export const enableWorkflow = orgAction(
 
     // Enable workflow (schedule already created if needed) + audit log in one transaction
     await ctx.audited(
-      async (tx) => {
-        await tx
-          .update(workflow)
-          .set({
-            status: "enabled",
-            updatedAt: new Date(),
-          })
-          .where(
-            and(
-              eq(workflow.id, workflowId),
-              eq(workflow.organizationId, organizationId)
-            )
-          );
-      },
+      (tx) =>
+        updateWorkflowFields(
+          workflowId,
+          scope,
+          { status: "enabled", updatedAt: new Date() },
+          tx
+        ),
       () => ({
         action: "workflow.enabled" as const,
         resource: "workflow",
@@ -1205,12 +1119,8 @@ export const disableWorkflow = orgAction(
     }
 
     // Verify workflow exists
-    const existing = await db.query.workflow.findFirst({
-      where: and(
-        eq(workflow.id, workflowId),
-        eq(workflow.organizationId, organizationId)
-      ),
-    });
+    const scope = ownScope(organizationId);
+    const existing = await findWorkflow(workflowId, scope);
 
     if (!existing) {
       return { success: false, error: "Workflow not found" };
@@ -1233,21 +1143,17 @@ export const disableWorkflow = orgAction(
 
     // Pause workflow + audit log in one transaction
     await ctx.audited(
-      async (tx) => {
-        await tx
-          .update(workflow)
-          .set({
+      (tx) =>
+        updateWorkflowFields(
+          workflowId,
+          scope,
+          {
             status: "paused",
             lastEditedFrom: "dashboard",
             updatedAt: new Date(),
-          })
-          .where(
-            and(
-              eq(workflow.id, workflowId),
-              eq(workflow.organizationId, organizationId)
-            )
-          );
-      },
+          },
+          tx
+        ),
       () => ({
         action: "workflow.disabled" as const,
         resource: "workflow",
@@ -1300,12 +1206,7 @@ export const duplicateWorkflow = orgAction(
     }
 
     // Get original workflow
-    const original = await db.query.workflow.findFirst({
-      where: and(
-        eq(workflow.id, workflowId),
-        eq(workflow.organizationId, organizationId)
-      ),
-    });
+    const original = await findWorkflow(workflowId, ownScope(organizationId));
 
     if (!original) {
       return { success: false, error: "Workflow not found" };
@@ -1351,12 +1252,14 @@ export const duplicateWorkflow = orgAction(
     );
 
     // Create duplicate workflow + audit log in one transaction
-    const [newWorkflow] = await ctx.audited(
-      async (tx) => {
-        const [created] = await tx
-          .insert(workflow)
-          .values({
+    const id = crypto.randomUUID();
+    await ctx.audited(
+      (tx) =>
+        insertWorkflow(
+          {
+            id,
             organizationId,
+            tenantId: original.tenantId,
             name: `${original.name} (copy)`,
             description: original.description,
             awsAccountId: original.awsAccountId,
@@ -1372,26 +1275,21 @@ export const duplicateWorkflow = orgAction(
             maxConcurrentExecutions: original.maxConcurrentExecutions,
             contactCooldownSeconds: original.contactCooldownSeconds,
             createdBy: ctx.access.userId,
-          })
-          .returning();
-        return [created];
-      },
-      ([created]) => ({
+          },
+          tx
+        ),
+      () => ({
         action: "workflow.duplicated" as const,
         resource: "workflow",
-        resourceId: created?.id,
-        metadata: { workflowId: created?.id, sourceId: workflowId },
+        resourceId: id,
+        metadata: { workflowId: id, sourceId: workflowId },
       })
     );
-
-    if (!newWorkflow) {
-      return { success: false, error: "Failed to duplicate workflow" };
-    }
 
     // Revalidate
     revalidatePath(`/${ctx.access.orgSlug}/automations`, "page");
 
-    return await getWorkflow(newWorkflow.id, organizationId);
+    return await getWorkflow(id, organizationId);
   }
 );
 
@@ -1423,18 +1321,7 @@ export const getWorkflowStats = orgAction(
     | { success: false; error: string }
   > => {
     // Verify workflow exists
-    const existing = await db.query.workflow.findFirst({
-      where: and(
-        eq(workflow.id, workflowId),
-        eq(workflow.organizationId, organizationId)
-      ),
-      columns: {
-        totalExecutions: true,
-        activeExecutions: true,
-        completedExecutions: true,
-        failedExecutions: true,
-      },
-    });
+    const existing = await findWorkflow(workflowId, ownScope(organizationId));
 
     if (!existing) {
       return { success: false, error: "Workflow not found" };
@@ -1482,51 +1369,16 @@ export const listWorkflowExecutions = orgAction(
     } = {}
   ): Promise<ListWorkflowExecutionsResult> => {
     const { page = 1, pageSize = 50, status } = options;
-    const offset = (page - 1) * pageSize;
 
-    const conditions = [
-      eq(workflowExecution.workflowId, workflowId),
-      eq(workflowExecution.organizationId, organizationId),
-    ];
-
-    if (status) {
-      conditions.push(eq(workflowExecution.status, status));
-    }
-
-    // biome-ignore lint/plugin: the org predicate built above is always the second entry in `conditions` — the plugin can't trace `organizationId` through the `...conditions` spread.
-    const [totalResult] = await db
-      .select({ count: count() })
-      .from(workflowExecution)
-      .where(and(...conditions));
-
-    const total = totalResult?.count ?? 0;
-
-    // biome-ignore lint/plugin: the second entry in `conditions` is always eq(workflowExecution.organizationId, organizationId).
-    const executions = await db
-      .select({
-        execution: workflowExecution,
-        contact: {
-          id: contact.id,
-          email: contact.email,
-          firstName: contact.firstName,
-          lastName: contact.lastName,
-        },
-      })
-      .from(workflowExecution)
-      .leftJoin(contact, eq(workflowExecution.contactId, contact.id))
-      .where(and(...conditions))
-      .orderBy(desc(workflowExecution.startedAt))
-      .limit(pageSize)
-      .offset(offset);
-
-    const mapped: ExecutionWithContact[] = executions.map((row) => ({
-      ...row.execution,
-      contact: row.contact,
-    }));
+    const { executions, total } = await listExecutionRows(
+      workflowId,
+      ownScope(organizationId),
+      { page, pageSize, status }
+    );
 
     return {
       success: true,
-      executions: mapped,
+      executions,
       total,
       page,
       pageSize,
@@ -1550,30 +1402,10 @@ export const getWorkflowExecution = orgAction(
     executionId: string,
     organizationId: string
   ): Promise<GetWorkflowExecutionResult> => {
-    const exec = await db.query.workflowExecution.findFirst({
-      where: and(
-        eq(workflowExecution.id, executionId),
-        eq(workflowExecution.organizationId, organizationId)
-      ),
-      with: {
-        contact: {
-          columns: {
-            id: true,
-            email: true,
-            firstName: true,
-            lastName: true,
-          },
-        },
-        workflow: {
-          columns: {
-            name: true,
-          },
-        },
-        stepExecutions: {
-          orderBy: [asc(workflowStepExecution.startedAt)],
-        },
-      },
-    });
+    const exec = await findWorkflowExecutionWithSteps(
+      executionId,
+      ownScope(organizationId)
+    );
 
     if (!exec) {
       return { success: false, error: "Execution not found" };
@@ -1806,52 +1638,13 @@ export const getWorkflowNodeStats = orgAction(
     organizationId: string
   ): Promise<GetWorkflowNodeStatsResult> => {
     // Verify workflow ownership (prevents cross-org IDOR)
-    const existing = await db.query.workflow.findFirst({
-      where: and(
-        eq(workflow.id, workflowId),
-        eq(workflow.organizationId, organizationId)
-      ),
-      columns: { id: true },
-    });
-
-    if (!existing) {
+    const scope = ownScope(organizationId);
+    if (!(await workflowExists(workflowId, scope))) {
       return { success: false, error: "Workflow not found" };
     }
 
     // Aggregate step executions by stepId
-    const stepStats = await db
-      .select({
-        stepId: workflowStepExecution.stepId,
-        stepType: workflowStepExecution.stepType,
-        totalCount: count(),
-        completedCount: count(
-          sql`CASE WHEN ${workflowStepExecution.status} = 'completed' THEN 1 END`
-        ),
-        failedCount: count(
-          sql`CASE WHEN ${workflowStepExecution.status} = 'failed' THEN 1 END`
-        ),
-        skippedCount: count(
-          sql`CASE WHEN ${workflowStepExecution.status} = 'skipped' THEN 1 END`
-        ),
-        yesBranchCount: count(
-          sql`CASE WHEN ${workflowStepExecution.branch} = 'yes' THEN 1 END`
-        ),
-        noBranchCount: count(
-          sql`CASE WHEN ${workflowStepExecution.branch} = 'no' THEN 1 END`
-        ),
-      })
-      .from(workflowStepExecution)
-      .innerJoin(
-        workflowExecution,
-        eq(workflowStepExecution.executionId, workflowExecution.id)
-      )
-      .where(
-        and(
-          eq(workflowExecution.workflowId, workflowId),
-          eq(workflowExecution.organizationId, organizationId)
-        )
-      )
-      .groupBy(workflowStepExecution.stepId, workflowStepExecution.stepType);
+    const stepStats = await countStepsOfWorkflow(workflowId, scope);
 
     // Build engagement map for send steps
     const sendStepIds = stepStats
@@ -1870,24 +1663,11 @@ export const getWorkflowNodeStats = orgAction(
     > = {};
 
     if (sendStepIds.length > 0) {
-      const messageRows = await db
-        .select({
-          stepId: workflowStepExecution.stepId,
-          messageId: sql<string>`${workflowStepExecution.result}->>'messageId'`,
-        })
-        .from(workflowStepExecution)
-        .innerJoin(
-          workflowExecution,
-          eq(workflowStepExecution.executionId, workflowExecution.id)
-        )
-        .where(
-          and(
-            eq(workflowExecution.workflowId, workflowId),
-            eq(workflowExecution.organizationId, organizationId),
-            inArray(workflowStepExecution.stepId, sendStepIds),
-            sql`${workflowStepExecution.result}->>'messageId' IS NOT NULL`
-          )
-        );
+      const messageRows = await listStepMessageIds(
+        workflowId,
+        scope,
+        sendStepIds
+      );
 
       const messageIdsByStep = new Map<string, string[]>();
       for (const row of messageRows) {

@@ -1,4 +1,4 @@
-import { and, desc, eq, ilike, ne, or } from "drizzle-orm";
+import { and, asc, desc, eq, ilike, ne, or } from "drizzle-orm";
 import type { PgUpdateSetSource } from "drizzle-orm/pg-core";
 import { db, escapeIlike } from "../index";
 import { topic } from "../schema/contacts";
@@ -28,6 +28,27 @@ export async function listTopicsWithCreator(scope: TenantScope) {
     with: WITH_CREATOR,
     orderBy: [desc(topic.createdAt)],
   });
+}
+
+/**
+ * What a picker shows of the scope's topics, by name: at most `limit` of them,
+ * or all without it.
+ */
+export async function listTopicNames(
+  scope: TenantScope,
+  limit?: number,
+  dbClient: DbClient = db
+) {
+  const topics = dbClient
+    .select({
+      id: topic.id,
+      name: topic.name,
+      description: topic.description,
+    })
+    .from(topic)
+    .where(inScope(topic, scope))
+    .orderBy(asc(topic.name));
+  return limit === undefined ? topics : topics.limit(limit);
 }
 
 export type PublicTopic = Pick<

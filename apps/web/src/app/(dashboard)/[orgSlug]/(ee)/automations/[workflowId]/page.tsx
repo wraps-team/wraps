@@ -1,9 +1,10 @@
 import {
   awsAccount,
   db,
+  listSegmentNames,
+  listTopicNames,
   organizationExtension,
-  segment,
-  topic,
+  ownScope,
 } from "@wraps/db";
 import { eq } from "drizzle-orm";
 import { redirect } from "next/navigation";
@@ -46,6 +47,8 @@ export default async function WorkflowBuilderPage({
     redirect(`/${orgSlug}/automations`);
   }
 
+  const scope = ownScope(orgWithMembership.id);
+
   // Fetch all data in parallel - all queries depend only on orgWithMembership.id
   const [awsAccounts, topics, segments, orgDefaults] = await Promise.all([
     db.query.awsAccount.findMany({
@@ -57,22 +60,8 @@ export default async function WorkflowBuilderPage({
         smsEnabled: true,
       },
     }),
-    db.query.topic.findMany({
-      where: eq(topic.organizationId, orgWithMembership.id),
-      columns: {
-        id: true,
-        name: true,
-      },
-      orderBy: (t, { asc }) => [asc(t.name)],
-    }),
-    db.query.segment.findMany({
-      where: eq(segment.organizationId, orgWithMembership.id),
-      columns: {
-        id: true,
-        name: true,
-      },
-      orderBy: (s, { asc }) => [asc(s.name)],
-    }),
+    listTopicNames(scope),
+    listSegmentNames(scope),
     db.query.organizationExtension.findFirst({
       where: eq(organizationExtension.organizationId, orgWithMembership.id),
       columns: {
@@ -93,8 +82,9 @@ export default async function WorkflowBuilderPage({
         organizationId={orgWithMembership.id}
         orgDefaults={orgDefaults ?? null}
         orgSlug={orgSlug}
-        segments={segments}
-        topics={topics}
+        // Only the fields the pickers use, since these props go to the browser.
+        segments={segments.map(({ id, name }) => ({ id, name }))}
+        topics={topics.map(({ id, name }) => ({ id, name }))}
         userRole={orgWithMembership.userRole}
         workflow={workflowResult.workflow}
       />

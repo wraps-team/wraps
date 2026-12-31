@@ -68,7 +68,8 @@ queried table.
 A list of one workflow's executions instead joins the contact by id alone, checks its scope in
 the selected columns, and adds `exists (select 1 from workflow where id = $workflowId and
 <inScope(workflow, scope)>)`, which names no column of the outer query, so Postgres evaluates
-it once and not once per execution.
+it once and not once per execution. The step figures of one workflow and the home page's recent
+executions are scoped through the workflow too.
 A queue job names a broadcast or a workflow but no tenant: load the row with
 `findBroadcastWithTenant` or `findWorkflowWithTenant` and build the scope from it.
 

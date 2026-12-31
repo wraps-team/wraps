@@ -1,6 +1,12 @@
 "use server";
 
-import { db, template, type WorkflowStep, workflow } from "@wraps/db";
+import {
+  db,
+  findWorkflow,
+  ownScope,
+  template,
+  type WorkflowStep,
+} from "@wraps/db";
 import { and, eq, inArray } from "drizzle-orm";
 import { orgAction } from "../shared/org-action";
 
@@ -125,13 +131,7 @@ async function deriveTemplateIdsFromDb(
   workflowId: string,
   organizationId: string
 ): Promise<string[]> {
-  const wf = await db.query.workflow.findFirst({
-    where: and(
-      eq(workflow.id, workflowId),
-      eq(workflow.organizationId, organizationId)
-    ),
-    columns: { steps: true },
-  });
+  const wf = await findWorkflow(workflowId, ownScope(organizationId));
 
   if (!wf) return [];
 
