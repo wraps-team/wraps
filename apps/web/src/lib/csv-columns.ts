@@ -40,7 +40,11 @@ export const contactCSVColumns: CSVColumnDef<ContactWithMeta>[] = [
   { header: "SMS Sent", accessor: (r) => r.smsSent },
   {
     header: "Topics",
-    accessor: (r) => r.topics?.map((t) => t.topicName).join(", ") ?? "",
+    accessor: (r) =>
+      r.topics
+        ?.filter((t) => t.status === "subscribed")
+        .map((t) => t.topicName)
+        .join(", ") ?? "",
   },
   {
     header: "Created At",

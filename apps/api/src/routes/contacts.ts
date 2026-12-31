@@ -894,7 +894,7 @@ export const contactsRoutes = createAuthenticatedRoutes("/v1/contacts")
           await updateContactTopics(
             ownScope(authContext.organizationId),
             { contactIds: [contactId], topicIds: directResubscribeIds },
-            { status: "subscribed", subscribedAt: now }
+            { status: "subscribed", subscribedAt: now, unsubscribedAt: null }
           );
 
           await Promise.all(

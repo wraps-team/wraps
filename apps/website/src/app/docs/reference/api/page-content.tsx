@@ -650,7 +650,7 @@ Topic subscriptions support two update strategies:
 
 ### PUT /v1/contacts/:id/topics
 
-**Replaces** the topic list. Topics in the list are subscribed; every other topic the contact has becomes \`unsubscribed\` (the row is kept, so a later import or bulk subscribe does not subscribe them again). A topic that was already \`unsubscribed\` stays as it is, with its date. Previously confirmed topics keep their confirmation status when re-subscribed. Triggers \`topic_subscribed\` and \`topic_unsubscribed\` workflow events as appropriate.
+**Replaces** the topic list. Topics in the list are subscribed (a topic with double opt-in becomes \`pending\` and gets a confirmation email, unless the contact is already subscribed or confirmed it before); every other topic the contact has becomes \`unsubscribed\` (the row is kept, so a later import or bulk subscribe does not subscribe them again). A topic that was already \`unsubscribed\` stays as it is, with its date. Previously confirmed topics keep their confirmation status when re-subscribed. Triggers \`topic_subscribed\` and \`topic_unsubscribed\` workflow events as appropriate.
 
 Both endpoints accept \`topicIds\` (UUIDs) and \`topicSlugs\` (human-readable slugs) in the request body.`,
 

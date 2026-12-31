@@ -19,7 +19,8 @@ export type ContactTopicLink = {
 export async function listContactTopics(
   contactId: string,
   scope: TenantScope,
-  filters: { status?: string; topicIds?: string[] } = {}
+  filters: { status?: string; topicIds?: string[] } = {},
+  dbClient: DbClient = db
 ): Promise<ContactTopicLink[]> {
   const conditions = [eq(contactTopic.contactId, contactId)];
   if (filters.status) {
@@ -29,7 +30,7 @@ export async function listContactTopics(
     conditions.push(inArray(contactTopic.topicId, filters.topicIds));
   }
 
-  return db
+  return dbClient
     .select({
       topicId: contactTopic.topicId,
       topicName: topic.name,

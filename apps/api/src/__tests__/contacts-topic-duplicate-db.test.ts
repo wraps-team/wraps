@@ -25,6 +25,7 @@ import {
   db,
   fetchContactSubscriptions,
   fetchTopicsForSubscription,
+  listContactTopics,
   member,
   organization,
   topic,
@@ -65,6 +66,7 @@ vi.mock("@wraps/db", async (importOriginal) => {
     ...actual,
     fetchTopicsForSubscription: vi.fn(actual.fetchTopicsForSubscription),
     fetchContactSubscriptions: vi.fn(actual.fetchContactSubscriptions),
+    listContactTopics: vi.fn(actual.listContactTopics),
   };
 });
 
@@ -444,6 +446,34 @@ describe("Repeated topics — PATCH /v1/contacts/:id", () => {
     );
   });
 
+  it("clears the unsubscribe date when it subscribes a topic again", async () => {
+    const contactId = await seedContact(`${P}-patch-clears-date@example.com`);
+    await db.insert(contactTopic).values({
+      contactId,
+      topicId: newsletter.id,
+      status: "unsubscribed",
+      subscribedAt: new Date("2026-01-01T00:00:00.000Z"),
+      unsubscribedAt: new Date("2026-01-02T00:00:00.000Z"),
+      confirmedAt: new Date("2026-01-01T00:00:00.000Z"),
+    });
+
+    const res = await createContactsApp().handle(
+      new Request(`http://localhost/v1/contacts/${contactId}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ topicIds: [newsletter.id] }),
+      })
+    );
+
+    expect(res.status).toBe(200);
+    const [row] = await db
+      .select()
+      .from(contactTopic)
+      .where(eq(contactTopic.contactId, contactId));
+    expect(row.status).toBe("subscribed");
+    expect(row.unsubscribedAt).toBeNull();
+  });
+
   it("sends one confirmation email when a repeated double opt-in topic is already inactive", async () => {
     // Same resubscribe path, double opt-in branch: the repeat's observable
     // cost is a second confirmation email to the same address.
@@ -592,6 +622,67 @@ describe("Repeated topics — PUT /v1/contacts/:id/topics", () => {
     // The pre-existing subscription must be as it was after the failed replace.
     const subs = await subscriptionsFor(contactId);
     expect(subs).toEqual([{ topicId: newsletter.id, status: "subscribed" }]);
+  });
+});
+
+describe("PUT /v1/contacts/:id/topics — a row that appears without the lock", () => {
+  // An import, the preference page or a confirmation link writes without the
+  // contact lock. The read under the lock returns nothing and the row is there
+  // by the time the insert runs: the faithful form of that race.
+  const putWithHiddenRow = async (contactId: string, topicId: string) => {
+    vi.mocked(listContactTopics).mockResolvedValueOnce([]);
+    return createContactsTopicsApp().handle(
+      new Request(`http://localhost/v1/contacts/${contactId}/topics`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ topicIds: [topicId] }),
+      })
+    );
+  };
+
+  it("keeps the confirmedAt of the row and does not fail", async () => {
+    const contactId = await seedContact(
+      `${P}-put-hidden-confirmed@example.com`
+    );
+    const confirmedAt = new Date("2026-01-05T00:00:00.000Z");
+    await db.insert(contactTopic).values({
+      contactId,
+      topicId: insiders.id,
+      status: "unsubscribed",
+      subscribedAt: null,
+      unsubscribedAt: new Date("2026-01-06T00:00:00.000Z"),
+      confirmedAt,
+    });
+
+    const res = await putWithHiddenRow(contactId, insiders.id);
+
+    expect(res.status).toBe(200);
+    const [row] = await db
+      .select()
+      .from(contactTopic)
+      .where(eq(contactTopic.contactId, contactId));
+    expect(row.status).toBe("subscribed");
+    expect(row.confirmedAt?.getTime()).toBe(confirmedAt.getTime());
+    expect(sendTopicConfirmationEmail).not.toHaveBeenCalled();
+  });
+
+  it("subscribes a new unsubscribed row of the listed topic", async () => {
+    const contactId = await seedContact(`${P}-put-hidden-unsub@example.com`);
+    await db.insert(contactTopic).values({
+      contactId,
+      topicId: newsletter.id,
+      status: "unsubscribed",
+      subscribedAt: null,
+      unsubscribedAt: new Date(),
+    });
+
+    const res = await putWithHiddenRow(contactId, newsletter.id);
+
+    expect(res.status).toBe(200);
+    expect(await subscriptionsFor(contactId)).toEqual([
+      { topicId: newsletter.id, status: "subscribed" },
+    ]);
+    expect(emitTopicSubscribed).toHaveBeenCalledTimes(1);
   });
 });
 
