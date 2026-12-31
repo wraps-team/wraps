@@ -7,6 +7,7 @@
  */
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { withBroadcastQueries } from "./__helpers__/broadcast-queries";
 
 // Track query chain calls
 let queryChain: {
@@ -20,7 +21,7 @@ let contactQueryResult: unknown[] = [];
 vi.mock("@wraps/db", async () => {
   const actual = await vi.importActual("@wraps/db");
 
-  return {
+  return withBroadcastQueries({
     ...actual,
     db: {
       select: vi.fn().mockReturnValue({
@@ -45,7 +46,7 @@ vi.mock("@wraps/db", async () => {
         values: vi.fn().mockReturnThis(),
       }),
     },
-  };
+  });
 });
 
 vi.mock("../lib/unsubscribe-token", () => ({
@@ -94,7 +95,7 @@ describe("getContactsChunk - cursor pagination", () => {
     };
 
     const result = await getContactsChunk(
-      "org-123",
+      { organizationId: "org-123", tenantId: null },
       "email",
       50,
       undefined, // no filter
@@ -121,7 +122,11 @@ describe("getContactsChunk - cursor pagination", () => {
       },
     ];
 
-    const result = await getContactsChunk("org-123", "email", 50);
+    const result = await getContactsChunk(
+      { organizationId: "org-123", tenantId: null },
+      "email",
+      50
+    );
 
     expect(result).toHaveLength(1);
     // No cursor = no offset either (first chunk starts from beginning)

@@ -30,9 +30,9 @@ export function ownScopeForNow(organizationId: string): TenantScope {
  * tenant_id is null then true else false end`, which has the same result as
  * `IS NULL`. Without statistics for `tenant_id`, Postgres guesses that `IS NULL`
  * keeps almost no rows and picks a plan that takes minutes on a large table;
- * the `case` makes it guess a half, which keeps the plans the queries had
- * before tenants. Don't simplify it back to `IS NULL`, and don't use
- * `IS NOT DISTINCT FROM`.
+ * the `case` makes it guess a half, which avoids those plans. It can't be used
+ * as an index condition, and an index `WHERE tenant_id IS NULL` can't serve it.
+ * Don't simplify it back to `IS NULL`, and don't use `IS NOT DISTINCT FROM`.
  */
 export function inScope(
   table: { organizationId: AnyColumn; tenantId: AnyColumn },

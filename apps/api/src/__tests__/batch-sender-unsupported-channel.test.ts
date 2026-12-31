@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { withBroadcastQueries } from "./__helpers__/broadcast-queries";
 import { makeMockContext } from "./__helpers__/lambda-context";
 
 let selectCallCount = 0;
@@ -7,6 +8,7 @@ const updateSetCalls: Record<string, unknown>[] = [];
 const batchRow = {
   id: "batch-sms-1",
   organizationId: "org-1",
+  tenantId: null,
   status: "queued",
   audienceType: "all",
   topicId: null,
@@ -69,7 +71,7 @@ vi.mock("@react-email/render", () => ({
 vi.mock("@wraps/db", async () => {
   const actual = await vi.importActual("@wraps/db");
 
-  return {
+  const mocked = withBroadcastQueries({
     ...actual,
     db: {
       select: vi.fn().mockReturnValue({
@@ -102,7 +104,8 @@ vi.mock("@wraps/db", async () => {
         values: vi.fn().mockResolvedValue(undefined),
       }),
     },
-  };
+  });
+  return { ...mocked, findBroadcastSummary: async () => batchRow };
 });
 
 vi.mock("../services/credentials", () => ({

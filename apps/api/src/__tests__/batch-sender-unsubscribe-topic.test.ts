@@ -12,6 +12,7 @@
  */
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { withBroadcastQueries } from "./__helpers__/broadcast-queries";
 import { makeMockContext } from "./__helpers__/lambda-context";
 
 // Every command the SES client is asked to send, so a test can assert on the
@@ -98,6 +99,7 @@ vi.mock("./variable-mappings", () => ({
 
 let selectCallIndex = 0;
 let selectResults: unknown[][] = [];
+let segmentRow: Record<string, unknown> | undefined;
 let mockClaimReturning: Array<{ contactId: string }> = [];
 
 // countBroadcastRecipients is called on chunk 0 by the audience-snapshot
@@ -119,9 +121,14 @@ vi.mock("@wraps/db", async () => {
     return obj;
   }
 
-  return {
+  return withBroadcastQueries({
     ...actual,
     db: {
+      query: {
+        segment: {
+          findFirst: vi.fn().mockImplementation(async () => segmentRow),
+        },
+      },
       select: vi.fn().mockImplementation(() => {
         const rows = selectResults[selectCallIndex] ?? [];
         selectCallIndex += 1;
@@ -150,7 +157,7 @@ vi.mock("@wraps/db", async () => {
     },
     sql: (...args: unknown[]) => args,
     countBroadcastRecipients: countBroadcastRecipientsMock,
-  };
+  });
 });
 
 process.env.BATCH_QUEUE_URL =
@@ -165,6 +172,7 @@ function makeBatch(overrides: Record<string, unknown> = {}) {
   return {
     id: "batch-1",
     organizationId: "org-1",
+    tenantId: null,
     status: "queued",
     audienceType: "all",
     topicId: null,
@@ -254,7 +262,7 @@ function setupSelects(
 
   // getContactsChunk select order:
   //   topic   — db.select() for correlated subquery (exists()), then contacts
-  //   segment — segment row lookup (1 select), then contacts
+  //   segment — segment row lookup (query.segment, no select), then contacts
   //   all     — contacts only
   if (batch.audienceType === "topic") {
     selectResults = [
@@ -266,28 +274,20 @@ function setupSelects(
       org,
     ];
   } else if (batch.audienceType === "segment") {
-    selectResults = [
-      [batch],
-      [
-        {
-          id: "seg-1",
-          condition: {
-            logic: "AND",
-            groups: [
-              {
-                // Must be a real operator: a condition that compiles to no SQL
-                // now fails closed and returns zero contacts.
-                filters: [{ field: "email", operator: "exists" }],
-              },
-            ],
+    segmentRow = {
+      id: "seg-1",
+      condition: {
+        logic: "AND",
+        groups: [
+          {
+            // Must be a real operator: a condition that compiles to no SQL
+            // now fails closed and returns zero contacts.
+            filters: [{ field: "email", operator: "exists" }],
           },
-        },
-      ],
-      contacts,
-      awsAccountFeatures,
-      template,
-      org,
-    ];
+        ],
+      },
+    };
+    selectResults = [[batch], contacts, awsAccountFeatures, template, org];
   } else {
     selectResults = [[batch], contacts, awsAccountFeatures, template, org];
   }

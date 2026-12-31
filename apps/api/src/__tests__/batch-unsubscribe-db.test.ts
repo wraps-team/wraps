@@ -56,9 +56,14 @@ function oneClick(token: string) {
 }
 
 async function allContactsAudience() {
-  const chunk = await getContactsChunk(ids.org, "email", 1000, {
-    audienceType: "all",
-  });
+  const chunk = await getContactsChunk(
+    { organizationId: ids.org, tenantId: null },
+    "email",
+    1000,
+    {
+      audienceType: "all",
+    }
+  );
   return chunk.map((c) => c.id);
 }
 

@@ -9,6 +9,7 @@
 
 import type { SQSEvent } from "aws-lambda";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { withBroadcastQueries } from "./__helpers__/broadcast-queries";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Helpers
@@ -73,7 +74,7 @@ const updateWhereCalls: unknown[] = [];
 
 vi.mock("@wraps/db", async () => {
   const actual = await vi.importActual("@wraps/db");
-  return {
+  return withBroadcastQueries({
     ...actual,
     db: {
       select: mockDbSelect,
@@ -82,7 +83,7 @@ vi.mock("@wraps/db", async () => {
     sql: (strings: TemplateStringsArray, ..._values: unknown[]) => ({
       sql: strings.join("?"),
     }),
-  };
+  });
 });
 
 const logInfo = vi.fn();
@@ -105,6 +106,7 @@ function mockBatchRow(overrides: Record<string, unknown> = {}) {
   return {
     id: "batch-1",
     organizationId: "org-1",
+    tenantId: null,
     awsAccountId: "aws-1",
     channel: "email",
     status: "processing",

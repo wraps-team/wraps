@@ -3,14 +3,17 @@ import {
   desc,
   eq,
   exists,
+  gt,
   ilike,
   inArray,
   isNotNull,
   lte,
+  ne,
   or,
   type SQL,
   sql,
 } from "drizzle-orm";
+import type { PgUpdateSetSource } from "drizzle-orm/pg-core";
 import { db, escapeIlike } from "../index";
 import { awsAccount } from "../schema/app";
 import {
@@ -42,6 +45,19 @@ export type BroadcastUpdate = Partial<typeof batchSend.$inferInsert> & {
   /** An update never moves a row to another tenant. */
   tenantId?: never;
 };
+
+/**
+ * `PgUpdateSetSource`, not `Partial<$inferInsert>`: callers set counters to
+ * `sql` expressions (e.g. `failed + ${n}`), which the insert type rejects.
+ */
+type BroadcastSetValues = PgUpdateSetSource<typeof batchSend> & {
+  /** An update never moves a row to another tenant. */
+  tenantId?: never;
+};
+export type BroadcastStatusUpdate = BroadcastSetValues & {
+  status: BroadcastRecord["status"];
+};
+export type BroadcastProgressUpdate = BroadcastSetValues & { status?: never };
 
 export type BroadcastRecipientFilter = {
   audienceType?: "all" | "topic" | "segment";
@@ -97,6 +113,50 @@ export async function findBroadcast(
 ): Promise<BroadcastRecord | null> {
   const [result] = await dbClient
     .select()
+    .from(batchSend)
+    .where(and(eq(batchSend.id, id), inScope(batchSend, scope)))
+    .limit(1);
+  return result ?? null;
+}
+
+/**
+ * All tenants: finds the broadcast whatever tenant it belongs to, so the caller
+ * can build the scope for every later query from the row. Only for an id from
+ * a queue job, never for an id from a request.
+ */
+export async function findBroadcastWithTenant(
+  id: string,
+  organizationId: string,
+  dbClient: DbClient = db
+): Promise<BroadcastRecord | null> {
+  const [result] = await dbClient
+    .select()
+    .from(batchSend)
+    .where(
+      and(eq(batchSend.id, id), eq(batchSend.organizationId, organizationId))
+    )
+    .limit(1);
+  return result ?? null;
+}
+
+/** What the notifications about a broadcast say of it. */
+export async function findBroadcastSummary(
+  id: string,
+  scope: TenantScope,
+  dbClient: DbClient = db
+): Promise<Pick<
+  BroadcastRecord,
+  "name" | "subject" | "status" | "sent" | "totalRecipients" | "errorMessage"
+> | null> {
+  const [result] = await dbClient
+    .select({
+      name: batchSend.name,
+      subject: batchSend.subject,
+      status: batchSend.status,
+      sent: batchSend.sent,
+      totalRecipients: batchSend.totalRecipients,
+      errorMessage: batchSend.errorMessage,
+    })
     .from(batchSend)
     .where(and(eq(batchSend.id, id), inScope(batchSend, scope)))
     .limit(1);
@@ -568,6 +628,84 @@ export async function updateBroadcastFields(
 }
 
 /**
+ * Write a terminal/transitional status onto a broadcast, LOSING to a
+ * concurrent cancel.
+ *
+ * The sender reads `status` once (the cancelled check at the start of a job)
+ * and then runs for as long as a chunk takes to send. A cancel issued inside
+ * that window is invisible to that invocation, so an unguarded write would flip
+ * the row back out of 'cancelled', and because the next invocation's cancelled
+ * check reads that same column, the chain would resume and keep sending a
+ * broadcast the user already stopped.
+ *
+ * A skipped write is the intended outcome here, not an error worth logging: the
+ * broadcast is cancelled and its status is already correct.
+ *
+ * Note this makes cancel "stop the chain", not "stop instantly": the chunk
+ * currently in flight still delivers, because those messages are already with
+ * SES and cannot be recalled.
+ *
+ * Leaves `updatedAt` alone, like the two writes below.
+ */
+export async function setBroadcastStatus(
+  id: string,
+  scope: TenantScope,
+  values: BroadcastStatusUpdate,
+  dbClient: DbClient = db
+): Promise<void> {
+  await dbClient
+    .update(batchSend)
+    .set(values)
+    .where(
+      and(
+        eq(batchSend.id, id),
+        inScope(batchSend, scope),
+        ne(batchSend.status, "cancelled")
+      )
+    );
+}
+
+/**
+ * The writes that don't touch `status`: the progress heartbeat, the
+ * `pausedReason` set and clear, the failure trail. They apply whatever the
+ * status is: they can't resurrect a cancelled broadcast, since only `status`
+ * gates the chain.
+ */
+export async function updateBroadcastProgress(
+  id: string,
+  scope: TenantScope,
+  values: BroadcastProgressUpdate,
+  dbClient: DbClient = db
+): Promise<void> {
+  await dbClient
+    .update(batchSend)
+    .set(values)
+    .where(and(eq(batchSend.id, id), inScope(batchSend, scope)));
+}
+
+/**
+ * Record why a stalled broadcast is being revived. Loses to a late delivery or
+ * an operator resume: a broadcast that is no longer `processing` moved on.
+ */
+export async function recordBroadcastReap(
+  id: string,
+  scope: TenantScope,
+  errorDetails: Record<string, unknown>,
+  dbClient: DbClient = db
+): Promise<void> {
+  await dbClient
+    .update(batchSend)
+    .set({ errorDetails })
+    .where(
+      and(
+        eq(batchSend.id, id),
+        inScope(batchSend, scope),
+        eq(batchSend.status, "processing")
+      )
+    );
+}
+
+/**
  * Record that a broadcast is marked `scheduled` but has no EventBridge schedule
  * behind it, so nothing will ever fire. Written to `errorMessage` so the detail
  * page says the same thing the creation toast said, days later.
@@ -798,6 +936,54 @@ export async function countBroadcastRecipients(
     .where(and(...conditions));
 
   return result?.count ?? 0;
+}
+
+/**
+ * One page of the audience `countBroadcastRecipients` counts, in id order: the
+ * two share their conditions, so a broadcast that previews 412 recipients sends
+ * to those 412.
+ *
+ * Pages by keyset (`id > cursor`), not OFFSET, which breaks when contacts are
+ * added or deleted between chunks.
+ */
+export async function listAudienceChunk(
+  scope: TenantScope,
+  channel: Channel,
+  options: {
+    limit: number;
+    filter?: BroadcastRecipientFilter;
+    cursor?: { id: string };
+  },
+  dbClient: DbClient = db
+) {
+  const { limit, filter, cursor } = options;
+  const conditions = await buildRecipientConditions(
+    scope,
+    channel,
+    filter,
+    dbClient
+  );
+  if (cursor) {
+    conditions.push(gt(contact.id, cursor.id));
+  }
+
+  // biome-ignore lint/plugin: buildRecipientConditions above always returns inScope(contact, scope) as its first entry — the plugin can't trace `inScope` through the `...conditions` spread.
+  return dbClient
+    .select({
+      id: contact.id,
+      email: contact.email,
+      phone: contact.phone,
+      firstName: contact.firstName,
+      lastName: contact.lastName,
+      company: contact.company,
+      jobTitle: contact.jobTitle,
+      properties: contact.properties,
+      createdAt: contact.createdAt,
+    })
+    .from(contact)
+    .where(and(...conditions))
+    .orderBy(contact.id)
+    .limit(limit);
 }
 
 /**

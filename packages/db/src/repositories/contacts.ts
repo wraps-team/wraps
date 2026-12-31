@@ -617,6 +617,21 @@ export async function findContactWithTenant(
   return result ?? null;
 }
 
+/** Count one more accepted email on each of these contacts. */
+export async function recordEmailSentToContacts(
+  contactIds: string[],
+  scope: TenantScope,
+  dbClient: DbClient = db
+): Promise<void> {
+  await dbClient
+    .update(contact)
+    .set({
+      lastEmailSentAt: new Date(),
+      emailsSent: sql`COALESCE(${contact.emailsSent}, 0) + 1`,
+    })
+    .where(and(inArray(contact.id, contactIds), inScope(contact, scope)));
+}
+
 /**
  * Marks the contact `unsubscribed` for all email. Returns false when it
  * already was (or is not in the scope), and then keeps the first

@@ -67,6 +67,8 @@ A list of one workflow's executions instead joins the contact by id alone, check
 the selected columns, and adds `exists (select 1 from workflow where id = $workflowId and
 <inScope(workflow, scope)>)`, which names no column of the outer query, so Postgres evaluates
 it once and not once per execution.
+A queue job names a broadcast but no tenant: load the row with `findBroadcastWithTenant` and
+build the scope from it.
 
 `ownScopeForNow` is temporary: it marks a caller that doesn't know the row's tenant yet.
 Don't add a use.

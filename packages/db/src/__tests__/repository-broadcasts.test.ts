@@ -12,6 +12,7 @@ import {
   getSampleRecipientsWithProperties,
   listBroadcastRecipients,
   listBroadcasts,
+  setBroadcastStatus,
 } from "../repositories/broadcasts";
 import {
   awsAccount,
@@ -1134,6 +1135,65 @@ describe("Repository: cancelBroadcast org scope", () => {
     expect((await readBatch(batchA))?.status).toBe("cancelled");
     expect((await readBatch(batchA2))?.status).toBe("scheduled");
     expect((await readBatch(batchB))?.status).toBe("scheduled");
+  });
+});
+
+describe("Repository: setBroadcastStatus", () => {
+  const rand = crypto.randomUUID().slice(0, 8);
+  const org = `repo-set-status-org-${rand}`;
+  const cancelled = `repo-set-status-cancelled-${rand}`;
+  const processing = `repo-set-status-processing-${rand}`;
+
+  const finish = (id: string) =>
+    setBroadcastStatus(
+      id,
+      { organizationId: org, tenantId: null },
+      { status: "completed", completedAt: new Date(), sent: 3, failed: 1 }
+    );
+
+  const readRow = async (id: string) => {
+    const [row] = await db.select().from(batchSend).where(eq(batchSend.id, id));
+    return row;
+  };
+
+  beforeAll(async () => {
+    await db.insert(organization).values({
+      id: org,
+      name: "Set Status Org",
+      slug: org,
+      createdAt: new Date(),
+    });
+    await db.insert(batchSend).values([
+      { id: cancelled, organizationId: org, status: "cancelled" },
+      { id: processing, organizationId: org, status: "processing" },
+    ]);
+  });
+
+  afterAll(async () => {
+    await db.delete(organization).where(eq(organization.id, org));
+  });
+
+  it("leaves every column of a cancelled broadcast as it was", async () => {
+    const before = await readRow(cancelled);
+    expect(before?.status).toBe("cancelled");
+
+    await finish(cancelled);
+
+    expect(await readRow(cancelled)).toEqual(before);
+  });
+
+  it("writes the status and values of a processing broadcast", async () => {
+    const before = await readRow(processing);
+
+    await finish(processing);
+
+    expect(await readRow(processing)).toEqual({
+      ...before,
+      status: "completed",
+      completedAt: expect.any(Date),
+      sent: 3,
+      failed: 1,
+    });
   });
 });
 
