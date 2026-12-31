@@ -36,7 +36,7 @@ import {
 } from "vitest";
 import { getContactAnalytics, getContactTimeline } from "../contacts-analytics";
 
-const PREFIX = "contacts-analytics-db";
+const PREFIX = `contacts-analytics-db-${crypto.randomUUID().slice(0, 8)}`;
 
 const testUser = {
   id: `${PREFIX}-user-1`,
