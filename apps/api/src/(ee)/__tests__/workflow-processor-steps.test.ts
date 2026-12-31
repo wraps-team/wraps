@@ -9,6 +9,7 @@
 
 import { Agent } from "undici";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { withWorkflowQueries } from "../../__tests__/__helpers__/workflow-queries";
 
 import {
   makeContact,
@@ -149,7 +150,7 @@ vi.mock("../../services/workflow-scheduler", () => ({
 
 vi.mock("@wraps/db", async () => {
   const actual = await vi.importActual("@wraps/db");
-  return {
+  const mocked = withWorkflowQueries({
     ...actual,
     db: {
       select: mockDbSelect,
@@ -162,6 +163,11 @@ vi.mock("@wraps/db", async () => {
     sql: (strings: TemplateStringsArray, ..._values: unknown[]) => ({
       sql: strings.join("?"),
     }),
+  });
+  return {
+    ...mocked,
+    findExecutionAllTenants: async () =>
+      (await mockDbQueryWorkflowExecution.findFirst()) ?? null,
   };
 });
 
@@ -178,8 +184,6 @@ vi.stubGlobal("fetch", mockFetch);
 // Recipient-facing link bases have no platform fallback — the send step throws
 // unless the deployment configures its own URLs.
 process.env.API_BASE_URL = "https://api.test.local";
-
-const { topic } = await import("@wraps/db");
 
 const {
   handler,
@@ -321,7 +325,8 @@ describe("processStep edge cases", () => {
 
   it("returns early when execution not found", async () => {
     mockDbQueryWorkflowExecution.findFirst.mockResolvedValue(null);
-    await handler(makeSQSEvent(executeJob()));
+    const result = await handler(makeSQSEvent(executeJob()));
+    expect(result.batchItemFailures).toEqual([]);
     expect(mockDbSelect).not.toHaveBeenCalled();
   });
 
@@ -329,7 +334,8 @@ describe("processStep edge cases", () => {
     mockDbQueryWorkflowExecution.findFirst.mockResolvedValue(
       makeExecution({ status: "completed" })
     );
-    await handler(makeSQSEvent(executeJob()));
+    const result = await handler(makeSQSEvent(executeJob()));
+    expect(result.batchItemFailures).toEqual([]);
     expect(mockDbSelect).not.toHaveBeenCalled();
   });
 
@@ -337,7 +343,8 @@ describe("processStep edge cases", () => {
     mockDbQueryWorkflowExecution.findFirst.mockResolvedValue(
       makeExecution({ status: "cancelled" })
     );
-    await handler(makeSQSEvent(executeJob()));
+    const result = await handler(makeSQSEvent(executeJob()));
+    expect(result.batchItemFailures).toEqual([]);
     expect(mockDbSelect).not.toHaveBeenCalled();
   });
 
@@ -370,19 +377,22 @@ describe("processStep edge cases", () => {
         }),
       }),
     });
-    await handler(makeSQSEvent(executeJob()));
+    const result = await handler(makeSQSEvent(executeJob()));
+    expect(result.batchItemFailures).toEqual([]);
     expect(mockDbUpdate).toHaveBeenCalled();
   });
 
   it("fails execution when step not in workflow", async () => {
     setupProcessStep({});
-    await handler(makeSQSEvent(executeJob("nonexistent-step")));
+    const result = await handler(makeSQSEvent(executeJob("nonexistent-step")));
+    expect(result.batchItemFailures).toEqual([]);
     expect(mockDbUpdate).toHaveBeenCalled();
   });
 
   it("skips when step already completed (idempotency)", async () => {
     setupProcessStep({ stepExecStatus: "completed" });
-    await handler(makeSQSEvent(executeJob()));
+    const result = await handler(makeSQSEvent(executeJob()));
+    expect(result.batchItemFailures).toEqual([]);
     expect(mockEnqueueWorkflowStep).not.toHaveBeenCalled();
   });
 
@@ -455,7 +465,8 @@ describe("processStep edge cases", () => {
       },
       execution: { currentStepId: "step-1" },
     });
-    await handler(makeSQSEvent(executeJob()));
+    const result = await handler(makeSQSEvent(executeJob()));
+    expect(result.batchItemFailures).toEqual([]);
     expect(mockDbUpdate).toHaveBeenCalled();
     expect(mockEnqueueWorkflowStep).not.toHaveBeenCalled();
   });
@@ -478,7 +489,8 @@ describe("processStep edge cases", () => {
       },
     });
     mockFetch.mockRejectedValue(new Error("Network error"));
-    await handler(makeSQSEvent(executeJob()));
+    const result = await handler(makeSQSEvent(executeJob()));
+    expect(result.batchItemFailures).toEqual([]);
     expect(mockFetch).toHaveBeenCalled();
   });
 });
@@ -633,25 +645,29 @@ describe("handleSendEmail", () => {
 
   it("skips when contact has no email", async () => {
     setupEmailTest({ contact: { email: null } });
-    await handler(makeSQSEvent(emailJob));
+    const result = await handler(makeSQSEvent(emailJob));
+    expect(result.batchItemFailures).toEqual([]);
     expect(sesSendCalls).toHaveLength(0);
   });
 
   it("skips when contact bounced", async () => {
     setupEmailTest({ contact: { emailStatus: "bounced" } });
-    await handler(makeSQSEvent(emailJob));
+    const result = await handler(makeSQSEvent(emailJob));
+    expect(result.batchItemFailures).toEqual([]);
     expect(sesSendCalls).toHaveLength(0);
   });
 
   it("skips when contact unsubscribed", async () => {
     setupEmailTest({ contact: { emailStatus: "unsubscribed" } });
-    await handler(makeSQSEvent(emailJob));
+    const result = await handler(makeSQSEvent(emailJob));
+    expect(result.batchItemFailures).toEqual([]);
     expect(sesSendCalls).toHaveLength(0);
   });
 
   it("skips when contact complained", async () => {
     setupEmailTest({ contact: { emailStatus: "complained" } });
-    await handler(makeSQSEvent(emailJob));
+    const result = await handler(makeSQSEvent(emailJob));
+    expect(result.batchItemFailures).toEqual([]);
     expect(sesSendCalls).toHaveLength(0);
   });
 
@@ -662,7 +678,8 @@ describe("handleSendEmail", () => {
   // a synthetic bounce counted against this workflow.
   it("skips when contact suppressed", async () => {
     setupEmailTest({ contact: { emailStatus: "suppressed" } });
-    await handler(makeSQSEvent(emailJob));
+    const result = await handler(makeSQSEvent(emailJob));
+    expect(result.batchItemFailures).toEqual([]);
     expect(sesSendCalls).toHaveLength(0);
   });
 
@@ -670,7 +687,8 @@ describe("handleSendEmail", () => {
   // reach SES either.
   it("skips a status the allowlist does not name", async () => {
     setupEmailTest({ contact: { emailStatus: "quarantined" } });
-    await handler(makeSQSEvent(emailJob));
+    const result = await handler(makeSQSEvent(emailJob));
+    expect(result.batchItemFailures).toEqual([]);
     expect(sesSendCalls).toHaveLength(0);
   });
 
@@ -692,13 +710,15 @@ describe("handleSendEmail", () => {
       }
       return origImpl(...args);
     });
-    await handler(makeSQSEvent(emailJob));
+    const result = await handler(makeSQSEvent(emailJob));
+    expect(result.batchItemFailures).toEqual([]);
     expect(sesSendCalls).toHaveLength(0);
   });
 
   it("throws when template not found", async () => {
     setupEmailTest({ template: null });
-    await handler(makeSQSEvent(emailJob));
+    const result = await handler(makeSQSEvent(emailJob));
+    expect(result.batchItemFailures).toEqual([]);
     expect(mockDbUpdate).toHaveBeenCalled();
   });
 
@@ -713,7 +733,8 @@ describe("handleSendEmail", () => {
         sesTemplateName: null,
       },
     });
-    await handler(makeSQSEvent(emailJob));
+    const result = await handler(makeSQSEvent(emailJob));
+    expect(result.batchItemFailures).toEqual([]);
     expect(mockDbUpdate).toHaveBeenCalled();
   });
 
@@ -902,9 +923,10 @@ describe("handleSendEmail", () => {
     vi.stubEnv("BETTER_AUTH_URL", "");
     setupEmailTest();
 
-    await handler(makeSQSEvent(emailJob));
+    const result = await handler(makeSQSEvent(emailJob));
 
     expect(sesSendCalls).toHaveLength(0);
+    expect(result.batchItemFailures).toEqual([]);
     expect(JSON.stringify(sesSendCalls)).not.toContain("wraps.dev");
 
     // Failed for the right reason — not merely failed.
@@ -1229,13 +1251,15 @@ describe("handleSendSms", () => {
 
   it("skips when no phone", async () => {
     setupSmsTest({ contact: { phone: null } });
-    await handler(makeSQSEvent(smsJob));
+    const result = await handler(makeSQSEvent(smsJob));
+    expect(result.batchItemFailures).toEqual([]);
     expect(smsSendCalls).toHaveLength(0);
   });
 
   it("skips when invalid E.164", async () => {
     setupSmsTest({ contact: { phone: "555-bad" } });
-    await handler(makeSQSEvent(smsJob));
+    const result = await handler(makeSQSEvent(smsJob));
+    expect(result.batchItemFailures).toEqual([]);
     expect(smsSendCalls).toHaveLength(0);
   });
 
@@ -1256,13 +1280,15 @@ describe("handleSendSms", () => {
       }
       return origImpl(...args);
     });
-    await handler(makeSQSEvent(smsJob));
+    const result = await handler(makeSQSEvent(smsJob));
+    expect(result.batchItemFailures).toEqual([]);
     expect(smsSendCalls).toHaveLength(0);
   });
 
   it("skips when no message body", async () => {
     setupSmsTest({ smsConfig: { body: "" } });
-    await handler(makeSQSEvent(smsJob));
+    const result = await handler(makeSQSEvent(smsJob));
+    expect(result.batchItemFailures).toEqual([]);
     expect(smsSendCalls).toHaveLength(0);
   });
 
@@ -1461,7 +1487,8 @@ describe("handleDelay", () => {
 
   it("completes execution when no next transition", async () => {
     setupDelayTest("minutes", 5, false);
-    await handler(makeSQSEvent(delayJob));
+    const result = await handler(makeSQSEvent(delayJob));
+    expect(result.batchItemFailures).toEqual([]);
     expect(mockScheduleWorkflowStep).not.toHaveBeenCalled();
     expect(mockDbUpdate).toHaveBeenCalled();
   });
@@ -1941,7 +1968,9 @@ describe("handleUpdateContact", () => {
     };
     mockDbUpdate.mockReturnValue({
       set: vi.fn().mockReturnValue({
-        where: vi.fn().mockResolvedValue(undefined),
+        where: vi.fn().mockReturnValue({
+          returning: vi.fn().mockResolvedValue([ct]),
+        }),
       }),
     });
     const result = await handleUpdateContact(config as never, ct as never);
@@ -1958,7 +1987,9 @@ describe("handleUpdateContact", () => {
     };
     mockDbUpdate.mockReturnValue({
       set: vi.fn().mockReturnValue({
-        where: vi.fn().mockResolvedValue(undefined),
+        where: vi.fn().mockReturnValue({
+          returning: vi.fn().mockResolvedValue([ct]),
+        }),
       }),
     });
     const result = await handleUpdateContact(config as never, ct as never);
@@ -1975,7 +2006,9 @@ describe("handleUpdateContact", () => {
     };
     mockDbUpdate.mockReturnValue({
       set: vi.fn().mockReturnValue({
-        where: vi.fn().mockResolvedValue(undefined),
+        where: vi.fn().mockReturnValue({
+          returning: vi.fn().mockResolvedValue([ct]),
+        }),
       }),
     });
     await handleUpdateContact(config as never, ct as never);
@@ -1991,7 +2024,9 @@ describe("handleUpdateContact", () => {
     };
     mockDbUpdate.mockReturnValue({
       set: vi.fn().mockReturnValue({
-        where: vi.fn().mockResolvedValue(undefined),
+        where: vi.fn().mockReturnValue({
+          returning: vi.fn().mockResolvedValue([ct]),
+        }),
       }),
     });
     await handleUpdateContact(config as never, ct as never);
@@ -2007,7 +2042,9 @@ describe("handleUpdateContact", () => {
     };
     mockDbUpdate.mockReturnValue({
       set: vi.fn().mockReturnValue({
-        where: vi.fn().mockResolvedValue(undefined),
+        where: vi.fn().mockReturnValue({
+          returning: vi.fn().mockResolvedValue([ct]),
+        }),
       }),
     });
     await handleUpdateContact(config as never, ct as never);
@@ -2023,7 +2060,9 @@ describe("handleUpdateContact", () => {
     };
     mockDbUpdate.mockReturnValue({
       set: vi.fn().mockReturnValue({
-        where: vi.fn().mockResolvedValue(undefined),
+        where: vi.fn().mockReturnValue({
+          returning: vi.fn().mockResolvedValue([ct]),
+        }),
       }),
     });
     await handleUpdateContact(config as never, ct as never);
@@ -2039,7 +2078,9 @@ describe("handleUpdateContact", () => {
     };
     mockDbUpdate.mockReturnValue({
       set: vi.fn().mockReturnValue({
-        where: vi.fn().mockResolvedValue(undefined),
+        where: vi.fn().mockReturnValue({
+          returning: vi.fn().mockResolvedValue([ct]),
+        }),
       }),
     });
     await handleUpdateContact(config as never, ct as never);
@@ -2055,7 +2096,9 @@ describe("handleUpdateContact", () => {
     };
     mockDbUpdate.mockReturnValue({
       set: vi.fn().mockReturnValue({
-        where: vi.fn().mockResolvedValue(undefined),
+        where: vi.fn().mockReturnValue({
+          returning: vi.fn().mockResolvedValue([ct]),
+        }),
       }),
     });
     await handleUpdateContact(config as never, ct as never);
@@ -2238,15 +2281,20 @@ describe("Topic handlers", () => {
     });
     // The step looks the topic up in the org before subscribing.
     const processStepSelect = mockDbSelect.getMockImplementation();
-    mockDbSelect.mockImplementation((fields?: { id?: unknown }) =>
-      fields?.id === topic.id
+    let selectCalls = 0;
+    mockDbSelect.mockImplementation((...args: unknown[]) => {
+      selectCalls++;
+      // 1 is the workflow and 2 the contact; the step itself reads the topic.
+      return selectCalls === 3
         ? {
             from: () => ({
-              where: () => ({ limit: async () => [{ id: "topic-1" }] }),
+              where: () => ({
+                limit: async () => [{ id: "topic-1", tenantId: null }],
+              }),
             }),
           }
-        : processStepSelect?.(fields)
-    );
+        : processStepSelect?.(...args);
+    });
     let insertCallCount = 0;
     mockDbInsert.mockImplementation(() => {
       insertCallCount++;
@@ -2305,7 +2353,7 @@ describe("Topic handlers", () => {
         ],
       },
     });
-    await handler(
+    const result = await handler(
       makeSQSEvent({
         type: "execute",
         executionId: "exec-1",
@@ -2313,6 +2361,7 @@ describe("Topic handlers", () => {
         organizationId: "org-1",
       })
     );
+    expect(result.batchItemFailures).toEqual([]);
     expect(mockDbUpdate).toHaveBeenCalled();
   });
 });

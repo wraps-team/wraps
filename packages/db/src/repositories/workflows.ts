@@ -65,12 +65,34 @@ export function findWorkflowWithCreator(id: string, scope: TenantScope) {
 
 export async function findWorkflow(
   id: string,
-  scope: TenantScope
+  scope: TenantScope,
+  dbClient: DbClient = db
 ): Promise<WorkflowRecord | null> {
-  const [row] = await db
+  const [row] = await dbClient
     .select()
     .from(workflow)
     .where(and(eq(workflow.id, id), inScope(workflow, scope)))
+    .limit(1);
+  return row ?? null;
+}
+
+/**
+ * All tenants: finds the workflow whatever tenant it belongs to, and returns
+ * its row with that tenant, so the caller can build the scope for every later
+ * query. Only for an id from a queue job or an execution, never for an id from
+ * a request.
+ */
+export async function findWorkflowWithTenant(
+  id: string,
+  organizationId: string,
+  dbClient: DbClient = db
+): Promise<WorkflowRecord | null> {
+  const [row] = await dbClient
+    .select()
+    .from(workflow)
+    .where(
+      and(eq(workflow.id, id), eq(workflow.organizationId, organizationId))
+    )
     .limit(1);
   return row ?? null;
 }

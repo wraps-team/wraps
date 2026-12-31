@@ -11,6 +11,7 @@
 
 import type { SQSEvent } from "aws-lambda";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { withWorkflowQueries } from "../../__tests__/__helpers__/workflow-queries";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Mock data factories
@@ -20,6 +21,7 @@ function makeWorkflow(overrides: Record<string, unknown> = {}) {
   return {
     id: "wf-drift",
     organizationId: "org-1",
+    tenantId: null,
     name: "Drift Test Workflow",
     status: "enabled",
     triggerType: "event",
@@ -197,6 +199,7 @@ function makeContact(overrides: Record<string, unknown> = {}) {
     company: null,
     jobTitle: null,
     organizationId: "org-1",
+    tenantId: null,
     emailStatus: "active",
     status: "active",
     properties: {},
@@ -317,7 +320,7 @@ vi.mock("../../services/workflow-scheduler", () => ({
 
 vi.mock("@wraps/db", async () => {
   const actual = await vi.importActual("@wraps/db");
-  return {
+  const mocked = withWorkflowQueries({
     ...actual,
     db: {
       select: mockDbSelect,
@@ -332,6 +335,11 @@ vi.mock("@wraps/db", async () => {
     sql: (strings: TemplateStringsArray, ..._values: unknown[]) => ({
       sql: strings.join("?"),
     }),
+  });
+  return {
+    ...mocked,
+    findExecutionAllTenants: async () =>
+      (await mockDbQueryWorkflowExecution.findFirst()) ?? null,
   };
 });
 

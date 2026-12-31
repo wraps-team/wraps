@@ -18,6 +18,7 @@ function makeScheduledWorkflow(overrides: Record<string, unknown> = {}) {
   return {
     id: "wf-sched-001",
     organizationId: "org-1",
+    tenantId: null,
     name: "Weekly Newsletter",
     status: "enabled",
     triggerType: "schedule",
@@ -174,7 +175,10 @@ vi.mock("../services/workflow-scheduler", () => ({
 
 vi.mock("@wraps/db", async () => {
   const actual = await vi.importActual("@wraps/db");
-  return {
+  const { withWorkflowQueries } = await import(
+    "../../__tests__/__helpers__/workflow-queries"
+  );
+  return withWorkflowQueries({
     ...actual,
     db: {
       select: mockDbSelect,
@@ -188,7 +192,7 @@ vi.mock("@wraps/db", async () => {
     sql: (strings: TemplateStringsArray, ..._values: unknown[]) => ({
       sql: strings.join("?"),
     }),
-  };
+  });
 });
 
 vi.mock("node:dns/promises", () => ({

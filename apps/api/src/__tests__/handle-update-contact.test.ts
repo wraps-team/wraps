@@ -9,48 +9,25 @@
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-// Track what the DB receives
+// Track what the contact update receives
+let lastUpdate: { contactId: unknown; scope: unknown } | null = null;
 let lastUpdateSet: Record<string, unknown> | null = null;
-let lastUpdateWhereArg: unknown = null;
-
-// Mock drizzle-orm (and, sql are imported from here in the source)
-const mockAnd = vi.fn((...args: unknown[]) => ({ _op: "and", args }));
-const mockSql = Object.assign(
-  vi.fn((strings: TemplateStringsArray, ...values: unknown[]) => ({
-    _sql: true,
-    strings,
-    values,
-  })),
-  { raw: vi.fn() }
-);
-
-vi.mock("drizzle-orm", () => ({
-  and: (...args: unknown[]) => mockAnd(...args),
-  sql: mockSql,
-}));
-
-// Mock eq from @wraps/db
-const mockEq = vi.fn((a: unknown, b: unknown) => ({ _op: "eq", a, b }));
 
 vi.mock("@wraps/db", () => ({
-  db: {
-    update: vi.fn(() => ({
-      set: vi.fn((values: Record<string, unknown>) => {
-        lastUpdateSet = values;
-        return {
-          where: vi.fn((condition: unknown) => {
-            lastUpdateWhereArg = condition;
-            return Promise.resolve();
-          }),
-        };
-      }),
-    })),
+  db: {},
+  updateContactFields: (
+    contactId: unknown,
+    scope: unknown,
+    values: Record<string, unknown>
+  ) => {
+    lastUpdate = { contactId, scope };
+    lastUpdateSet = values;
+    return Promise.resolve();
   },
   contact: {
     id: "contact.id",
     organizationId: "contact.organizationId",
   },
-  eq: (a: unknown, b: unknown) => mockEq(a, b),
   CASCADE_ENGAGEMENT_FIELD: "engagement.status",
   awsAccount: {},
   contactTopic: {},
@@ -104,6 +81,7 @@ function makeContact(overrides: Record<string, unknown> = {}) {
   return {
     id: "contact-1",
     organizationId: "org-1",
+    tenantId: null,
     email: "test@example.com",
     properties: { score: 10, tags: ["a", "b"] },
     ...overrides,
@@ -111,8 +89,8 @@ function makeContact(overrides: Record<string, unknown> = {}) {
 }
 
 beforeEach(() => {
+  lastUpdate = null;
   lastUpdateSet = null;
-  lastUpdateWhereArg = null;
   vi.clearAllMocks();
 });
 
@@ -130,9 +108,10 @@ describe("handleUpdateContact", () => {
       makeContact()
     );
 
-    expect(mockAnd).toHaveBeenCalledTimes(1);
-    expect(mockEq).toHaveBeenCalledWith("contact.id", "contact-1");
-    expect(mockEq).toHaveBeenCalledWith("contact.organizationId", "org-1");
+    expect(lastUpdate).toEqual({
+      contactId: "contact-1",
+      scope: { organizationId: "org-1", tenantId: null },
+    });
   });
 
   it("sets first-class fields directly", async () => {

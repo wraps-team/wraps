@@ -1,8 +1,24 @@
-import { and, asc, count, desc, eq, inArray, isNull, sql } from "drizzle-orm";
+import {
+  and,
+  asc,
+  count,
+  desc,
+  eq,
+  gt,
+  inArray,
+  isNull,
+  like,
+  notInArray,
+  sql,
+} from "drizzle-orm";
+import type { PgUpdateSetSource } from "drizzle-orm/pg-core";
 import { db } from "../index";
 import { contact } from "../schema/contacts";
 import {
+  type NewWorkflowExecution,
+  type NewWorkflowStepExecution,
   type WorkflowExecutionStatus,
+  type WorkflowStepExecutionRecord,
   workflow,
   workflowExecution,
   workflowStepExecution,
@@ -18,6 +34,12 @@ const UNFINISHED = [
   "active",
   "paused",
   "waiting",
+] as const satisfies WorkflowExecutionStatus[];
+
+const ENDED = [
+  "cancelled",
+  "completed",
+  "failed",
 ] as const satisfies WorkflowExecutionStatus[];
 
 /** One execution by id. Its scope is its contact's. */
@@ -348,4 +370,387 @@ export async function failExecutionOfMessage(
         eq(workflow.organizationId, scope.organizationId)
       )
     );
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// THE WORKFLOW WORKERS: EXECUTIONS
+//
+// All tenants: these functions change or read only an execution's own state and
+// the counters of its workflow, and take the organization but no scope. The ids
+// come from a queue job or from a row the worker loaded, never from a request.
+// The worker checks the contact in the workflow's scope when an execution
+// starts and before each step.
+// ═══════════════════════════════════════════════════════════════════════════
+
+export async function findExecutionAllTenants(
+  id: string,
+  organizationId: string,
+  dbClient: DbClient = db
+): Promise<WorkflowExecutionRecord | null> {
+  const [row] = await dbClient
+    .select()
+    .from(workflowExecution)
+    .where(
+      and(
+        eq(workflowExecution.id, id),
+        eq(workflowExecution.organizationId, organizationId)
+      )
+    )
+    .limit(1);
+  return row ?? null;
+}
+
+/** Whether the contact completed an execution of the workflow after `since`. */
+export async function hasCompletedExecutionSince(
+  execution: { workflowId: string; contactId: string },
+  organizationId: string,
+  since: Date,
+  dbClient: DbClient = db
+): Promise<boolean> {
+  const row = await dbClient.query.workflowExecution.findFirst({
+    columns: { id: true },
+    where: and(
+      eq(workflowExecution.workflowId, execution.workflowId),
+      eq(workflowExecution.contactId, execution.contactId),
+      eq(workflowExecution.organizationId, organizationId),
+      eq(workflowExecution.status, "completed"),
+      gt(workflowExecution.completedAt, since)
+    ),
+  });
+  return row != null;
+}
+
+/** Whether an execution of any workflow was created for the contact after `since`. */
+export async function hasContactExecutionSince(
+  contactId: string,
+  organizationId: string,
+  since: Date,
+  dbClient: DbClient = db
+): Promise<boolean> {
+  const row = await dbClient.query.workflowExecution.findFirst({
+    columns: { id: true },
+    where: and(
+      eq(workflowExecution.organizationId, organizationId),
+      eq(workflowExecution.contactId, contactId),
+      gt(workflowExecution.createdAt, since)
+    ),
+  });
+  return row != null;
+}
+
+/** How many executions of the workflow have not ended. */
+export async function countUnfinishedExecutions(
+  workflowId: string,
+  organizationId: string,
+  dbClient: DbClient = db
+): Promise<number> {
+  const [row] = await dbClient
+    .select({ count: sql<number>`count(*)::int` })
+    .from(workflowExecution)
+    .where(
+      and(
+        eq(workflowExecution.workflowId, workflowId),
+        eq(workflowExecution.organizationId, organizationId),
+        inArray(workflowExecution.status, UNFINISHED)
+      )
+    );
+  return row?.count ?? 0;
+}
+
+/** How many executions the workflow has in each status it has any in. */
+export async function countExecutionsByStatus(
+  workflowId: string,
+  organizationId: string,
+  dbClient: DbClient = db
+): Promise<{ status: WorkflowExecutionStatus; count: number }[]> {
+  return dbClient
+    .select({
+      status: workflowExecution.status,
+      count: sql<number>`count(*)::int`,
+    })
+    .from(workflowExecution)
+    .where(
+      and(
+        eq(workflowExecution.workflowId, workflowId),
+        eq(workflowExecution.organizationId, organizationId)
+      )
+    )
+    .groupBy(workflowExecution.status);
+}
+
+/** The contact's newest execution of the workflow that has not ended. */
+export async function findLatestUnfinishedExecution(
+  execution: { workflowId: string; contactId: string },
+  organizationId: string,
+  dbClient: DbClient = db
+): Promise<Pick<WorkflowExecutionRecord, "id" | "currentStepId"> | null> {
+  const [row] = await dbClient
+    .select({
+      id: workflowExecution.id,
+      currentStepId: workflowExecution.currentStepId,
+    })
+    .from(workflowExecution)
+    .where(
+      and(
+        eq(workflowExecution.workflowId, execution.workflowId),
+        eq(workflowExecution.contactId, execution.contactId),
+        eq(workflowExecution.organizationId, organizationId),
+        inArray(workflowExecution.status, UNFINISHED)
+      )
+    )
+    .orderBy(desc(workflowExecution.createdAt))
+    .limit(1);
+  return row ?? null;
+}
+
+/**
+ * Returns null when the contact already has an unfinished execution of a
+ * workflow without re-entry: a partial unique index refuses the second one, so
+ * of two racing starts one wins.
+ */
+export async function insertWorkflowExecution(
+  data: NewWorkflowExecution,
+  dbClient: DbClient = db
+): Promise<WorkflowExecutionRecord | null> {
+  const [row] = await dbClient
+    .insert(workflowExecution)
+    .values(data)
+    .onConflictDoNothing()
+    .returning();
+  return row ?? null;
+}
+
+/**
+ * Makes an execution that has not ended active at `stepId`. Returns null when
+ * it has, so a late or repeated job can't start it again.
+ */
+export async function claimExecutionForStep(
+  id: string,
+  organizationId: string,
+  stepId: string,
+  dbClient: DbClient = db
+): Promise<WorkflowExecutionRecord | null> {
+  const [row] = await dbClient
+    .update(workflowExecution)
+    .set({ currentStepId: stepId, status: "active", updatedAt: new Date() })
+    .where(
+      and(
+        eq(workflowExecution.id, id),
+        eq(workflowExecution.organizationId, organizationId),
+        notInArray(workflowExecution.status, ENDED)
+      )
+    )
+    .returning();
+  return row ?? null;
+}
+
+/**
+ * Makes a waiting execution active again. Returns null when it no longer waits,
+ * so of an event and a timeout that race to resume it one wins.
+ */
+export async function claimWaitingExecution(
+  id: string,
+  organizationId: string,
+  dbClient: DbClient = db
+): Promise<WorkflowExecutionRecord | null> {
+  const [row] = await dbClient
+    .update(workflowExecution)
+    .set({
+      status: "active",
+      waitingForEvent: null,
+      waitTimeoutAt: null,
+      // Keep waitTimeoutSchedulerName so RETURNING gives the caller the schedule
+      // to cancel. A stale name on an active execution is harmless.
+      delaySchedulerName: null,
+      updatedAt: new Date(),
+    })
+    .where(
+      and(
+        eq(workflowExecution.id, id),
+        eq(workflowExecution.organizationId, organizationId),
+        eq(workflowExecution.status, "waiting")
+      )
+    )
+    .returning();
+  return row ?? null;
+}
+
+export type WorkflowExecutionUpdate = Omit<
+  PgUpdateSetSource<typeof workflowExecution>,
+  "id" | "organizationId" | "workflowId" | "contactId"
+>;
+
+/** Sets `fields`, whatever the execution's status. */
+export async function updateExecutionFields(
+  id: string,
+  organizationId: string,
+  fields: WorkflowExecutionUpdate,
+  dbClient: DbClient = db
+): Promise<void> {
+  await dbClient
+    .update(workflowExecution)
+    .set(fields)
+    .where(
+      and(
+        eq(workflowExecution.id, id),
+        eq(workflowExecution.organizationId, organizationId)
+      )
+    );
+}
+
+export type ExecutionOutcome =
+  | { status: "completed" }
+  | { status: "failed"; error: string; errorStepId: string };
+
+/**
+ * Ends an execution and moves its workflow's counters. Returns the workflow's
+ * id, or null when the execution had already ended: then nothing changes, so a
+ * repeated job doesn't count twice.
+ *
+ * The caller knows no tenant here, so the workflow is updated by the id on the
+ * execution's row and the organization, and not with `updateWorkflowFields`.
+ */
+export async function finishExecution(
+  id: string,
+  organizationId: string,
+  outcome: ExecutionOutcome,
+  tx: DrizzleTransaction
+): Promise<string | null> {
+  const [execution] = await tx
+    .update(workflowExecution)
+    .set({ ...outcome, completedAt: new Date(), updatedAt: new Date() })
+    .where(
+      and(
+        eq(workflowExecution.id, id),
+        eq(workflowExecution.organizationId, organizationId),
+        notInArray(workflowExecution.status, ENDED)
+      )
+    )
+    .returning({ workflowId: workflowExecution.workflowId });
+  if (!execution) return null;
+
+  await tx
+    .update(workflow)
+    .set({
+      activeExecutions: sql`GREATEST(0, ${workflow.activeExecutions} - 1)`,
+      ...(outcome.status === "completed"
+        ? { completedExecutions: sql`${workflow.completedExecutions} + 1` }
+        : { failedExecutions: sql`${workflow.failedExecutions} + 1` }),
+    })
+    .where(
+      and(
+        eq(workflow.id, execution.workflowId),
+        eq(workflow.organizationId, organizationId)
+      )
+    );
+  return execution.workflowId;
+}
+
+// ═══════════════════════════════════════════════════════════════════════════
+// THE WORKFLOW WORKERS: STEP EXECUTIONS
+//
+// `workflow_step_execution` has no `organization_id`. Each function takes the id
+// of an execution that the worker loaded or claimed with its organization, or
+// the id of a step execution that `claimStepExecution` returned for one.
+// ═══════════════════════════════════════════════════════════════════════════
+
+/**
+ * Starts a step of an execution of the organization. Returns null when the step
+ * is completed, or is being executed and started less than `timeoutMinutes` ago:
+ * a failed or abandoned attempt can start again, and nothing is sent twice.
+ */
+export async function claimStepExecution(
+  step: Pick<NewWorkflowStepExecution, "executionId" | "stepId" | "stepType">,
+  timeoutMinutes: number,
+  dbClient: DbClient = db
+): Promise<WorkflowStepExecutionRecord | null> {
+  const [row] = await dbClient
+    .insert(workflowStepExecution)
+    .values({
+      ...step,
+      status: "executing",
+      idempotencyKey: `${step.executionId}-${step.stepId}`,
+      startedAt: new Date(),
+    })
+    .onConflictDoUpdate({
+      target: workflowStepExecution.idempotencyKey,
+      set: {
+        status: sql`'executing'`,
+        startedAt: sql`${new Date().toISOString()}::timestamp`,
+        error: null,
+        completedAt: null,
+      },
+      setWhere: sql`${workflowStepExecution.status} NOT IN ('executing', 'completed') OR (${workflowStepExecution.status} = 'executing' AND ${workflowStepExecution.startedAt} < NOW() - INTERVAL '${sql.raw(String(timeoutMinutes))} minutes')`,
+    })
+    .returning();
+  return row ?? null;
+}
+
+export type StepExecutionUpdate = Omit<
+  PgUpdateSetSource<typeof workflowStepExecution>,
+  "id" | "executionId" | "stepId" | "idempotencyKey"
+>;
+
+/** `id` is of a row that `claimStepExecution` returned. */
+export async function updateStepExecution(
+  id: string,
+  fields: StepExecutionUpdate,
+  dbClient: DbClient = db
+): Promise<void> {
+  // biome-ignore lint/plugin: the table has no organization_id; the id is of a step that claimStepExecution started for an execution of the organization.
+  await dbClient
+    .update(workflowStepExecution)
+    .set(fields)
+    .where(eq(workflowStepExecution.id, id));
+}
+
+/**
+ * Completes a step with the branch that ended its wait. `executionId` is of an
+ * execution that `claimWaitingExecution` returned.
+ */
+export async function completeWaitStep(
+  executionId: string,
+  stepId: string,
+  branch: string,
+  dbClient: DbClient = db
+): Promise<void> {
+  // biome-ignore lint/plugin: the table has no organization_id; claimWaitingExecution found the execution by its organization.
+  await dbClient
+    .update(workflowStepExecution)
+    .set({ status: "completed", branch, completedAt: new Date() })
+    .where(
+      and(
+        eq(workflowStepExecution.executionId, executionId),
+        eq(workflowStepExecution.stepId, stepId)
+      )
+    );
+}
+
+/**
+ * The last step of this type that the execution completed. `stepIdPattern` is a
+ * `LIKE` pattern for the step's id. `executionId` is of an execution the worker
+ * loaded with its organization.
+ */
+export async function findLatestCompletedStep(
+  executionId: string,
+  stepType: NewWorkflowStepExecution["stepType"],
+  stepIdPattern?: string,
+  dbClient: DbClient = db
+): Promise<WorkflowStepExecutionRecord | null> {
+  const [row] = await dbClient
+    .select()
+    .from(workflowStepExecution)
+    .where(
+      and(
+        eq(workflowStepExecution.executionId, executionId),
+        eq(workflowStepExecution.stepType, stepType),
+        eq(workflowStepExecution.status, "completed"),
+        stepIdPattern === undefined
+          ? undefined
+          : like(workflowStepExecution.stepId, stepIdPattern)
+      )
+    )
+    .orderBy(desc(workflowStepExecution.completedAt))
+    .limit(1);
+  return row ?? null;
 }

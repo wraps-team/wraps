@@ -30,6 +30,7 @@ import {
   topic,
   workflow,
   workflowExecution,
+  workflowStepExecution,
 } from "../schema";
 import * as segmentEvaluator from "../segment-evaluator";
 import {
@@ -543,6 +544,29 @@ const scoped: Record<string, PerScope | PerValue> = {
     finds: () => undefined,
     misses: undefined,
     changes: (row) => row.contactId,
+  },
+  recordSmsSentToContacts: {
+    call: (row, scope, client) =>
+      contacts.recordSmsSentToContacts([row.contactId], scope, client),
+    finds: () => undefined,
+    misses: undefined,
+    changes: (row) => row.contactId,
+  },
+  listActiveContactIds: {
+    prepare: (client) =>
+      client.insert(contact).values(
+        OWNERS.map(({ scope, rows }) => ({
+          ...scope,
+          email: `inactive-${rows.name}@example.com`,
+          emailHash: contacts.hashContactValue(`inactive-${rows.name}`),
+          status: "unsubscribed",
+        }))
+      ),
+    read: async (scope, client) => ({
+      all: ids(await contacts.listActiveContactIds(scope, 10, client)),
+      limited: (await contacts.listActiveContactIds(scope, 1, client)).length,
+    }),
+    returns: (own) => ({ all: bothContacts(own), limited: 1 }),
   },
 
   // contact-topics
@@ -1336,6 +1360,8 @@ const LOADED_ID =
   "the id comes from a message row of the organization, or from a scoped lookup in the same request, and it names one row whatever its tenant";
 const RETURNS_TENANT =
   "returns the row's tenant, so the caller can build the scope";
+const EXECUTION_STATE =
+  "changes or reads only an execution's own state; the worker checks the contact before a step runs";
 const NO_QUERY = "runs no query";
 
 const exempt: Record<string, string> = {
@@ -1349,6 +1375,7 @@ const exempt: Record<string, string> = {
 
   findContactWithTenant: RETURNS_TENANT,
   findBroadcastWithTenant: RETURNS_TENANT,
+  findWorkflowWithTenant: RETURNS_TENANT,
   findWorkflowBySlugAllTenants:
     "a slug is unique in the organization, so the caller has to see a tenant's row",
   sumInFlightBroadcastRecipients: "SES's sending limit is per AWS account",
@@ -1384,6 +1411,22 @@ const exempt: Record<string, string> = {
   failExecutionOfMessage:
     "the id comes from a message tag; the execution must belong to the message's contact, or be in the given scope when the message has none",
 
+  findExecutionAllTenants: EXECUTION_STATE,
+  hasCompletedExecutionSince: EXECUTION_STATE,
+  hasContactExecutionSince: EXECUTION_STATE,
+  countUnfinishedExecutions: EXECUTION_STATE,
+  countExecutionsByStatus: EXECUTION_STATE,
+  findLatestUnfinishedExecution: EXECUTION_STATE,
+  insertWorkflowExecution: EXECUTION_STATE,
+  claimExecutionForStep: EXECUTION_STATE,
+  claimWaitingExecution: EXECUTION_STATE,
+  updateExecutionFields: EXECUTION_STATE,
+  finishExecution: `${EXECUTION_STATE}. It knows no tenant, so it updates the workflow by its id and \`organizationId\` directly`,
+  claimStepExecution: EXECUTION_STATE,
+  updateStepExecution: EXECUTION_STATE,
+  completeWaitStep: EXECUTION_STATE,
+  findLatestCompletedStep: EXECUTION_STATE,
+
   hashContactValue: NO_QUERY,
   contactUniqueViolationField: NO_QUERY,
   isContactTopicConflict: NO_QUERY,
@@ -1417,7 +1460,7 @@ function changedRows(before: Map<string, string>, after: Map<string, string>) {
     (id) => after.get(id) !== before.get(id)
   );
   const added = [...after.keys()].filter((id) => !before.has(id));
-  return [...existing, ...added.map(() => "new row")];
+  return [...existing.sort(), ...added.map(() => "new row")];
 }
 
 class Rollback extends Error {}
@@ -1565,7 +1608,7 @@ describe("exported functions", () => {
   );
 });
 
-/** Takes an id that a loaded row names, and the organization of that row. */
+/** Takes an id that a loaded row or a job names, and the organization of that row. */
 type ByLoadedId = {
   prepare?: Prepare;
   call: (
@@ -1575,8 +1618,24 @@ type ByLoadedId = {
   ) => Promise<unknown>;
   finds: (row: Rows, owner: TenantScope) => unknown;
   misses: unknown;
-  changes?: (row: Rows) => string;
+  changes?: (row: Rows) => string[];
 };
+
+/** Makes each scope's failed execution a completed one. */
+const prepareCompleted: Prepare = (client) =>
+  client
+    .update(workflowExecution)
+    .set({ status: "completed", completedAt: new Date() })
+    .where(
+      and(
+        inArray(workflowExecution.organizationId, [org1, org2]),
+        eq(workflowExecution.status, "failed")
+      )
+    );
+
+const HOUR_MS = 60 * 60 * 1000;
+const hourAgo = () => new Date(Date.now() - HOUR_MS);
+const inAnHour = () => new Date(Date.now() + HOUR_MS);
 
 const byLoadedId: Record<string, ByLoadedId> = {
   lockContactEmailStatus: {
@@ -1599,7 +1658,7 @@ const byLoadedId: Record<string, ByLoadedId> = {
     },
     finds: () => [{ emailStatus: "bounced" }, null],
     misses: [null, null],
-    changes: (row) => row.contactId,
+    changes: (row) => [row.contactId],
   },
   clearContactSoftBounce: {
     prepare: prepareSoftBounced,
@@ -1612,7 +1671,7 @@ const byLoadedId: Record<string, ByLoadedId> = {
       ),
     finds: () => undefined,
     misses: undefined,
-    changes: (row) => row.contactId,
+    changes: (row) => [row.contactId],
   },
   updateContactEngagement: {
     call: (row, organizationId, tx) =>
@@ -1624,7 +1683,7 @@ const byLoadedId: Record<string, ByLoadedId> = {
       ),
     finds: () => undefined,
     misses: undefined,
-    changes: (row) => row.contactId,
+    changes: (row) => [row.contactId],
   },
   updateBroadcastCounters: {
     call: (row, organizationId, tx) =>
@@ -1636,7 +1695,159 @@ const byLoadedId: Record<string, ByLoadedId> = {
       ),
     finds: () => undefined,
     misses: undefined,
-    changes: (row) => row.scheduledId,
+    changes: (row) => [row.scheduledId],
+  },
+  findWorkflowWithTenant: {
+    call: async (row, organizationId, tx) => {
+      const found = await workflows.findWorkflowWithTenant(
+        row.workflowId,
+        organizationId,
+        tx
+      );
+      return found && [found.id, found.tenantId];
+    },
+    finds: (row, { tenantId }) => [row.workflowId, tenantId],
+    misses: null,
+  },
+  findExecutionAllTenants: {
+    call: async (row, organizationId, tx) =>
+      idOf(
+        await workflowExecutions.findExecutionAllTenants(
+          row.executionId,
+          organizationId,
+          tx
+        )
+      ),
+    finds: (row) => row.executionId,
+    misses: null,
+  },
+  hasCompletedExecutionSince: {
+    prepare: prepareCompleted,
+    call: async (row, organizationId, tx) => {
+      const has = (since: Date) =>
+        workflowExecutions.hasCompletedExecutionSince(
+          { workflowId: row.workflowId, contactId: row.suppressedId },
+          organizationId,
+          since,
+          tx
+        );
+      return [await has(hourAgo()), await has(inAnHour())];
+    },
+    finds: () => [true, false],
+    misses: [false, false],
+  },
+  hasContactExecutionSince: {
+    call: async (row, organizationId, tx) => {
+      const has = (since: Date) =>
+        workflowExecutions.hasContactExecutionSince(
+          row.suppressedId,
+          organizationId,
+          since,
+          tx
+        );
+      return [await has(hourAgo()), await has(inAnHour())];
+    },
+    finds: () => [true, false],
+    misses: [false, false],
+  },
+  // The fixture has one execution of each workflow under the other organization,
+  // which is all that organization may count.
+  countUnfinishedExecutions: {
+    call: (row, organizationId, tx) =>
+      workflowExecutions.countUnfinishedExecutions(
+        row.workflowId,
+        organizationId,
+        tx
+      ),
+    finds: () => 2,
+    misses: 1,
+  },
+  countExecutionsByStatus: {
+    call: async (row, organizationId, tx) => {
+      const counts = await workflowExecutions.countExecutionsByStatus(
+        row.workflowId,
+        organizationId,
+        tx
+      );
+      return Object.fromEntries(
+        counts.map(({ status, count }) => [status, count])
+      );
+    },
+    finds: () => ({ active: 1, failed: 1, waiting: 1 }),
+    misses: { waiting: 1 },
+  },
+  findLatestUnfinishedExecution: {
+    call: (row, organizationId, tx) =>
+      workflowExecutions.findLatestUnfinishedExecution(
+        { workflowId: row.workflowId, contactId: row.suppressedId },
+        organizationId,
+        tx
+      ),
+    finds: (row) => ({ id: row.activeExecutionId, currentStepId: STEP }),
+    misses: null,
+  },
+  // Each guarded update is also called on a row whose status it refuses.
+  claimExecutionForStep: {
+    call: async (row, organizationId, tx) => {
+      const claim = async (id: string) =>
+        idOf(
+          await workflowExecutions.claimExecutionForStep(
+            id,
+            organizationId,
+            "next-step",
+            tx
+          )
+        );
+      return [
+        await claim(row.failedExecutionId),
+        await claim(row.activeExecutionId),
+      ];
+    },
+    finds: (row) => [null, row.activeExecutionId],
+    misses: [null, null],
+    changes: (row) => [row.activeExecutionId],
+  },
+  claimWaitingExecution: {
+    call: async (row, organizationId, tx) => {
+      const claim = async (id: string) =>
+        idOf(
+          await workflowExecutions.claimWaitingExecution(id, organizationId, tx)
+        );
+      return [await claim(row.activeExecutionId), await claim(row.executionId)];
+    },
+    finds: (row) => [null, row.executionId],
+    misses: [null, null],
+    changes: (row) => [row.executionId],
+  },
+  updateExecutionFields: {
+    call: (row, organizationId, tx) =>
+      workflowExecutions.updateExecutionFields(
+        row.activeExecutionId,
+        organizationId,
+        { status: "paused" },
+        tx
+      ),
+    finds: () => undefined,
+    misses: undefined,
+    changes: (row) => [row.activeExecutionId],
+  },
+  finishExecution: {
+    call: async (row, organizationId, tx) => {
+      const finish = (id: string) =>
+        workflowExecutions.finishExecution(
+          id,
+          organizationId,
+          { status: "completed" },
+          tx
+        );
+      return [
+        await finish(row.failedExecutionId),
+        await finish(row.activeExecutionId),
+      ];
+    },
+    finds: (row) => [null, row.workflowId],
+    misses: [null, null],
+    changes: (row) => [row.activeExecutionId, row.workflowId],
   },
 };
 
@@ -1644,23 +1855,22 @@ describe("a function that takes the id of a loaded row", () => {
   it.each(Object.entries(byLoadedId))(
     "%s reaches the row in any tenant, and not with another organization",
     async (_name, { prepare, call, finds, misses, changes }) => {
+      const tables = [...TENANT_TABLES, "workflow_execution"];
       const actual: Record<string, unknown> = {};
       const expected: Record<string, unknown> = {};
       for (const { label, scope, rows } of OWNERS) {
-        const before = prepare ?? (await readAllRows(db, TENANT_TABLES));
+        const before = prepare ?? (await readAllRows(db, tables));
         const other = scope.organizationId === org1 ? org2 : org1;
         actual[label] = {
-          right: await runWrite(TENANT_TABLES, before, (tx) =>
+          right: await runWrite(tables, before, (tx) =>
             call(rows, scope.organizationId, tx)
           ),
-          other: await runWrite(TENANT_TABLES, before, (tx) =>
-            call(rows, other, tx)
-          ),
+          other: await runWrite(tables, before, (tx) => call(rows, other, tx)),
         };
         expected[label] = {
           right: {
             result: finds(rows, scope),
-            changed: changes ? [changes(rows)] : [],
+            changed: changes?.(rows).sort() ?? [],
           },
           other: { result: misses, changed: [] },
         };
@@ -1695,6 +1905,50 @@ describe("a function that takes the id of a loaded row", () => {
       };
     }
     expect(actual).toEqual(expected);
+  });
+});
+
+describe("findLatestCompletedStep", () => {
+  const [own, a] = OWNERS as [Owner, Owner, Owner, Owner];
+
+  const latest = (stepIdPattern?: string) =>
+    rolledBack(async (tx) => {
+      const at = (minute: number) => new Date(Date.UTC(2026, 0, 1, 12, minute));
+      const step = (stepId: string, minute: number, overrides = {}) => ({
+        executionId: own.rows.executionId,
+        stepId,
+        stepType: "send_email" as const,
+        status: "completed" as const,
+        idempotencyKey: `${suffix}-${stepId}`,
+        completedAt: at(minute),
+        ...overrides,
+      });
+      await tx.insert(workflowStepExecution).values([
+        // Not in the order they completed.
+        step("cart-send-1", 2),
+        step("cart-send-0", 1),
+        step("winback-send-0", 3),
+        step("cart-send-2", 4, { status: "executing" }),
+        step("cart-send-3", 5, { stepType: "send_sms" }),
+        step("cart-send-4", 6, { executionId: a.rows.executionId }),
+      ]);
+      const found = await workflowExecutions.findLatestCompletedStep(
+        own.rows.executionId,
+        "send_email",
+        stepIdPattern,
+        tx
+      );
+      return found?.stepId ?? null;
+    });
+
+  it("returns the last completed step of the cascade group", async () => {
+    expect(await latest("cart-send-%")).toBe("cart-send-1");
+    expect(await latest("winback-send-%")).toBe("winback-send-0");
+    expect(await latest("another-send-%")).toBeNull();
+  });
+
+  it("returns the last completed step of any group without a pattern", async () => {
+    expect(await latest()).toBe("winback-send-0");
   });
 });
 

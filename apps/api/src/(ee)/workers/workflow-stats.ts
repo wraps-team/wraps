@@ -1,5 +1,8 @@
-import { db, eq, workflow, workflowExecution } from "@wraps/db";
-import { and, sql } from "drizzle-orm";
+import {
+  countExecutionsByStatus,
+  findWorkflowWithTenant,
+  updateWorkflowFields,
+} from "@wraps/db";
 
 export type ReconcileResult = {
   workflowId: string;
@@ -26,36 +29,13 @@ export async function reconcileWorkflowStats(
   options?: { fix?: boolean }
 ): Promise<ReconcileResult> {
   // Load current denormalized stats
-  const [wf] = await db
-    .select({
-      id: workflow.id,
-      totalExecutions: workflow.totalExecutions,
-      activeExecutions: workflow.activeExecutions,
-      completedExecutions: workflow.completedExecutions,
-      failedExecutions: workflow.failedExecutions,
-    })
-    .from(workflow)
-    .where(
-      and(
-        eq(workflow.id, workflowId),
-        eq(workflow.organizationId, organizationId)
-      )
-    );
+  const wf = await findWorkflowWithTenant(workflowId, organizationId);
+  if (!wf) {
+    throw new Error(`Workflow ${workflowId} not found`);
+  }
 
   // Count actual executions grouped by status
-  const counts = await db
-    .select({
-      status: workflowExecution.status,
-      count: sql<number>`count(*)::int`,
-    })
-    .from(workflowExecution)
-    .where(
-      and(
-        eq(workflowExecution.workflowId, workflowId),
-        eq(workflowExecution.organizationId, organizationId)
-      )
-    )
-    .groupBy(workflowExecution.status);
+  const counts = await countExecutionsByStatus(workflowId, organizationId);
 
   // Compute actual totals
   let totalExecutions = 0;
@@ -96,20 +76,11 @@ export async function reconcileWorkflowStats(
     before.failedExecutions !== actual.failedExecutions;
 
   if (drifted && options?.fix) {
-    await db
-      .update(workflow)
-      .set({
-        totalExecutions: actual.totalExecutions,
-        activeExecutions: actual.activeExecutions,
-        completedExecutions: actual.completedExecutions,
-        failedExecutions: actual.failedExecutions,
-      })
-      .where(
-        and(
-          eq(workflow.id, workflowId),
-          eq(workflow.organizationId, organizationId)
-        )
-      );
+    await updateWorkflowFields(
+      workflowId,
+      { organizationId, tenantId: wf.tenantId },
+      actual
+    );
   }
 
   return { workflowId, before, actual, drifted };

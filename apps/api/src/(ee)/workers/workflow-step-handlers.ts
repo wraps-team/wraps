@@ -14,26 +14,32 @@ import { SESv2Client, SendEmailCommand } from "@aws-sdk/client-sesv2";
 import {
   awsAccount,
   CASCADE_ENGAGEMENT_FIELD,
-  contact,
+  type ContactRecord,
   contactTopic,
   db,
   eq,
+  findLatestCompletedStep,
+  findTopic,
+  findWorkflow,
+  findWorkflowWithTenant,
   isEmailSendable,
   maySesTemplateBeUpdated,
   messageSend,
   organization,
   organizationExtension,
   type PreferredChannel,
+  recordEmailSentToContacts,
   recordSesTemplateCreated,
+  recordSmsSentToContacts,
+  type TenantScope,
   template,
-  topic,
+  updateContactFields,
+  updateExecutionFields,
   type WorkflowDefinitionSnapshot,
+  type WorkflowExecution,
   type WorkflowStep,
   type WorkflowStepConfig,
   type WorkflowTransition,
-  workflow,
-  workflowExecution,
-  workflowStepExecution,
 } from "@wraps/db";
 import {
   generateSESTemplateName,
@@ -50,7 +56,7 @@ import {
 } from "@wraps/template-render";
 import { markPublished } from "@wraps/template-store/publish";
 import { resolveApiBaseUrl } from "@wraps/unsubscribe-token";
-import { and, inArray, isNull, sql } from "drizzle-orm";
+import { and, isNull, sql } from "drizzle-orm";
 import { trackFirstEmailSent } from "../../lib/activation-tracking";
 import { awsDefaults } from "../../lib/aws-defaults";
 import { log } from "../../lib/logger";
@@ -141,8 +147,8 @@ function requiredVariablesSkip(
 
 export async function handleSendEmail(
   config: Extract<WorkflowStepConfig, { type: "send_email" }>,
-  execution: typeof workflowExecution.$inferSelect,
-  contactRecord: typeof contact.$inferSelect,
+  execution: WorkflowExecution,
+  contactRecord: ContactRecord,
   organizationId: string,
   stepId: string
 ): Promise<{ action: "next"; data: Record<string, unknown> }> {
@@ -182,22 +188,13 @@ export async function handleSendEmail(
     };
   }
 
-  // Get the workflow to find the AWS account and sender defaults (scoped by org)
-  const [wf] = await db
-    .select({
-      awsAccountId: workflow.awsAccountId,
-      defaultFrom: workflow.defaultFrom,
-      defaultFromName: workflow.defaultFromName,
-      defaultReplyTo: workflow.defaultReplyTo,
-    })
-    .from(workflow)
-    .where(
-      and(
-        eq(workflow.id, execution.workflowId),
-        eq(workflow.organizationId, organizationId)
-      )
-    )
-    .limit(1);
+  // Get the workflow to find the AWS account and sender defaults.
+  // A workflow of another tenant than the contact's is not found: nothing is sent.
+  const scope: TenantScope = {
+    organizationId,
+    tenantId: contactRecord.tenantId,
+  };
+  const wf = await findWorkflow(execution.workflowId, scope);
 
   if (!wf?.awsAccountId) {
     log.warn("Workflow: no AWS account configured", {
@@ -875,18 +872,7 @@ export async function handleSendEmail(
   });
 
   // Update contact email metrics
-  await db
-    .update(contact)
-    .set({
-      lastEmailSentAt: new Date(),
-      emailsSent: sql`COALESCE(${contact.emailsSent}, 0) + 1`,
-    })
-    .where(
-      and(
-        eq(contact.id, contactRecord.id),
-        eq(contact.organizationId, organizationId)
-      )
-    );
+  await recordEmailSentToContacts([contactRecord.id], scope);
 
   return {
     action: "next",
@@ -1007,8 +993,8 @@ async function autoPublishTemplate(
 
 export async function handleSendSms(
   config: Extract<WorkflowStepConfig, { type: "send_sms" }>,
-  execution: typeof workflowExecution.$inferSelect,
-  contactRecord: typeof contact.$inferSelect,
+  execution: WorkflowExecution,
+  contactRecord: ContactRecord,
   organizationId: string
 ): Promise<{ action: "next"; data: Record<string, unknown> }> {
   // Get the contact's phone number
@@ -1043,20 +1029,13 @@ export async function handleSendSms(
     };
   }
 
-  // Get the workflow to find the AWS account and sender defaults (scoped by org)
-  const [wf] = await db
-    .select({
-      awsAccountId: workflow.awsAccountId,
-      defaultSenderId: workflow.defaultSenderId,
-    })
-    .from(workflow)
-    .where(
-      and(
-        eq(workflow.id, execution.workflowId),
-        eq(workflow.organizationId, organizationId)
-      )
-    )
-    .limit(1);
+  // Get the workflow to find the AWS account and sender defaults.
+  // A workflow of another tenant than the contact's is not found: nothing is sent.
+  const scope: TenantScope = {
+    organizationId,
+    tenantId: contactRecord.tenantId,
+  };
+  const wf = await findWorkflow(execution.workflowId, scope);
 
   if (!wf?.awsAccountId) {
     log.warn("Workflow: no AWS account configured for SMS", {
@@ -1221,18 +1200,7 @@ export async function handleSendSms(
   }
 
   // Update contact SMS metrics
-  await db
-    .update(contact)
-    .set({
-      lastSmsSentAt: new Date(),
-      smsSent: sql`COALESCE(${contact.smsSent}, 0) + 1`,
-    })
-    .where(
-      and(
-        eq(contact.id, contactRecord.id),
-        eq(contact.organizationId, organizationId)
-      )
-    );
+  await recordSmsSentToContacts([contactRecord.id], scope);
 
   return {
     action: "next",
@@ -1251,7 +1219,7 @@ export async function handleSendSms(
 
 export async function handleDelay(
   config: Extract<WorkflowStepConfig, { type: "delay" }>,
-  execution: typeof workflowExecution.$inferSelect,
+  execution: WorkflowExecution,
   stepId: string,
   organizationId: string,
   completeExecution: (executionId: string) => Promise<void>
@@ -1281,16 +1249,10 @@ export async function handleDelay(
   if (snapshot) {
     transitions = snapshot.transitions;
   } else {
-    const [wf] = await db
-      .select()
-      .from(workflow)
-      .where(
-        and(
-          eq(workflow.id, execution.workflowId),
-          eq(workflow.organizationId, organizationId)
-        )
-      )
-      .limit(1);
+    const wf = await findWorkflowWithTenant(
+      execution.workflowId,
+      organizationId
+    );
     transitions = wf?.transitions as WorkflowTransition[] | undefined;
   }
 
@@ -1311,20 +1273,12 @@ export async function handleDelay(
   });
 
   // Update execution status
-  await db
-    .update(workflowExecution)
-    .set({
-      status: "paused",
-      nextStepScheduledAt: new Date(Date.now() + delaySeconds * 1000),
-      delaySchedulerName: schedulerName,
-      updatedAt: new Date(),
-    })
-    .where(
-      and(
-        eq(workflowExecution.id, execution.id),
-        eq(workflowExecution.organizationId, organizationId)
-      )
-    );
+  await updateExecutionFields(execution.id, organizationId, {
+    status: "paused",
+    nextStepScheduledAt: new Date(Date.now() + delaySeconds * 1000),
+    delaySchedulerName: schedulerName,
+    updatedAt: new Date(),
+  });
 
   return { action: "wait" };
 }
@@ -1335,8 +1289,8 @@ export async function handleDelay(
 
 export async function handleCondition(
   config: Extract<WorkflowStepConfig, { type: "condition" }>,
-  contactRecord: typeof contact.$inferSelect,
-  execution: typeof workflowExecution.$inferSelect,
+  contactRecord: ContactRecord,
+  execution: WorkflowExecution,
   step: WorkflowStep
 ): Promise<{ action: "next"; branch: "yes" | "no" }> {
   // Handle engagement.status — used by cascade condition steps to check
@@ -1349,27 +1303,15 @@ export async function handleCondition(
     // Cascade step IDs follow the pattern: ${cascadeGroupId}-cond-${i},
     // and wait steps are: ${cascadeGroupId}-wait-${i}.
     const cascadeGroupId = step.cascadeGroupId;
-    const waitStepFilter = cascadeGroupId
-      ? sql`${workflowStepExecution.stepId} LIKE ${`${cascadeGroupId}-wait-%`}`
-      : undefined;
-
-    const previousWaitStep = await db
-      .select({ branch: workflowStepExecution.branch })
-      .from(workflowStepExecution)
-      .where(
-        and(
-          eq(workflowStepExecution.executionId, execution.id),
-          eq(workflowStepExecution.stepType, "wait_for_email_engagement"),
-          eq(workflowStepExecution.status, "completed"),
-          waitStepFilter
-        )
-      )
-      .orderBy(sql`${workflowStepExecution.completedAt} DESC`)
-      .limit(1);
+    const previousWaitStep = await findLatestCompletedStep(
+      execution.id,
+      "wait_for_email_engagement",
+      cascadeGroupId ? `${cascadeGroupId}-wait-%` : undefined
+    );
 
     const engaged =
-      previousWaitStep[0]?.branch === "opened" ||
-      previousWaitStep[0]?.branch === "clicked";
+      previousWaitStep?.branch === "opened" ||
+      previousWaitStep?.branch === "clicked";
 
     // The cascade expansion uses operator "equals" / value "true",
     // so "true" === "true" when engaged, "false" !== "true" when not.
@@ -1431,13 +1373,18 @@ export async function handleCondition(
 
 export async function handleUpdateContact(
   config: Extract<WorkflowStepConfig, { type: "update_contact" }>,
-  contactRecord: typeof contact.$inferSelect
+  contactRecord: ContactRecord
 ): Promise<{ action: "next"; data: Record<string, unknown> }> {
   const updates = config.updates || [];
   const currentProperties =
     (contactRecord.properties as Record<string, unknown>) || {};
   const newProperties = { ...currentProperties };
-  const directUpdates: Partial<typeof contact.$inferInsert> = {};
+  const directUpdates: Partial<
+    Pick<
+      ContactRecord,
+      "preferredChannel" | "firstName" | "lastName" | "company" | "jobTitle"
+    >
+  > = {};
 
   for (const update of updates) {
     const isFirstClass = FIRST_CLASS_CONTACT_FIELDS.has(update.field);
@@ -1516,19 +1463,18 @@ export async function handleUpdateContact(
     }
   }
 
-  await db
-    .update(contact)
-    .set({
+  await updateContactFields(
+    contactRecord.id,
+    {
+      organizationId: contactRecord.organizationId,
+      tenantId: contactRecord.tenantId,
+    },
+    {
       ...directUpdates,
       properties: newProperties,
       updatedAt: new Date(),
-    })
-    .where(
-      and(
-        eq(contact.id, contactRecord.id),
-        eq(contact.organizationId, contactRecord.organizationId)
-      )
-    );
+    }
+  );
 
   return {
     action: "next",
@@ -1566,8 +1512,8 @@ export function sanitizeWebhookHeaders(
 
 export async function handleWebhook(
   config: Extract<WorkflowStepConfig, { type: "webhook" }>,
-  contactRecord: typeof contact.$inferSelect,
-  execution: typeof workflowExecution.$inferSelect
+  contactRecord: ContactRecord,
+  execution: WorkflowExecution
 ): Promise<{ action: "next"; data: Record<string, unknown> }> {
   try {
     await validateWebhookUrl(config.url);
@@ -1663,7 +1609,7 @@ export async function handleWebhook(
 
 export async function handleWaitForEvent(
   config: Extract<WorkflowStepConfig, { type: "wait_for_event" }>,
-  execution: typeof workflowExecution.$inferSelect,
+  execution: WorkflowExecution,
   stepId: string,
   organizationId: string
 ): Promise<{ action: "wait" }> {
@@ -1679,21 +1625,13 @@ export async function handleWaitForEvent(
   });
 
   // Update execution to waiting state
-  await db
-    .update(workflowExecution)
-    .set({
-      status: "waiting",
-      waitingForEvent: config.eventName,
-      waitTimeoutAt: timeoutAt,
-      waitTimeoutSchedulerName: schedulerName,
-      updatedAt: new Date(),
-    })
-    .where(
-      and(
-        eq(workflowExecution.id, execution.id),
-        eq(workflowExecution.organizationId, organizationId)
-      )
-    );
+  await updateExecutionFields(execution.id, organizationId, {
+    status: "waiting",
+    waitingForEvent: config.eventName,
+    waitTimeoutAt: timeoutAt,
+    waitTimeoutSchedulerName: schedulerName,
+    updatedAt: new Date(),
+  });
 
   return { action: "wait" };
 }
@@ -1704,7 +1642,7 @@ export async function handleWaitForEvent(
 
 export async function handleWaitForEmailEngagement(
   config: Extract<WorkflowStepConfig, { type: "wait_for_email_engagement" }>,
-  execution: typeof workflowExecution.$inferSelect,
+  execution: WorkflowExecution,
   step: WorkflowStep,
   organizationId: string
 ): Promise<{ action: "wait" }> {
@@ -1713,26 +1651,13 @@ export async function handleWaitForEmailEngagement(
 
   // Scope to cascade group if applicable, so we match the correct email
   const cascadeGroupId = step.cascadeGroupId;
-  const sendStepFilter = cascadeGroupId
-    ? sql`${workflowStepExecution.stepId} LIKE ${`${cascadeGroupId}-send-%`}`
-    : undefined;
 
   // Find the previous send_email step execution to get the message ID
-  const previousStepExecs = await db
-    .select()
-    .from(workflowStepExecution)
-    .where(
-      and(
-        eq(workflowStepExecution.executionId, execution.id),
-        eq(workflowStepExecution.stepType, "send_email"),
-        eq(workflowStepExecution.status, "completed"),
-        sendStepFilter
-      )
-    )
-    .orderBy(sql`${workflowStepExecution.completedAt} DESC`)
-    .limit(1);
-
-  const lastEmailStep = previousStepExecs[0];
+  const lastEmailStep = await findLatestCompletedStep(
+    execution.id,
+    "send_email",
+    cascadeGroupId ? `${cascadeGroupId}-send-%` : undefined
+  );
   const messageId = lastEmailStep?.result
     ? (lastEmailStep.result as Record<string, unknown>).messageId
     : undefined;
@@ -1747,21 +1672,13 @@ export async function handleWaitForEmailEngagement(
 
   // Update execution to waiting state
   // We use 'email_engagement' as a special event name prefix
-  await db
-    .update(workflowExecution)
-    .set({
-      status: "waiting",
-      waitingForEvent: `email_engagement:${messageId || "unknown"}`,
-      waitTimeoutAt: timeoutAt,
-      waitTimeoutSchedulerName: schedulerName,
-      updatedAt: new Date(),
-    })
-    .where(
-      and(
-        eq(workflowExecution.id, execution.id),
-        eq(workflowExecution.organizationId, organizationId)
-      )
-    );
+  await updateExecutionFields(execution.id, organizationId, {
+    status: "waiting",
+    waitingForEvent: `email_engagement:${messageId || "unknown"}`,
+    waitTimeoutAt: timeoutAt,
+    waitTimeoutSchedulerName: schedulerName,
+    updatedAt: new Date(),
+  });
 
   return { action: "wait" };
 }
@@ -1772,20 +1689,14 @@ export async function handleWaitForEmailEngagement(
 
 export async function handleSubscribeTopic(
   config: Extract<WorkflowStepConfig, { type: "subscribe_topic" }>,
-  contactRecord: typeof contact.$inferSelect,
+  contactRecord: ContactRecord,
   organizationId: string
 ): Promise<{ action: "next"; data: Record<string, unknown> }> {
-  const [ownTopic] = await db
-    .select({ id: topic.id })
-    .from(topic)
-    .where(
-      and(
-        eq(topic.id, config.topicId),
-        eq(topic.organizationId, organizationId)
-      )
-    )
-    .limit(1);
-  if (!ownTopic) {
+  const topicOfContact = await findTopic(config.topicId, {
+    organizationId,
+    tenantId: contactRecord.tenantId,
+  });
+  if (!topicOfContact) {
     throw new Error(`Topic ${config.topicId} not found`);
   }
 
@@ -1818,29 +1729,29 @@ export async function handleSubscribeTopic(
 
 export async function handleUnsubscribeTopic(
   config: Extract<WorkflowStepConfig, { type: "unsubscribe_topic" }>,
-  contactRecord: typeof contact.$inferSelect,
+  contactRecord: ContactRecord,
   organizationId: string
 ): Promise<{ action: "next"; data: Record<string, unknown> }> {
-  // A topic outside the org matches nothing, the same as a deleted topic.
-  await db
-    .update(contactTopic)
-    .set({
-      status: "unsubscribed",
-      unsubscribedAt: new Date(),
-    })
-    .where(
-      and(
-        eq(contactTopic.contactId, contactRecord.id),
-        eq(contactTopic.topicId, config.topicId),
-        inArray(
-          contactTopic.topicId,
-          db
-            .select({ id: topic.id })
-            .from(topic)
-            .where(eq(topic.organizationId, organizationId))
+  // A topic outside the contact's scope changes nothing, like a deleted topic.
+  const topicOfContact = await findTopic(config.topicId, {
+    organizationId,
+    tenantId: contactRecord.tenantId,
+  });
+  if (topicOfContact) {
+    // biome-ignore lint/plugin: the worker found the contact in the organization, and the topic was found in the contact's scope above.
+    await db
+      .update(contactTopic)
+      .set({
+        status: "unsubscribed",
+        unsubscribedAt: new Date(),
+      })
+      .where(
+        and(
+          eq(contactTopic.contactId, contactRecord.id),
+          eq(contactTopic.topicId, topicOfContact.id)
         )
-      )
-    );
+      );
+  }
 
   return {
     action: "next",

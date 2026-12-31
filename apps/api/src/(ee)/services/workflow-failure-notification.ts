@@ -9,8 +9,13 @@
  */
 
 import { captureException } from "@sentry/aws-serverless";
-import { db, hasRecentNotification, organization, workflow } from "@wraps/db";
-import { and, eq } from "drizzle-orm";
+import {
+  db,
+  findWorkflowWithTenant,
+  hasRecentNotification,
+  organization,
+} from "@wraps/db";
+import { eq } from "drizzle-orm";
 import { log } from "../../lib/logger";
 
 export const WORKFLOW_FAILURE_NOTIFICATION_TYPE = "workflow.execution_failed";
@@ -33,16 +38,10 @@ export async function notifyWorkflowExecutionFailed(params: {
       return false;
     }
 
-    const [wf] = await db
-      .select({ name: workflow.name })
-      .from(workflow)
-      .where(
-        and(
-          eq(workflow.id, params.workflowId),
-          eq(workflow.organizationId, params.organizationId)
-        )
-      )
-      .limit(1);
+    const wf = await findWorkflowWithTenant(
+      params.workflowId,
+      params.organizationId
+    );
     const [org] = await db
       .select({ slug: organization.slug })
       .from(organization)
