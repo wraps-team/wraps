@@ -1,5 +1,7 @@
-import { and, eq, workflow } from "@wraps/db";
-import { count, inArray } from "drizzle-orm";
+import {
+  countWorkflowsAllTenants,
+  listExistingSlugsAllTenants,
+} from "@wraps/db";
 import { isPlanId, type PlanId } from "../../lib/plan-ids";
 import { isSelfHosted } from "./license";
 
@@ -58,27 +60,16 @@ export async function checkWorkflowPushLimit(
   }
 
   const slugs = [...new Set(params.slugs)];
-  // All tenants: a slug is unique in the whole organization, so one that a
-  // tenant's workflow uses is not a new workflow.
-  const existing = slugs.length
-    ? await database
-        .select({ slug: workflow.slug })
-        .from(workflow)
-        .where(
-          and(
-            eq(workflow.organizationId, params.organizationId),
-            inArray(workflow.slug, slugs)
-          )
-        )
-    : [];
+  const existing = await listExistingSlugsAllTenants(
+    params.organizationId,
+    slugs,
+    database
+  );
   const newCount = slugs.length - existing.length;
-
-  // All tenants: the plan limit counts every workflow of the organization.
-  const [row] = await database
-    .select({ count: count() })
-    .from(workflow)
-    .where(eq(workflow.organizationId, params.organizationId));
-  const current = row?.count ?? 0;
+  const current = await countWorkflowsAllTenants(
+    params.organizationId,
+    database
+  );
 
   if (!exceedsWorkflowLimit({ limit, current, newCount })) {
     return { allowed: true };

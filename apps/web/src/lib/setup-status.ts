@@ -2,10 +2,10 @@ import {
   awsAccount,
   batchSend,
   countContactsAllTenants,
+  countWorkflowsAllTenants,
   db,
   messageSend,
   template,
-  workflow,
 } from "@wraps/db";
 import { and, count, eq, isNotNull, ne } from "drizzle-orm";
 import { cache } from "react";
@@ -277,11 +277,7 @@ async function checkHasBroadcasts(organizationId: string): Promise<boolean> {
 
 /** Check if organization has any workflows */
 async function checkHasWorkflows(organizationId: string): Promise<boolean> {
-  const [result] = await db
-    .select({ count: count() })
-    .from(workflow)
-    .where(eq(workflow.organizationId, organizationId));
-  return (result?.count ?? 0) > 0;
+  return (await countWorkflowsAllTenants(organizationId)) > 0;
 }
 
 export async function getSetupStatus(organizationId: string): Promise<{

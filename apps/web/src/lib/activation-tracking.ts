@@ -4,11 +4,11 @@ import {
   batchSend,
   claimFirstEmailMilestone,
   countContactsAllTenants,
+  countWorkflowsAllTenants,
   db,
   invitation,
   organizationExtension,
   template,
-  workflow,
 } from "@wraps/db";
 import { member, user } from "@wraps/db/schema/auth";
 import { createPlatformClient } from "@wraps.dev/client";
@@ -249,14 +249,6 @@ async function countApiKeys(organizationId: string): Promise<number> {
     .select({ count: count() })
     .from(apiKey)
     .where(eq(apiKey.organizationId, organizationId));
-  return r?.count ?? 0;
-}
-
-async function countWorkflows(organizationId: string): Promise<number> {
-  const [r] = await db
-    .select({ count: count() })
-    .from(workflow)
-    .where(eq(workflow.organizationId, organizationId));
   return r?.count ?? 0;
 }
 
@@ -525,7 +517,7 @@ export async function trackWorkflowCreated(
   properties: Record<string, unknown> = {}
 ) {
   try {
-    const existing = await countWorkflows(organizationId);
+    const existing = await countWorkflowsAllTenants(organizationId);
     const props = { organization_id: organizationId, ...properties };
     capture(userId, "workflow_created", props);
     await emit(userId, "workflow.created", props);

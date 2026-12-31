@@ -14,9 +14,11 @@ import {
   SchedulerClient,
   UpdateScheduleCommand,
 } from "@aws-sdk/client-scheduler";
-import { db, eq, type TriggerConfig, workflow } from "@wraps/db";
+import {
+  listEnabledScheduleWorkflowsAllTenants,
+  type TriggerConfig,
+} from "@wraps/db";
 import { Cron } from "croner";
-import { and, lt, sql } from "drizzle-orm";
 
 import { awsDefaults } from "../../lib/aws-defaults";
 import { log } from "../../lib/logger";
@@ -466,23 +468,7 @@ export async function reconcileScheduleChains(): Promise<{
     );
   }
 
-  // All tenants: it repairs the schedules of every organization.
-  // biome-ignore lint/plugin: privileged system Lambda; reconciles EventBridge schedules for all orgs' scheduled workflows by design.
-  const workflows = await db
-    .select({
-      id: workflow.id,
-      organizationId: workflow.organizationId,
-      triggerConfig: workflow.triggerConfig,
-    })
-    .from(workflow)
-    .where(
-      and(
-        eq(workflow.status, "enabled"),
-        eq(workflow.triggerType, "schedule"),
-        // Skip recently-updated workflows to avoid racing with in-flight enable/disable operations
-        lt(workflow.updatedAt, sql`NOW() - INTERVAL '5 minutes'`)
-      )
-    );
+  const workflows = await listEnabledScheduleWorkflowsAllTenants();
 
   let repaired = 0;
   let errors = 0;

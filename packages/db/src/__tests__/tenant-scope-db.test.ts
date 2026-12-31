@@ -3,7 +3,7 @@
  * scopes here, or listed as exempt with a reason.
  */
 import { and, eq, inArray, sql } from "drizzle-orm";
-import { PgDialect } from "drizzle-orm/pg-core";
+import { PgDialect, type PgInsertValue } from "drizzle-orm/pg-core";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { type DbOrTx, db } from "../index";
 import * as broadcasts from "../repositories/broadcasts";
@@ -1747,6 +1747,8 @@ const MESSAGE_LOG =
   "reads `message_send` by organization, not a tenant's table";
 const PLAN_LIMIT =
   "the plan limit counts every row of the organization, and onboarding asks whether the organization has any";
+const TEMPLATE_USE =
+  "a template belongs to the organization, so a tenant's broadcast or workflow counts as use";
 const NO_QUERY = "runs no query";
 
 const exempt: Record<string, string> = {
@@ -1797,6 +1799,12 @@ const exempt: Record<string, string> = {
     "the id comes from a message tag; the execution must belong to the message's contact, or be in the given scope when the message has none",
 
   countContactsAllTenants: PLAN_LIMIT,
+  countWorkflowsAllTenants: PLAN_LIMIT,
+  listExistingSlugsAllTenants:
+    "a slug is unique in the organization, so a tenant's workflow with that slug isn't a new one",
+  listWorkflowStepsAllTenants: TEMPLATE_USE,
+  listEnabledScheduleWorkflowsAllTenants:
+    "it repairs the schedules of every organization",
 
   findExecutionAllTenants: EXECUTION_STATE,
   hasCompletedExecutionSince: EXECUTION_STATE,
@@ -2307,11 +2315,52 @@ type OfOrganization = {
   returns: (owners: Owner[]) => unknown;
 };
 
+/** Gives each scope's workflow its name as its slug. */
+const prepareSlugs: Prepare = (client) =>
+  client
+    .update(workflow)
+    .set({ slug: sql`${workflow.name}` })
+    .where(inArray(workflow.organizationId, [org1, org2]));
+
 const ofOrganization: Record<string, OfOrganization> = {
   // The fixture has two contacts per scope.
   countContactsAllTenants: {
     call: contacts.countContactsAllTenants,
     returns: (owners) => 2 * owners.length,
+  },
+  countWorkflowsAllTenants: {
+    call: workflows.countWorkflowsAllTenants,
+    returns: (owners) => owners.length,
+  },
+  listExistingSlugsAllTenants: {
+    prepare: prepareSlugs,
+    call: async (organizationId, client) => {
+      const list = async (slugs: string[]) => {
+        const rows = await workflows.listExistingSlugsAllTenants(
+          organizationId,
+          slugs,
+          client
+        );
+        return rows.map(({ slug }) => slug).sort();
+      };
+      return [
+        await list(["another", ...OWNERS.map(({ rows }) => rows.name)]),
+        await list(["another"]),
+        await list([]),
+      ];
+    },
+    returns: (owners) => [owners.map(({ rows }) => rows.name).sort(), [], []],
+  },
+  listWorkflowStepsAllTenants: {
+    call: async (organizationId, client) => {
+      const rows = await workflows.listWorkflowStepsAllTenants(
+        organizationId,
+        client
+      );
+      return rows.map(({ id, name, steps }) => [id, name, steps]).sort();
+    },
+    returns: (owners) =>
+      owners.map(({ rows }) => [rows.workflowId, rows.name, []]).sort(),
   },
 };
 
@@ -2332,6 +2381,86 @@ describe("a function that answers for the whole organization", () => {
         );
       }
       expect(actual).toEqual(expected);
+    }
+  );
+});
+
+/** On the clock of the transaction, which is the one a job compares with. */
+const minutesAgo = (minutes: number) =>
+  sql`now() - make_interval(mins => ${minutes})`;
+
+/**
+ * A job over every organization. Its rows exist only in a transaction that is
+ * rolled back, so no job in another test file picks them up.
+ */
+type Job = {
+  /** Inserts rows of one owner. `id` names a row by its kind. */
+  insert: (
+    owner: Owner,
+    id: (kind: string) => string,
+    tx: Transaction
+  ) => Promise<unknown>;
+  /** Without `limit`, the function has none. */
+  list: (tx: Transaction, limit: number) => Promise<{ id: string }[]>;
+  limited: boolean;
+  /** The kinds of row that the job picks up, whoever owns them. */
+  finds: string[];
+};
+
+const jobs: Record<string, Job> = {
+  listEnabledScheduleWorkflowsAllTenants: {
+    insert: ({ scope }, id, tx) => {
+      const row = (
+        kind: string,
+        overrides: Partial<PgInsertValue<typeof workflow>> = {}
+      ) => ({
+        ...scope,
+        id: id(kind),
+        name: kind,
+        status: "enabled" as const,
+        triggerType: "schedule" as const,
+        updatedAt: minutesAgo(6),
+        ...overrides,
+      });
+      return tx
+        .insert(workflow)
+        .values([
+          row("due"),
+          row("just changed", { updatedAt: minutesAgo(4) }),
+          row("paused", { status: "paused" }),
+          row("event", { triggerType: "event" }),
+        ]);
+    },
+    list: (tx) => workflows.listEnabledScheduleWorkflowsAllTenants(tx),
+    limited: false,
+    finds: ["due"],
+  },
+};
+
+describe("a job over every organization", () => {
+  it.each(Object.entries(jobs))(
+    "%s finds the rows of every organization and tenant",
+    async (_name, { insert, list, limited, finds }) => {
+      const prefix = `job-${suffix}`;
+      const idFor = (owner: Owner) => (kind: string) =>
+        `${prefix}-${owner.label}-${kind}`;
+
+      const found = await rolledBack(async (tx) => {
+        for (const owner of OWNERS) {
+          await insert(owner, idFor(owner), tx);
+        }
+        // Other rows in the database may be due too, so look only at these.
+        const rows = await list(tx, 10_000);
+        return {
+          ids: ids(rows).filter((id) => id.startsWith(prefix)),
+          limited: limited ? (await list(tx, 1)).length : undefined,
+        };
+      });
+
+      expect(found).toEqual({
+        ids: OWNERS.flatMap((owner) => finds.map(idFor(owner))).sort(),
+        limited: limited ? 1 : undefined,
+      });
     }
   );
 });

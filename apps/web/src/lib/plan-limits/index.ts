@@ -14,11 +14,11 @@ import { createPublicKey, verify } from "node:crypto";
 import {
   awsAccount,
   countContactsAllTenants,
+  countWorkflowsAllTenants,
   db,
   eq,
   member,
   subscription,
-  workflow,
 } from "@wraps/db";
 import { count } from "drizzle-orm";
 import {
@@ -242,12 +242,7 @@ export async function checkWorkflowLimit(
   const planId = await getOrganizationPlan(organizationId);
   const plan = PLANS[planId];
 
-  const [row] = await db
-    .select({ count: count() })
-    .from(workflow)
-    .where(eq(workflow.organizationId, organizationId));
-
-  const current = row?.count ?? 0;
+  const current = await countWorkflowsAllTenants(organizationId);
   const limit = isSelfHosted() ? -1 : plan.maxWorkflows;
   const allowed = limit === -1 || current < limit;
 

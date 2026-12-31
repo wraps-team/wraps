@@ -1,6 +1,12 @@
 import { auth } from "@wraps/auth";
 import type { WorkflowStep } from "@wraps/db";
-import { auditLog, batchSend, db, template, workflow } from "@wraps/db";
+import {
+  auditLog,
+  batchSend,
+  db,
+  listWorkflowStepsAllTenants,
+  template,
+} from "@wraps/db";
 import { createTemplate } from "@wraps/template-store";
 import { and, desc, eq, ne, sql } from "drizzle-orm";
 import { headers } from "next/headers";
@@ -99,14 +105,7 @@ export async function GET(request: Request, context: RouteContext) {
     );
 
     // Get all workflows for this org and count which use each template
-    const workflows = await db.query.workflow.findMany({
-      where: eq(workflow.organizationId, orgWithMembership.id),
-      columns: {
-        id: true,
-        name: true,
-        steps: true,
-      },
-    });
+    const workflows = await listWorkflowStepsAllTenants(orgWithMembership.id);
 
     // Count automation usage per template
     const automationCountMap = new Map<string, number>();
