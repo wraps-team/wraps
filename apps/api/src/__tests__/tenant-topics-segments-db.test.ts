@@ -23,6 +23,7 @@ import {
   eq,
   type FilterCondition,
   hashContactValue,
+  holdLiveTenant,
   lockTenantByName,
   segment,
   softDeleteTenant,
@@ -107,15 +108,19 @@ let ids: Awaited<ReturnType<typeof seedBaseOrg>>["ids"];
 let orgIds: string[] = [];
 let key = "";
 let outsideKey = "";
+let noAccessKey = "";
 
-async function insertKey(organizationId: string): Promise<string> {
+async function insertKey(
+  organizationId: string,
+  permissions: readonly string[] = FULL_ACCESS_PERMISSIONS
+): Promise<string> {
   const secret = `wraps_live_${randomBytes(20).toString("hex")}`;
   await db.insert(apiKey).values({
     organizationId,
     name: PREFIX,
     keyHash: createHash("sha256").update(secret).digest("hex"),
     prefix: secret.slice(0, 14),
-    permissions: [...FULL_ACCESS_PERMISSIONS],
+    permissions: [...permissions],
     createdBy: ids.user,
   });
   return secret;
@@ -192,6 +197,7 @@ beforeAll(async () => {
     .where(inArray(subscription.referenceId, orgIds));
   key = await insertKey(ids.org);
   outsideKey = await insertKey(ids.otherOrg);
+  noAccessKey = await insertKey(ids.org, ["templates:read"]);
   vi.stubEnv("WRAPS_ROLLOUT_TENANTS_ORGS", ids.org);
   resetRolloutCacheForTests();
 }, 120_000);
@@ -531,6 +537,9 @@ describe("a tenant that can't be used is refused, never ignored", () => {
       ["tenant=", ONE_NAME],
       ["tenant", ONE_NAME],
       ["tenant=not%20a%20name", ONE_NAME],
+      ["Tenant=tenant-a", ONE_NAME],
+      ["tenant[]=tenant-a", ONE_NAME],
+      ["%74enant=nobody", unknown("nobody")],
       [`tenant=${"a".repeat(65)}`, ONE_NAME],
     ] as const) {
       expect(await send({ ...own, query: join(own.query, query) })).toEqual(
@@ -556,11 +565,86 @@ describe("a tenant that can't be used is refused, never ignored", () => {
     );
     expect(await send(inBody)).toEqual(refused);
     expect(await sendFor(A, inBody)).toEqual(refused);
-    expect(await send({ ...own, body: { ...own.body, tenant: null } })).toEqual(
-      refused
-    );
+    for (const other of [
+      { tenant: null },
+      { Tenant: "tenant-a" },
+      { "tenant[]": "tenant-a" },
+    ]) {
+      expect(await send({ ...own, body: { ...own.body, ...other } })).toEqual(
+        refused
+      );
+    }
     expect(await send(inBody, outsideKey)).toEqual(OUTSIDE);
     expect(changedIds(before, await stored())).toEqual([]);
+  });
+});
+
+describe("a caller without the permission", () => {
+  it.each(ROUTE_NAMES)(
+    "%s doesn't tell whether a tenant exists",
+    async (name) => {
+      const own = routeFor(name, OWN);
+      for (const tenantName of ["tenant-a", "nobody"]) {
+        const res = await send(
+          { ...own, query: join(own.query, tenantQuery(tenantName)) },
+          noAccessKey
+        );
+        expect(res).toEqual({
+          status: 403,
+          body: {
+            error: "You don't have permission to perform this action",
+            code: "FORBIDDEN",
+          },
+        });
+      }
+    }
+  );
+});
+
+describe("the audit log", () => {
+  it("names the tenant of a tenant's topic, and adds nothing for an own one", async () => {
+    for (const owner of [A, OWN]) {
+      const created = await sendFor(owner, routeFor("POST /v1/topics", owner));
+      await sendFor(owner, routeFor("PATCH /v1/topics/:id", owner));
+      await sendFor(owner, routeFor("DELETE /v1/topics/:id", owner));
+      const rows = await db
+        .select({ action: auditLog.action, metadata: auditLog.metadata })
+        .from(auditLog)
+        .where(eq(auditLog.organizationId, ids.org))
+        .orderBy(auditLog.createdAt);
+      const whose = owner.name ? { tenant: owner.name } : {};
+      expect(rows).toEqual([
+        {
+          action: "topic.created",
+          metadata: {
+            topicId: created.body.id,
+            name: "New",
+            slug: "new",
+            ...whose,
+          },
+        },
+        {
+          action: "topic.updated",
+          metadata: { topicId: owner.topic, name: "Changed", ...whose },
+        },
+        {
+          action: "topic.deleted",
+          metadata: { topicId: owner.topic, ...whose },
+        },
+      ]);
+      await db.delete(auditLog).where(eq(auditLog.organizationId, ids.org));
+    }
+  });
+});
+
+describe("holdLiveTenant", () => {
+  it("is false for another organization's tenant", async () => {
+    const hold = (tenantId: string | null) =>
+      db.transaction((tx) =>
+        holdLiveTenant({ organizationId: ids.org, tenantId }, tx)
+      );
+    expect(await hold(THEIR_A.tenantId)).toBe(false);
+    expect(await hold(A.tenantId)).toBe(true);
   });
 });
 

@@ -79,7 +79,7 @@ export async function findTenantByNameIncludingDeleted(
  *
  * It doesn't stop a later one. An insert that waited for the delete still
  * succeeds, because the foreign key doesn't look at `deleted_at`. So every
- * insert of a tenant's row calls `holdLiveTenant` first, in its own
+ * insert of a tenant's row must call `holdLiveTenant` first, in its own
  * transaction.
  */
 export async function lockTenantByName(

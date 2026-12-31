@@ -114,6 +114,11 @@ function checkDoubleOptIn(
     : null;
 }
 
+/** Says whose topic an audit row is about: a slug alone can be in every list. */
+function tenantMetadata(tenant: Tenant | null) {
+  return tenant ? { tenant: tenant.name } : {};
+}
+
 function toView(
   t: {
     id: string;
@@ -224,7 +229,12 @@ export async function createTopicForOrg(
         action: "topic.created",
         resource: "topic",
         resourceId: r.id,
-        metadata: { topicId: r.id, name: r.name, slug: r.slug },
+        metadata: {
+          topicId: r.id,
+          name: r.name,
+          slug: r.slug,
+          ...tenantMetadata(tenant),
+        },
       }
   );
   if (!created) {
@@ -299,7 +309,11 @@ export async function updateTopicForOrg(
       action: "topic.updated",
       resource: "topic",
       resourceId: topicId,
-      metadata: { topicId, name: updateData.name ?? existing.name },
+      metadata: {
+        topicId,
+        name: updateData.name ?? existing.name,
+        ...tenantMetadata(tenant),
+      },
     })
   );
 
@@ -313,11 +327,13 @@ export async function updateTopicForOrg(
 /**
  * Deletes a topic. Subscriptions cascade (`contact_topic`). The route is
  * responsible for the `confirm=true` gate; this function does not check it.
+ * `tenant` is the scope's tenant, or null for the organization's own scope.
  */
 export async function deleteTopicForOrg(
   scope: TenantScope,
   actor: AuditActor,
-  topicId: string
+  topicId: string,
+  tenant: Tenant | null
 ): Promise<ServiceResult<{ success: true }>> {
   const existing = await findTopic(topicId, scope);
   if (!existing) {
@@ -332,7 +348,7 @@ export async function deleteTopicForOrg(
       action: "topic.deleted",
       resource: "topic",
       resourceId: topicId,
-      metadata: { topicId },
+      metadata: { topicId, ...tenantMetadata(tenant) },
     })
   );
 

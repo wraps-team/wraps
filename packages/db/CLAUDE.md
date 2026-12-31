@@ -73,8 +73,8 @@ the selected columns, and adds `exists (select 1 from workflow where id = $workf
 <inScope(workflow, scope)>)`, which names no column of the outer query, so Postgres evaluates
 it once and not once per execution. The step figures of one workflow and the home page's recent
 executions are scoped through the workflow too.
-An insert of a tenant's row calls `holdLiveTenant(scope, tx)` first in its transaction and
-writes nothing when it returns false, because the foreign key accepts a deleted tenant.
+An insert of a tenant's row must call `holdLiveTenant(scope, tx)` first in its transaction and
+write nothing when it returns false, because the foreign key accepts a deleted tenant.
 A queue job names a broadcast or a workflow but no tenant: load the row with
 `findBroadcastWithTenant` or `findWorkflowWithTenant` and build the scope from it.
 

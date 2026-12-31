@@ -320,7 +320,8 @@ export const topicsRoutes = createAuthenticatedRoutes("/v1/topics")
       const result = await deleteTopicForOrg(
         scope,
         actorFrom(ctx, gate.userId),
-        params.id
+        params.id,
+        requested.tenant
       );
       if (!result.ok) {
         set.status = result.status;
