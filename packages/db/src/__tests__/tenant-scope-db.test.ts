@@ -654,7 +654,7 @@ const scoped: Record<string, PerScope | PerValue> = {
     read: async (scope) => {
       const id = await contacts.findAnyContactId(scope);
       const owner = OWNERS.find(({ rows }) =>
-        bothContacts(rows).includes(id ?? "")
+        bothContacts(rows).some((contactId) => contactId === id)
       );
       return owner?.rows.name;
     },
