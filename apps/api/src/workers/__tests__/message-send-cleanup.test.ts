@@ -285,6 +285,27 @@ async function insertContactEvent(
   return id;
 }
 
+/** Inserts `number` events that expired yesterday, and returns their ids. */
+async function insertExpiredEvents(
+  orgId: string,
+  contactId: string,
+  number: number
+): Promise<string[]> {
+  const rows = Array.from({ length: number }, () => ({
+    id: `${TEST_PREFIX}-event-${crypto.randomUUID()}`,
+    contactId,
+    organizationId: orgId,
+    eventName: "test.event",
+    expiresAt: daysAgo(1),
+  }));
+  await db.insert(contactEvent).values(rows);
+  return rows.map((row) => row.id);
+}
+
+async function countContactEvents(orgId: string): Promise<number> {
+  return db.$count(contactEvent, eq(contactEvent.organizationId, orgId));
+}
+
 async function messageSendExists(id: string): Promise<boolean> {
   const rows = await db
     .select({ id: messageSend.id })
@@ -636,6 +657,26 @@ describe("message-send-cleanup handler — deletion (RETENTION_DRY_RUN=false)", 
     expect(await contactEventExists(nullExpiryId)).toBe(true);
   });
 
+  it("contact_event: deletes more than one batch of expired rows, with a pause between batches", async () => {
+    const { orgId } = await createOrg({
+      key: "events-batching",
+      plan: "free",
+      status: "active",
+    });
+    const contactId = await insertContact(orgId, "events-batching");
+    await insertExpiredEvents(orgId, contactId, 1200);
+
+    const setTimeoutSpy = vi.spyOn(global, "setTimeout");
+    await handler({} as never, {} as never, () => {});
+    const pauseCalls = setTimeoutSpy.mock.calls.filter(([, ms]) => ms === 100);
+    setTimeoutSpy.mockRestore();
+
+    expect(await countContactEvents(orgId)).toBe(0);
+    // No other test leaves a full batch of deletable rows behind, so the pause
+    // is the one between the two batches of events.
+    expect(pauseCalls.length).toBeGreaterThanOrEqual(1);
+  }, 60_000);
+
   it("warns owner and admin roles, not member, and never claims 'your plan keeps'", async () => {
     const adminUserId = await createUser("warn-admin");
     const memberUserId = await createUser("warn-member");
@@ -859,5 +900,32 @@ describe("message-send-cleanup handler — DRY_RUN safety guard", () => {
       .from(messageSend)
       .where(inArray(messageSend.id, ids));
     expect(remaining).toHaveLength(1200);
+  }, 60_000);
+
+  it("contact_event: keeps the expired rows and reports all of them, not one batch", async () => {
+    const { orgId } = await createOrg({
+      key: "dry-run-events",
+      plan: "free",
+      status: "active",
+    });
+    const contactId = await insertContact(orgId, "dry-run-events");
+    await insertExpiredEvents(orgId, contactId, 1200);
+
+    // Its own import, to spy on the logger that this copy of the worker uses.
+    vi.resetModules();
+    process.env.RETENTION_DRY_RUN = "true";
+    const loggerMod = await import("../../lib/logger");
+    const infoSpy = vi.spyOn(loggerMod.log, "info");
+    const { handler: dryRunHandler } = await import("../message-send-cleanup");
+
+    await dryRunHandler({} as never, {} as never, () => {});
+
+    const report = infoSpy.mock.calls.find(
+      ([message]) => message === "[message-send-cleanup] Cleanup complete"
+    )?.[1] as { contactEventRowsWouldDelete: number } | undefined;
+    infoSpy.mockRestore();
+    // The count covers every organization, so another suite's rows may add to it.
+    expect(report?.contactEventRowsWouldDelete).toBeGreaterThanOrEqual(1200);
+    expect(await countContactEvents(orgId)).toBe(1200);
   }, 60_000);
 });
