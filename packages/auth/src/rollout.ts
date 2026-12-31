@@ -20,7 +20,7 @@
  * Self-host gets no variable, so every rollout is off there. To ship
  * `template-editor`, add its variable to `SelfhostApi` and `SelfhostWeb` in
  * `infra/selfhost.config.ts`. `tenants` also has to wait until the self-host
- * upgrade runs the index step.
+ * upgrade runs `pnpm --filter @wraps/db db:migrate-indexes`.
  */
 
 export type Rollout = "template-editor" | "tenants";

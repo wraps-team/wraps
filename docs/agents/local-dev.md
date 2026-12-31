@@ -76,7 +76,7 @@ reads one env var per rollout, holding a comma-separated list of organization ID
 - Self-host does not pass it yet: `infra/selfhost.config.ts` lists each function's
   environment explicitly, so a gated feature stays off there until its variable is added
   to `SelfhostApi` and `SelfhostWeb`. Don't add the `tenants` one before the self-host
-  upgrade runs the index step.
+  upgrade runs `pnpm --filter @wraps/db db:migrate-indexes`.
 
 ## Stopping a server you started
 

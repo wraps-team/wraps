@@ -18,10 +18,12 @@ import {
   db,
   eq,
   member,
+  restoreTenant,
   segment,
   session,
   tenant,
   topic,
+  updateTenantFields,
   user,
   workflow,
 } from "@wraps/db";
@@ -603,6 +605,20 @@ describe("deleting a tenant", () => {
     expect(await audits()).toContainEqual(["tenant.deleted", "tenant", "acme"]);
   });
 
+  it("a restore changes only a deleted tenant, and an update only a live one", async () => {
+    const id = await idOf("acme");
+    const live = await stored();
+    expect(await restoreTenant(ids.org, id, db)).toBe(false);
+    expect(await stored()).toEqual(live);
+
+    await remove("acme");
+    const deleted = await stored();
+    expect(
+      await updateTenantFields(ids.org, id, { displayName: "X" }, db)
+    ).toBeNull();
+    expect(await stored()).toEqual(deleted);
+  });
+
   it("waits for a contact that is being added, then is refused", async () => {
     const connectionString = process.env.DATABASE_URL;
     const holder = new Client({ connectionString });
@@ -653,14 +669,18 @@ describe("the list", () => {
       newest: "2026-01-02 00:00:00",
       a: "2026-01-01 00:00:00.123456",
       b: "2026-01-01 00:00:00.123001",
-      c: "2026-01-01 00:00:00.123999",
-      d: "2026-01-01 00:00:00.123456",
+      c: "2026-01-01 00:00:00.123456",
+      // Last on the first page, so the cursor comes from it: rounding instead
+      // of truncating would make it .124.
+      d: "2026-01-01 00:00:00.123999",
       e: "2026-01-01 00:00:00.123",
       oldest: "2025-01-01 00:00:00",
     };
     const at = (time: string) => sql`${time}::timestamp`;
     await db.insert(tenant).values([
       ...Object.entries(times).map(([name, time]) => ({
+        // Orders the rows of one millisecond.
+        id: `${PREFIX}-${name}`,
         organizationId: ids.org,
         name,
         createdAt: at(time),
@@ -682,11 +702,7 @@ describe("the list", () => {
       cursor = body.nextCursor;
     } while (cursor && pages.length < 10);
 
-    expect(pages.map((page) => page.length)).toEqual([3, 3, 1]);
-    const names = pages.flat();
-    expect([...names].sort()).toEqual(Object.keys(times).sort());
-    expect(names[0]).toBe("newest");
-    expect(names.at(-1)).toBe("oldest");
+    expect(pages).toEqual([["newest", "e", "d"], ["c", "b", "a"], ["oldest"]]);
   });
 
   it("has no next page when the last one is full", async () => {
@@ -717,6 +733,10 @@ describe("validation", () => {
     ["name", long(64)],
     ["displayName", "  Acme (EU) <b> ", "Acme (EU) <b>"],
     ["displayName", long(200)],
+    ["displayName", "شركة \u200Fأكمي"],
+    ["displayName", "株式会社アクメ"],
+    ["displayName", "🚀"],
+    ["defaultFromName", "Acme 🚀"],
     ["defaultFromName", "Acme, Inc."],
     ["logo", "https://a.example/a b.png", "https://a.example/a%20b.png"],
     ["logo", logoOf(2048)],
@@ -734,6 +754,8 @@ describe("validation", () => {
     ["name", ""],
     ["name", long(65)],
     ["displayName", "   "],
+    ["displayName", "\u200B"],
+    ["defaultFromName", "\u200B"],
     ["displayName", "a\u0000b"],
     ["displayName", "a\u202Eb"],
     ["displayName", "a\u2028b"],

@@ -43,7 +43,7 @@ const nameSchema = z
 
 // These values end up in mail headers and on public pages. Control characters
 // include line breaks and NUL, which Postgres can't store; the rest are the
-// line separators and the characters that change the reading direction.
+// line separators and the characters that override the reading direction.
 const plainText = z
   .string()
   .trim()
@@ -51,8 +51,14 @@ const plainText = z
   .max(200)
   .regex(
     /^[^\p{Cc}\u2028\u2029\u202A-\u202E\u2066-\u2069]*$/u,
-    "line breaks, control characters and direction marks are not allowed"
+    "line breaks, control characters and direction overrides are not allowed"
   );
+
+/** `plainText` that shows something: not only zero-width characters. */
+const visibleText = plainText.regex(
+  /[\p{L}\p{N}\p{P}\p{S}]/u,
+  "use at least one visible character"
+);
 
 /** Stored as the URL parser writes it, not as it was sent. */
 const logoSchema = z
@@ -78,7 +84,7 @@ const logoSchema = z
 const emailSchema = z.email().max(254);
 
 const FIELDS = {
-  displayName: plainText.nullable().optional(),
+  displayName: visibleText.nullable().optional(),
   logo: logoSchema.nullable().optional(),
   brandColor: z
     .string()
@@ -86,8 +92,9 @@ const FIELDS = {
     .nullable()
     .optional(),
   defaultFrom: emailSchema.nullable().optional(),
-  // The senders write `name <address>` without quoting the name.
-  defaultFromName: plainText
+  // A comma, "@" and ":" are allowed ("Acme, Inc."), so this is not safe to put
+  // in a header as it is: a sender must write it as a quoted string.
+  defaultFromName: visibleText
     .regex(/^[^<>"\\]*$/, 'the characters < > " and \\ are not allowed')
     .nullable()
     .optional(),
