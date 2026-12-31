@@ -15,6 +15,10 @@ import { createDynamoDBTables } from "./resources/dynamodb.js";
 import { createEventBridgeResources } from "./resources/eventbridge.js";
 import { createIAMRole } from "./resources/iam.js";
 import { deployLambdaFunctions } from "./resources/lambda.js";
+import {
+  createReplySecret,
+  replyThreadingDomains,
+} from "./resources/reply-secret.js";
 import { createSESResources, eventDestinationExists } from "./resources/ses.js";
 import { createSMTPCredentials } from "./resources/smtp-credentials.js";
 import { createSQSResources } from "./resources/sqs.js";
@@ -334,18 +338,15 @@ export async function deployEmailStack(
     // 12a. Reply-threading SSM parameters (one per sending domain).
     // Reply threading requires inbound — only run this block inside the
     // `inbound.enabled` branch. Silent no-op if the feature isn't enabled.
-    const replyDomains = emailConfig.replyThreading?.enabled
-      ? (emailConfig.replyThreading.domains ?? [])
-      : [];
+    const replyDomains = replyThreadingDomains(emailConfig);
     if (replyDomains.length > 0) {
-      const { createReplySecret } = await import("./resources/reply-secret.js");
       replySecretsOutput = {};
       for (const entry of replyDomains) {
         // Declare every listed domain: Pulumi deletes a parameter this program
-        // stops declaring. Only `reply init` supplies an initialSecret. For a
-        // parameter Pulumi already manages, `ignoreChanges: ["value"]` drops
-        // the random bytes; they are used only when it has to be created.
-        const secret = createReplySecret({
+        // stops declaring. Only `reply init` supplies an initialSecret. The
+        // secret is used only when the parameter has to be created; an existing
+        // one keeps its value.
+        const secret = await createReplySecret({
           domain: entry.domain,
           accountId,
           region: config.region,

@@ -1,6 +1,7 @@
 import type * as aws from "@pulumi/aws";
 import type { Provider, WrapsEmailConfig } from "../../types/index.js";
 import { createServiceIAMRole } from "../shared/iam.js";
+import { replyThreadingDomains } from "./reply-secret.js";
 
 /**
  * IAM role configuration
@@ -129,6 +130,17 @@ export async function createIAMRole(
         "arn:aws:s3:::wraps-inbound-*",
         "arn:aws:s3:::wraps-inbound-*/*",
       ],
+    });
+  }
+
+  // Allow reading the reply-threading signing secrets (the SDK's send() with a
+  // conversationId). No KMS statement: the parameters use alias/aws/ssm, whose
+  // key policy already lets the account's principals decrypt.
+  if (replyThreadingDomains(config.emailConfig).length > 0) {
+    statements.push({
+      Effect: "Allow",
+      Action: ["ssm:GetParameter"],
+      Resource: "arn:aws:ssm:*:*:parameter/wraps/email/reply-secret/*",
     });
   }
 
