@@ -7,6 +7,7 @@
 
 import type { SQSEvent } from "aws-lambda";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { withWorkflowQueries } from "../../__tests__/__helpers__/workflow-queries";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Helpers
@@ -92,7 +93,7 @@ const mockDbTransaction = vi.fn();
 
 vi.mock("@wraps/db", async () => {
   const actual = await vi.importActual("@wraps/db");
-  return {
+  return withWorkflowQueries({
     ...actual,
     db: {
       select: mockDbSelect,
@@ -102,7 +103,7 @@ vi.mock("@wraps/db", async () => {
     sql: (strings: TemplateStringsArray, ..._values: unknown[]) => ({
       sql: strings.join("?"),
     }),
-  };
+  });
 });
 
 const { handler } = await import("../workers/workflow-dlq-consumer");
@@ -305,6 +306,7 @@ describe("schedule-trigger job", () => {
         {
           id: "wf-1",
           organizationId: "org-1",
+          tenantId: null,
           status: "enabled",
           triggerType: "schedule",
           triggerConfig: {
@@ -346,6 +348,7 @@ describe("schedule-trigger job", () => {
         {
           id: "wf-1",
           organizationId: "org-1",
+          tenantId: null,
           status: "disabled",
           triggerType: "schedule",
           triggerConfig: { schedule: "0 9 * * 1" },
@@ -374,6 +377,7 @@ describe("schedule-trigger job", () => {
         {
           id: "wf-1",
           organizationId: "org-1",
+          tenantId: null,
           status: "enabled",
           triggerType: "schedule",
           triggerConfig: { schedule: "0 9 * * 1" },

@@ -8,6 +8,7 @@
  */
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { withWorkflowQueries } from "../../__tests__/__helpers__/workflow-queries";
 
 import {
   makeContact,
@@ -124,7 +125,7 @@ vi.mock("../../services/workflow-scheduler", () => ({
 
 vi.mock("@wraps/db", async () => {
   const actual = await vi.importActual("@wraps/db");
-  return {
+  const mocked = withWorkflowQueries({
     ...actual,
     db: {
       select: mockDbSelect,
@@ -137,6 +138,11 @@ vi.mock("@wraps/db", async () => {
     sql: (strings: TemplateStringsArray, ..._values: unknown[]) => ({
       sql: strings.join("?"),
     }),
+  });
+  return {
+    ...mocked,
+    findExecutionAllTenants: async () =>
+      (await mockDbQueryWorkflowExecution.findFirst()) ?? null,
   };
 });
 
@@ -466,10 +472,11 @@ describe("processStep atomic claim guard", () => {
       }),
     }));
 
-    await handler(makeSQSEvent(executeJob));
+    const result = await handler(makeSQSEvent(executeJob));
 
     // No step should have been enqueued
     expect(mockEnqueueWorkflowStep).not.toHaveBeenCalled();
+    expect(result.batchItemFailures).toEqual([]);
     expect(mockEnqueueWorkflowStepBatch).not.toHaveBeenCalled();
     // log.info should be called (fast-path pre-flight for terminal execution)
     expect(log.info).toHaveBeenCalledWith(
@@ -552,7 +559,8 @@ describe("processStep atomic claim guard", () => {
 
     mockFetch.mockResolvedValue({ status: 200, ok: true });
 
-    await handler(makeSQSEvent(executeJob));
+    const result = await handler(makeSQSEvent(executeJob));
+    expect(result.batchItemFailures).toEqual([]);
 
     // fetch should have been called — step executed
     expect(mockFetch).toHaveBeenCalledOnce();

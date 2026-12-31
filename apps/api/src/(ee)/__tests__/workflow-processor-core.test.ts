@@ -10,6 +10,7 @@
  */
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { withWorkflowQueries } from "../../__tests__/__helpers__/workflow-queries";
 
 import {
   insertChainConflictDoNothing,
@@ -115,7 +116,7 @@ vi.mock("../services/workflow-scheduler", () => ({
 
 vi.mock("@wraps/db", async () => {
   const actual = await vi.importActual("@wraps/db");
-  return {
+  const mocked = withWorkflowQueries({
     ...actual,
     db: {
       select: mockDbSelect,
@@ -130,6 +131,11 @@ vi.mock("@wraps/db", async () => {
     sql: (strings: TemplateStringsArray, ..._values: unknown[]) => ({
       sql: strings.join("?"),
     }),
+  });
+  return {
+    ...mocked,
+    findExecutionAllTenants: async () =>
+      (await mockDbQueryWorkflowExecution.findFirst()) ?? null,
   };
 });
 
@@ -323,7 +329,8 @@ describe("Schedule Trigger Fan-out", () => {
       }),
     });
 
-    await handler(makeSQSEvent(scheduleJob));
+    const result = await handler(makeSQSEvent(scheduleJob));
+    expect(result.batchItemFailures).toEqual([]);
 
     expect(mockEnqueueWorkflowStepBatch).not.toHaveBeenCalled();
   });
@@ -339,7 +346,8 @@ describe("Schedule Trigger Fan-out", () => {
       }),
     });
 
-    await handler(makeSQSEvent(scheduleJob));
+    const result = await handler(makeSQSEvent(scheduleJob));
+    expect(result.batchItemFailures).toEqual([]);
 
     expect(mockEnqueueWorkflowStepBatch).not.toHaveBeenCalled();
   });
@@ -355,7 +363,8 @@ describe("Schedule Trigger Fan-out", () => {
       }),
     });
 
-    await handler(makeSQSEvent(scheduleJob));
+    const result = await handler(makeSQSEvent(scheduleJob));
+    expect(result.batchItemFailures).toEqual([]);
 
     expect(mockEnqueueWorkflowStepBatch).not.toHaveBeenCalled();
   });
@@ -371,7 +380,8 @@ describe("Schedule Trigger Fan-out", () => {
       }),
     });
 
-    await handler(makeSQSEvent(scheduleJob));
+    const result = await handler(makeSQSEvent(scheduleJob));
+    expect(result.batchItemFailures).toEqual([]);
 
     expect(mockEnqueueWorkflowStepBatch).not.toHaveBeenCalled();
   });
@@ -659,6 +669,7 @@ describe("Wait-for-Event Resume Flow", () => {
         type: "resume",
         executionId: "exec-1",
         branch: "default",
+        organizationId: "org-1",
       })
     );
 
@@ -726,6 +737,7 @@ describe("Wait-for-Event Resume Flow", () => {
         type: "resume",
         executionId: "exec-1",
         branch: "timeout",
+        organizationId: "org-1",
       })
     );
 
@@ -788,6 +800,7 @@ describe("Wait-for-Event Resume Flow", () => {
         type: "resume",
         executionId: "exec-1",
         branch: "default",
+        organizationId: "org-1",
       })
     );
 
@@ -827,13 +840,15 @@ describe("Wait-for-Event Resume Flow", () => {
       }),
     });
 
-    await handler(
+    const result = await handler(
       makeSQSEvent({
         type: "resume",
         executionId: "exec-1",
         branch: "timeout",
+        organizationId: "org-1",
       })
     );
+    expect(result.batchItemFailures).toEqual([]);
 
     expect(mockDeleteScheduledStep).not.toHaveBeenCalled();
   });
@@ -879,13 +894,15 @@ describe("Wait-for-Event Resume Flow", () => {
       }),
     });
 
-    await handler(
+    const result = await handler(
       makeSQSEvent({
         type: "resume",
         executionId: "exec-1",
         branch: "timeout",
+        organizationId: "org-1",
       })
     );
+    expect(result.batchItemFailures).toEqual([]);
 
     // completeExecution should be called (no enqueue for next step)
     expect(mockEnqueueWorkflowStep).not.toHaveBeenCalled();
@@ -1059,6 +1076,7 @@ describe("Branchless continuation fallbacks", () => {
         type: "resume",
         executionId: "exec-1",
         branch: "timeout",
+        organizationId: "org-1",
       })
     );
 
@@ -1128,6 +1146,7 @@ describe("Concurrent Resume Race Condition", () => {
         type: "resume",
         executionId: "exec-1",
         branch: "default",
+        organizationId: "org-1",
       })
     );
 
@@ -1149,13 +1168,15 @@ describe("Concurrent Resume Race Condition", () => {
       }),
     }));
 
-    await handler(
+    const result = await handler(
       makeSQSEvent({
         type: "resume",
         executionId: "exec-1",
         branch: "default",
+        organizationId: "org-1",
       })
     );
+    expect(result.batchItemFailures).toEqual([]);
 
     expect(mockEnqueueWorkflowStep).not.toHaveBeenCalled();
     expect(mockDbSelect).not.toHaveBeenCalled();
@@ -1219,8 +1240,18 @@ describe("Concurrent Resume Race Condition", () => {
     });
 
     const event = makeSQSEvent(
-      { type: "resume", executionId: "exec-1", branch: "default" },
-      { type: "resume", executionId: "exec-1", branch: "timeout" }
+      {
+        type: "resume",
+        executionId: "exec-1",
+        branch: "default",
+        organizationId: "org-1",
+      },
+      {
+        type: "resume",
+        executionId: "exec-1",
+        branch: "timeout",
+        organizationId: "org-1",
+      }
     );
 
     await handler(event);
@@ -1663,6 +1694,7 @@ describe("resumeExecution deleteScheduledStep resilience", () => {
         type: "resume",
         executionId: "exec-1",
         branch: "default",
+        organizationId: "org-1",
       })
     );
 

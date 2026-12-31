@@ -52,6 +52,7 @@ export async function runReaper(db: DrizzleDB): Promise<void> {
   // ── a) Paused executions stuck for more than 30 minutes ──────────────────
   // A paused execution has an EventBridge schedule that should have fired by now.
   // If nextStepScheduledAt is > 30 min ago, the delivery was lost.
+  // All tenants: a stuck execution is failed whoever its contact belongs to.
   // baseline:allow-unscoped — privileged system Lambda; processes all orgs by design
   // biome-ignore lint/plugin: privileged system Lambda; processes all orgs by design (see baseline:allow-unscoped above)
   const pausedCandidates = await db
@@ -126,6 +127,7 @@ export async function runReaper(db: DrizzleDB): Promise<void> {
   // ── b) Waiting executions past their waitTimeoutAt by more than 5 minutes ─
   // A waiting execution should have been resumed by a timeout schedule. If
   // waitTimeoutAt is > 5 min ago, the scheduler missed it.
+  // All tenants: a stuck execution is failed whoever its contact belongs to.
   // baseline:allow-unscoped — privileged system Lambda; processes all orgs by design
   // biome-ignore lint/plugin: privileged system Lambda; processes all orgs by design (see baseline:allow-unscoped above)
   const waitingCandidates = await db

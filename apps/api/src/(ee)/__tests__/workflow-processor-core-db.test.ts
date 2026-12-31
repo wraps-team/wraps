@@ -224,6 +224,7 @@ describe("Workflow processor core (real DB)", () => {
       type: "resume",
       executionId: EXEC_ID,
       branch: "timeout",
+      organizationId: ids.org,
     });
 
     it("completes the execution and increments completedExecutions once", async () => {

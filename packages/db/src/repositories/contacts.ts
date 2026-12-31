@@ -790,6 +790,34 @@ export async function recordEmailSentToContacts(
     .where(and(inArray(contact.id, contactIds), inScope(contact, scope)));
 }
 
+/** Count one more sent SMS on each of these contacts. */
+export async function recordSmsSentToContacts(
+  contactIds: string[],
+  scope: TenantScope,
+  dbClient: DbClient = db
+): Promise<void> {
+  await dbClient
+    .update(contact)
+    .set({
+      lastSmsSentAt: new Date(),
+      smsSent: sql`COALESCE(${contact.smsSent}, 0) + 1`,
+    })
+    .where(and(inArray(contact.id, contactIds), inScope(contact, scope)));
+}
+
+/** At most `limit` of the scope's active contacts, in no particular order. */
+export async function listActiveContactIds(
+  scope: TenantScope,
+  limit: number,
+  dbClient: DbClient = db
+): Promise<{ id: string }[]> {
+  return dbClient
+    .select({ id: contact.id })
+    .from(contact)
+    .where(and(inScope(contact, scope), eq(contact.status, "active")))
+    .limit(limit);
+}
+
 /**
  * Marks the contact `unsubscribed` for all email. Returns false when it
  * already was (or is not in the scope), and then keeps the first

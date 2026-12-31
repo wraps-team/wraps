@@ -39,9 +39,10 @@ export async function findTopicWithCreator(id: string, scope: TenantScope) {
 
 export async function findTopic(
   id: string,
-  scope: TenantScope
+  scope: TenantScope,
+  dbClient: DbClient = db
 ): Promise<TopicRecord | null> {
-  const [row] = await db
+  const [row] = await dbClient
     .select()
     .from(topic)
     .where(and(eq(topic.id, id), inScope(topic, scope)))

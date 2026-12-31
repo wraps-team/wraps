@@ -7,11 +7,13 @@
  */
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { withWorkflowQueries } from "../../__tests__/__helpers__/workflow-queries";
 
 import {
-  makeExecution,
+  makeContact,
   makeSQSEvent,
   makeWorkflow,
+  selectChain,
 } from "./fixtures/workflow-fixtures";
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -103,8 +105,8 @@ vi.mock("../../services/workflow-scheduler", () => ({
 }));
 
 vi.mock("@wraps/db", async () => {
-  const actual = await vi.importActual("@wraps/db");
-  return {
+  const actual = await vi.importActual<typeof import("@wraps/db")>("@wraps/db");
+  const mocked = withWorkflowQueries({
     ...actual,
     db: {
       select: mockDbSelect,
@@ -119,6 +121,10 @@ vi.mock("@wraps/db", async () => {
     sql: (strings: TemplateStringsArray, ..._values: unknown[]) => ({
       sql: strings.join("?"),
     }),
+  });
+  return {
+    ...mocked,
+    countUnfinishedExecutions: vi.fn(mocked.countUnfinishedExecutions),
   };
 });
 
@@ -131,6 +137,8 @@ vi.mock("node:dns/promises", () => ({
 
 // Import handler AFTER all mocks are set up
 const { handler } = await import("../workers/workflow-processor");
+const { countUnfinishedExecutions } = await import("@wraps/db");
+const { log } = await import("../../lib/logger");
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Tests
@@ -146,6 +154,13 @@ beforeEach(() => {
     })
   );
 });
+
+/** The workflow is read first, then the contact. */
+function mockWorkflowAndContact(wf: ReturnType<typeof makeWorkflow>) {
+  mockDbSelect
+    .mockImplementationOnce(selectChain([wf]))
+    .mockImplementationOnce(selectChain([makeContact()]));
+}
 
 const triggerJob = {
   type: "trigger" as const,
@@ -164,7 +179,8 @@ describe("triggerWorkflow", () => {
       }),
     });
 
-    await handler(makeSQSEvent(triggerJob));
+    const result = await handler(makeSQSEvent(triggerJob));
+    expect(result.batchItemFailures).toEqual([]);
 
     expect(mockDbInsert).not.toHaveBeenCalled();
     expect(mockEnqueueWorkflowStep).not.toHaveBeenCalled();
@@ -181,7 +197,8 @@ describe("triggerWorkflow", () => {
       }),
     });
 
-    await handler(makeSQSEvent(triggerJob));
+    const result = await handler(makeSQSEvent(triggerJob));
+    expect(result.batchItemFailures).toEqual([]);
 
     expect(mockDbInsert).not.toHaveBeenCalled();
   });
@@ -192,13 +209,7 @@ describe("triggerWorkflow", () => {
       reentryDelaySeconds: 3600,
     });
 
-    mockDbSelect.mockReturnValue({
-      from: vi.fn().mockReturnValue({
-        where: vi.fn().mockReturnValue({
-          limit: vi.fn().mockResolvedValue([wf]),
-        }),
-      }),
-    });
+    mockWorkflowAndContact(wf);
 
     // db.query.workflowExecution.findFirst → found a recent completion
     mockDbQueryWorkflowExecution.findFirst.mockResolvedValue({
@@ -214,7 +225,8 @@ describe("triggerWorkflow", () => {
       }),
     });
 
-    await handler(makeSQSEvent(triggerJob));
+    const result = await handler(makeSQSEvent(triggerJob));
+    expect(result.batchItemFailures).toEqual([]);
 
     // Should increment dropped, not create execution
     expect(mockDbUpdate).toHaveBeenCalled();
@@ -228,13 +240,7 @@ describe("triggerWorkflow", () => {
       reentryDelaySeconds: 3600,
     });
 
-    mockDbSelect.mockReturnValue({
-      from: vi.fn().mockReturnValue({
-        where: vi.fn().mockReturnValue({
-          limit: vi.fn().mockResolvedValue([wf]),
-        }),
-      }),
-    });
+    mockWorkflowAndContact(wf);
 
     // No recent completion found → reentry delay not active
     mockDbQueryWorkflowExecution.findFirst.mockResolvedValue(null);
@@ -270,13 +276,7 @@ describe("triggerWorkflow", () => {
   it("skips when contact cooldown is active", async () => {
     const wf = makeWorkflow({ contactCooldownSeconds: 7200 });
 
-    mockDbSelect.mockReturnValue({
-      from: vi.fn().mockReturnValue({
-        where: vi.fn().mockReturnValue({
-          limit: vi.fn().mockResolvedValue([wf]),
-        }),
-      }),
-    });
+    mockWorkflowAndContact(wf);
 
     // findFirst call: cooldown check → found a recent execution
     mockDbQueryWorkflowExecution.findFirst.mockResolvedValue({
@@ -290,7 +290,8 @@ describe("triggerWorkflow", () => {
       }),
     });
 
-    await handler(makeSQSEvent(triggerJob));
+    const result = await handler(makeSQSEvent(triggerJob));
+    expect(result.batchItemFailures).toEqual([]);
 
     expect(mockDbInsert).not.toHaveBeenCalled();
     expect(mockEnqueueWorkflowStep).not.toHaveBeenCalled();
@@ -312,6 +313,9 @@ describe("triggerWorkflow", () => {
           }),
         };
       }
+      if (selectCallCount === 2) {
+        return selectChain([makeContact()])();
+      }
       // Count query returns 5 (at limit)
       return {
         from: vi.fn().mockReturnValue({
@@ -326,28 +330,20 @@ describe("triggerWorkflow", () => {
       }),
     });
 
-    await handler(makeSQSEvent(triggerJob));
+    const result = await handler(makeSQSEvent(triggerJob));
 
+    expect(result.batchItemFailures).toEqual([]);
+    expect(log.info).toHaveBeenCalledWith("Workflow skip: max concurrent", {
+      workflowId: "wf-1",
+      current: 5,
+      max: 5,
+    });
     expect(mockDbInsert).not.toHaveBeenCalled();
     expect(mockEnqueueWorkflowStep).not.toHaveBeenCalled();
   });
 
   it("scopes maxConcurrentExecutions count by organizationId", async () => {
     const wf = makeWorkflow({ maxConcurrentExecutions: 10 });
-
-    // Track all eq() calls to verify org scope is included
-    const { eq: realEq } = await import("@wraps/db");
-    const eqCalls: Array<{ left: unknown; right: unknown }> = [];
-    const eqSpy = vi.fn((...args: Parameters<typeof realEq>) => {
-      eqCalls.push({ left: args[0], right: args[1] });
-      return realEq(...args);
-    });
-
-    // Temporarily replace eq in the module
-    const dbModule = await import("@wraps/db");
-    const originalEq = dbModule.eq;
-    // Replace eq for testing
-    (dbModule as Record<string, unknown>).eq = eqSpy;
 
     let selectCallCount = 0;
     mockDbSelect.mockImplementation(() => {
@@ -360,6 +356,9 @@ describe("triggerWorkflow", () => {
             }),
           }),
         };
+      }
+      if (selectCallCount === 2) {
+        return selectChain([makeContact()])();
       }
       // Count query
       return {
@@ -394,19 +393,8 @@ describe("triggerWorkflow", () => {
 
     await handler(makeSQSEvent(triggerJob));
 
-    // Restore eq
-    // Restore eq
-    (dbModule as Record<string, unknown>).eq = originalEq;
-
-    // Verify eq was called with organizationId column for the count query.
-    // The count query uses eq(workflowExecution.workflowId, ...) and should
-    // also use eq(workflowExecution.organizationId, organizationId).
-    const orgEqCalls = eqCalls.filter((c) => {
-      const col = c.left as { name?: string };
-      return col?.name === "organization_id";
-    });
-    // At least 2 org-scoped eq() calls: 1 for loading workflow, 1 for count query
-    expect(orgEqCalls.length).toBeGreaterThanOrEqual(2);
+    expect(countUnfinishedExecutions).toHaveBeenCalledWith("wf-1", "org-1");
+    expect(mockEnqueueWorkflowStep).toHaveBeenCalledOnce();
   });
 
   it("returns early when no trigger step in workflow", async () => {
@@ -420,15 +408,10 @@ describe("triggerWorkflow", () => {
       ],
     });
 
-    mockDbSelect.mockReturnValue({
-      from: vi.fn().mockReturnValue({
-        where: vi.fn().mockReturnValue({
-          limit: vi.fn().mockResolvedValue([wf]),
-        }),
-      }),
-    });
+    mockWorkflowAndContact(wf);
 
-    await handler(makeSQSEvent(triggerJob));
+    const result = await handler(makeSQSEvent(triggerJob));
+    expect(result.batchItemFailures).toEqual([]);
 
     expect(mockDbInsert).not.toHaveBeenCalled();
   });
@@ -436,27 +419,16 @@ describe("triggerWorkflow", () => {
   it("returns early when no first transition from trigger", async () => {
     const wf = makeWorkflow({ transitions: [] });
 
-    mockDbSelect.mockReturnValue({
-      from: vi.fn().mockReturnValue({
-        where: vi.fn().mockReturnValue({
-          limit: vi.fn().mockResolvedValue([wf]),
-        }),
-      }),
-    });
+    mockWorkflowAndContact(wf);
 
-    await handler(makeSQSEvent(triggerJob));
+    const result = await handler(makeSQSEvent(triggerJob));
+    expect(result.batchItemFailures).toEqual([]);
 
     expect(mockDbInsert).not.toHaveBeenCalled();
   });
 
   it("skips on duplicate execution conflict", async () => {
-    mockDbSelect.mockReturnValue({
-      from: vi.fn().mockReturnValue({
-        where: vi.fn().mockReturnValue({
-          limit: vi.fn().mockResolvedValue([makeWorkflow()]),
-        }),
-      }),
-    });
+    mockWorkflowAndContact(makeWorkflow());
 
     // insert returns empty → onConflictDoNothing triggered
     mockDbInsert.mockReturnValue({
@@ -474,7 +446,8 @@ describe("triggerWorkflow", () => {
       }),
     });
 
-    await handler(makeSQSEvent(triggerJob));
+    const result = await handler(makeSQSEvent(triggerJob));
+    expect(result.batchItemFailures).toEqual([]);
 
     expect(mockEnqueueWorkflowStep).not.toHaveBeenCalled();
     // Should have called update for incrementDroppedExecutions
@@ -482,13 +455,7 @@ describe("triggerWorkflow", () => {
   });
 
   it("happy path: creates execution, updates stats, enqueues first step", async () => {
-    mockDbSelect.mockReturnValue({
-      from: vi.fn().mockReturnValue({
-        where: vi.fn().mockReturnValue({
-          limit: vi.fn().mockResolvedValue([makeWorkflow()]),
-        }),
-      }),
-    });
+    mockWorkflowAndContact(makeWorkflow());
 
     mockDbInsert.mockReturnValue({
       values: vi.fn().mockReturnValue({
@@ -533,13 +500,7 @@ describe("triggerWorkflow", () => {
       eventData: { source: "api", userId: "u-1" },
     };
 
-    mockDbSelect.mockReturnValue({
-      from: vi.fn().mockReturnValue({
-        where: vi.fn().mockReturnValue({
-          limit: vi.fn().mockResolvedValue([makeWorkflow()]),
-        }),
-      }),
-    });
+    mockWorkflowAndContact(makeWorkflow());
 
     const insertValuesSpy = vi.fn().mockReturnValue({
       onConflictDoNothing: vi.fn().mockReturnValue({

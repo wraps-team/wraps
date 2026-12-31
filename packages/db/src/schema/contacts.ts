@@ -271,8 +271,8 @@ export const contact = pgTable(
     ),
 
     // Serves the batch-sender chunk query, which filters by organizationId and
-    // paginates with `id > cursor ORDER BY id` (see getContactsChunk in
-    // apps/api/src/workers/batch-sender.ts). keysetIdx above leads with
+    // paginates with `id > cursor ORDER BY id` (see listAudienceChunk in
+    // src/repositories/broadcasts.ts). keysetIdx above leads with
     // createdAt and cannot serve that ordering. Created CONCURRENTLY in prod
     // via packages/db/scripts/create-broadcast-audience-index.ts.
     orgIdIdx: index("contact_org_id_idx").on(table.organizationId, table.id),

@@ -11,22 +11,36 @@ import "../../lib/sentry";
 
 import { captureException, flush as flushSentry } from "@sentry/aws-serverless";
 import {
-  contact,
+  type ContactRecord,
+  claimExecutionForStep,
+  claimStepExecution,
+  claimWaitingExecution,
+  completeWaitStep,
   contactIdsMatchingCondition,
+  countUnfinishedExecutions,
   db,
-  eq,
-  segment,
+  findContactById,
+  findExecutionAllTenants,
+  findSegment,
+  findWorkflowWithTenant,
+  finishExecution,
+  hasCompletedExecutionSince,
+  hasContactExecutionSince,
+  insertWorkflowExecution,
+  listActiveContactIds,
   type TenantScope,
   type TriggerConfig,
+  updateStepExecution,
+  updateWorkflowFields,
   type WorkflowDefinitionSnapshot,
+  type WorkflowExecution,
+  type WorkflowRecord,
   type WorkflowStep,
   type WorkflowTransition,
   workflow,
-  workflowExecution,
-  workflowStepExecution,
 } from "@wraps/db";
 import type { SQSBatchResponse, SQSEvent } from "aws-lambda";
-import { and, notInArray, sql } from "drizzle-orm";
+import { sql } from "drizzle-orm";
 
 import { flushLogger, log } from "../../lib/logger";
 
@@ -62,8 +76,8 @@ export const STEP_EXECUTION_TIMEOUT_MINUTES = 15;
 /** Max execution lifetime in ms (30 days). Executions older than this are failed. */
 const EXECUTION_LIFETIME_MS = 30 * 24 * 60 * 60 * 1000;
 
-/** Execution statuses that are terminal — processStep must not advance them */
-const TERMINAL_STATUSES = ["cancelled", "completed", "failed"] as const;
+/** The error of an execution whose workflow has a tenant. */
+const TENANT_WORKFLOW_ERROR = "Workflows of a tenant can't run yet";
 
 export const handler = async (event: SQSEvent): Promise<SQSBatchResponse> => {
   const results = await Promise.allSettled(
@@ -72,10 +86,14 @@ export const handler = async (event: SQSEvent): Promise<SQSBatchResponse> => {
 
       switch (job.type) {
         case "execute":
-          await processStep(job.executionId, job.stepId);
+          await processStep(job.executionId, job.stepId, job.organizationId);
           break;
         case "resume":
-          await resumeExecution(job.executionId, job.branch);
+          await resumeExecution(
+            job.executionId,
+            job.branch,
+            job.organizationId
+          );
           break;
         case "trigger":
           await triggerWorkflow(
@@ -124,20 +142,21 @@ async function triggerWorkflow(
   organizationId: string,
   eventData?: Record<string, unknown>
 ): Promise<void> {
-  // Load workflow (scoped by org for defense-in-depth)
-  const [wf] = await db
-    .select()
-    .from(workflow)
-    .where(
-      and(
-        eq(workflow.id, workflowId),
-        eq(workflow.organizationId, organizationId)
-      )
-    )
-    .limit(1);
+  const wf = await findWorkflowWithTenant(workflowId, organizationId);
 
   if (!wf || wf.status !== "enabled") {
     log.warn("Workflow not found or not enabled", { workflowId });
+    return;
+  }
+  if (wf.tenantId !== null) {
+    log.warn("Workflow of a tenant can't run yet", { workflowId });
+    return;
+  }
+
+  // A job names an organization but no tenant: the row says whose it is.
+  const scope: TenantScope = { organizationId, tenantId: wf.tenantId };
+  if (!(await findContactById(contactId, scope))) {
+    log.warn("Workflow skip: contact not found", { contactId, workflowId });
     return;
   }
 
@@ -148,23 +167,19 @@ async function triggerWorkflow(
     wf.reentryDelaySeconds > 0
   ) {
     const reentryCutoff = new Date(Date.now() - wf.reentryDelaySeconds * 1000);
-    // biome-ignore lint/plugin: the workflow was found by workflowId and organizationId above, so its executions are the organization's.
-    const recentlyCompleted = await db.query.workflowExecution.findFirst({
-      where: and(
-        eq(workflowExecution.workflowId, workflowId),
-        eq(workflowExecution.contactId, contactId),
-        eq(workflowExecution.status, "completed"),
-        sql`${workflowExecution.completedAt} > ${reentryCutoff}`
-      ),
-    });
-
-    if (recentlyCompleted) {
+    if (
+      await hasCompletedExecutionSince(
+        { workflowId, contactId },
+        organizationId,
+        reentryCutoff
+      )
+    ) {
       log.info("Workflow skip: reentry delay", {
         contactId,
         workflowId,
         reentryDelaySeconds: wf.reentryDelaySeconds,
       });
-      await incrementDroppedExecutions(workflowId);
+      await incrementDroppedExecutions(workflowId, scope);
       return;
     }
   }
@@ -174,36 +189,21 @@ async function triggerWorkflow(
     const cooldownCutoff = new Date(
       Date.now() - wf.contactCooldownSeconds * 1000
     );
-    const recentExecution = await db.query.workflowExecution.findFirst({
-      where: and(
-        eq(workflowExecution.organizationId, organizationId),
-        eq(workflowExecution.contactId, contactId),
-        sql`${workflowExecution.createdAt} > ${cooldownCutoff}`
-      ),
-    });
-
-    if (recentExecution) {
+    if (
+      await hasContactExecutionSince(contactId, organizationId, cooldownCutoff)
+    ) {
       log.info("Workflow skip: contact cooldown", {
         contactId,
         cooldownSeconds: wf.contactCooldownSeconds,
       });
-      await incrementDroppedExecutions(workflowId);
+      await incrementDroppedExecutions(workflowId, scope);
       return;
     }
   }
 
-  // Check maxConcurrentExecutions limit (scoped by org for cross-org safety)
+  // Check maxConcurrentExecutions limit
   if (wf.maxConcurrentExecutions && wf.maxConcurrentExecutions > 0) {
-    const [{ count }] = await db
-      .select({ count: sql<number>`count(*)::int` })
-      .from(workflowExecution)
-      .where(
-        and(
-          eq(workflowExecution.workflowId, workflowId),
-          eq(workflowExecution.organizationId, organizationId),
-          sql`${workflowExecution.status} IN ('pending', 'active', 'paused', 'waiting')`
-        )
-      );
+    const count = await countUnfinishedExecutions(workflowId, organizationId);
 
     if (count >= wf.maxConcurrentExecutions) {
       log.info("Workflow skip: max concurrent", {
@@ -211,7 +211,7 @@ async function triggerWorkflow(
         current: count,
         max: wf.maxConcurrentExecutions,
       });
-      await incrementDroppedExecutions(workflowId);
+      await incrementDroppedExecutions(workflowId, scope);
       return;
     }
   }
@@ -246,11 +246,8 @@ async function triggerWorkflow(
 
   // Create execution + update stats in a transaction to prevent counter drift
   const execution = await db.transaction(async (tx) => {
-    // Uses ON CONFLICT DO NOTHING with partial unique index to prevent race conditions
-    // when allowReentry=false. The index only applies to active statuses.
-    const [row] = await tx
-      .insert(workflowExecution)
-      .values({
+    const row = await insertWorkflowExecution(
+      {
         workflowId,
         contactId,
         organizationId,
@@ -260,27 +257,24 @@ async function triggerWorkflow(
         definitionSnapshot,
         triggerData: eventData ?? {},
         startedAt: new Date(),
-      })
-      .onConflictDoNothing()
-      .returning();
+      },
+      tx
+    );
 
     if (!row) {
       return null;
     }
 
-    await tx
-      .update(workflow)
-      .set({
+    await updateWorkflowFields(
+      workflowId,
+      scope,
+      {
         totalExecutions: sql`${workflow.totalExecutions} + 1`,
         activeExecutions: sql`${workflow.activeExecutions} + 1`,
         lastTriggeredAt: new Date(),
-      })
-      .where(
-        and(
-          eq(workflow.id, workflowId),
-          eq(workflow.organizationId, organizationId)
-        )
-      );
+      },
+      tx
+    );
 
     return row;
   });
@@ -288,7 +282,7 @@ async function triggerWorkflow(
   // If no row returned, a conflict occurred (contact already in workflow)
   if (!execution) {
     log.info("Workflow skip: duplicate execution", { contactId, workflowId });
-    await incrementDroppedExecutions(workflowId);
+    await incrementDroppedExecutions(workflowId, scope);
     return;
   }
 
@@ -317,17 +311,7 @@ async function processScheduleTrigger(
 ): Promise<void> {
   const now = new Date();
 
-  // Load workflow
-  const [wf] = await db
-    .select()
-    .from(workflow)
-    .where(
-      and(
-        eq(workflow.id, workflowId),
-        eq(workflow.organizationId, organizationId)
-      )
-    )
-    .limit(1);
+  const wf = await findWorkflowWithTenant(workflowId, organizationId);
 
   if (!wf) {
     log.info("Schedule trigger: workflow not found, chain stops", {
@@ -344,7 +328,15 @@ async function processScheduleTrigger(
     });
     return;
   }
+  if (wf.tenantId !== null) {
+    log.info(
+      "Schedule trigger: workflow of a tenant can't run yet, chain stops",
+      { workflowId }
+    );
+    return;
+  }
 
+  const scope: TenantScope = { organizationId, tenantId: wf.tenantId };
   const config = wf.triggerConfig as TriggerConfig;
 
   if (!config.schedule) {
@@ -361,22 +353,9 @@ async function processScheduleTrigger(
   let contacts: { id: string }[];
 
   if (config.segmentId) {
-    contacts = await getSegmentContacts(config.segmentId, {
-      organizationId,
-      tenantId: wf.tenantId,
-    });
+    contacts = await getSegmentContacts(config.segmentId, scope);
   } else {
-    // Get all active contacts in the organization
-    contacts = await db
-      .select({ id: contact.id })
-      .from(contact)
-      .where(
-        and(
-          eq(contact.organizationId, organizationId),
-          eq(contact.status, "active")
-        )
-      )
-      .limit(MAX_CONTACTS_PER_TRIGGER);
+    contacts = await listActiveContactIds(scope, MAX_CONTACTS_PER_TRIGGER);
   }
 
   log.info("Schedule trigger: triggering workflow for contacts", {
@@ -407,11 +386,7 @@ async function processScheduleTrigger(
   );
 
   // Update last triggered timestamp
-  // biome-ignore lint/plugin: workflowId already verified to belong to organizationId by the org-scoped fetch at the top of this function.
-  await db
-    .update(workflow)
-    .set({ lastTriggeredAt: now })
-    .where(eq(workflow.id, workflowId));
+  await updateWorkflowFields(workflowId, scope, { lastTriggeredAt: now });
 
   // Chain: create the next schedule
   // Isolated in try/catch — failure must NOT propagate to SQS retry,
@@ -461,33 +436,18 @@ async function getSegmentContacts(
   scope: TenantScope
 ): Promise<{ id: string }[]> {
   // 1. Fetch segment condition
-  const [seg] = await db
-    .select({ condition: segment.condition })
-    .from(segment)
-    .where(
-      and(
-        eq(segment.id, segmentId),
-        eq(segment.organizationId, scope.organizationId)
-      )
-    )
-    .limit(1);
+  const seg = await findSegment(segmentId, scope);
 
   if (!seg) {
     log.warn("Schedule trigger: segment not found", { segmentId });
     return [];
   }
 
-  // 2. Get all active contacts in the organization
-  const allContacts = await db
-    .select({ id: contact.id })
-    .from(contact)
-    .where(
-      and(
-        eq(contact.organizationId, scope.organizationId),
-        eq(contact.status, "active")
-      )
-    )
-    .limit(MAX_CONTACTS_PER_TRIGGER);
+  // 2. Get the active contacts to evaluate
+  const allContacts = await listActiveContactIds(
+    scope,
+    MAX_CONTACTS_PER_TRIGGER
+  );
 
   if (allContacts.length === 0) {
     return [];
@@ -520,12 +480,12 @@ async function getSegmentContacts(
 /**
  * Process a single workflow step
  */
-async function processStep(executionId: string, stepId: string): Promise<void> {
-  // Load execution with workflow and contact
-  // biome-ignore lint/plugin: executionId comes from the workflow queue, which only our own code writes; the workflow and contact below are loaded with the row's organizationId.
-  const execution = await db.query.workflowExecution.findFirst({
-    where: eq(workflowExecution.id, executionId),
-  });
+async function processStep(
+  executionId: string,
+  stepId: string,
+  organizationId: string
+): Promise<void> {
+  const execution = await findExecutionAllTenants(executionId, organizationId);
 
   if (!execution) {
     log.error("Execution not found", undefined, { executionId });
@@ -546,17 +506,7 @@ async function processStep(executionId: string, stepId: string): Promise<void> {
     return;
   }
 
-  // Load workflow (scoped by org for defense-in-depth)
-  const [wf] = await db
-    .select()
-    .from(workflow)
-    .where(
-      and(
-        eq(workflow.id, execution.workflowId),
-        eq(workflow.organizationId, execution.organizationId)
-      )
-    )
-    .limit(1);
+  const wf = await findWorkflowWithTenant(execution.workflowId, organizationId);
 
   if (!wf) {
     log.error("Workflow not found", undefined, {
@@ -565,17 +515,20 @@ async function processStep(executionId: string, stepId: string): Promise<void> {
     return;
   }
 
-  // Load contact (scoped by org for defense-in-depth)
-  const [contactRecord] = await db
-    .select()
-    .from(contact)
-    .where(
-      and(
-        eq(contact.id, execution.contactId),
-        eq(contact.organizationId, execution.organizationId)
-      )
-    )
-    .limit(1);
+  if (wf.tenantId !== null) {
+    await failExecution(
+      executionId,
+      TENANT_WORKFLOW_ERROR,
+      stepId,
+      organizationId
+    );
+    return;
+  }
+
+  // An execution has no tenant of its own: a contact outside the workflow's
+  // scope is not found.
+  const scope: TenantScope = { organizationId, tenantId: wf.tenantId };
+  const contactRecord = await findContactById(execution.contactId, scope);
 
   if (!contactRecord) {
     log.error("Contact not found", undefined, {
@@ -585,7 +538,7 @@ async function processStep(executionId: string, stepId: string): Promise<void> {
       executionId,
       "Contact not found",
       stepId,
-      execution.organizationId
+      organizationId
     );
     return;
   }
@@ -603,42 +556,19 @@ async function processStep(executionId: string, stepId: string): Promise<void> {
       executionId,
       `Step ${stepId} not found`,
       stepId,
-      execution.organizationId
+      organizationId
     );
     return;
   }
 
-  // Atomic idempotency check and step execution creation.
-  // Uses ON CONFLICT with a WHERE clause to prevent both duplicate sends
-  // (completed) AND concurrent execution (executing). Only allows retry
-  // when the previous attempt failed.
-  const idempotencyKey = `${executionId}-${stepId}`;
-
-  const [stepExec] = await db
-    .insert(workflowStepExecution)
-    .values({
-      executionId,
-      stepId,
-      stepType: step.type,
-      status: "executing",
-      idempotencyKey,
-      startedAt: new Date(),
-    })
-    .onConflictDoUpdate({
-      target: workflowStepExecution.idempotencyKey,
-      set: {
-        status: sql`'executing'`,
-        startedAt: sql`${new Date().toISOString()}::timestamp`,
-        error: null,
-        completedAt: null,
-      },
-      // Allow update when previous attempt failed (retry) OR when a previous
-      // 'executing' attempt is stale (Lambda crashed before completing).
-      // Always rejects 'completed' (no duplicate sends) and recent 'executing'
-      // (no concurrent execution).
-      setWhere: sql`${workflowStepExecution.status} NOT IN ('executing', 'completed') OR (${workflowStepExecution.status} = 'executing' AND ${workflowStepExecution.startedAt} < NOW() - INTERVAL '${sql.raw(String(STEP_EXECUTION_TIMEOUT_MINUTES))} minutes')`,
-    })
-    .returning();
+  // Atomic idempotency check and step execution creation: prevents both
+  // duplicate sends (completed) AND concurrent execution (executing). Only
+  // allows retry when the previous attempt failed or is stale (Lambda crashed
+  // before completing).
+  const stepExec = await claimStepExecution(
+    { executionId, stepId, stepType: step.type },
+    STEP_EXECUTION_TIMEOUT_MINUTES
+  );
 
   // If no row returned, another message already claimed or completed this step
   if (!stepExec) {
@@ -665,17 +595,11 @@ async function processStep(executionId: string, stepId: string): Promise<void> {
   // Atomic claim: update execution status only if it is NOT in a terminal state.
   // This prevents cancelled/completed/failed executions from being resurrected
   // by delayed or duplicate SQS messages.
-  // biome-ignore lint/plugin: executionId comes from an internally-enqueued WorkflowJob SQS message — trusted internal plumbing, never external input; wf/contactRecord above independently re-verify organizationId.
-  const [claimedExecution] = await db
-    .update(workflowExecution)
-    .set({ currentStepId: stepId, status: "active", updatedAt: new Date() })
-    .where(
-      and(
-        eq(workflowExecution.id, executionId),
-        notInArray(workflowExecution.status, [...TERMINAL_STATUSES])
-      )
-    )
-    .returning();
+  const claimedExecution = await claimExecutionForStep(
+    executionId,
+    organizationId,
+    stepId
+  );
 
   if (!claimedExecution) {
     log.warn("processStep: atomic claim failed — execution in terminal state", {
@@ -699,7 +623,7 @@ async function processStep(executionId: string, stepId: string): Promise<void> {
       executionId,
       "execution lifetime exceeded",
       stepId,
-      claimedExecution.organizationId
+      organizationId
     );
     return;
   }
@@ -714,16 +638,12 @@ async function processStep(executionId: string, stepId: string): Promise<void> {
     );
 
     // Mark step as completed
-    // biome-ignore lint/plugin: stepExec is the row this function inserted above for the claimed execution.
-    await db
-      .update(workflowStepExecution)
-      .set({
-        status: "completed",
-        branch: result.branch,
-        result: result.data,
-        completedAt: new Date(),
-      })
-      .where(eq(workflowStepExecution.id, stepExec.id));
+    await updateStepExecution(stepExec.id, {
+      status: "completed",
+      branch: result.branch,
+      result: result.data,
+      completedAt: new Date(),
+    });
 
     // Handle step result — use snapshot transitions for routing
     const snapshotWf = snapshot
@@ -741,15 +661,11 @@ async function processStep(executionId: string, stepId: string): Promise<void> {
     const errorMessage = error instanceof Error ? error.message : String(error);
     log.error("Step failed", error, { stepId, executionId });
 
-    // biome-ignore lint/plugin: stepExec is the row this function inserted above for the claimed execution.
-    await db
-      .update(workflowStepExecution)
-      .set({
-        status: "failed",
-        error: errorMessage,
-        completedAt: new Date(),
-      })
-      .where(eq(workflowStepExecution.id, stepExec.id));
+    await updateStepExecution(stepExec.id, {
+      status: "failed",
+      error: errorMessage,
+      completedAt: new Date(),
+    });
 
     await failExecution(executionId, errorMessage, stepId, wf.organizationId);
   }
@@ -760,8 +676,8 @@ async function processStep(executionId: string, stepId: string): Promise<void> {
  */
 async function executeStep(
   step: WorkflowStep,
-  execution: typeof workflowExecution.$inferSelect,
-  contactRecord: typeof contact.$inferSelect,
+  execution: WorkflowExecution,
+  contactRecord: ContactRecord,
   organizationId: string
 ): Promise<{
   action: "next" | "wait" | "exit";
@@ -854,9 +770,9 @@ async function executeStep(
  * Process the next step in the workflow
  */
 async function processNextStep(
-  execution: typeof workflowExecution.$inferSelect,
+  execution: WorkflowExecution,
   currentStep: WorkflowStep,
-  wf: typeof workflow.$inferSelect,
+  wf: WorkflowRecord,
   branch?: WorkflowBranch
 ): Promise<void> {
   const transitions = wf.transitions as WorkflowTransition[];
@@ -906,28 +822,11 @@ async function processNextStep(
  */
 async function resumeExecution(
   executionId: string,
-  branch: WorkflowBranch
+  branch: WorkflowBranch,
+  organizationId: string
 ): Promise<void> {
   // Atomic claim: only one caller can transition waiting → active
-  // biome-ignore lint/plugin: executionId comes from an internally-enqueued WorkflowJob SQS "resume" message (see workflow-queue.ts) — populated from executions already resolved org-scoped by their originating webhook/timeout handler, never external input.
-  const [claimed] = await db
-    .update(workflowExecution)
-    .set({
-      status: "active",
-      waitingForEvent: null,
-      waitTimeoutAt: null,
-      // Keep waitTimeoutSchedulerName so RETURNING gives us the old value
-      // for cancellation below. Stale name on an active execution is harmless.
-      delaySchedulerName: null,
-      updatedAt: new Date(),
-    })
-    .where(
-      and(
-        eq(workflowExecution.id, executionId),
-        eq(workflowExecution.status, "waiting")
-      )
-    )
-    .returning();
+  const claimed = await claimWaitingExecution(executionId, organizationId);
 
   if (!claimed) {
     log.info("Execution already claimed by another handler", {
@@ -956,16 +855,7 @@ async function resumeExecution(
   }
 
   // Load workflow for infrastructure config (awsAccountId, sender defaults)
-  const [wf] = await db
-    .select()
-    .from(workflow)
-    .where(
-      and(
-        eq(workflow.id, claimed.workflowId),
-        eq(workflow.organizationId, claimed.organizationId)
-      )
-    )
-    .limit(1);
+  const wf = await findWorkflowWithTenant(claimed.workflowId, organizationId);
 
   if (!wf) {
     log.error("Workflow not found", undefined, {
@@ -975,7 +865,17 @@ async function resumeExecution(
       executionId,
       "Workflow not found",
       claimed.currentStepId ?? "unknown",
-      claimed.organizationId
+      organizationId
+    );
+    return;
+  }
+
+  if (wf.tenantId !== null) {
+    await failExecution(
+      executionId,
+      TENANT_WORKFLOW_ERROR,
+      claimed.currentStepId ?? "unknown",
+      organizationId
     );
     return;
   }
@@ -994,7 +894,7 @@ async function resumeExecution(
       executionId,
       `Step ${claimed.currentStepId} not found`,
       claimed.currentStepId ?? "unknown",
-      claimed.organizationId
+      organizationId
     );
     return;
   }
@@ -1003,20 +903,7 @@ async function resumeExecution(
   // Note: wait steps are already marked "completed" (with branch=null) when the
   // wait state is entered. This UPDATE overwrites the branch with the actual
   // resume reason. The atomic claim above is the real race-condition gate.
-  // biome-ignore lint/plugin: executionId is the execution claimed above, and its workflow was loaded with claimed.organizationId.
-  await db
-    .update(workflowStepExecution)
-    .set({
-      status: "completed",
-      branch,
-      completedAt: new Date(),
-    })
-    .where(
-      and(
-        eq(workflowStepExecution.executionId, executionId),
-        eq(workflowStepExecution.stepId, currentStep.id)
-      )
-    );
+  await completeWaitStep(executionId, currentStep.id, branch);
 
   // Process next step based on branch — use snapshot transitions for routing
   const snapshotWf = snapshot
@@ -1033,36 +920,14 @@ async function completeExecution(
   organizationId: string
 ): Promise<void> {
   await db.transaction(async (tx) => {
-    const [execution] = await tx
-      .update(workflowExecution)
-      .set({
-        status: "completed",
-        completedAt: new Date(),
-        updatedAt: new Date(),
-      })
-      .where(
-        and(
-          eq(workflowExecution.id, executionId),
-          eq(workflowExecution.organizationId, organizationId),
-          notInArray(workflowExecution.status, [...TERMINAL_STATUSES])
-        )
-      )
-      .returning();
+    const workflowId = await finishExecution(
+      executionId,
+      organizationId,
+      { status: "completed" },
+      tx
+    );
 
-    if (execution) {
-      await tx
-        .update(workflow)
-        .set({
-          activeExecutions: sql`GREATEST(0, ${workflow.activeExecutions} - 1)`,
-          completedExecutions: sql`${workflow.completedExecutions} + 1`,
-        })
-        .where(
-          and(
-            eq(workflow.id, execution.workflowId),
-            eq(workflow.organizationId, organizationId)
-          )
-        );
-    } else {
+    if (!workflowId) {
       log.warn(
         "completeExecution: execution already in terminal state, skipping",
         {
@@ -1076,14 +941,13 @@ async function completeExecution(
 /**
  * Increment the dropped executions counter on a workflow
  */
-async function incrementDroppedExecutions(workflowId: string): Promise<void> {
-  // biome-ignore lint/plugin: every call site passes a workflowId already verified org-scoped by the `wf` fetch in triggerWorkflow above.
-  await db
-    .update(workflow)
-    .set({
-      droppedExecutions: sql`${workflow.droppedExecutions} + 1`,
-    })
-    .where(eq(workflow.id, workflowId));
+async function incrementDroppedExecutions(
+  workflowId: string,
+  scope: TenantScope
+): Promise<void> {
+  await updateWorkflowFields(workflowId, scope, {
+    droppedExecutions: sql`${workflow.droppedExecutions} + 1`,
+  });
 }
 
 /**
@@ -1096,55 +960,31 @@ export async function failExecution(
   stepId: string,
   organizationId: string
 ): Promise<{ workflowId: string } | null> {
-  const failed = await db.transaction(async (tx) => {
-    const [execution] = await tx
-      .update(workflowExecution)
-      .set({
-        status: "failed",
-        error,
-        errorStepId: stepId,
-        completedAt: new Date(),
-        updatedAt: new Date(),
-      })
-      .where(
-        and(
-          eq(workflowExecution.id, executionId),
-          eq(workflowExecution.organizationId, organizationId),
-          notInArray(workflowExecution.status, [...TERMINAL_STATUSES])
-        )
-      )
-      .returning();
-
-    if (execution) {
-      await tx
-        .update(workflow)
-        .set({
-          activeExecutions: sql`GREATEST(0, ${workflow.activeExecutions} - 1)`,
-          failedExecutions: sql`${workflow.failedExecutions} + 1`,
-        })
-        .where(
-          and(
-            eq(workflow.id, execution.workflowId),
-            eq(workflow.organizationId, organizationId)
-          )
-        );
-      return { workflowId: execution.workflowId };
-    }
-    log.warn("failExecution: execution already in terminal state, skipping", {
+  const workflowId = await db.transaction(async (tx) => {
+    const failedWorkflowId = await finishExecution(
       executionId,
-    });
-    return null;
-  });
-
-  if (failed) {
-    await notifyWorkflowExecutionFailed({
       organizationId,
-      workflowId: failed.workflowId,
-      executionId,
-      error,
-    });
+      { status: "failed", error, errorStepId: stepId },
+      tx
+    );
+    if (!failedWorkflowId) {
+      log.warn("failExecution: execution already in terminal state, skipping", {
+        executionId,
+      });
+    }
+    return failedWorkflowId;
+  });
+  if (!workflowId) {
+    return null;
   }
-  return failed;
+
+  await notifyWorkflowExecutionFailed({
+    organizationId,
+    workflowId,
+    executionId,
+    error,
+  });
+  return { workflowId };
 }
 
 export {

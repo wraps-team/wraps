@@ -12,6 +12,7 @@ import {
   getSampleRecipientsWithProperties,
   listBroadcastRecipients,
   listBroadcasts,
+  recordBroadcastReap,
   setBroadcastStatus,
 } from "../repositories/broadcasts";
 import {
@@ -1194,6 +1195,54 @@ describe("Repository: setBroadcastStatus", () => {
       sent: 3,
       failed: 1,
     });
+  });
+});
+
+describe("Repository: recordBroadcastReap", () => {
+  const rand = crypto.randomUUID().slice(0, 8);
+  const org = `repo-reap-org-${rand}`;
+  const completed = `repo-reap-completed-${rand}`;
+  const processing = `repo-reap-processing-${rand}`;
+  const details = { reapAttempts: 1 };
+
+  const reap = (id: string) =>
+    recordBroadcastReap(id, { organizationId: org, tenantId: null }, details);
+
+  const readRow = async (id: string) => {
+    const [row] = await db.select().from(batchSend).where(eq(batchSend.id, id));
+    return row;
+  };
+
+  beforeAll(async () => {
+    await db.insert(organization).values({
+      id: org,
+      name: "Reap Org",
+      slug: org,
+      createdAt: new Date(),
+    });
+    await db.insert(batchSend).values([
+      { id: completed, organizationId: org, status: "completed" },
+      { id: processing, organizationId: org, status: "processing" },
+    ]);
+  });
+
+  afterAll(async () => {
+    await db.delete(organization).where(eq(organization.id, org));
+  });
+
+  it("leaves every column of a completed broadcast as it was", async () => {
+    const before = await readRow(completed);
+    expect(before?.status).toBe("completed");
+
+    await reap(completed);
+
+    expect(await readRow(completed)).toEqual(before);
+  });
+
+  it("records the details on a processing broadcast", async () => {
+    await reap(processing);
+
+    expect((await readRow(processing))?.errorDetails).toEqual(details);
   });
 });
 

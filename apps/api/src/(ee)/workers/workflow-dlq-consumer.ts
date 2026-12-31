@@ -15,13 +15,13 @@ import "../../lib/sentry";
 import { captureException, wrapHandler } from "@sentry/aws-serverless";
 import {
   db,
-  eq,
+  findExecutionAllTenants,
+  findLatestUnfinishedExecution,
+  findWorkflowWithTenant,
+  finishExecution,
   type TriggerConfig,
-  workflow,
-  workflowExecution,
 } from "@wraps/db";
 import type { SQSEvent, SQSHandler } from "aws-lambda";
-import { and, desc, notInArray, sql } from "drizzle-orm";
 
 import { flushLogger, log } from "../../lib/logger";
 import type { WorkflowJob } from "../../services/workflow-queue";
@@ -83,28 +83,22 @@ async function handleExecute(job: Extract<WorkflowJob, { type: "execute" }>) {
 
 async function handleResume(job: Extract<WorkflowJob, { type: "resume" }>) {
   // Load execution to get currentStepId
-  // biome-ignore lint/plugin: job.executionId comes from an internally-enqueued WorkflowJob SQS message — populated exclusively by our own trusted server code from already org-resolved executions, never external input.
-  const execution = await db
-    .select({
-      id: workflowExecution.id,
-      status: workflowExecution.status,
-      currentStepId: workflowExecution.currentStepId,
-    })
-    .from(workflowExecution)
-    .where(eq(workflowExecution.id, job.executionId))
-    .limit(1);
+  const execution = await findExecutionAllTenants(
+    job.executionId,
+    job.organizationId
+  );
 
-  if (!execution[0]) {
+  if (!execution) {
     log.warn("DLQ: resume — execution not found", {
       executionId: job.executionId,
     });
     return;
   }
 
-  if (TERMINAL_STATUSES.has(execution[0].status)) {
+  if (TERMINAL_STATUSES.has(execution.status)) {
     log.info("DLQ: resume — execution already terminal", {
       executionId: job.executionId,
-      status: execution[0].status,
+      status: execution.status,
     });
     return;
   }
@@ -112,36 +106,23 @@ async function handleResume(job: Extract<WorkflowJob, { type: "resume" }>) {
   await failExecution(
     job.executionId,
     `Resume (${job.branch}) failed after SQS retries exhausted`,
-    execution[0].currentStepId ?? "unknown",
+    execution.currentStepId ?? "unknown",
     job.organizationId
   );
 }
 
 async function handleTrigger(job: Extract<WorkflowJob, { type: "trigger" }>) {
   // Check if an execution was created before the failure
-  // biome-ignore lint/plugin: job.workflowId/contactId come from an internally-enqueued WorkflowJob SQS message — populated exclusively by our own trusted server code from already org-resolved state, never external input.
-  const executions = await db
-    .select({
-      id: workflowExecution.id,
-      status: workflowExecution.status,
-      currentStepId: workflowExecution.currentStepId,
-    })
-    .from(workflowExecution)
-    .where(
-      and(
-        eq(workflowExecution.workflowId, job.workflowId),
-        eq(workflowExecution.contactId, job.contactId),
-        sql`${workflowExecution.status} IN ('pending', 'active', 'paused', 'waiting')`
-      )
-    )
-    .orderBy(desc(workflowExecution.createdAt))
-    .limit(1);
+  const execution = await findLatestUnfinishedExecution(
+    { workflowId: job.workflowId, contactId: job.contactId },
+    job.organizationId
+  );
 
-  if (executions[0]) {
+  if (execution) {
     await failExecution(
-      executions[0].id,
+      execution.id,
       "Trigger failed after SQS retries exhausted",
-      executions[0].currentStepId ?? "trigger",
+      execution.currentStepId ?? "trigger",
       job.organizationId
     );
     return;
@@ -156,20 +137,15 @@ async function handleTrigger(job: Extract<WorkflowJob, { type: "trigger" }>) {
 async function handleScheduleTrigger(
   job: Extract<WorkflowJob, { type: "schedule-trigger" }>
 ) {
-  // biome-ignore lint/plugin: job.workflowId comes from an internally-enqueued WorkflowJob SQS message — populated exclusively by our own trusted server code, never external input.
-  const [wf] = await db
-    .select({
-      id: workflow.id,
-      organizationId: workflow.organizationId,
-      status: workflow.status,
-      triggerType: workflow.triggerType,
-      triggerConfig: workflow.triggerConfig,
-    })
-    .from(workflow)
-    .where(eq(workflow.id, job.workflowId))
-    .limit(1);
+  const wf = await findWorkflowWithTenant(job.workflowId, job.organizationId);
 
-  if (!wf || wf.status !== "enabled" || wf.triggerType !== "schedule") {
+  // A workflow of a tenant can't run yet, so its chain stops.
+  if (
+    !wf ||
+    wf.status !== "enabled" ||
+    wf.triggerType !== "schedule" ||
+    wf.tenantId !== null
+  ) {
     log.warn("DLQ: schedule-trigger — workflow not eligible for chain repair", {
       workflowId: job.workflowId,
       status: wf?.status,
@@ -227,59 +203,30 @@ async function failExecution(
   stepId: string,
   organizationId: string
 ): Promise<void> {
-  const failed = await db.transaction(async (tx) => {
-    const [execution] = await tx
-      .update(workflowExecution)
-      .set({
-        status: "failed",
-        error,
-        errorStepId: stepId,
-        completedAt: new Date(),
-        updatedAt: new Date(),
-      })
-      .where(
-        and(
-          eq(workflowExecution.id, executionId),
-          eq(workflowExecution.organizationId, organizationId),
-          notInArray(workflowExecution.status, [
-            "completed",
-            "failed",
-            "cancelled",
-          ])
-        )
-      )
-      .returning();
-
-    if (execution) {
-      await tx
-        .update(workflow)
-        .set({
-          activeExecutions: sql`GREATEST(0, ${workflow.activeExecutions} - 1)`,
-          failedExecutions: sql`${workflow.failedExecutions} + 1`,
-        })
-        .where(
-          and(
-            eq(workflow.id, execution.workflowId),
-            eq(workflow.organizationId, organizationId)
-          )
-        );
-
+  const workflowId = await db.transaction(async (tx) => {
+    const failedWorkflowId = await finishExecution(
+      executionId,
+      organizationId,
+      { status: "failed", error, errorStepId: stepId },
+      tx
+    );
+    if (failedWorkflowId) {
       log.warn("DLQ: execution marked as failed", {
         executionId,
-        workflowId: execution.workflowId,
+        workflowId: failedWorkflowId,
         error,
         stepId,
       });
-      return { workflowId: execution.workflowId };
+    } else {
+      log.warn("DLQ: failExecution returned no rows", { executionId });
     }
-    log.warn("DLQ: failExecution returned no rows", { executionId });
-    return null;
+    return failedWorkflowId;
   });
 
-  if (failed) {
+  if (workflowId) {
     await notifyWorkflowExecutionFailed({
       organizationId,
-      workflowId: failed.workflowId,
+      workflowId,
       executionId,
       error,
     });

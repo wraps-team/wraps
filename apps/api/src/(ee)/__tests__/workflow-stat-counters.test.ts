@@ -10,6 +10,7 @@
 
 import type { SQSEvent } from "aws-lambda";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { withWorkflowQueries } from "../../__tests__/__helpers__/workflow-queries";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Mock data factories
@@ -19,6 +20,7 @@ function makeWorkflow(overrides: Record<string, unknown> = {}) {
   return {
     id: "wf-1",
     organizationId: "org-1",
+    tenantId: null,
     name: "Test Workflow",
     status: "enabled",
     triggerType: "event",
@@ -197,7 +199,7 @@ vi.mock("../../services/workflow-scheduler", () => ({
 
 vi.mock("@wraps/db", async () => {
   const actual = await vi.importActual("@wraps/db");
-  return {
+  const mocked = withWorkflowQueries({
     ...actual,
     db: {
       select: mockDbSelect,
@@ -212,6 +214,11 @@ vi.mock("@wraps/db", async () => {
     sql: (strings: TemplateStringsArray, ..._values: unknown[]) => ({
       sql: strings.join("?"),
     }),
+  });
+  return {
+    ...mocked,
+    findExecutionAllTenants: async () =>
+      (await mockDbQueryWorkflowExecution.findFirst()) ?? null,
   };
 });
 
@@ -283,13 +290,15 @@ describe("completeExecution atomicity", () => {
       }),
     });
 
-    await handler(
+    const result = await handler(
       makeSQSEvent({
         type: "resume",
         executionId: "exec-1",
         branch: "timeout",
+        organizationId: "org-1",
       })
     );
+    expect(result.batchItemFailures).toEqual([]);
 
     // completeExecution should use db.transaction
     expect(mockDbTransaction).toHaveBeenCalledOnce();
@@ -341,7 +350,7 @@ describe("failExecution atomicity", () => {
       }),
     });
 
-    await handler(
+    const result = await handler(
       makeSQSEvent({
         type: "execute",
         executionId: "exec-1",
@@ -349,6 +358,7 @@ describe("failExecution atomicity", () => {
         organizationId: "org-1",
       })
     );
+    expect(result.batchItemFailures).toEqual([]);
 
     // failExecution should use db.transaction
     expect(mockDbTransaction).toHaveBeenCalledOnce();
@@ -392,7 +402,7 @@ describe("triggerWorkflow atomicity", () => {
       }),
     });
 
-    await handler(
+    const result = await handler(
       makeSQSEvent({
         type: "trigger",
         workflowId: "wf-1",
@@ -400,6 +410,7 @@ describe("triggerWorkflow atomicity", () => {
         organizationId: "org-1",
       })
     );
+    expect(result.batchItemFailures).toEqual([]);
 
     // triggerWorkflow should use db.transaction for insert + stats
     expect(mockDbTransaction).toHaveBeenCalledOnce();

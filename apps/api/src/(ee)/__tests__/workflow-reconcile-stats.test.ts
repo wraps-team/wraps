@@ -7,6 +7,7 @@
  */
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { withWorkflowQueries } from "../../__tests__/__helpers__/workflow-queries";
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Module-level mocks (before function import)
@@ -17,13 +18,13 @@ const mockDbUpdate = vi.fn();
 
 vi.mock("@wraps/db", async () => {
   const actual = await vi.importActual("@wraps/db");
-  return {
+  return withWorkflowQueries({
     ...actual,
     db: {
       select: mockDbSelect,
       update: mockDbUpdate,
     },
-  };
+  });
 });
 
 const { reconcileWorkflowStats } = await import("../workers/workflow-stats");
@@ -41,6 +42,7 @@ describe("reconcileWorkflowStats", () => {
     // The workflow has drifted stats
     const workflowRow = {
       id: "wf-1",
+      tenantId: null,
       totalExecutions: 10,
       activeExecutions: 5,
       completedExecutions: 3,
@@ -66,7 +68,9 @@ describe("reconcileWorkflowStats", () => {
       if (selectCallCount === 1) {
         return {
           from: vi.fn().mockReturnValue({
-            where: vi.fn().mockResolvedValue([workflowRow]),
+            where: vi.fn().mockReturnValue({
+              limit: vi.fn().mockResolvedValue([workflowRow]),
+            }),
           }),
         };
       }
@@ -102,6 +106,7 @@ describe("reconcileWorkflowStats", () => {
   it("corrects drifted counters when fix=true", async () => {
     const workflowRow = {
       id: "wf-1",
+      tenantId: null,
       totalExecutions: 10,
       activeExecutions: 5,
       completedExecutions: 3,
@@ -122,7 +127,9 @@ describe("reconcileWorkflowStats", () => {
       if (selectCallCount === 1) {
         return {
           from: vi.fn().mockReturnValue({
-            where: vi.fn().mockResolvedValue([workflowRow]),
+            where: vi.fn().mockReturnValue({
+              limit: vi.fn().mockResolvedValue([workflowRow]),
+            }),
           }),
         };
       }
@@ -151,6 +158,7 @@ describe("reconcileWorkflowStats", () => {
   it("does not update when counters are already correct", async () => {
     const workflowRow = {
       id: "wf-1",
+      tenantId: null,
       totalExecutions: 5,
       activeExecutions: 1,
       completedExecutions: 3,
@@ -170,7 +178,9 @@ describe("reconcileWorkflowStats", () => {
       if (selectCallCount === 1) {
         return {
           from: vi.fn().mockReturnValue({
-            where: vi.fn().mockResolvedValue([workflowRow]),
+            where: vi.fn().mockReturnValue({
+              limit: vi.fn().mockResolvedValue([workflowRow]),
+            }),
           }),
         };
       }

@@ -17,6 +17,7 @@ export function makeWorkflow(overrides: Record<string, unknown> = {}) {
   return {
     id: "wf-1",
     organizationId: "org-1",
+    tenantId: null,
     name: "Test Workflow",
     status: "enabled",
     triggerType: "event",
@@ -98,6 +99,7 @@ export function makeContact(overrides: Record<string, unknown> = {}) {
     company: null,
     jobTitle: null,
     organizationId: "org-1",
+    tenantId: null,
     emailStatus: "active",
     status: "active",
     properties: {},

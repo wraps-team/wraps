@@ -19,44 +19,23 @@ const mockScheduleWaitTimeout = vi.fn((..._args: any[]) =>
   Promise.resolve("scheduler-1")
 );
 
-// Mock drizzle-orm (and, sql are imported from here in the source)
-const mockAnd = vi.fn((...args: unknown[]) => ({ _op: "and", args }));
-const mockSqlTagged = Object.assign(
-  vi.fn((strings: TemplateStringsArray, ...values: unknown[]) => ({
-    _sql: true,
-    strings,
-    values,
-  })),
-  { raw: vi.fn() }
+const mockFindLatestCompletedStep = vi.fn((..._args: unknown[]) =>
+  Promise.resolve(mockPreviousStepExecs[0] ?? null)
 );
 
-vi.mock("drizzle-orm", () => ({
-  and: (...args: unknown[]) => mockAnd(...args),
-  sql: mockSqlTagged,
-}));
-
 vi.mock("@wraps/db", () => ({
-  db: {
-    select: vi.fn(() => ({
-      from: vi.fn(() => ({
-        where: vi.fn(() => ({
-          orderBy: vi.fn(() => ({
-            limit: vi.fn(() => Promise.resolve(mockPreviousStepExecs)),
-          })),
-        })),
-      })),
-    })),
-    update: vi.fn(() => ({
-      set: vi.fn((values: Record<string, unknown>) => {
-        lastExecutionUpdate = values;
-        return {
-          where: vi.fn(() => Promise.resolve()),
-        };
-      }),
-    })),
+  db: {},
+  findLatestCompletedStep: (...args: unknown[]) =>
+    mockFindLatestCompletedStep(...args),
+  updateExecutionFields: (
+    _id: string,
+    _organizationId: string,
+    fields: Record<string, unknown>
+  ) => {
+    lastExecutionUpdate = fields;
+    return Promise.resolve();
   },
   contact: { id: "contact.id", organizationId: "contact.organizationId" },
-  eq: vi.fn((a: unknown, b: unknown) => ({ _op: "eq", a, b })),
   CASCADE_ENGAGEMENT_FIELD: "engagement.status",
   awsAccount: {},
   contactTopic: {},
@@ -64,14 +43,8 @@ vi.mock("@wraps/db", () => ({
   organization: {},
   template: {},
   workflow: {},
-  workflowExecution: { id: "workflowExecution.id" },
-  workflowStepExecution: {
-    executionId: "wse.executionId",
-    stepType: "wse.stepType",
-    status: "wse.status",
-    stepId: "wse.stepId",
-    completedAt: "wse.completedAt",
-  },
+  workflowExecution: {},
+  workflowStepExecution: {},
 }));
 
 vi.mock("@wraps/email", () => ({
@@ -231,14 +204,11 @@ describe("handleWaitForEmailEngagement", () => {
       "org-1"
     );
 
-    // and() should be called with the cascade filter included
-    expect(mockAnd).toHaveBeenCalled();
-    const andArgs = mockAnd.mock.calls[0];
-    // Should have 4 args: executionId eq, stepType eq, status eq, and LIKE filter
-    expect(andArgs.length).toBe(4);
-    // The 4th argument should be the SQL LIKE filter (not undefined)
-    expect(andArgs[3]).toBeDefined();
-    expect((andArgs[3] as any)._sql).toBe(true);
+    expect(mockFindLatestCompletedStep).toHaveBeenCalledWith(
+      "exec-1",
+      "send_email",
+      "recover-cart-send-%"
+    );
   });
 
   it("does not apply cascadeGroupId filter when absent", async () => {
@@ -253,10 +223,11 @@ describe("handleWaitForEmailEngagement", () => {
       "org-1"
     );
 
-    expect(mockAnd).toHaveBeenCalled();
-    const andArgs = mockAnd.mock.calls[0];
-    // The 4th argument should be undefined (no cascade filter)
-    expect(andArgs[3]).toBeUndefined();
+    expect(mockFindLatestCompletedStep).toHaveBeenCalledWith(
+      "exec-1",
+      "send_email",
+      undefined
+    );
   });
 
   it("defaults to 3 days timeout when not specified", async () => {
