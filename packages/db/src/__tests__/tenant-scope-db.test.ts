@@ -329,6 +329,40 @@ const prepareExpiredEvents: Prepare = (client) =>
     .set({ expiresAt: new Date("2026-02-01T00:00:00Z") })
     .where(inArray(contactEvent.organizationId, [org1, org2]));
 
+const PERIOD = {
+  timeZone: "UTC",
+  today: "2026-01-31",
+  start: "2026-01-01",
+  previousStart: "2025-12-01",
+};
+
+/** Creates each scope's first contact in the period, the second one before it. */
+const prepareTotals: Prepare = async (client) => {
+  const update = (
+    key: "contactId" | "suppressedId",
+    values: Partial<typeof contact.$inferInsert>
+  ) =>
+    client
+      .update(contact)
+      .set(values)
+      .where(
+        and(
+          inArray(contact.organizationId, [org1, org2]),
+          inArray(
+            contact.id,
+            OWNERS.map(({ rows }) => rows[key])
+          )
+        )
+      );
+  await update("contactId", {
+    createdAt: new Date("2026-01-15T12:00:00Z"),
+    emailsSent: 8,
+    emailsOpened: 4,
+    emailsClicked: 2,
+  });
+  await update("suppressedId", { createdAt: new Date("2025-12-15T12:00:00Z") });
+};
+
 /** Makes each scope's first contact `soft_bounced`. */
 const prepareSoftBounced: Prepare = (client) =>
   client
@@ -585,6 +619,29 @@ const scoped: Record<string, PerScope | PerValue> = {
       limited: (await contacts.listActiveContactIds(scope, 1, client)).length,
     }),
     returns: (own) => ({ all: bothContacts(own), limited: 1 }),
+  },
+
+  getContactTotals: {
+    prepare: prepareTotals,
+    read: async (scope, client) => {
+      const totals = await contacts.getContactTotals(scope, PERIOD, client);
+      return {
+        ...totals,
+        emails: Object.values(totals.emails ?? {}).map(Number),
+        statuses: totals.statuses.map((s) => [s.status, s.count]).sort(),
+      };
+    },
+    returns: () => ({
+      total: 2,
+      created: 1,
+      createdBefore: 1,
+      emails: [8, 4, 2],
+      createdPerDay: [{ date: "2026-01-15", count: 1 }],
+      statuses: [
+        ["active", 1],
+        ["suppressed", 1],
+      ],
+    }),
   },
 
   // contact-topics
@@ -2182,6 +2239,39 @@ describe("failExecutionOfMessage", () => {
     expect(await fail(contactId, own, own.scope)).toEqual(failed);
     expect(await fail(contactId, own, second.scope)).toEqual(unchanged);
     expect(await fail(null, own, second.scope)).toEqual(unchanged);
+  });
+});
+
+describe("getContactTotals", () => {
+  const totalsIn = async (timeZone: string) => {
+    let queries = 0;
+    const counting = new Proxy(db, {
+      get(target, key) {
+        queries += 1;
+        return Reflect.get(target, key);
+      },
+    });
+    const totals = await contacts
+      .getContactTotals(ownScope(org1), { ...PERIOD, timeZone }, counting)
+      .catch((error: unknown) => error);
+    return { totals, queries };
+  };
+
+  it.each(["Mars/Olympus", "UTC' OR '1'='1", ""])(
+    "throws for the time zone %o before it runs a query",
+    async (timeZone) => {
+      const { totals, queries } = await totalsIn(timeZone);
+
+      expect(totals).toBeInstanceOf(RangeError);
+      expect(queries).toBe(0);
+    }
+  );
+
+  it("accepts an offset", async () => {
+    const { totals, queries } = await totalsIn("+05:30");
+
+    expect(totals).toMatchObject({ total: 2 });
+    expect(queries).toBeGreaterThan(0);
   });
 });
 

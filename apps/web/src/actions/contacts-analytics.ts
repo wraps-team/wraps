@@ -1,17 +1,15 @@
 "use server";
 
 import {
-  contact,
   countExpiredContactEvents,
-  db,
   findContactById,
+  getContactTotals,
   listContactSends,
   listContactTimelineEvents,
   listContactWorkflowExecutions,
   type MessageSendStatus,
   ownScope,
 } from "@wraps/db";
-import { and, count, eq, sql } from "drizzle-orm";
 import { orgAction } from "./shared/org-action";
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -303,7 +301,7 @@ export const getContactTimeline = orgAction(
 // ═══════════════════════════════════════════════════════════════════════════
 
 /**
- * Contacts by email status, organization-wide.
+ * All own contacts by email status.
  *
  * The card above the contacts table reported one number — total contacts — and
  * nothing about whether that list is healthy. For someone who owns their SES
@@ -323,14 +321,14 @@ export type ContactListHealth = {
 };
 
 export type ContactAnalytics = {
-  /** Organization-wide, never scoped to the table's filters. */
+  /** All own contacts, never scoped to the table's filters. */
   totalContacts: number;
   newContactsThisPeriod: number;
   growthPercent: number;
   avgOpenRate: number;
   avgClickRate: number;
   dailyGrowth: Array<{ date: string; count: number }>;
-  /** Organization-wide, same scope as totalContacts. */
+  /** All own contacts, same as totalContacts. */
   listHealth: ContactListHealth;
 };
 
@@ -393,93 +391,12 @@ export const getContactAnalytics = orgAction(
       .toISOString()
       .split("T")[0];
 
-    // SQL helper: convert stored UTC timestamp to user's timezone
-    // Use sql.raw for the timezone literal so all references produce identical
-    // SQL expressions — parameterized values get unique indices ($1, $3, $5...)
-    // which PostgreSQL treats as distinct in GROUP BY.
-    // Timezone is validated above via Intl.DateTimeFormat so this is injection-safe.
-    const tzLiteral = sql.raw(`'${tz}'`);
-    const createdAtLocal = sql`${contact.createdAt} AT TIME ZONE 'UTC' AT TIME ZONE ${tzLiteral}`;
-
-    // Run all six independent queries concurrently
-    const [
-      [totalResult],
-      [newContactsResult],
-      [previousPeriodResult],
-      [engagementResult],
-      dailyGrowthData,
-      statusRows,
-    ] = await Promise.all([
-      // Total contacts
-      db
-        .select({ count: count() })
-        .from(contact)
-        .where(eq(contact.organizationId, organizationId)),
-
-      // New contacts in this period: [startStr, todayStr], `days` days
-      db
-        .select({ count: count() })
-        .from(contact)
-        .where(
-          and(
-            eq(contact.organizationId, organizationId),
-            sql`DATE(${createdAtLocal}) >= ${startStr}::date`,
-            sql`DATE(${createdAtLocal}) <= ${todayStr}::date`
-          )
-        ),
-
-      // Previous period for growth: [prevStartStr, startStr), also `days` days
-      db
-        .select({ count: count() })
-        .from(contact)
-        .where(
-          and(
-            eq(contact.organizationId, organizationId),
-            sql`DATE(${createdAtLocal}) >= ${prevStartStr}::date`,
-            sql`DATE(${createdAtLocal}) < ${startStr}::date`
-          )
-        ),
-
-      // Average open and click rates
-      db
-        .select({
-          totalSent: sql<number>`COALESCE(SUM(${contact.emailsSent}), 0)`,
-          totalOpened: sql<number>`COALESCE(SUM(${contact.emailsOpened}), 0)`,
-          totalClicked: sql<number>`COALESCE(SUM(${contact.emailsClicked}), 0)`,
-        })
-        .from(contact)
-        .where(
-          and(
-            eq(contact.organizationId, organizationId),
-            sql`${contact.emailsSent} > 0`
-          )
-        ),
-
-      // Daily growth data for chart, grouped by user's local date. Same
-      // window as newContactsThisPeriod, so the chart sums to that number.
-      db
-        .select({
-          date: sql<string>`DATE(${createdAtLocal})::text`,
-          count: count(),
-        })
-        .from(contact)
-        .where(
-          and(
-            eq(contact.organizationId, organizationId),
-            sql`DATE(${createdAtLocal}) >= ${startStr}::date`,
-            sql`DATE(${createdAtLocal}) <= ${todayStr}::date`
-          )
-        )
-        .groupBy(sql`DATE(${createdAtLocal})`)
-        .orderBy(sql`DATE(${createdAtLocal})`),
-
-      // List health: contacts per email status, organization-wide
-      db
-        .select({ status: contact.emailStatus, count: count() })
-        .from(contact)
-        .where(eq(contact.organizationId, organizationId))
-        .groupBy(contact.emailStatus),
-    ]);
+    const totals = await getContactTotals(ownScope(organizationId), {
+      timeZone: tz,
+      today: todayStr,
+      start: startStr,
+      previousStart: prevStartStr,
+    });
 
     const listHealth: ContactListHealth = {
       active: 0,
@@ -490,7 +407,7 @@ export const getContactAnalytics = orgAction(
       suppressed: 0,
       noEmailStatus: 0,
     };
-    for (const row of statusRows) {
+    for (const row of totals.statuses) {
       const bucket = row.status ?? "noEmailStatus";
       if (bucket in listHealth) {
         listHealth[bucket as keyof ContactListHealth] += Number(row.count);
@@ -501,9 +418,9 @@ export const getContactAnalytics = orgAction(
       }
     }
 
-    const totalContacts = totalResult?.count ?? 0;
-    const newContactsThisPeriod = newContactsResult?.count ?? 0;
-    const previousPeriodContacts = previousPeriodResult?.count ?? 0;
+    const totalContacts = totals.total;
+    const newContactsThisPeriod = totals.created;
+    const previousPeriodContacts = totals.createdBefore;
 
     // Calculate growth percent
     const growthPercent =
@@ -515,9 +432,9 @@ export const getContactAnalytics = orgAction(
           ? 100
           : 0;
 
-    const totalSent = Number(engagementResult?.totalSent ?? 0);
-    const totalOpened = Number(engagementResult?.totalOpened ?? 0);
-    const totalClicked = Number(engagementResult?.totalClicked ?? 0);
+    const totalSent = Number(totals.emails?.sent ?? 0);
+    const totalOpened = Number(totals.emails?.opened ?? 0);
+    const totalClicked = Number(totals.emails?.clicked ?? 0);
 
     const avgOpenRate = totalSent > 0 ? (totalOpened / totalSent) * 100 : 0;
     const avgClickRate = totalSent > 0 ? (totalClicked / totalSent) * 100 : 0;
@@ -525,7 +442,7 @@ export const getContactAnalytics = orgAction(
     // Fill in missing dates with 0 counts
     const dailyGrowth: Array<{ date: string; count: number }> = [];
     const dateMap = new Map(
-      dailyGrowthData.map((d) => [
+      totals.createdPerDay.map((d) => [
         String(d.date).split("T")[0],
         Number(d.count),
       ])

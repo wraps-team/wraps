@@ -13,6 +13,7 @@ import {
   sql,
 } from "drizzle-orm";
 import { db, escapeIlike } from "../index";
+import { localTime } from "../local-time";
 import { contact } from "../schema/contacts";
 import { contactEvent } from "../schema/events";
 import { workflow, workflowExecution } from "../schema/workflows";
@@ -252,11 +253,7 @@ export async function countAllContactEvents(
   return result?.count ?? 0;
 }
 
-// tz must be pre-validated via Intl.DateTimeFormat before passing.
-function makeLocalTs(tz: string) {
-  const tzLiteral = sql.raw(`'${tz}'`);
-  return sql`${contactEvent.createdAt} AT TIME ZONE 'UTC' AT TIME ZONE ${tzLiteral}`;
-}
+const makeLocalTs = (tz: string) => localTime(contactEvent.createdAt, tz);
 
 export async function countContactEventsInPeriod(
   scope: TenantScope,
