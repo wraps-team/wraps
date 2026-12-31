@@ -838,6 +838,11 @@ const scoped: Record<string, PerScope | PerValue> = {
     changes: (row) => row.topicId,
   },
 
+  listTopicNames: {
+    read: async (scope, client) =>
+      (await topics.listTopicNames(scope, undefined, client)).map((t) => t.id),
+    returns: (own) => [own.topicId],
+  },
   searchTopics: {
     read: async (scope, client) =>
       ids(await topics.searchTopics(scope, suffix, PAGE.pageSize, client)),
@@ -1155,6 +1160,13 @@ const scoped: Record<string, PerScope | PerValue> = {
   },
 
   // segments
+  listSegmentNames: {
+    read: async (scope, client) =>
+      (await segments.listSegmentNames(scope, undefined, client)).map(
+        (s) => s.id
+      ),
+    returns: (own) => [own.segmentId],
+  },
   searchSegments: {
     read: async (scope, client) =>
       ids(await segments.searchSegments(scope, suffix, PAGE.pageSize, client)),

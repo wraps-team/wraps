@@ -1,4 +1,4 @@
-import { and, desc, eq, ilike, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, ilike, or, sql } from "drizzle-orm";
 import { db, escapeIlike } from "../index";
 import { contact } from "../schema/contacts";
 import { segment } from "../schema/segments";
@@ -73,6 +73,28 @@ export async function listSegmentsForOrg(
           .offset(options?.offset ?? 0);
 
   return { segments, total };
+}
+
+/**
+ * What a picker shows of the scope's segments, by name: at most `limit` of
+ * them, or all without it. `memberCount` is the stored number, not a live count.
+ */
+export async function listSegmentNames(
+  scope: TenantScope,
+  limit?: number,
+  dbClient: DbClient = db
+) {
+  const segments = dbClient
+    .select({
+      id: segment.id,
+      name: segment.name,
+      description: segment.description,
+      memberCount: segment.memberCount,
+    })
+    .from(segment)
+    .where(inScope(segment, scope))
+    .orderBy(asc(segment.name));
+  return limit === undefined ? segments : segments.limit(limit);
 }
 
 /** The scope's segments whose name or description contains the term, at most `limit`, in no order. */
