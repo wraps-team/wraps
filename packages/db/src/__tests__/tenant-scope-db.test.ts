@@ -1027,6 +1027,11 @@ const scoped: Record<string, PerScope | PerValue> = {
       broadcasts.previewConditionAudience(scope, "email", EVERYONE),
     returns: (own) => ({ matched: 2, sendable: 1, sampleEmails: [own.email] }),
   },
+  listRecentBroadcasts: {
+    read: async (scope, client) =>
+      ids(await broadcasts.listRecentBroadcasts(scope, 50, client)),
+    returns: allBroadcasts,
+  },
   searchBroadcasts: {
     read: async (scope, client) =>
       ids(
@@ -1258,6 +1263,11 @@ const scoped: Record<string, PerScope | PerValue> = {
     },
     finds: (row) => [row.eventIds.slice(0, 1), row.eventIds.slice(1).sort()],
     misses: [[], []],
+  },
+  listRecentContactEvents: {
+    read: async (scope, client) =>
+      ids(await events.listRecentContactEvents(scope, 50, client)),
+    returns: (own) => [...own.eventIds].sort(),
   },
   countExpiredContactEvents: {
     prepare: prepareExpiredEvents,
@@ -1558,6 +1568,22 @@ const scoped: Record<string, PerScope | PerValue> = {
     },
     finds: (row) => ({ ids: allExecutions(row), total: 3 }),
     misses: { ids: [], total: 0 },
+  },
+  listRecentWorkflowExecutions: {
+    read: async (scope, client) => {
+      const rows = await workflowExecutions.listRecentWorkflowExecutions(
+        scope,
+        50,
+        client
+      );
+      return rows.map((e) => [e.id, e.workflowName, e.contact?.email]).sort();
+    },
+    returns: (own) =>
+      [
+        [own.executionId, own.name, own.email],
+        [own.failedExecutionId, own.name, own.suppressedEmail],
+        [own.activeExecutionId, own.name, own.suppressedEmail],
+      ].sort(),
   },
   countStepsOfWorkflow: {
     prepare: prepareSteps,
@@ -2693,6 +2719,11 @@ describe("an execution whose contact is in another scope", () => {
           e.triggerData,
         ]),
         total: list.total,
+        recent: (
+          await workflowExecutions.listRecentWorkflowExecutions(scope, 50)
+        )
+          .filter((e) => e.id === stray?.id)
+          .map((e) => [e.workflowName, e.contact]),
         byId: await workflowExecutions.findWorkflowExecution(
           stray?.id ?? "",
           scope
@@ -2709,6 +2740,7 @@ describe("an execution whose contact is in another scope", () => {
           ],
         ],
         total: 1,
+        recent: [[rows.name, null]],
         byId: null,
       };
     }

@@ -176,7 +176,6 @@ export async function countStepsOfWorkflow(
   scope: TenantScope,
   dbClient: DbClient = db
 ) {
-  // biome-ignore lint/plugin: executionsOfWorkflow adds eq(workflowExecution.organizationId, ...).
   return dbClient
     .select({
       stepId: workflowStepExecution.stepId,
@@ -217,7 +216,6 @@ export async function listStepMessageIds(
   stepIds: string[],
   dbClient: DbClient = db
 ) {
-  // biome-ignore lint/plugin: executionsOfWorkflow adds eq(workflowExecution.organizationId, ...).
   return dbClient
     .select({
       stepId: workflowStepExecution.stepId,
@@ -235,6 +233,73 @@ export async function listStepMessageIds(
         sql`${workflowStepExecution.result}->>'messageId' IS NOT NULL`
       )
     );
+}
+
+/**
+ * The newest executions of the scope's workflows, at most `limit`, each with its
+ * workflow's name and its contact, without a count.
+ *
+ * The workflow is looked up in a lateral subquery, because with a plain join and
+ * no statistics Postgres starts from the workflows and reads each one's
+ * executions in turn. The contact is joined to the chosen rows only, by id. As in
+ * `listWorkflowExecutions`, its scope is a selected column: one in another scope
+ * comes back as `contact: null`.
+ */
+export async function listRecentWorkflowExecutions(
+  scope: TenantScope,
+  limit: number,
+  dbClient: DbClient = db
+) {
+  const scopedWorkflow = dbClient
+    .select({ name: workflow.name })
+    .from(workflow)
+    .where(
+      and(
+        eq(workflow.id, workflowExecution.workflowId),
+        inScope(workflow, scope)
+      )
+    )
+    .limit(1)
+    .as("scoped_workflow");
+
+  const recent = dbClient
+    .select({
+      id: workflowExecution.id,
+      status: workflowExecution.status,
+      createdAt: workflowExecution.createdAt,
+      contactId: workflowExecution.contactId,
+      workflowName: scopedWorkflow.name,
+    })
+    .from(workflowExecution)
+    .innerJoinLateral(scopedWorkflow, sql`true`)
+    .where(eq(workflowExecution.organizationId, scope.organizationId))
+    .orderBy(desc(workflowExecution.createdAt))
+    .limit(limit)
+    .as("recent");
+
+  const rows = await dbClient
+    .select({
+      id: recent.id,
+      status: recent.status,
+      createdAt: recent.createdAt,
+      workflowName: recent.workflowName,
+      contactEmail: contact.email,
+      contactFirstName: contact.firstName,
+      contactIsInScope: sql<boolean | null>`${inScope(contact, scope)}`,
+    })
+    .from(recent)
+    .leftJoin(contact, eq(recent.contactId, contact.id))
+    .orderBy(desc(recent.createdAt));
+
+  return rows.map(
+    ({ contactEmail, contactFirstName, contactIsInScope, ...execution }) => ({
+      ...execution,
+      contact:
+        contactIsInScope === true
+          ? { email: contactEmail, firstName: contactFirstName }
+          : null,
+    })
+  );
 }
 
 /**

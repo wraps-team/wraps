@@ -181,6 +181,39 @@ export async function exportContactEvents(
 }
 
 /**
+ * The newest events of the scope's contacts, at most `limit`, without a count.
+ *
+ * Postgres reads the organization's events from the newest, looks each contact
+ * up by its id and stops after `limit`. The whole scope condition is in a
+ * `case`, so it can only check a contact it has already found: as a plain
+ * condition, or in the join, Postgres could start from all contacts of the
+ * scope and sort all their events.
+ */
+export async function listRecentContactEvents(
+  scope: TenantScope,
+  limit: number,
+  dbClient: DbClient = db
+) {
+  return dbClient
+    .select({
+      id: contactEvent.id,
+      eventName: contactEvent.eventName,
+      createdAt: contactEvent.createdAt,
+      contact: { email: contact.email, firstName: contact.firstName },
+    })
+    .from(contactEvent)
+    .innerJoin(contact, eq(contactEvent.contactId, contact.id))
+    .where(
+      and(
+        eq(contactEvent.organizationId, scope.organizationId),
+        sql`case when ${inScope(contact, scope)} then true else false end`
+      )
+    )
+    .orderBy(desc(contactEvent.createdAt))
+    .limit(limit);
+}
+
+/**
  * The contact's events that have not expired at `now`, newest first. Nothing
  * for a contact outside the scope.
  */

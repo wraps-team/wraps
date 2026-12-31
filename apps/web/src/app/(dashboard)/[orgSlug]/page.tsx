@@ -1,11 +1,12 @@
 import {
-  batchSend,
-  contactEvent,
   db,
+  listRecentBroadcasts,
+  listRecentContactEvents,
+  listRecentWorkflowExecutions,
   member,
-  workflowExecution,
+  ownScope,
 } from "@wraps/db";
-import { count, desc, eq } from "drizzle-orm";
+import { count, eq } from "drizzle-orm";
 import { redirect } from "next/navigation";
 import { after } from "next/server";
 import { refreshIdentitySnapshots } from "@/lib/aws/identity-refresh";
@@ -50,50 +51,11 @@ async function getRecentItems(
   organizationId: string,
   orgSlug: string
 ): Promise<RecentItem[]> {
+  const scope = ownScope(organizationId);
   const [recentBatches, recentEvents, recentWorkflows] = await Promise.all([
-    db.query.batchSend.findMany({
-      where: eq(batchSend.organizationId, organizationId),
-      orderBy: desc(batchSend.createdAt),
-      limit: 5,
-      columns: {
-        id: true,
-        name: true,
-        channel: true,
-        status: true,
-        totalRecipients: true,
-        createdAt: true,
-      },
-    }),
-    db.query.contactEvent.findMany({
-      where: eq(contactEvent.organizationId, organizationId),
-      orderBy: desc(contactEvent.createdAt),
-      limit: 5,
-      columns: {
-        id: true,
-        eventName: true,
-        contactId: true,
-        createdAt: true,
-      },
-      with: {
-        contact: {
-          columns: { email: true, firstName: true },
-        },
-      },
-    }),
-    db.query.workflowExecution.findMany({
-      where: eq(workflowExecution.organizationId, organizationId),
-      orderBy: desc(workflowExecution.createdAt),
-      limit: 5,
-      columns: {
-        id: true,
-        status: true,
-        createdAt: true,
-      },
-      with: {
-        workflow: { columns: { name: true } },
-        contact: { columns: { email: true, firstName: true } },
-      },
-    }),
+    listRecentBroadcasts(scope, 5),
+    listRecentContactEvents(scope, 5),
+    listRecentWorkflowExecutions(scope, 5),
   ]);
 
   const items: RecentItem[] = [];
@@ -112,7 +74,7 @@ async function getRecentItems(
   }
 
   for (const e of recentEvents) {
-    const who = e.contact?.firstName ?? e.contact?.email ?? "Unknown";
+    const who = e.contact.firstName ?? e.contact.email ?? "Unknown";
     items.push({
       id: `event-${e.id}`,
       type: "event",
@@ -124,12 +86,11 @@ async function getRecentItems(
   }
 
   for (const w of recentWorkflows) {
-    const name = w.workflow?.name ?? "Workflow";
     const who = w.contact?.firstName ?? w.contact?.email ?? "";
     items.push({
       id: `workflow-${w.id}`,
       type: "workflow",
-      title: `${name} — ${w.status}`,
+      title: `${w.workflowName} — ${w.status}`,
       subtitle: who || null,
       timestamp: w.createdAt.getTime(),
       href: `/${orgSlug}/automations`,

@@ -543,7 +543,6 @@ const DIRECT_QUERY_FILES: Record<string, number> = {
   "apps/api/src/workers/broadcast-reaper.ts": 1,
   "apps/api/src/workers/message-send-cleanup.ts": 3,
   "apps/web/src/actions/members.ts": 1,
-  "apps/web/src/app/(dashboard)/[orgSlug]/page.tsx": 3,
   "apps/web/src/app/api/[orgSlug]/emails/templates/route.ts": 2,
   "apps/web/src/lib/activation-tracking.ts": 3,
   "apps/web/src/lib/plan-limits/index.ts": 2,
