@@ -5,6 +5,7 @@ import * as clack from "@clack/prompts";
 import type { Express } from "express";
 import pc from "picocolors";
 import { trackCommand } from "../../../telemetry/events.js";
+import { tailwindVariantsPlugin } from "../../../utils/email/tailwind-variants.js";
 import {
   compileForPreview,
   discoverTemplates,
@@ -46,6 +47,9 @@ export async function templatesPreview(options: TemplatesPreviewOptions) {
     return;
   }
 
+  // One for the whole run, so it warns once however often templates recompile.
+  const tailwind = tailwindVariantsPlugin((message) => clack.log.warn(message));
+
   // Compilation cache
   const cache = new Map<string, PreviewResult>();
 
@@ -63,7 +67,8 @@ export async function templatesPreview(options: TemplatesPreviewOptions) {
     const result = await compileForPreview(
       join(templatesDir, file),
       slug,
-      wrapsDir
+      wrapsDir,
+      tailwind
     );
     cache.set(slug, result);
     return result;

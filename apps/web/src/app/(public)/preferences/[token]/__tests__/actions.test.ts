@@ -1843,7 +1843,7 @@ describe("the actions in an organization with tenants", () => {
     vi.stubGlobal(
       "fetch",
       (url: string | URL | Request, options?: RequestInit) =>
-        String(url).startsWith(API_URL)
+        new URL(url instanceof Request ? url.url : url).origin === API_URL
           ? Promise.resolve(new Response("boom", { status: 500 }))
           : originalFetch(url, options)
     );

@@ -906,7 +906,7 @@ export async function inboundDestroy(
     const replyThreading = emailService.config.replyThreading;
     if (replyThreading?.enabled && replyThreading.domains.length > 0) {
       clack.log.warn(
-        `Reply threading will stop working for ${replyThreading.domains.map((d) => pc.cyan(d.domain)).join(", ")} once inbound infrastructure is removed. Run ${pc.cyan("wraps email reply destroy")} to clean those up.`
+        `Reply threading will stop working for ${replyThreading.domains.map((d) => pc.cyan(d.domain)).join(", ")} once inbound infrastructure is removed, and the signing keys are deleted. Run ${pc.cyan("wraps email reply destroy")} to clean those up.`
       );
     }
 

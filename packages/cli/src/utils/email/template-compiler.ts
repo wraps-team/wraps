@@ -134,7 +134,8 @@ export async function findCliNodeModules(): Promise<string[]> {
 export async function compileForPreview(
   filePath: string,
   slug: string,
-  wrapsDir: string
+  wrapsDir: string,
+  tailwind: import("esbuild").Plugin
 ): Promise<PreviewResult> {
   const { build } = await import("esbuild");
 
@@ -149,6 +150,7 @@ export async function compileForPreview(
     target: "node24",
     jsx: "automatic",
     nodePaths: cliNodeModules,
+    plugins: [tailwind],
     banner: {
       js: 'import { createRequire as __createRequire } from "node:module";\nconst require = __createRequire(import.meta.url);\n',
     },

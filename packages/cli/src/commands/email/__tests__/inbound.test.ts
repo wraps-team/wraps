@@ -1009,6 +1009,9 @@ describe("inboundDestroy", () => {
     // test cannot pass via an early return that skips everything.
     const { log } = await import("@clack/prompts");
     expect(vi.mocked(log.warn)).toHaveBeenCalledWith(
+      expect.stringContaining("and the signing keys are deleted")
+    );
+    expect(vi.mocked(log.warn)).toHaveBeenCalledWith(
       expect.stringContaining("Reply threading will stop working")
     );
 

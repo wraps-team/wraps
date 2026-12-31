@@ -138,6 +138,10 @@ export function parseAWSError(error: Error): {
   return { code: errorName, action, resource };
 }
 
+/** The message of `errors.replySecretInvalid`. Group 1: the parameter. */
+const INVALID_REPLY_SECRET =
+  /The SSM parameter (\/wraps\/email\/reply-secret\/\S+) doesn't hold a reply-threading secret/;
+
 /**
  * Parse Pulumi error to extract IAM action that failed
  */
@@ -195,6 +199,15 @@ export function parsePulumiError(error: Error): {
     message.includes("/wraps/email/reply-secret/")
   ) {
     return { code: "REPLY_SECRET_UNMANAGED" };
+  }
+
+  // Thrown inside the Pulumi program, so only the message gets here.
+  const invalidReplySecret = message.match(INVALID_REPLY_SECRET);
+  if (invalidReplySecret) {
+    return {
+      code: "REPLY_SECRET_INVALID",
+      resourceName: invalidReplySecret[1],
+    };
   }
 
   // Check for resource conflict (already exists)
@@ -318,6 +331,13 @@ export function sanitizeErrorMessage(error: unknown): string {
  * resource-update noise.
  */
 export function extractPulumiErrorSummary(pulumiOutput: string): string {
+  // Redacting the domain would take away the parameter's name, which the user
+  // needs to find it.
+  const invalidReplySecret = pulumiOutput.match(INVALID_REPLY_SECRET);
+  if (invalidReplySecret) {
+    return invalidReplySecret[0];
+  }
+
   const lines = pulumiOutput.split("\n");
 
   // Collect lines that look like actual errors (not deprecation warnings)
@@ -699,6 +719,10 @@ function pulumiErrorToWrapsError(
   switch (code) {
     case "REPLY_SECRET_UNMANAGED":
       return errors.replySecretUnmanaged();
+    case "REPLY_SECRET_INVALID":
+      return errors.replySecretInvalid(
+        resourceName || "/wraps/email/reply-secret/<domain>"
+      );
     case "RESOURCE_CONFLICT":
       return errors.resourceConflict(
         resourceName || "unknown resource",
@@ -1492,7 +1516,15 @@ export const errors = {
     new WrapsError(
       "A reply-threading secret exists in SSM, but the email stack doesn't manage it",
       "REPLY_SECRET_UNMANAGED",
-      "The deploy stopped instead of replacing a signing key that may be in use. Find the parameter name with:\n  wraps email reply status --region <region>\n\nSave its value in a file only you can read:\n  (umask 077; aws ssm get-parameter --name <name> --region <region> --with-decryption --query Parameter.Value --output text > reply-secret.json)\n\nCheck that reply-secret.json holds the secret. Without it, signed reply addresses stop verifying. Then delete the parameter:\n  aws ssm delete-parameter --name <name> --region <region>\n\nRun your deploy again, then put the value back:\n  aws ssm put-parameter --name <name> --region <region> --type SecureString --overwrite --value file://reply-secret.json\n\nThen delete reply-secret.json.",
+      "The deploy stopped instead of replacing a signing key that may be in use. A deploy takes over an existing secret, but it couldn't read this one.\n\nAllow the AWS identity that deploys to read it:\n  ssm:GetParameter on arn:aws:ssm:*:*:parameter/wraps/email/reply-secret/*\n\nIf it already has this permission, the read failed for another reason, such as throttling: deploy again.\n\nIf the secret is encrypted with your own KMS key, also allow kms:Decrypt on that key: for this identity, and for wraps-email-role and wraps-inbound-lambda-role, which read the secret later. Then deploy again. The secret doesn't change.",
+      "https://wraps.dev/docs/guides/reply-threading"
+    ),
+
+  replySecretInvalid: (parameterName: string) =>
+    new WrapsError(
+      `The SSM parameter ${parameterName} doesn't hold a reply-threading secret`,
+      "REPLY_SECRET_INVALID",
+      `Wraps keeps the signing key for reply addresses in this parameter, as JSON with the key in "current". The deploy stopped and left the parameter as it is.\n\nFind out what wrote it before you change it. This shows when it was changed and by whom, without the value:\n  aws ssm describe-parameters --region <region> --parameter-filters Key=Name,Values=${parameterName}\n\nIf it held a signing key before, put that value back. SSM keeps earlier versions as long as the parameter isn't deleted.\n\nIf there is no key to keep, write a new one. Reply addresses signed with an earlier key then stop verifying:\n  wraps email reply rotate --domain ${parameterName.replace("/wraps/email/reply-secret/", "")} --region <region>\n\nThen deploy again. If wraps email reply init stopped here, run it again to finish the setup: it keeps the new key.`,
       "https://wraps.dev/docs/guides/reply-threading"
     ),
 

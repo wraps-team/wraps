@@ -530,6 +530,87 @@ describe("email destroy command", () => {
       );
     });
 
+    it("names the reply-threading signing keys that are deleted with the stack", async () => {
+      await setupPulumiMock();
+      vi.mocked(metadata.loadConnectionMetadata).mockResolvedValue({
+        version: "1.0.0",
+        accountId: "123456789012",
+        region: "us-east-1",
+        provider: "vercel",
+        timestamp: new Date().toISOString(),
+        services: {
+          email: {
+            preset: "production",
+            config: {
+              domain: "example.com",
+              tracking: { enabled: true },
+              inbound: {
+                enabled: true,
+                subdomain: "inbound",
+                receivingDomain: "inbound.example.com",
+                trigger: "ses-lambda-action",
+              },
+              replyThreading: {
+                enabled: true,
+                domains: [
+                  { domain: "a.example.com", currentKid: 1 },
+                  { domain: "b.example.com", currentKid: 1 },
+                ],
+              },
+            },
+            pulumiStackName: "wraps-email-123456789012-us-east-1",
+            deployedAt: new Date().toISOString(),
+          },
+        },
+      } as never);
+
+      await emailDestroy({});
+
+      expect(prompts.note).toHaveBeenCalledWith(
+        expect.stringContaining(
+          "Reply-threading signing keys: a.example.com, b.example.com. Reply addresses already sent stop verifying for good."
+        ),
+        expect.any(String)
+      );
+    });
+
+    it("names no signing keys when inbound is off, because inbound destroy already deleted them", async () => {
+      await setupPulumiMock();
+      vi.mocked(metadata.loadConnectionMetadata).mockResolvedValue({
+        version: "1.0.0",
+        accountId: "123456789012",
+        region: "us-east-1",
+        provider: "vercel",
+        timestamp: new Date().toISOString(),
+        services: {
+          email: {
+            preset: "production",
+            config: {
+              domain: "example.com",
+              tracking: { enabled: true },
+              replyThreading: {
+                enabled: true,
+                domains: [
+                  { domain: "a.example.com", currentKid: 1 },
+                  { domain: "b.example.com", currentKid: 1 },
+                ],
+              },
+            },
+            pulumiStackName: "wraps-email-123456789012-us-east-1",
+            deployedAt: new Date().toISOString(),
+          },
+        },
+      } as never);
+
+      await emailDestroy({});
+
+      expect(prompts.note).toHaveBeenCalled();
+      expect(prompts.note).not.toHaveBeenCalledWith(
+        expect.stringContaining("Reply-threading signing keys"),
+        expect.any(String)
+      );
+    });
+
     it("should not prompt for typed account id when account is not platform-connected", async () => {
       await setupPulumiMock();
       await emailDestroy({});
