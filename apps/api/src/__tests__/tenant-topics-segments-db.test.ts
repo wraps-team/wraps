@@ -197,7 +197,7 @@ beforeAll(async () => {
     .where(inArray(subscription.referenceId, orgIds));
   key = await insertKey(ids.org);
   outsideKey = await insertKey(ids.otherOrg);
-  noAccessKey = await insertKey(ids.org, ["templates:read"]);
+  noAccessKey = await insertKey(ids.org, ["campaigns:read"]);
   vi.stubEnv("WRAPS_ROLLOUT_TENANTS_ORGS", ids.org);
   resetRolloutCacheForTests();
 }, 120_000);
@@ -605,8 +605,17 @@ describe("the audit log", () => {
   it("names the tenant of a tenant's topic, and adds nothing for an own one", async () => {
     for (const owner of [A, OWN]) {
       const created = await sendFor(owner, routeFor("POST /v1/topics", owner));
-      await sendFor(owner, routeFor("PATCH /v1/topics/:id", owner));
-      await sendFor(owner, routeFor("DELETE /v1/topics/:id", owner));
+      const updated = await sendFor(
+        owner,
+        routeFor("PATCH /v1/topics/:id", owner)
+      );
+      const deleted = await sendFor(
+        owner,
+        routeFor("DELETE /v1/topics/:id", owner)
+      );
+      expect([created.status, updated.status, deleted.status]).toEqual([
+        201, 200, 200,
+      ]);
       const rows = await db
         .select({ action: auditLog.action, metadata: auditLog.metadata })
         .from(auditLog)

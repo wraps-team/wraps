@@ -4,7 +4,7 @@ import { Elysia } from "elysia";
 export type TenantParam = {
   /** Every `tenant` in the query string. Another spelling is an empty string. */
   query: string[];
-  /** The body is an object with a `tenant` key at its top level, in any spelling. */
+  /** The body is an object with a key that matches `LOOKS_LIKE_TENANT` at its top level. */
   inBody: boolean;
 };
 
