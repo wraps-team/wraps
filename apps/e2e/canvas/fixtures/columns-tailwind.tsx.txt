@@ -6,8 +6,8 @@ export const emailType = "transactional" as const;
 export default function Columns() {
   return (
     <Html>
-      <Head />
       <Tailwind>
+        <Head />
         <Body>
           <Container>
             <Text>intro</Text>

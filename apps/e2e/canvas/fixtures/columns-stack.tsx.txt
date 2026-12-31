@@ -1,0 +1,28 @@
+import { Body, Column, Container, Head, Html, Row, Tailwind, Text } from "@react-email/components";
+
+export const subject = "Stack on phones";
+export const emailType = "transactional" as const;
+
+export default function ColumnsStack() {
+  return (
+    <Html>
+      <Tailwind>
+        <Head />
+        <Body>
+          <Container>
+            <Text>intro</Text>
+            <Row>
+              <Column style={{ width: "50%" }}>
+                <Text>old a</Text>
+              </Column>
+              <Column style={{ width: "50%" }}>
+                <Text>old b</Text>
+              </Column>
+            </Row>
+            <Text>below</Text>
+          </Container>
+        </Body>
+      </Tailwind>
+    </Html>
+  );
+}

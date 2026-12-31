@@ -48,11 +48,12 @@ const FORMS = {
   require: new RegExp(String.raw`require\(\s*${ENGINE}\s*\)`),
   /**
    * any import, re-export or require, of any name, of a path into the engine's
-   * `src/` or `dist/` (relative or bare) or of a subpath other than `handlebars-rule`, `inline-schema`
-   * or `style-read` (none reaches the parser or the renderer, pinned by their subpath tests)
+   * `src/` or `dist/` (relative or bare) or of a subpath other than `handlebars-rule`, `inline-schema`,
+   * `stack` or `style-read` (none reaches the parser or the renderer, pinned by their subpath tests;
+   * `stack` imports nothing at all)
    */
   deep: new RegExp(
-    String.raw`(?:from|import\(|require\()\s*["'](?:[^"']*template-engine\/(?:src|dist)\/[^"']*|@wraps\/template-engine\/(?!(?:handlebars-rule|inline-schema|style-read)["'])[^"']+)["']`
+    String.raw`(?:from|import\(|require\()\s*["'](?:[^"']*template-engine\/(?:src|dist)\/[^"']*|@wraps\/template-engine\/(?!(?:handlebars-rule|inline-schema|stack|style-read)["'])[^"']+)["']`
   ),
 };
 
@@ -137,6 +138,7 @@ describe("who may import the engine's compile or render", () => {
       ["deep", 'import { foo } from "@wraps/template-engine/render";'],
       ["deep", 'import { x } from "@wraps/template-engine/inline-schemas";'],
       ["deep", 'import { x } from "@wraps/template-engine/style-reads";'],
+      ["deep", 'import { x } from "@wraps/template-engine/stacks";'],
       [
         "deep",
         'import { x } from "../../../packages/template-engine/dist/render.js";',
@@ -162,6 +164,7 @@ describe("who may import the engine's compile or render", () => {
       'import type { InlineRun } from "@wraps/template-engine/inline-schema";',
       'import { readStyle } from "@wraps/template-engine/style-read";',
       'import type { StyleRead } from "@wraps/template-engine/style-read";',
+      'import { stackState } from "@wraps/template-engine/stack";',
     ]) {
       expect(
         Object.values(FORMS).some((re) => re.test(line)),

@@ -575,6 +575,20 @@ describe("the column grips in the Visual view", () => {
     ).toBeTruthy();
   });
 
+  it("a Stack on phones press that lands late leaves the block picked since", async () => {
+    const view = await mount();
+    const send = view.hold();
+    fireEvent.click(screen.getByRole("switch", { name: "Stack on phones" }));
+    await flush();
+    fireEvent.click(outlineRow("Text a"));
+    await flush();
+    await send();
+    await waitFor(() => expect(view.source()).toContain("max-[480px]:block"));
+    await flush();
+    expect(outlineRow("Text a").getAttribute("aria-selected")).toBe("true");
+    expect(outlineRow("Row").getAttribute("aria-selected")).toBe("false");
+  });
+
   it("one drag is one write and one Undo, and the grips wait for the new render", async () => {
     const view = await mount();
     const original = view.source();

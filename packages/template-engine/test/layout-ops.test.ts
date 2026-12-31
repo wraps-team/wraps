@@ -444,7 +444,9 @@ export default function T() {
         node: { palette: "Columns", count: 3 },
       },
     ]);
-    expect(src(r.moduleSet)).toContain('<Column className="w-[33.33%]">');
+    expect(src(r.moduleSet)).toContain(
+      '<Column className="w-[33.33%] max-[480px]:block max-[480px]:w-auto">'
+    );
     expect(src(r.moduleSet)).not.toContain("style={{ width");
   });
 

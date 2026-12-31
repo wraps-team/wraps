@@ -153,7 +153,7 @@ export function useRequested<T extends string>(
   return [shown, request] as const;
 }
 
-function Hint({ id, children }: { id?: string; children: ReactNode }) {
+export function Hint({ id, children }: { id?: string; children: ReactNode }) {
   return (
     <p className="text-muted-foreground text-xs" id={id}>
       {children}

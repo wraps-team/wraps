@@ -17,6 +17,10 @@
       "types": "./dist/inline-schema.d.ts",
       "default": "./src/inline-schema.ts"
     },
+    "./stack": {
+      "types": "./dist/stack.d.ts",
+      "default": "./src/stack.ts"
+    },
     "./style-read": {
       "types": "./dist/style-read.d.ts",
       "default": "./src/style-read.ts"

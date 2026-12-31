@@ -48,6 +48,21 @@ describe("a Column's declared width", () => {
     ["an inline width over a class", `${cls("w-40")} ${width("50%")}`, 50],
     ["an inline width over a prop", `width="300" ${width("50%")}`, 50],
     ["a width class over a prop", `width={40} ${cls("w-1/2")}`, 50],
+    [
+      "nothing from the stack-on-phones pair",
+      cls("max-[480px]:block max-[480px]:w-auto"),
+      null,
+    ],
+    [
+      "a width class beside the stack-on-phones pair",
+      cls("w-1/4 max-[480px]:block max-[480px]:w-auto"),
+      25,
+    ],
+    [
+      "an inline width beside the stack-on-phones pair",
+      `${cls("max-[480px]:block max-[480px]:w-auto")} ${width("40%")}`,
+      40,
+    ],
   ])("reads %s", (_name, attrs, declared) => {
     expect(first(attrs)).toEqual(declared);
   });
@@ -75,6 +90,10 @@ describe("a Column's declared width", () => {
     ["a width class with !", cls("!w-1/2")],
     ["a width class with a trailing !", cls("w-1/2!")],
     ["a width class behind a variant", cls("w-1/2 max-sm:w-full")],
+    ["another width under 480px", cls("max-[480px]:w-full")],
+    ["w-auto under another width", cls("max-[640px]:w-auto")],
+    ["w-auto under 480px with !", cls("max-[480px]:!w-auto")],
+    ["w-auto under 480px and a second variant", cls("dark:max-[480px]:w-auto")],
     ["! beside an inline width", `${cls("!w-1/2")} ${width("50%")}`],
     ["an arbitrary width property", cls("[width:300px]")],
     ["an arbitrary width property behind a variant", cls("sm:[width:300px]")],
