@@ -2,13 +2,14 @@
 
 import {
   countSubscribedContacts,
-  db,
   fetchTopicsForSubscription,
+  findContactById,
   insertContactTopics,
+  listContactTopics,
+  listTopicStatuses,
   ownScope,
   updateContactTopics,
 } from "@wraps/db";
-import { inArray } from "drizzle-orm";
 import { revalidateContacts } from "./contacts";
 import { orgAction } from "./shared/org-action";
 
@@ -30,21 +31,14 @@ export const subscribeContactToTopics = orgAction(
     organizationId: string,
     topicIds: string[]
   ): Promise<{ success: boolean; error?: string }> => {
+    const scope = ownScope(organizationId);
+
     // Filter topicIds to only those owned by this org (silently drop foreign topics)
-    const ownedTopics = await fetchTopicsForSubscription(
-      topicIds,
-      ownScope(organizationId)
-    );
+    const ownedTopics = await fetchTopicsForSubscription(topicIds, scope);
     const ownedTopicIds = ownedTopics.map((t) => t.id);
 
     // Verify contact exists
-    const existing = await db.query.contact.findFirst({
-      where: (c, { and, eq }) =>
-        and(eq(c.id, contactId), eq(c.organizationId, organizationId)),
-      with: {
-        topics: true,
-      },
-    });
+    const existing = await findContactById(contactId, scope);
 
     if (!existing) {
       return { success: false, error: "Contact not found" };
@@ -53,8 +47,9 @@ export const subscribeContactToTopics = orgAction(
     // Sort the chosen topics by what the contact already has for each. An
     // unsubscribed row is a deliberate resubscribe here, a pending one is still
     // waiting on the contact's confirmation and is left as it is.
+    const existingTopics = await listContactTopics(contactId, scope);
     const statusByTopic = new Map(
-      existing.topics.map((t) => [t.topicId, t.status])
+      existingTopics.map((t) => [t.topicId, t.status])
     );
     const resubscribeIds = ownedTopicIds.filter(
       (id) => statusByTopic.get(id) === "unsubscribed"
@@ -77,7 +72,7 @@ export const subscribeContactToTopics = orgAction(
       async (tx) => {
         if (resubscribeIds.length > 0) {
           await updateContactTopics(
-            ownScope(organizationId),
+            scope,
             { contactIds: [contactId], topicIds: resubscribeIds },
             {
               status: "subscribed",
@@ -90,7 +85,7 @@ export const subscribeContactToTopics = orgAction(
 
         if (newTopicIds.length > 0) {
           await insertContactTopics(
-            ownScope(organizationId),
+            scope,
             newTopicIds.map((topicId) => ({
               contactId,
               topicId,
@@ -164,21 +159,17 @@ export const bulkSubscribeContactsToTopics: (
     contactIds: string[],
     topicIds: string[]
   ): Promise<BulkSubscribeResult> => {
+    const scope = ownScope(organizationId);
+
     // Filter topicIds to only those owned by this org (silently drop foreign topics)
-    const ownedTopics = await fetchTopicsForSubscription(
-      topicIds,
-      ownScope(organizationId)
-    );
+    const ownedTopics = await fetchTopicsForSubscription(topicIds, scope);
     const ownedTopicIds = ownedTopics.map((t) => t.id);
 
     // Batch-fetch all contacts + their topic subscriptions in one query
-    const existingContacts = await db.query.contact.findMany({
-      where: (c, { and, eq }) =>
-        and(inArray(c.id, contactIds), eq(c.organizationId, organizationId)),
-      with: { topics: true },
-    });
-
-    const contactMap = new Map(existingContacts.map((c) => [c.id, c]));
+    const existingContacts = await listTopicStatuses(scope, contactIds);
+    const topicsByContact = new Map(
+      existingContacts.map((c) => [c.contactId, c.topics])
+    );
 
     let subscribed = 0;
     let keptUnsubscribed = 0;
@@ -186,11 +177,11 @@ export const bulkSubscribeContactsToTopics: (
     await ctx.audited(
       async (tx) => {
         for (const contactId of contactIds) {
-          const existing = contactMap.get(contactId);
-          if (!existing) continue;
+          const existingTopics = topicsByContact.get(contactId);
+          if (!existingTopics) continue;
 
           const statusByTopic = new Map(
-            existing.topics.map((t) => [t.topicId, t.status])
+            existingTopics.map((t) => [t.topicId, t.status])
           );
           if (
             ownedTopicIds.some((id) => statusByTopic.get(id) === "unsubscribed")
@@ -206,7 +197,7 @@ export const bulkSubscribeContactsToTopics: (
           if (newTopicIds.length === 0) continue;
 
           await insertContactTopics(
-            ownScope(organizationId),
+            scope,
             newTopicIds.map((topicId) => ({
               contactId,
               topicId,
@@ -314,11 +305,10 @@ export const unsubscribeContactFromTopics = orgAction(
     organizationId: string,
     topicIds: string[]
   ): Promise<{ success: boolean; error?: string }> => {
+    const scope = ownScope(organizationId);
+
     // Verify contact exists
-    const existing = await db.query.contact.findFirst({
-      where: (c, { and, eq }) =>
-        and(eq(c.id, contactId), eq(c.organizationId, organizationId)),
-    });
+    const existing = await findContactById(contactId, scope);
 
     if (!existing) {
       return { success: false, error: "Contact not found" };
@@ -331,7 +321,7 @@ export const unsubscribeContactFromTopics = orgAction(
     await ctx.audited(
       async (tx) => {
         await updateContactTopics(
-          ownScope(organizationId),
+          scope,
           {
             contactIds: [contactId],
             topicIds,

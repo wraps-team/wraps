@@ -49,6 +49,50 @@ export async function listContactTopics(
     .where(and(...conditions));
 }
 
+export type ContactTopicStatuses = {
+  contactId: string;
+  topics: { topicId: string; status: string }[];
+};
+
+/**
+ * Which of the contacts the scope has, each with its topics of the scope and
+ * the status of each. A contact without topics has an empty list.
+ */
+export async function listTopicStatuses(
+  scope: TenantScope,
+  contactIds: string[],
+  dbClient: DbClient = db
+): Promise<ContactTopicStatuses[]> {
+  if (contactIds.length === 0) return [];
+  const rows = await dbClient
+    .select({
+      contactId: contact.id,
+      topicId: topic.id,
+      status: contactTopic.status,
+    })
+    .from(contact)
+    .leftJoin(contactTopic, eq(contactTopic.contactId, contact.id))
+    .leftJoin(
+      topic,
+      and(eq(topic.id, contactTopic.topicId), inScope(topic, scope))
+    )
+    .where(and(inScope(contact, scope), inArray(contact.id, contactIds)));
+
+  const topicsByContact = new Map<string, ContactTopicStatuses["topics"]>();
+  for (const { contactId, topicId, status } of rows) {
+    const topics = topicsByContact.get(contactId) ?? [];
+    topicsByContact.set(contactId, topics);
+    // Without a topic id, the contact has no topics or this one is another scope's.
+    if (topicId !== null && status !== null) {
+      topics.push({ topicId, status });
+    }
+  }
+  return [...topicsByContact].map(([contactId, topics]) => ({
+    contactId,
+    topics,
+  }));
+}
+
 export type TopicSubscriber = {
   contactId: string;
   email: string | null;

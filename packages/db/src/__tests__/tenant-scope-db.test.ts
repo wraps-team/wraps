@@ -653,6 +653,20 @@ const scoped: Record<string, PerScope | PerValue> = {
     finds: (row) => [row.topicId],
     misses: [],
   },
+  listTopicStatuses: {
+    call: async (row, scope) => {
+      const found = await contactTopics.listTopicStatuses(scope, [
+        row.contactId,
+        row.suppressedId,
+      ]);
+      return Object.fromEntries(found.map((c) => [c.contactId, c.topics]));
+    },
+    finds: (row) => ({
+      [row.contactId]: [{ topicId: row.topicId, status: "subscribed" }],
+      [row.suppressedId]: [],
+    }),
+    misses: {},
+  },
   listTopicSubscribers: {
     call: async (row, scope) => {
       const result = await contactTopics.listTopicSubscribers(
@@ -2371,6 +2385,16 @@ describe("a contact linked to another scope's topic", () => {
     listContactTopics: async (row, scope) => {
       const found = await contactTopics.listContactTopics(row.contactId, scope);
       return found.map((t) => t.topicName);
+    },
+    listTopicStatuses: async (row, scope) => {
+      const [found] = await contactTopics.listTopicStatuses(scope, [
+        row.contactId,
+      ]);
+      return found?.topics.map(
+        ({ topicId }) =>
+          OWNERS.find(({ rows }) => rows.topicId === topicId)?.rows.name ??
+          topicId
+      );
     },
     listContactsForExport: async (row, scope) => {
       const found = await contacts.listContactsForExport(scope, {}, 50);
