@@ -208,7 +208,8 @@ allowBuilds:
 # rule under an at-rule out of the inline styles and writes it to <style> inside
 # that at-rule, never nested in the rule (Gmail drops a <style> with nesting).
 # The package is deprecated, so no 2.0.x will fix it: drop the patch when we move
-# off it to `react-email` 6.
+# off it to `react-email` 6. The CLI build ships the patched files to customers'
+# installs (packages/cli/tsup.config.ts) and fails without the patch.
 # packages/template-engine/test/tailwind-variants.test.ts pins the behavior.
 patchedDependencies:
   '@react-email/tailwind@2.0.7': patches/@react-email__tailwind@2.0.7.patch

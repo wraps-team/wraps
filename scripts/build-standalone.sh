@@ -92,6 +92,8 @@ cp "$DEPLOY_DIR/package.json" "$STAGING/package.json"
 cp "$CLI_DIR/dist/cli.js" "$STAGING/lib/cli.js"
 [[ -d "$CLI_DIR/dist/console" ]] && cp -R "$CLI_DIR/dist/console" "$STAGING/lib/console"
 [[ -d "$CLI_DIR/dist/lambda" ]] && cp -R "$CLI_DIR/dist/lambda" "$STAGING/lib/lambda"
+# No existence check: a build without the patched Tailwind files must fail here.
+cp -R "$CLI_DIR/dist/react-email-tailwind" "$STAGING/lib/react-email-tailwind"
 
 # Prune unnecessary files from node_modules
 echo "Pruning node_modules..."
