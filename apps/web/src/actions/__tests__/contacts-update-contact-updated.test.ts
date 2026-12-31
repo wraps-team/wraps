@@ -10,7 +10,14 @@
  * the `contacts-cu-023b-*` prefix so this file cannot collide with any other.
  */
 
-import { contact, db, member, organization, user } from "@wraps/db";
+import {
+  contact,
+  db,
+  hashContactValue as hashEmail,
+  member,
+  organization,
+  user,
+} from "@wraps/db";
 import { eq } from "drizzle-orm";
 import {
   afterAll,
@@ -23,7 +30,6 @@ import {
   vi,
 } from "vitest";
 import { updateContact } from "../contacts";
-import { hashEmail } from "../shared/hash";
 
 const PREFIX = "contacts-cu-023b";
 

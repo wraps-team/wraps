@@ -12,6 +12,8 @@ import {
   fetchTopicsForSubscription,
   findContactIdsByEmailHashes,
   findContactIdsByPhoneHashes,
+  hashContactValue,
+  hashPhone,
   insertContacts,
   insertContactTopics,
   ownScope,
@@ -30,7 +32,6 @@ import {
   validateEmailAddressesWithSes,
 } from "@/lib/ses-email-validation";
 import { revalidateContacts } from "./contacts";
-import { hashEmail, hashPhone } from "./shared/hash";
 import { checkPermission } from "./shared/permissions";
 import { verifyOrgAccess } from "./shared/verify-org-access";
 
@@ -396,7 +397,7 @@ export async function importContacts(
           smsConsentedAt = new Date();
         }
 
-        const emailHash = email ? hashEmail(email) : null;
+        const emailHash = email ? hashContactValue(email) : null;
         const phoneHash = phone ? hashPhone(phone) : null;
 
         // A repeat of a row this file already carried. Not a validation error

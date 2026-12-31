@@ -28,6 +28,7 @@ import {
   findContactByExternalId,
   findContactByPhoneHash,
   hashContactValue,
+  hashPhone,
   insertContact,
   insertContactTopics,
   isContactTopicConflict,
@@ -455,9 +456,10 @@ export const contactsRoutes = createAuthenticatedRoutes("/v1/contacts")
       }
 
       // Check for duplicate phone
-      if (body.phone) {
+      const phoneHash = body.phone ? hashPhone(body.phone) : null;
+      if (phoneHash) {
         const existing = await findContactByPhoneHash(
-          hashContactValue(body.phone),
+          phoneHash,
           ownScope(authContext.organizationId)
         );
         if (existing) {
@@ -486,7 +488,7 @@ export const contactsRoutes = createAuthenticatedRoutes("/v1/contacts")
         emailStatus: resolvedEmailStatus,
         emailVerifiedAt: resolvedEmailStatus === "active" ? new Date() : null,
         phone: body.phone,
-        phoneHash: body.phone ? hashContactValue(body.phone) : null,
+        phoneHash,
         smsStatus: resolvedSmsStatus,
         smsConsentedAt: resolvedSmsStatus === "opted_in" ? new Date() : null,
         smsOptedOutAt: resolvedSmsStatus === "opted_out" ? new Date() : null,
@@ -735,9 +737,7 @@ export const contactsRoutes = createAuthenticatedRoutes("/v1/contacts")
       }
       if (body.phone !== undefined) {
         updateValues.phone = body.phone;
-        updateValues.phoneHash = body.phone
-          ? hashContactValue(body.phone)
-          : null;
+        updateValues.phoneHash = body.phone ? hashPhone(body.phone) : null;
         // A contact that gains a phone number needs a consent state. NULL is a
         // state no other write path produces: it is outside the 'opted_in'
         // send filter and outside the dashboard's pending-consent filter, so
