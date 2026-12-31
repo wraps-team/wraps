@@ -853,7 +853,7 @@ describe("GET /v1/contacts/export", () => {
 
     const csv = await (await getExport(app, "?format=csv")).text();
     const [, withTopicsRow = "", withoutTopicsRow = ""] = csv.split("\n");
-    // The Topics cell is the last but one, quoted because it holds a comma.
+    // The Topics cell is the last but one.
     expect(withTopicsRow).toMatch(
       /^topics-.*,Topic A,2026-02-02T00:00:00\.000Z$/
     );

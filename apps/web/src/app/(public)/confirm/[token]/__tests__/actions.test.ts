@@ -392,6 +392,41 @@ describe("confirmSubscription", () => {
     expect(row.unsubscribedAt?.getTime()).toBe(unsubscribedAt.getTime());
   });
 
+  it("succeeds when a second click confirms the row between the read and the write", async () => {
+    const confirmedAt = new Date(Date.now() - 1000);
+    await db.insert(contactTopic).values({
+      contactId: testContact.id,
+      topicId: testTopic.id,
+      status: "subscribed",
+      subscribedAt: confirmedAt,
+      confirmedAt,
+    });
+    const token = await generateConfirmationToken(
+      testContact.id,
+      testOrganization.id,
+      testTopic.id
+    );
+    // The action read the topic as pending; the other click has confirmed it.
+    vi.mocked(listContactTopics).mockResolvedValueOnce([
+      {
+        topicId: testTopic.id,
+        topicName: testTopic.name,
+        status: "pending",
+        subscribedAt: null,
+        confirmedAt: null,
+      },
+    ]);
+
+    const result = await confirmSubscription(token);
+
+    expect(result).toEqual({ success: true });
+    const [row] = await db
+      .select()
+      .from(contactTopic)
+      .where(eq(contactTopic.contactId, testContact.id));
+    expect(row.status).toBe("subscribed");
+  });
+
   it("should clear unsubscribedAt when confirming", async () => {
     const unsubscribedAt = new Date(Date.now() - 86_400_000); // 1 day ago
 

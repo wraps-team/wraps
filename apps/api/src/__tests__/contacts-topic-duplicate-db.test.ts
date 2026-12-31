@@ -638,6 +638,30 @@ describe("PUT /v1/contacts/:id/topics — a row that appears without the lock", 
     expect(sendTopicConfirmationEmail).not.toHaveBeenCalled();
   });
 
+  it("leaves a row that is already subscribed: no write, no event", async () => {
+    const contactId = await seedContact(
+      `${P}-put-hidden-subscribed@example.com`
+    );
+    const subscribedAt = new Date("2026-01-05T00:00:00.000Z");
+    await db.insert(contactTopic).values({
+      contactId,
+      topicId: newsletter.id,
+      status: "subscribed",
+      subscribedAt,
+    });
+
+    const res = await putWithHiddenRow(contactId, newsletter.id);
+
+    expect(res.status).toBe(200);
+    const [row] = await db
+      .select()
+      .from(contactTopic)
+      .where(eq(contactTopic.contactId, contactId));
+    expect(row.status).toBe("subscribed");
+    expect(row.subscribedAt?.getTime()).toBe(subscribedAt.getTime());
+    expect(emitTopicSubscribed).not.toHaveBeenCalled();
+  });
+
   it("subscribes a new unsubscribed row of the listed topic", async () => {
     const contactId = await seedContact(`${P}-put-hidden-unsub@example.com`);
     await db.insert(contactTopic).values({

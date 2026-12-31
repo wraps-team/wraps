@@ -18,6 +18,7 @@ import {
   contactTopic,
   db,
   eq,
+  lockContactEmailStatus,
   member,
   organization,
   topic,
@@ -561,6 +562,53 @@ describe("PUT /v1/contacts/:id/topics", () => {
       expect((await rowFor(normalTopic.id))?.status).toBe("subscribed");
       expect(emitTopicSubscribed).toHaveBeenCalledTimes(1);
       expect(sendTopicConfirmationEmail).not.toHaveBeenCalled();
+    });
+
+    it("waits for a writer that holds the contact, then leaves what it wrote", async () => {
+      // A fixed order: another writer locks the contact and subscribes the
+      // topic, the PUT starts, and the writer commits half a second later.
+      // Without the lock the PUT reads `unsubscribed` and rewrites the row.
+      const SECOND = new Date("2026-02-03T04:05:06.000Z");
+      await db.insert(contactTopic).values({
+        contactId: testContact.id,
+        topicId: normalTopic.id,
+        status: "unsubscribed",
+        subscribedAt: FIRST,
+        unsubscribedAt: FIRST,
+        confirmedAt: FIRST,
+      });
+      let release: () => void = () => undefined;
+      const gate = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      let locked: () => void = () => undefined;
+      const held = new Promise<void>((resolve) => {
+        locked = resolve;
+      });
+      const writer = db.transaction(async (tx) => {
+        await lockContactEmailStatus(testContact.id, testOrg.id, tx);
+        await tx
+          .update(contactTopic)
+          .set({ status: "subscribed", subscribedAt: SECOND })
+          .where(eq(contactTopic.contactId, testContact.id));
+        locked();
+        await gate;
+      });
+      await held;
+
+      const put = putTopics(createTestApp(), testContact.id, {
+        topicIds: [normalTopic.id],
+      });
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      release();
+      await writer;
+      const res = await put;
+
+      expect(res.status).toBe(200);
+      const row = await rowFor(normalTopic.id);
+      expect(row?.status).toBe("subscribed");
+      expect(row?.subscribedAt?.getTime()).toBe(SECOND.getTime());
+      expect(emitTopicSubscribed).not.toHaveBeenCalled();
     });
 
     it("gives one row and one topic_subscribed for two PUTs of the same new topic at once", async () => {

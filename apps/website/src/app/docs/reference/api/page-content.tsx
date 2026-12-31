@@ -2791,7 +2791,8 @@ export default function PageContent() {
             topicSlugs
           </code>{" "}
           (human-readable slugs). Topics with double opt-in enabled will send a
-          confirmation email unless the contact was previously confirmed.
+          confirmation email unless the contact is already subscribed or
+          confirmed before.
         </p>
         <CodeBlock
           className="h-auto"

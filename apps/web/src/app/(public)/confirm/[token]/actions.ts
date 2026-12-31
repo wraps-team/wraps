@@ -72,14 +72,14 @@ export async function confirmSubscription(
   if (subscription) {
     // Update pending subscription to confirmed
     const now = new Date();
-    // Only from the status read above: an unsubscribe that lands since then
-    // must not be undone by the link.
+    // Never from `unsubscribed`: an unsubscribe that lands since the read
+    // above must not be undone by the link. Two clicks at once both succeed.
     const changed = await updateContactTopics(
       scope,
       {
         contactIds: [contactId],
         topicIds: [topicId],
-        status: { is: subscription.status },
+        status: { isNot: "unsubscribed" },
       },
       {
         status: "subscribed",

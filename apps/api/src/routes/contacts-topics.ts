@@ -108,16 +108,24 @@ export const contactsTopicsRoutes = createAuthenticatedRoutes("/v1/contacts")
           tx
         );
         if (!locked) {
-          throw new Error("Contact not found");
+          return null;
         }
-        const rows = await listContactTopics(params.id, scope, {}, tx);
-        const rowOf = new Map(rows.map((r) => [r.topicId, r]));
+        const readRows = async () =>
+          new Map(
+            (await listContactTopics(params.id, scope, {}, tx)).map((r) => [
+              r.topicId,
+              r,
+            ])
+          );
+        let rowOf = await readRows();
 
+        // Topics left out. The event goes only for rows that were subscribed
+        // and that the update really changed.
         const listed = new Set(topicIds);
-        const leftOut = rows.filter(
+        const leftOut = [...rowOf.values()].filter(
           (r) => !listed.has(r.topicId) && r.status !== "unsubscribed"
         );
-        await updateContactTopics(
+        const changedKeys = await updateContactTopics(
           scope,
           {
             contactIds: [params.id],
@@ -127,133 +135,76 @@ export const contactsTopicsRoutes = createAuthenticatedRoutes("/v1/contacts")
           { status: "unsubscribed", unsubscribedAt: now },
           tx
         );
+        const changedIds = new Set(changedKeys.map((k) => k.topicId));
         for (const r of leftOut) {
-          if (r.status === "subscribed") {
+          if (r.status === "subscribed" && changedIds.has(r.topicId)) {
             unsubscribed.push({ topicId: r.topicId, topicName: r.topicName });
           }
         }
 
-        // What a listed topic becomes, from its row. Null: it stays as it is.
-        // A subscribed topic is never touched, also when it needs double
-        // opt-in and was never confirmed. Anything else is subscribed because
-        // the caller named it; a topic that needs double opt-in and was never
-        // confirmed waits as pending.
-        const decide = (
-          topicId: string,
-          row: { status: string; confirmedAt: Date | null } | undefined
-        ) => {
-          if (row?.status === "subscribed") {
-            return null;
-          }
-          const confirmedAt = row?.confirmedAt ?? null;
-          const needsConfirmation =
-            Boolean(topicMap.get(topicId)?.doubleOptIn) && !confirmedAt;
-          if (needsConfirmation) {
-            pending.push(topicId);
-            return {
-              status: "pending",
-              subscribedAt: null,
-              confirmedAt: null,
-              unsubscribedAt: null,
-            };
-          }
-          subscribed.push(topicId);
-          return {
-            status: "subscribed",
-            subscribedAt: now,
-            confirmedAt: confirmedAt ?? now,
-            unsubscribedAt: null,
-          };
-        };
-        const rewrite = async (
-          topicId: string,
-          row: { status: string; confirmedAt: Date | null } | undefined
-        ) => {
-          const values = decide(topicId, row);
-          // A pending topic listed again stays pending: no write.
-          if (!values || values.status === row?.status) {
-            return;
-          }
-          const changed = await updateContactTopics(
-            scope,
-            { contactIds: [params.id], topicIds: [topicId] },
-            values,
-            tx
-          );
-          if (changed.length === 0) {
-            throw new Error("A contact or topic is outside the scope");
-          }
-        };
+        // What a listed topic becomes: subscribed because the caller named it,
+        // or pending when it needs double opt-in and was never confirmed.
+        const next = (topicId: string, confirmedAt: Date | null) =>
+          topicMap.get(topicId)?.doubleOptIn && !confirmedAt
+            ? { status: "pending", subscribedAt: null, confirmedAt: null }
+            : {
+                status: "subscribed",
+                subscribedAt: now,
+                confirmedAt: confirmedAt ?? now,
+              };
 
-        // Sorted, so writes always take the rows in the same order.
-        const wanted = [...ownedTopicIds].sort();
-        for (const topicId of wanted.filter((id) => rowOf.has(id))) {
-          await rewrite(topicId, rowOf.get(topicId));
-        }
-
-        // New links are inserted with `ignore`. A row that appeared without
-        // the lock (an import, the preference page, a confirmation link) is
-        // not an error: it is read and decided like any existing one.
-        const fresh = wanted.filter((id) => !rowOf.has(id));
-        const values = fresh.map((topicId) => ({
-          topicId,
-          values: decide(topicId, undefined),
-        }));
-        const written = new Set(
+        const fresh = ownedTopicIds.filter((id) => !rowOf.has(id));
+        const inserted = new Set(
           (
             await insertContactTopics(
               scope,
-              values.flatMap(({ topicId, values: v }) =>
-                v
-                  ? [
-                      {
-                        contactId: params.id,
-                        topicId,
-                        status: v.status,
-                        subscribedAt: v.subscribedAt,
-                        confirmedAt: v.confirmedAt,
-                      },
-                    ]
-                  : []
-              ),
+              fresh.map((topicId) => ({
+                contactId: params.id,
+                topicId,
+                ...next(topicId, null),
+              })),
               "ignore",
               tx
             )
           ).map((k) => k.topicId)
         );
-        const missed = fresh.filter((id) => !written.has(id));
-        if (missed.length > 0) {
-          // Forget what was decided for them, then decide again from the row.
-          for (const id of missed) {
-            for (const list of [pending, subscribed]) {
-              const at = list.indexOf(id);
-              if (at !== -1) {
-                list.splice(at, 1);
-              }
-            }
+        // A row appeared without the lock (an import, the preference page, a
+        // confirmation link): treat it like any existing one.
+        if (inserted.size < fresh.length) {
+          rowOf = await readRows();
+        }
+
+        for (const topicId of ownedTopicIds) {
+          const row = inserted.has(topicId) ? undefined : rowOf.get(topicId);
+          // A subscribed topic stays exactly as it is, also with double
+          // opt-in and no confirmed_at.
+          if (row?.status === "subscribed") {
+            continue;
           }
-          const appeared = new Map(
-            (
-              await listContactTopics(
-                params.id,
-                scope,
-                { topicIds: missed },
-                tx
-              )
-            ).map((r) => [r.topicId, r])
+          const values = next(topicId, row?.confirmedAt ?? null);
+          (values.status === "pending" ? pending : subscribed).push(topicId);
+          // A pending topic listed again stays pending: no write.
+          if (inserted.has(topicId) || values.status === row?.status) {
+            continue;
+          }
+          const changed = await updateContactTopics(
+            scope,
+            { contactIds: [params.id], topicIds: [topicId] },
+            { ...values, unsubscribedAt: null },
+            tx
           );
-          for (const id of missed) {
-            const row = appeared.get(id);
-            if (!row) {
-              throw new Error("A contact or topic is outside the scope");
-            }
-            await rewrite(id, row);
+          if (changed.length === 0) {
+            throw new Error("A contact or topic is outside the scope");
           }
         }
 
         return { pending, subscribed, unsubscribed };
       });
 
+      if (!decided) {
+        ctx.set.status = 404;
+        return { error: "Contact not found" };
+      }
       const pendingTopics = decided.pending;
 
       // Send confirmation emails for pending topics
