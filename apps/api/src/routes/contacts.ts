@@ -26,7 +26,7 @@ import {
   findContact,
   findContactByEmailHash,
   findContactByExternalId,
-  findContactByPhoneHash,
+  findContactIdsByPhoneHashes,
   hashContactValue,
   hashPhone,
   insertContact,
@@ -261,6 +261,23 @@ const listContactsQuerySchema = t.Object({
 const DASHBOARD_ONLY =
   "Only the Wraps dashboard can report contact updates. API keys cannot call this route.";
 
+/**
+ * Contacts in the organization that already hold this phone number.
+ *
+ * Looks up both hashes: the digits hash we write now, and the hash of the
+ * number as written. Contacts created or edited through this API before the
+ * digits hash existed carry the second form, and without it an exact repeat of
+ * their number would no longer be found. Imports and the dashboard have always
+ * hashed the digits, so only those API-written rows need it. Remove the second
+ * form once those rows have been rehashed.
+ */
+async function findPhoneHolders(organizationId: string, phone: string) {
+  const hashes = [hashPhone(phone), hashContactValue(phone)].filter(
+    (h): h is string => h !== null
+  );
+  return await findContactIdsByPhoneHashes(ownScope(organizationId), hashes);
+}
+
 export const contactsRoutes = createAuthenticatedRoutes("/v1/contacts")
   // List contacts
   .get(
@@ -457,12 +474,12 @@ export const contactsRoutes = createAuthenticatedRoutes("/v1/contacts")
 
       // Check for duplicate phone
       const phoneHash = body.phone ? hashPhone(body.phone) : null;
-      if (phoneHash) {
-        const existing = await findContactByPhoneHash(
-          phoneHash,
-          ownScope(authContext.organizationId)
+      if (body.phone) {
+        const holders = await findPhoneHolders(
+          authContext.organizationId,
+          body.phone
         );
-        if (existing) {
+        if (holders.length > 0) {
           ctx.set.status = 409;
           return { error: "Contact with this phone already exists" };
         }
@@ -734,6 +751,16 @@ export const contactsRoutes = createAuthenticatedRoutes("/v1/contacts")
         updateValues.emailHash = body.email
           ? hashContactValue(body.email)
           : null;
+      }
+      if (body.phone) {
+        const holders = await findPhoneHolders(
+          authContext.organizationId,
+          body.phone
+        );
+        if (holders.some((h) => h.id !== contactId)) {
+          ctx.set.status = 409;
+          return { error: "Contact with this phone already exists" };
+        }
       }
       if (body.phone !== undefined) {
         updateValues.phone = body.phone;

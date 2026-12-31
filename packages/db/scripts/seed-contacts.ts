@@ -17,8 +17,8 @@
 import { neon } from "@neondatabase/serverless";
 import dotenv from "dotenv";
 import { drizzle } from "drizzle-orm/neon-http";
-// biome-ignore lint/performance/noNamespaceImport: drizzle relational query builder needs full schema
 import { hashContactValue, hashPhone } from "../src/repositories/contacts";
+// biome-ignore lint/performance/noNamespaceImport: drizzle relational query builder needs full schema
 import * as schema from "../src/schema";
 import type { EmailStatus, SmsStatus } from "../src/schema/contacts";
 

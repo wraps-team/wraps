@@ -1268,14 +1268,10 @@ describe("no duplicate infrastructure helpers", () => {
 
 describe("no duplicate verifyOrgAccess", () => {
   test("verifyOrgAccess must not be declared outside shared module", () => {
-    const files = findFiles("apps/web/src/actions/**/*.ts").filter(
-      (f) =>
-        !(
-          f.includes("__tests__") ||
-          f.includes(".test.") ||
-          f.includes("/shared/")
-        )
-    );
+    const files = [
+      ...findFiles("apps/web/src/actions/**/*.ts"),
+      ...findFiles("apps/api/src/**/*.ts"),
+    ].filter((f) => !(f.includes("__tests__") || f.includes(".test.")));
 
     const violations: string[] = [];
     const funcRegex = /function\s+verifyOrgAccess\s*\(/g;
@@ -1300,14 +1296,10 @@ describe("no duplicate verifyOrgAccess", () => {
 
 describe("no raw verifyOrgAccess calls outside shared", () => {
   test("verifyOrgAccess call sites outside shared/ must not exceed the ratchet ceiling", () => {
-    const files = findFiles("apps/web/src/actions/**/*.ts").filter(
-      (f) =>
-        !(
-          f.includes("__tests__") ||
-          f.includes(".test.") ||
-          f.includes("/shared/")
-        )
-    );
+    const files = [
+      ...findFiles("apps/web/src/actions/**/*.ts"),
+      ...findFiles("apps/api/src/**/*.ts"),
+    ].filter((f) => !(f.includes("__tests__") || f.includes(".test.")));
 
     // Plans 026 + 037-043 moved server actions behind `orgAction`, which
     // calls `verifyOrgAccess` internally. A file that calls `verifyOrgAccess`
@@ -1360,15 +1352,11 @@ describe("no raw verifyOrgAccess calls outside shared", () => {
 // ─────────────────────────────────────────────────────────
 
 describe("no duplicate hash helpers", () => {
-  test("hashEmail and hashPhone must not be declared outside shared module", () => {
-    const files = findFiles("apps/web/src/actions/**/*.ts").filter(
-      (f) =>
-        !(
-          f.includes("__tests__") ||
-          f.includes(".test.") ||
-          f.includes("/shared/")
-        )
-    );
+  test("hashEmail and hashPhone must not be declared outside @wraps/db", () => {
+    const files = [
+      ...findFiles("apps/web/src/actions/**/*.ts"),
+      ...findFiles("apps/api/src/**/*.ts"),
+    ].filter((f) => !(f.includes("__tests__") || f.includes(".test.")));
 
     const violations: string[] = [];
     const hashRegex = /function\s+(hashEmail|hashPhone)\s*\(/g;
@@ -1378,7 +1366,7 @@ describe("no duplicate hash helpers", () => {
       hashRegex.lastIndex = 0;
       for (const match of content.matchAll(hashRegex)) {
         violations.push(
-          `${file} declares ${match[1]} locally (import from shared/hash instead)`
+          `${file} declares ${match[1]} locally (import hashContactValue or hashPhone from @wraps/db instead)`
         );
       }
     }
