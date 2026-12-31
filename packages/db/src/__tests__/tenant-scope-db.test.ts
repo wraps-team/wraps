@@ -963,6 +963,18 @@ const scoped: Record<string, PerScope | PerValue> = {
       broadcasts.previewConditionAudience(scope, "email", EVERYONE),
     returns: (own) => ({ matched: 2, sendable: 1, sampleEmails: [own.email] }),
   },
+  countSegmentPartitions: {
+    // One partition holds every contact that a send would reach.
+    read: async (scope) => [
+      ...((await broadcasts.countSegmentPartitions(
+        scope,
+        EVERYONE,
+        "email",
+        1
+      )) ?? []),
+    ],
+    returns: () => [[1, 1]],
+  },
   getSampleBroadcastRecipients: {
     call: async (row, scope) => {
       const sample = await broadcasts.getSampleBroadcastRecipients(
@@ -1586,6 +1598,7 @@ const exempt: Record<string, string> = {
   createBroadcast: REQUIRED_FIELD,
   insertDraftBroadcast: REQUIRED_FIELD,
   insertSegment: REQUIRED_FIELD,
+  insertSegments: REQUIRED_FIELD,
   insertWorkflow: REQUIRED_FIELD,
 
   findContactWithTenant: RETURNS_TENANT,

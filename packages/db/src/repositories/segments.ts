@@ -102,6 +102,14 @@ export async function insertSegment(
   return row;
 }
 
+/** Inserts every row or none, and returns them in the order given. */
+export async function insertSegments(
+  rows: SegmentInsert[],
+  dbClient: DbClient = db
+): Promise<SegmentRecord[]> {
+  return dbClient.insert(segment).values(rows).returning();
+}
+
 export async function updateSegmentFields(
   id: string,
   scope: TenantScope,
