@@ -3,7 +3,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import type { Plugin } from "esbuild";
+import type { OnLoadResult, Plugin } from "esbuild";
 
 /**
  * `@react-email/tailwind` 2.0.x with `tailwindcss` 4.3.3+ inlines every `sm:`,
@@ -68,50 +68,66 @@ export function tailwindVariantsPlugin(
   repairedDir?: string
 ): Plugin {
   let warned = false;
+  const warnOnce = (message: string) => {
+    if (!warned) {
+      warned = true;
+      warn(message);
+    }
+  };
+
+  /** What esbuild should load for `path`. Nothing: the file as it is. */
+  function load(path: string): OnLoadResult | undefined {
+    const dist = dirname(path);
+    const file = basename(path);
+    const published =
+      PUBLISHED[file] ===
+      createHash("sha256").update(readFileSync(path)).digest("hex");
+    const repaired = published ? readRepaired(file, repairedDir) : undefined;
+    if (repaired !== undefined) {
+      return { contents: repaired, loader: "js", resolveDir: dist };
+    }
+
+    // Nothing to swap in. Does this install get the classes wrong?
+    const version = versionOf(join(dist, "../package.json"));
+    if (!(published || /^2\.0\.[0-6]$/.test(version))) {
+      return;
+    }
+    const tailwindcss = versionOf(
+      createRequire(path).resolve("tailwindcss/package.json")
+    );
+    if (!breaksVariants(tailwindcss)) {
+      return;
+    }
+    if (published) {
+      return {
+        errors: [
+          {
+            text: "The Wraps CLI's repaired copy of @react-email/tailwind is missing, so classes such as sm: and dark: would apply at every screen size and mode. Reinstall the CLI.",
+          },
+        ],
+      };
+    }
+    warnOnce(
+      `@react-email/tailwind ${version} with tailwindcss ${tailwindcss}: classes such as sm: and dark: will apply at every screen size and mode. Update @react-email/components to 1.0.12 to fix it.`
+    );
+    return;
+  }
 
   return {
     name: "wraps-tailwind-variants",
     setup(build) {
       build.onLoad({ filter: TAILWIND_ENTRY }, ({ path }) => {
-        const dist = dirname(path);
-        const file = basename(path);
-        const published =
-          PUBLISHED[file] ===
-          createHash("sha256").update(readFileSync(path)).digest("hex");
-        const repaired = published
-          ? readRepaired(file, repairedDir)
-          : undefined;
-        if (repaired !== undefined) {
-          return { contents: repaired, loader: "js", resolveDir: dist };
-        }
-
-        // Nothing to swap in. Does this install get the classes wrong?
-        const version = versionOf(join(dist, "../package.json"));
-        if (!(published || /^2\.0\.[0-6]$/.test(version))) {
-          return;
-        }
-        const tailwindcss = versionOf(
-          createRequire(path).resolve("tailwindcss/package.json")
-        );
-        if (!breaksVariants(tailwindcss)) {
-          return;
-        }
-        if (published) {
-          return {
-            errors: [
-              {
-                text: "The Wraps CLI's repaired copy of @react-email/tailwind is missing, so classes such as sm: and dark: would apply at every screen size and mode. Reinstall the CLI.",
-              },
-            ],
-          };
-        }
-        if (!warned) {
-          warned = true;
-          warn(
-            `@react-email/tailwind ${version} with tailwindcss ${tailwindcss}: classes such as sm: and dark: will apply at every screen size and mode. Update @react-email/components to 1.0.12 to fix it.`
+        try {
+          return load(path);
+          // baseline:allow-next-line no-swallowed-errors — warned, and esbuild loads the file itself
+        } catch {
+          // Yarn Plug'n'Play keeps packages in zips, which esbuild reads and
+          // Node can't. The check must not fail a build esbuild can do.
+          warnOnce(
+            "The Wraps CLI couldn't check @react-email/tailwind, so classes such as sm: and dark: may apply at every screen size and mode. With Yarn Plug'n'Play, set nodeLinker: node-modules."
           );
+          return;
         }
-        return;
       });
     },
   };

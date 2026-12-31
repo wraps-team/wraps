@@ -16,7 +16,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { createRequire } from "node:module";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import * as clack from "@clack/prompts";
 import {
@@ -39,7 +39,10 @@ import { validateAWSCredentialsWithDetails } from "../../utils/shared/aws.js";
 import { setJsonMode } from "../../utils/shared/json-output.js";
 import { templatesPush } from "../email/templates/push.js";
 
-const { sesSend } = vi.hoisted(() => ({ sesSend: vi.fn() }));
+const { sesSend, unreadable } = vi.hoisted(() => ({
+  sesSend: vi.fn(),
+  unreadable: { path: undefined as RegExp | undefined },
+}));
 
 vi.mock("@clack/prompts", () => ({
   intro: vi.fn(),
@@ -52,6 +55,18 @@ vi.mock("@clack/prompts", () => ({
   },
   spinner: () => ({ start: () => {}, stop: () => {}, message: () => {} }),
 }));
+// Yarn Plug'n'Play keeps packages in zips: esbuild reads into them, Node's `fs`
+// can't. This makes one path unreadable to the plugin and leaves esbuild be.
+vi.mock("node:fs", async (importOriginal) => {
+  const fs = await importOriginal<typeof import("node:fs")>();
+  const readFileSync = ((...args: Parameters<typeof fs.readFileSync>) => {
+    if (unreadable.path?.test(String(args[0]))) {
+      throw Object.assign(new Error("ENOTDIR"), { code: "ENOTDIR" });
+    }
+    return fs.readFileSync(...args);
+  }) as typeof fs.readFileSync;
+  return { ...fs, readFileSync, default: { ...fs, readFileSync } };
+});
 vi.mock("../../telemetry/events.js", () => ({ trackCommand: vi.fn() }));
 vi.mock("../../utils/shared/api-target.js", async (importOriginal) => ({
   ...(await importOriginal<object>()),
@@ -244,6 +259,7 @@ describe("Tailwind variant classes in a customer's install", () => {
   });
 
   afterEach(() => {
+    unreadable.path = undefined;
     process.chdir(previousCwd);
     setJsonMode(false);
     process.exitCode = undefined;
@@ -346,6 +362,39 @@ describe("Tailwind variant classes in a customer's install", () => {
 
     expect(warnings()).toEqual([]);
   });
+
+  it.each([
+    ["the package's entry", "@react-email/tailwind/dist/index\\.mjs", {}],
+    [
+      "its package.json",
+      "@react-email/tailwind/package\\.json",
+      { tailwind: "2.0.5" },
+    ],
+    [
+      "tailwindcss's package.json",
+      "tailwindcss/package\\.json",
+      { tailwind: "2.0.5" },
+    ],
+  ])(
+    "loads the package as before when %s can't be read",
+    async (_name, file, versions) => {
+      installEmailPackages(project.root, versions);
+      // The customer's copy only, never the workspace's that the CLI reads.
+      unreadable.path = new RegExp(
+        `${basename(project.root)}/node_modules/${file}$|\\.pnpm/tailwindcss@[^/]+/node_modules/${file}$`
+      );
+      const plugin = tailwindVariantsPlugin((message) =>
+        clack.log.warn(message)
+      );
+
+      expectInlined(await preview(esmTemplate, plugin));
+      await preview(esmTemplate, plugin);
+
+      expect(warnings()).toEqual([
+        expect.stringContaining("couldn't check @react-email/tailwind"),
+      ]);
+    }
+  );
 
   describe("when the repaired copy is missing from the CLI", () => {
     const missing = () =>
