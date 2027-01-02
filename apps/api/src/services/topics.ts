@@ -16,14 +16,17 @@ import {
   findTopic,
   findTopicBySlug,
   findTopicWithCreator,
+  holdLiveTenant,
   insertTopic,
   listTopicSubscribers,
   listTopicsWithCreator,
+  type Tenant,
   type TenantScope,
   type TopicUpdate,
   updateTopicFields,
 } from "@wraps/db";
 import { type AuditActor, audited } from "./audited";
+import { TENANT_JUST_DELETED } from "./tenants";
 
 export type ServiceFailure = {
   ok: false;
@@ -89,6 +92,33 @@ export function generateSlug(name: string): string {
     .replace(/^-|-$/g, "");
 }
 
+/**
+ * A failure when a tenant's topic would ask for confirmation but the tenant
+ * has no sender: its confirmation email couldn't go out.
+ */
+function checkDoubleOptIn(
+  tenant: Tenant | null,
+  doubleOptIn: boolean | undefined
+): ServiceFailure | null {
+  if (!(tenant && doubleOptIn)) {
+    return null;
+  }
+  const missing = (["defaultFrom", "defaultAwsAccountId"] as const).filter(
+    (field) => !tenant[field]
+  );
+  return missing.length > 0
+    ? fail(
+        400,
+        `"doubleOptIn" needs a sender for the confirmation email. Set ${missing.join(" and ")} on the tenant first.`
+      )
+    : null;
+}
+
+/** Says whose topic an audit row is about: a slug alone can be in every list. */
+function tenantMetadata(tenant: Tenant | null) {
+  return tenant ? { tenant: tenant.name } : {};
+}
+
 function toView(
   t: {
     id: string;
@@ -147,10 +177,12 @@ export async function getTopicForOrg(
   return toView(t, audience);
 }
 
+/** `tenant` is the scope's tenant, or null for the organization's own scope. */
 export async function createTopicForOrg(
   scope: TenantScope,
   actor: AuditActor,
-  data: CreateTopicInput
+  data: CreateTopicInput,
+  tenant: Tenant | null
 ): Promise<ServiceResult<TopicView>> {
   if (!data.name || data.name.trim().length < 1) {
     return fail(400, "Topic name is required");
@@ -163,6 +195,11 @@ export async function createTopicForOrg(
     return fail(400, "Invalid topic slug");
   }
 
+  const refused = checkDoubleOptIn(tenant, data.doubleOptIn);
+  if (refused) {
+    return refused;
+  }
+
   const existing = await findTopicBySlug(slug, scope);
   if (existing) {
     return fail(409, "A topic with this slug already exists");
@@ -171,27 +208,38 @@ export async function createTopicForOrg(
   const created = await audited(
     scope.organizationId,
     actor,
-    (tx) =>
-      insertTopic(
-        {
-          organizationId: scope.organizationId,
-          tenantId: scope.tenantId,
-          name: data.name.trim(),
-          slug,
-          description: data.description?.trim() || null,
-          public: data.public ?? true,
-          doubleOptIn: data.doubleOptIn ?? false,
-          createdBy: actor.userId,
+    async (tx) =>
+      (await holdLiveTenant(scope, tx))
+        ? insertTopic(
+            {
+              organizationId: scope.organizationId,
+              tenantId: scope.tenantId,
+              name: data.name.trim(),
+              slug,
+              description: data.description?.trim() || null,
+              public: data.public ?? true,
+              doubleOptIn: data.doubleOptIn ?? false,
+              createdBy: actor.userId,
+            },
+            tx
+          )
+        : null,
+    (r) =>
+      r && {
+        action: "topic.created",
+        resource: "topic",
+        resourceId: r.id,
+        metadata: {
+          topicId: r.id,
+          name: r.name,
+          slug: r.slug,
+          ...tenantMetadata(tenant),
         },
-        tx
-      ),
-    (r) => ({
-      action: "topic.created",
-      resource: "topic",
-      resourceId: r.id,
-      metadata: { topicId: r.id, name: r.name, slug: r.slug },
-    })
+      }
   );
+  if (!created) {
+    return fail(404, TENANT_JUST_DELETED);
+  }
 
   const view = await getTopicForOrg(scope, created.id);
   if (!view) {
@@ -200,15 +248,22 @@ export async function createTopicForOrg(
   return { ok: true, value: view };
 }
 
+/** `tenant` is the scope's tenant, or null for the organization's own scope. */
 export async function updateTopicForOrg(
   scope: TenantScope,
   actor: AuditActor,
   topicId: string,
-  data: UpdateTopicInput
+  data: UpdateTopicInput,
+  tenant: Tenant | null
 ): Promise<ServiceResult<TopicView>> {
   const existing = await findTopic(topicId, scope);
   if (!existing) {
     return fail(404, "Topic not found");
+  }
+
+  const refused = checkDoubleOptIn(tenant, data.doubleOptIn);
+  if (refused) {
+    return refused;
   }
 
   const updateData: TopicUpdate = {
@@ -254,7 +309,11 @@ export async function updateTopicForOrg(
       action: "topic.updated",
       resource: "topic",
       resourceId: topicId,
-      metadata: { topicId, name: updateData.name ?? existing.name },
+      metadata: {
+        topicId,
+        name: updateData.name ?? existing.name,
+        ...tenantMetadata(tenant),
+      },
     })
   );
 
@@ -268,11 +327,13 @@ export async function updateTopicForOrg(
 /**
  * Deletes a topic. Subscriptions cascade (`contact_topic`). The route is
  * responsible for the `confirm=true` gate; this function does not check it.
+ * `tenant` is the scope's tenant, or null for the organization's own scope.
  */
 export async function deleteTopicForOrg(
   scope: TenantScope,
   actor: AuditActor,
-  topicId: string
+  topicId: string,
+  tenant: Tenant | null
 ): Promise<ServiceResult<{ success: true }>> {
   const existing = await findTopic(topicId, scope);
   if (!existing) {
@@ -287,7 +348,7 @@ export async function deleteTopicForOrg(
       action: "topic.deleted",
       resource: "topic",
       resourceId: topicId,
-      metadata: { topicId },
+      metadata: { topicId, ...tenantMetadata(tenant) },
     })
   );
 

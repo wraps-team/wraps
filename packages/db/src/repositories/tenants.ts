@@ -5,7 +5,7 @@ import { contact, topic } from "../schema/contacts";
 import { segment } from "../schema/segments";
 import { type NewTenant, type Tenant, tenant } from "../schema/tenants";
 import { workflow } from "../schema/workflows";
-import { inScope } from "../tenant-scope";
+import { inScope, type TenantScope } from "../tenant-scope";
 import type { DbClient } from "./contacts";
 
 /** The columns a caller sets. The rest say which tenant it is, or when. */
@@ -79,8 +79,8 @@ export async function findTenantByNameIncludingDeleted(
  *
  * It doesn't stop a later one. An insert that waited for the delete still
  * succeeds, because the foreign key doesn't look at `deleted_at`. So every
- * writer of a tenant's row must read the live tenant `FOR KEY SHARE` in its
- * own transaction.
+ * insert of a tenant's row must call `holdLiveTenant` first, in its own
+ * transaction.
  */
 export async function lockTenantByName(
   organizationId: string,
@@ -100,6 +100,37 @@ export async function lockTenantByName(
     .limit(1)
     .for("update");
   return row ?? null;
+}
+
+/**
+ * Whether the scope's tenant is live, and if so keeps it live until `tx` ends.
+ * Call it first in the transaction that inserts a tenant's row, and insert
+ * nothing when it is false. Always true for the organization's own scope.
+ *
+ * It takes `FOR KEY SHARE`. That works only because a delete takes `FOR UPDATE`
+ * first (`lockTenantByName`): the update of `deleted_at` alone takes a weaker
+ * lock, which this one doesn't wait for.
+ */
+export async function holdLiveTenant(
+  scope: TenantScope,
+  tx: DbClient
+): Promise<boolean> {
+  if (scope.tenantId === null) {
+    return true;
+  }
+  const rows = await tx
+    .select({ id: tenant.id })
+    .from(tenant)
+    .where(
+      and(
+        eq(tenant.organizationId, scope.organizationId),
+        eq(tenant.id, scope.tenantId),
+        isNull(tenant.deletedAt)
+      )
+    )
+    .limit(1)
+    .for("key share");
+  return rows.length > 0;
 }
 
 /**

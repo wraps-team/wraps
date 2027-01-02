@@ -15,12 +15,17 @@
  * and update need `topics:write`, delete needs `topics:delete`.
  */
 
-import { ownScope } from "@wraps/db";
 import { t } from "elysia";
 import { auditIp } from "../lib/audit-ip";
+import {
+  notInScope,
+  type RequestScope,
+  requestScope,
+} from "../lib/request-scope";
 import { requirePermission } from "../lib/require-permission";
-import { createAuthenticatedRoutes, getAuth } from "../middleware/auth";
+import { createAuthenticatedRoutes } from "../middleware/auth";
 import { planGateMiddleware } from "../middleware/plan-gate";
+import { tenantParam } from "../middleware/tenant-param";
 import type { AuditActor } from "../services/audited";
 import {
   createTopicForOrg,
@@ -28,6 +33,7 @@ import {
   getTopicForOrg,
   listTopicSubscribersForOrg,
   listTopicsForOrg,
+  type ServiceFailure,
   type TopicSubscriberView,
   type TopicView,
   updateTopicForOrg,
@@ -112,8 +118,19 @@ function actorFrom(
   };
 }
 
+/** The error of a route that takes a topic's id: its 404 is about that id. */
+function failureText(
+  requested: Extract<RequestScope, { ok: true }>,
+  failure: ServiceFailure
+): string {
+  return failure.status === 404
+    ? notInScope(requested, failure.error)
+    : failure.error;
+}
+
 export const topicsRoutes = createAuthenticatedRoutes("/v1/topics")
   .use(planGateMiddleware("topics"))
+  .use(tenantParam)
   .get(
     "/",
     async (ctx) => {
@@ -121,10 +138,12 @@ export const topicsRoutes = createAuthenticatedRoutes("/v1/topics")
       if (!gate.ok) {
         return gate.body;
       }
-      const authContext = getAuth(ctx);
-      const topics = await listTopicsForOrg(
-        ownScope(authContext.organizationId)
-      );
+      const requested = await requestScope(ctx);
+      if (!requested.ok) {
+        return requested.body;
+      }
+      const { scope } = requested;
+      const topics = await listTopicsForOrg(scope);
       return { topics: topics.map(toTopicResponse) };
     },
     {
@@ -148,15 +167,16 @@ export const topicsRoutes = createAuthenticatedRoutes("/v1/topics")
       if (!gate.ok) {
         return gate.body;
       }
-      const authContext = getAuth(ctx);
+      const requested = await requestScope(ctx);
+      if (!requested.ok) {
+        return requested.body;
+      }
+      const { scope } = requested;
 
-      const view = await getTopicForOrg(
-        ownScope(authContext.organizationId),
-        params.id
-      );
+      const view = await getTopicForOrg(scope, params.id);
       if (!view) {
         set.status = 404;
-        return { error: "Topic not found" };
+        return { error: notInScope(requested, "Topic not found") };
       }
       return toTopicResponse(view);
     },
@@ -182,12 +202,17 @@ export const topicsRoutes = createAuthenticatedRoutes("/v1/topics")
       if (!gate.ok) {
         return gate.body;
       }
-      const authContext = getAuth(ctx);
+      const requested = await requestScope(ctx);
+      if (!requested.ok) {
+        return requested.body;
+      }
+      const { scope } = requested;
 
       const result = await createTopicForOrg(
-        ownScope(authContext.organizationId),
+        scope,
         actorFrom(ctx, gate.userId),
-        body
+        body,
+        requested.tenant
       );
       if (!result.ok) {
         set.status = result.status;
@@ -227,17 +252,22 @@ export const topicsRoutes = createAuthenticatedRoutes("/v1/topics")
       if (!gate.ok) {
         return gate.body;
       }
-      const authContext = getAuth(ctx);
+      const requested = await requestScope(ctx);
+      if (!requested.ok) {
+        return requested.body;
+      }
+      const { scope } = requested;
 
       const result = await updateTopicForOrg(
-        ownScope(authContext.organizationId),
+        scope,
         actorFrom(ctx, gate.userId),
         params.id,
-        body
+        body,
+        requested.tenant
       );
       if (!result.ok) {
         set.status = result.status;
-        return { error: result.error };
+        return { error: failureText(requested, result) };
       }
       return toTopicResponse(result.value);
     },
@@ -273,6 +303,11 @@ export const topicsRoutes = createAuthenticatedRoutes("/v1/topics")
       if (!gate.ok) {
         return gate.body;
       }
+      const requested = await requestScope(ctx);
+      if (!requested.ok) {
+        return requested.body;
+      }
+      const { scope } = requested;
 
       if (query.confirm !== "true") {
         set.status = 400;
@@ -282,15 +317,15 @@ export const topicsRoutes = createAuthenticatedRoutes("/v1/topics")
         };
       }
 
-      const authContext = getAuth(ctx);
       const result = await deleteTopicForOrg(
-        ownScope(authContext.organizationId),
+        scope,
         actorFrom(ctx, gate.userId),
-        params.id
+        params.id,
+        requested.tenant
       );
       if (!result.ok) {
         set.status = result.status;
-        return { error: result.error };
+        return { error: failureText(requested, result) };
       }
       return { success: true };
     },
@@ -325,20 +360,20 @@ export const topicsRoutes = createAuthenticatedRoutes("/v1/topics")
       if (!gate.ok) {
         return gate.body;
       }
-      const authContext = getAuth(ctx);
+      const requested = await requestScope(ctx);
+      if (!requested.ok) {
+        return requested.body;
+      }
+      const { scope } = requested;
 
-      const result = await listTopicSubscribersForOrg(
-        ownScope(authContext.organizationId),
-        params.id,
-        {
-          page: query.page ?? 1,
-          pageSize: query.pageSize ?? 50,
-          status: query.status,
-        }
-      );
+      const result = await listTopicSubscribersForOrg(scope, params.id, {
+        page: query.page ?? 1,
+        pageSize: query.pageSize ?? 50,
+        status: query.status,
+      });
       if (!result.ok) {
         set.status = result.status;
-        return { error: result.error };
+        return { error: failureText(requested, result) };
       }
       return {
         subscribers: result.value.subscribers.map(toSubscriberResponse),

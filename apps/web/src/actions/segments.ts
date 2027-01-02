@@ -4,6 +4,7 @@ import {
   countRecipientsBySegment,
   countSegmentPartitions,
   deleteSegmentRow,
+  findConditionTopicError,
   findSegment,
   insertSegment,
   insertSegments,
@@ -199,7 +200,9 @@ export const createSegment = orgAction(
     }
 
     // Validate condition
-    const conditionError = validateCondition(data.condition);
+    const conditionError =
+      validateCondition(data.condition) ??
+      (await findConditionTopicError(ownScope(organizationId), data.condition));
     if (conditionError) {
       return { success: false, error: conditionError };
     }
@@ -428,7 +431,13 @@ export const updateSegment = orgAction(
     }
 
     if (data.condition !== undefined) {
-      const conditionError = validateCondition(data.condition);
+      const conditionError =
+        validateCondition(data.condition) ??
+        (await findConditionTopicError(
+          ownScope(organizationId),
+          data.condition,
+          existing.condition
+        ));
       if (conditionError) {
         return { success: false, error: conditionError };
       }

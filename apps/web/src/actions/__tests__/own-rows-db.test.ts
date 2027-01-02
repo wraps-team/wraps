@@ -11,6 +11,7 @@ import {
   contactEvent,
   contactTopic,
   db,
+  type FilterCondition,
   hashContactValue,
   member,
   messageSend,
@@ -45,6 +46,7 @@ import { exportAllContacts } from "../export";
 import { importContacts } from "../import-contacts";
 import { universalSearch } from "../search";
 import {
+  createSegment,
   deleteSegment,
   getSegment,
   listSegments,
@@ -364,6 +366,74 @@ describe("lists, numbers and searches", () => {
 
     const other = ok(await getAddressDetail(ORG, { address: theirs.email }));
     expect(other.contact).toBeNull();
+  });
+});
+
+describe("a topic in a segment's condition", () => {
+  const inTopic = (
+    value: string,
+    operator: "hasTopic" | "notHasTopic" = "hasTopic"
+  ): FilterCondition => ({
+    logic: "AND",
+    groups: [{ filters: [{ field: "topics", operator, value }] }],
+  });
+  const nested = (inner: FilterCondition): FilterCondition => ({
+    logic: "AND",
+    groups: EVERYONE.groups.map((group) => ({ ...group, nested: inner })),
+  });
+  const GONE = `${PREFIX}-gone`;
+  const missing = (id: string) => ({
+    success: false,
+    error: `This filter names a topic that doesn't exist: ${id}`,
+  });
+  const segments = () =>
+    db
+      .select()
+      .from(segment)
+      .where(eq(segment.organizationId, ORG))
+      .orderBy(segment.id);
+
+  it.each<[string, FilterCondition, string]>([
+    ["a tenant's", inTopic(theirs.topic), theirs.topic],
+    ["a missing one", inTopic(GONE), GONE],
+    ["one in a nested group", nested(inTopic(GONE, "notHasTopic")), GONE],
+  ])("is refused when it is %s", async (_what, condition, id) => {
+    const before = await segments();
+
+    expect(await createSegment(ORG, { name: "New", condition })).toEqual(
+      missing(id)
+    );
+    expect(await updateSegment(own.segment, ORG, { condition })).toEqual(
+      missing(id)
+    );
+
+    expect(await segments()).toEqual(before);
+    expect(await auditRows()).toEqual([]);
+  });
+
+  it("is accepted when it is an own one", async () => {
+    const condition = nested(inTopic(own.topic));
+
+    ok(await createSegment(ORG, { name: "New", condition }));
+    ok(await updateSegment(own.segment, ORG, { condition }));
+  });
+
+  it("may stay after it was deleted, but not with the other operator", async () => {
+    await db
+      .update(segment)
+      .set({ condition: inTopic(GONE) })
+      .where(eq(segment.id, own.segment));
+
+    ok(
+      await updateSegment(own.segment, ORG, {
+        condition: nested(inTopic(GONE)),
+      })
+    );
+    expect(
+      await updateSegment(own.segment, ORG, {
+        condition: inTopic(GONE, "notHasTopic"),
+      })
+    ).toEqual(missing(GONE));
   });
 });
 

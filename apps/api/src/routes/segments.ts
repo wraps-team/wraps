@@ -18,21 +18,32 @@
 
 import {
   countRecipientsBySegment,
+  db,
   deleteSegmentRow,
+  type FilterCondition,
+  findConditionTopicError,
   findSegment,
   hasBroadcastForSegment,
+  holdLiveTenant,
   insertSegment,
   listSegmentsForOrg,
-  ownScope,
   previewConditionAudience,
+  type TenantScope,
   updateSegmentFields,
   validateCondition,
 } from "@wraps/db";
 import { t } from "elysia";
+import {
+  notInScope,
+  type RequestScope,
+  requestScope,
+} from "../lib/request-scope";
 import { requirePermission } from "../lib/require-permission";
-import { createAuthenticatedRoutes, getAuth } from "../middleware/auth";
+import { createAuthenticatedRoutes } from "../middleware/auth";
 import { planGateMiddleware } from "../middleware/plan-gate";
 import { rateLimitMiddleware } from "../middleware/rate-limit";
+import { tenantParam } from "../middleware/tenant-param";
+import { TENANT_JUST_DELETED } from "../services/tenants";
 
 const CHANNEL = "email" as const;
 
@@ -78,13 +89,30 @@ const segmentDetailSchema = t.Object({
 });
 
 async function liveMemberCounts(
-  organizationId: string,
+  scope: TenantScope,
   segmentIds: string[]
 ): Promise<Map<string, number>> {
-  return countRecipientsBySegment(
-    ownScope(organizationId),
-    CHANNEL,
-    segmentIds
+  return countRecipientsBySegment(scope, CHANNEL, segmentIds);
+}
+
+/**
+ * What is wrong with a condition that is about to be saved, or null. `stored`
+ * is the one it replaces.
+ *
+ * Topics are checked only for an organization in the rollout: without tenants
+ * there is no other tenant's topic to name, and refusing a value that was
+ * accepted would need a new API version.
+ */
+async function findConditionError(
+  requested: Extract<RequestScope, { ok: true }>,
+  condition: FilterCondition,
+  stored?: FilterCondition
+): Promise<string | null> {
+  return (
+    validateCondition(condition) ??
+    (requested.inRollout
+      ? await findConditionTopicError(requested.scope, condition, stored)
+      : null)
   );
 }
 
@@ -108,6 +136,7 @@ function toDetailResponse(
 export const segmentsRoutes = createAuthenticatedRoutes("/v1/segments")
   .use(rateLimitMiddleware)
   .use(planGateMiddleware("segments"))
+  .use(tenantParam)
   .get(
     "/",
     async (ctx) => {
@@ -115,16 +144,21 @@ export const segmentsRoutes = createAuthenticatedRoutes("/v1/segments")
       if (!gate.ok) {
         return gate.body;
       }
-      const authContext = getAuth(ctx);
+      const requested = await requestScope(ctx);
+      if (!requested.ok) {
+        return requested.body;
+      }
+      const { scope } = requested;
       const { limit, offset, search } = ctx.query;
 
-      const { segments, total } = await listSegmentsForOrg(
-        ownScope(authContext.organizationId),
-        { limit, offset, search }
-      );
+      const { segments, total } = await listSegmentsForOrg(scope, {
+        limit,
+        offset,
+        search,
+      });
 
       const counts = await liveMemberCounts(
-        authContext.organizationId,
+        scope,
         segments.map((s) => s.id)
       );
 
@@ -174,21 +208,20 @@ export const segmentsRoutes = createAuthenticatedRoutes("/v1/segments")
       if (!gate.ok) {
         return gate.body;
       }
+      const requested = await requestScope(ctx);
+      if (!requested.ok) {
+        return requested.body;
+      }
+      const { scope } = requested;
       const { params, set } = ctx;
-      const authContext = getAuth(ctx);
 
-      const row = await findSegment(
-        params.id,
-        ownScope(authContext.organizationId)
-      );
+      const row = await findSegment(params.id, scope);
       if (!row) {
         set.status = 404;
-        return { error: "Segment not found" };
+        return { error: notInScope(requested, "Segment not found") };
       }
 
-      const counts = await liveMemberCounts(authContext.organizationId, [
-        row.id,
-      ]);
+      const counts = await liveMemberCounts(scope, [row.id]);
 
       return toDetailResponse(row, counts.get(row.id) ?? 0);
     },
@@ -210,8 +243,12 @@ export const segmentsRoutes = createAuthenticatedRoutes("/v1/segments")
       if (!gate.ok) {
         return gate.body;
       }
+      const requested = await requestScope(ctx);
+      if (!requested.ok) {
+        return requested.body;
+      }
+      const { scope } = requested;
       const { body, set } = ctx;
-      const authContext = getAuth(ctx);
 
       const name = body.name.trim();
       if (!name) {
@@ -219,14 +256,17 @@ export const segmentsRoutes = createAuthenticatedRoutes("/v1/segments")
         return { error: "Segment name is required" };
       }
 
-      const conditionError = validateCondition(body.condition);
+      const conditionError = await findConditionError(
+        requested,
+        body.condition
+      );
       if (conditionError) {
         set.status = 400;
         return { error: conditionError };
       }
 
       const audience = await previewConditionAudience(
-        ownScope(authContext.organizationId),
+        scope,
         CHANNEL,
         body.condition
       );
@@ -235,19 +275,30 @@ export const segmentsRoutes = createAuthenticatedRoutes("/v1/segments")
         return { error: UNEVALUABLE_CONDITION };
       }
 
-      const row = await insertSegment({
-        organizationId: authContext.organizationId,
-        tenantId: null,
-        name,
-        description: body.description?.trim() || null,
-        condition: body.condition,
-        trackMembership: body.trackMembership ?? false,
-        memberCount: audience.sendable,
-        lastComputedAt: new Date(),
-        // There is no user id on an API-key request, so the audit-owner
-        // column is left unset here — every response from this surface
-        // omits that field entirely regardless.
-      });
+      const row = await db.transaction(async (tx) =>
+        (await holdLiveTenant(scope, tx))
+          ? insertSegment(
+              {
+                organizationId: scope.organizationId,
+                tenantId: scope.tenantId,
+                name,
+                description: body.description?.trim() || null,
+                condition: body.condition,
+                trackMembership: body.trackMembership ?? false,
+                memberCount: audience.sendable,
+                lastComputedAt: new Date(),
+                // There is no user id on an API-key request, so the audit-owner
+                // column is left unset here — every response from this surface
+                // omits that field entirely regardless.
+              },
+              tx
+            )
+          : null
+      );
+      if (!row) {
+        set.status = 404;
+        return { error: TENANT_JUST_DELETED };
+      }
 
       set.status = 201;
       return toDetailResponse(row, audience.sendable);
@@ -279,16 +330,17 @@ export const segmentsRoutes = createAuthenticatedRoutes("/v1/segments")
       if (!gate.ok) {
         return gate.body;
       }
+      const requested = await requestScope(ctx);
+      if (!requested.ok) {
+        return requested.body;
+      }
+      const { scope } = requested;
       const { params, body, set } = ctx;
-      const authContext = getAuth(ctx);
 
-      const existing = await findSegment(
-        params.id,
-        ownScope(authContext.organizationId)
-      );
+      const existing = await findSegment(params.id, scope);
       if (!existing) {
         set.status = 404;
-        return { error: "Segment not found" };
+        return { error: notInScope(requested, "Segment not found") };
       }
 
       const updateData: Parameters<typeof updateSegmentFields>[2] = {
@@ -309,14 +361,18 @@ export const segmentsRoutes = createAuthenticatedRoutes("/v1/segments")
       }
 
       if (body.condition !== undefined) {
-        const conditionError = validateCondition(body.condition);
+        const conditionError = await findConditionError(
+          requested,
+          body.condition,
+          existing.condition
+        );
         if (conditionError) {
           set.status = 400;
           return { error: conditionError };
         }
 
         const audience = await previewConditionAudience(
-          ownScope(authContext.organizationId),
+          scope,
           CHANNEL,
           body.condition
         );
@@ -334,19 +390,13 @@ export const segmentsRoutes = createAuthenticatedRoutes("/v1/segments")
         updateData.trackMembership = body.trackMembership;
       }
 
-      const updated = await updateSegmentFields(
-        params.id,
-        ownScope(authContext.organizationId),
-        updateData
-      );
+      const updated = await updateSegmentFields(params.id, scope, updateData);
       if (!updated) {
         set.status = 404;
-        return { error: "Segment not found" };
+        return { error: notInScope(requested, "Segment not found") };
       }
 
-      const counts = await liveMemberCounts(authContext.organizationId, [
-        updated.id,
-      ]);
+      const counts = await liveMemberCounts(scope, [updated.id]);
 
       return toDetailResponse(updated, counts.get(updated.id) ?? 0);
     },
@@ -379,23 +429,22 @@ export const segmentsRoutes = createAuthenticatedRoutes("/v1/segments")
       if (!gate.ok) {
         return gate.body;
       }
+      const requested = await requestScope(ctx);
+      if (!requested.ok) {
+        return requested.body;
+      }
+      const { scope } = requested;
       const { params, set } = ctx;
-      const authContext = getAuth(ctx);
 
-      const existing = await findSegment(
-        params.id,
-        ownScope(authContext.organizationId)
-      );
+      const existing = await findSegment(params.id, scope);
       if (!existing) {
         set.status = 404;
-        return { error: "Segment not found" };
+        return { error: notInScope(requested, "Segment not found") };
       }
 
-      const blocked = await hasBroadcastForSegment(
-        params.id,
-        ownScope(authContext.organizationId),
-        [...BLOCKING_BATCH_STATUSES]
-      );
+      const blocked = await hasBroadcastForSegment(params.id, scope, [
+        ...BLOCKING_BATCH_STATUSES,
+      ]);
 
       if (blocked) {
         set.status = 409;
@@ -405,7 +454,7 @@ export const segmentsRoutes = createAuthenticatedRoutes("/v1/segments")
         };
       }
 
-      await deleteSegmentRow(params.id, ownScope(authContext.organizationId));
+      await deleteSegmentRow(params.id, scope);
 
       return { success: true };
     },
@@ -432,8 +481,12 @@ export const segmentsRoutes = createAuthenticatedRoutes("/v1/segments")
       if (!gate.ok) {
         return gate.body;
       }
+      const requested = await requestScope(ctx);
+      if (!requested.ok) {
+        return requested.body;
+      }
+      const { scope } = requested;
       const { body, set } = ctx;
-      const authContext = getAuth(ctx);
 
       const conditionError = validateCondition(body.condition);
       if (conditionError) {
@@ -444,7 +497,7 @@ export const segmentsRoutes = createAuthenticatedRoutes("/v1/segments")
       const limit = Math.min(body.limit ?? 5, 100);
 
       const audience = await previewConditionAudience(
-        ownScope(authContext.organizationId),
+        scope,
         CHANNEL,
         body.condition,
         limit

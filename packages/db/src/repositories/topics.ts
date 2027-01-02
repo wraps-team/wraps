@@ -1,7 +1,9 @@
-import { and, asc, desc, eq, ilike, ne, or } from "drizzle-orm";
+import { and, asc, desc, eq, ilike, inArray, ne, or } from "drizzle-orm";
 import type { PgUpdateSetSource } from "drizzle-orm/pg-core";
 import { db, escapeIlike } from "../index";
 import { topic } from "../schema/contacts";
+import type { FilterCondition } from "../schema/segments";
+import { listTopicFilters, type TopicFilter } from "../segment-condition";
 import { inScope, type TenantScope } from "../tenant-scope";
 import type { DbClient } from "./contacts";
 
@@ -113,6 +115,53 @@ export async function findTopic(
     .where(and(eq(topic.id, id), inScope(topic, scope)))
     .limit(1);
   return row ?? null;
+}
+
+/** The ids of `ids` that aren't topics of the scope, in the order given. */
+export async function listMissingTopicIds(
+  scope: TenantScope,
+  ids: string[],
+  dbClient: DbClient = db
+): Promise<string[]> {
+  if (ids.length === 0) {
+    return [];
+  }
+  const found = await dbClient
+    .select({ id: topic.id })
+    .from(topic)
+    .where(and(inScope(topic, scope), inArray(topic.id, ids)));
+  const known = new Set(found.map(({ id }) => id));
+  return ids.filter((id) => !known.has(id));
+}
+
+/**
+ * What to tell the caller when a segment's condition names a topic that isn't
+ * in the scope, or null. Run `validateCondition` first.
+ *
+ * `stored` is the condition that is being replaced. A topic that is gone may
+ * stay where it is, so the segment can still be edited. It may not change its
+ * operator: `notHasTopic` with a topic that is gone matches everyone.
+ */
+export async function findConditionTopicError(
+  scope: TenantScope,
+  condition: FilterCondition,
+  stored?: FilterCondition
+): Promise<string | null> {
+  const key = ({ operator, topicId }: TopicFilter) => `${operator}:${topicId}`;
+  const kept = new Set(stored ? listTopicFilters(stored).map(key) : []);
+  const ids = new Set<string>();
+  for (const filter of listTopicFilters(condition)) {
+    if (typeof filter.topicId !== "string") {
+      return "A topic filter needs the id of a topic";
+    }
+    if (!kept.has(key(filter))) {
+      ids.add(filter.topicId);
+    }
+  }
+  const [missing] = await listMissingTopicIds(scope, [...ids]);
+  return missing === undefined
+    ? null
+    : `This filter names a topic that doesn't exist: ${missing}`;
 }
 
 /** `exceptId` leaves out the topic that is being given the slug. */

@@ -145,3 +145,22 @@ export function validateCondition(condition: FilterCondition): string | null {
 
   return null;
 }
+
+export type TopicFilter = {
+  operator: "hasTopic" | "notHasTopic";
+  /** A string in a well-formed filter; the API takes a condition untyped. */
+  topicId: unknown;
+};
+
+/** Every topic filter of a condition that passed `validateCondition`, nested groups included. */
+export function listTopicFilters(condition: FilterCondition): TopicFilter[] {
+  return condition.groups.flatMap((group) => [
+    ...group.filters.flatMap(({ field, operator, value }) =>
+      field === "topics" &&
+      (operator === "hasTopic" || operator === "notHasTopic")
+        ? [{ operator, topicId: value }]
+        : []
+    ),
+    ...(group.nested ? listTopicFilters(group.nested) : []),
+  ]);
+}

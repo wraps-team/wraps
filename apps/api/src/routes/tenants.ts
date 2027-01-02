@@ -19,6 +19,7 @@ import { auditIp } from "../lib/audit-ip";
 import { parseCursorParam } from "../lib/cursor";
 import { requirePermission } from "../lib/require-permission";
 import { requireRollout } from "../lib/require-rollout";
+import { nameSchema } from "../lib/tenant-name";
 import { createAuthenticatedRoutes, getAuth } from "../middleware/auth";
 import type { AuditActor } from "../services/audited";
 import {
@@ -33,14 +34,6 @@ const HIDDEN = { detail: { hide: true } } as const;
 
 const MAX_LOGO_LENGTH = 2048;
 
-/** The same rule as the SDK's `email.tenants`. */
-const nameSchema = z
-  .string()
-  .regex(
-    /^[A-Za-z0-9_-]{1,64}$/,
-    "use 1 to 64 letters, digits, hyphens or underscores"
-  );
-
 // These values end up in mail headers and on public pages. Control characters
 // include line breaks and NUL, which Postgres can't store; the rest are the
 // line separators and the characters that override the reading direction.
@@ -54,9 +47,12 @@ const plainText = z
     "line breaks, control characters and direction overrides are not allowed"
   );
 
-/** `plainText` that shows something: not only zero-width characters. */
-const visibleText = plainText.regex(
-  /[\p{L}\p{N}\p{P}\p{S}]/u,
+/** `plainText` that shows something: not only zero-width or blank characters. */
+const visibleText = plainText.refine(
+  (value) =>
+    /[\p{L}\p{N}\p{P}\p{S}]/u.test(
+      value.replace(/[\p{Default_Ignorable_Code_Point}\u2800]/gu, "")
+    ),
   "use at least one visible character"
 );
 

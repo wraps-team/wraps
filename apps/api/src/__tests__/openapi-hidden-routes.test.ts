@@ -129,6 +129,11 @@ describe("the real OpenAPI document", () => {
     }
 
     const res = await app.handle(new Request("http://localhost/swagger/json"));
-    expect(JSON.stringify(await res.json())).not.toContain("/v1/tenants");
+    const spec = JSON.stringify(await res.json());
+    expect(spec).not.toContain("/v1/tenants");
+    // Nor a `tenant` parameter or field on the routes that take one.
+    expect(spec).toContain("/v1/topics");
+    expect(spec).toContain("/v1/segments");
+    expect(spec).not.toMatch(/tenant/i);
   });
 });
