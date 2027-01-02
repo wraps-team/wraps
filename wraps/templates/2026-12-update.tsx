@@ -84,7 +84,7 @@ export default function DecemberUpdateEmail({
           key that tracks events gets a 403 until you add the scope in your
           organization settings.{" "}
           <A href="https://wraps.dev/changelog/api-keys-need-a-scope-for-every-route">
-            Scopes by route
+            The new scopes
           </A>
         </P>
       </Panel>
@@ -112,7 +112,7 @@ export default function DecemberUpdateEmail({
         </P>
       </Panel>
 
-      <Panel label="If you import contacts or set their topics over the API">
+      <Panel label="If you import contacts or set their topics">
         <P>
           Imports and bulk subscribes now skip anyone who unsubscribed from the
           topic. Two older cases need a check. Through December 30, an import

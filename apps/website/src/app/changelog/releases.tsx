@@ -167,8 +167,8 @@ export const releases: Release[] = [
       <>
         For a template you push, run{" "}
         <Code>wraps email templates push &lt;slug&gt; --force</Code> with CLI
-        v3.26.1. It overwrites dashboard edits, so run{" "}
-        <Code>wraps email templates pull</Code> first, and copy a changed
+        v3.26.1, without <Code>--json</Code>. It overwrites dashboard edits, so
+        run <Code>wraps email templates pull</Code> first, and copy a changed
         subject, preview text, email type or variable into the file by hand. If
         the push warns about <Code>@react-email/tailwind</Code>, do what the
         warning says and run it again
@@ -316,9 +316,10 @@ export const releases: Release[] = [
       </>,
       <>
         Compile a template again if it was last compiled before December 5: use{" "}
-        <Code>wraps email templates push &lt;slug&gt; --force</Code>, which
-        overwrites dashboard edits, or edit, save and publish it. Subject lines,
-        the contact fields Wraps fills in (such as <Code>contactFirstName</Code>
+        <Code>wraps email templates push &lt;slug&gt; --force</Code> with CLI
+        v3.26.1, which overwrites dashboard edits, or edit, save and publish it.
+        Subject lines, the contact fields Wraps fills in (such as{" "}
+        <Code>contactFirstName</Code>
         ), workflow steps with their own subject and CLI pushes whose HTML
         differs from the server&apos;s aren&apos;t checked
       </>,
