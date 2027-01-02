@@ -364,6 +364,108 @@ describe("contacts import, export and validate", () => {
       expect(env.error?.suggestion).toContain("--duplicate-strategy skip");
     });
 
+    describe("email status", () => {
+      it("maps the header of our own export, in CSV and in JSON, and sends the value as it is", async () => {
+        fetchMock.mockResolvedValue(res(200, IMPORT_OK));
+        const csv = fileWith(
+          "export.csv",
+          "Email,Email Status,SMS Status\nada@example.com,unsubscribed,\n"
+        );
+        const json = fileWith(
+          "export.json",
+          JSON.stringify([
+            { email: "ada@example.com", "email status": "unsubscribed" },
+            { email: "grace@example.com", email_status: "bounced" },
+            { phone: "+15555550100", emailStatus: null },
+          ])
+        );
+
+        await contactsImport({ file: csv, json: true });
+        await contactsImport({ file: json, json: true });
+
+        const [[, csvInit], [, jsonInit]] = fetchMock.mock.calls as [
+          string,
+          RequestInit,
+        ][];
+        expect(JSON.parse(String(csvInit.body)).contacts).toEqual([
+          { email: "ada@example.com", emailStatus: "unsubscribed" },
+        ]);
+        expect(JSON.parse(String(jsonInit.body)).contacts).toEqual([
+          { email: "ada@example.com", emailStatus: "unsubscribed" },
+          { email: "grace@example.com", emailStatus: "bounced" },
+          // Our own JSON export has null for a contact without an email.
+          { phone: "+15555550100" },
+        ]);
+      });
+
+      it("leaves a bare Status column a custom property", async () => {
+        fetchMock.mockResolvedValue(res(200, IMPORT_OK));
+        const path = fileWith("status.csv", "email,Status\na@x.com,vip\n");
+
+        await contactsImport({ file: path, json: true });
+
+        const [, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+        expect(JSON.parse(String(init.body)).contacts).toEqual([
+          { email: "a@x.com", properties: { Status: "vip" } },
+        ]);
+      });
+
+      it("dry-run counts a row with an unknown status as invalid, trimmed and in any case", async () => {
+        const path = fileWith(
+          "dry-status.csv",
+          "email,Email Status\n" +
+            "a@x.com, Unsubscribed \n" +
+            "b@x.com,subscribed\n" +
+            "c@x.com,\n" +
+            "d@x.com,BOUNCED\n"
+        );
+
+        await contactsImport({ file: path, dryRun: true, json: true });
+
+        expect(fetchMock).not.toHaveBeenCalled();
+        expect(onlyEnvelope(logSpy).data).toMatchObject({
+          rows: 4,
+          withEmail: 3,
+          invalidLocally: 1,
+        });
+      });
+
+      it("after update, a 409 and a 429 say to re-run the same command, not to switch to skip", async () => {
+        for (const status of [409, 429]) {
+          logSpy.mockClear();
+          fetchMock.mockResolvedValue(res(status, { error: "stopped" }));
+          const path = fileWith(
+            `update-${status}.csv`,
+            "email,Email Status\na@x.com,unsubscribed\n"
+          );
+
+          await contactsImport({
+            file: path,
+            duplicateStrategy: "update",
+            json: true,
+          });
+
+          const suggestion = onlyEnvelope(logSpy).error?.suggestion ?? "";
+          expect(suggestion, String(status)).toContain("same command");
+          expect(suggestion, String(status)).toContain(
+            "Do not switch to --duplicate-strategy skip"
+          );
+          expect(suggestion, String(status)).not.toContain("(the default)");
+        }
+      });
+
+      it("after the default skip, a 409 keeps its advice to re-run with skip", async () => {
+        fetchMock.mockResolvedValue(res(409, { error: "collided" }));
+        const path = fileWith("skip-409.csv", "email\na@x.com\n");
+
+        await contactsImport({ file: path, json: true });
+
+        expect(onlyEnvelope(logSpy).error?.suggestion).toContain(
+          "--duplicate-strategy skip (the default)"
+        );
+      });
+    });
+
     it("maps a 401 to NOT_AUTHENTICATED with the login suggestion", async () => {
       const path = fileWith("unauth.csv", "email\na@x.com\n");
       fetchMock.mockResolvedValue(res(401, { error: "Unauthorized" }));

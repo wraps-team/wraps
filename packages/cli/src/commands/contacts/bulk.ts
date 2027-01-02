@@ -62,7 +62,11 @@ const EMAIL_SHAPE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 /** Characters an account id or path may use without quoting in a suggested command. */
 const PLAIN_SHELL_ARG = /^[\w./:@=,-]+$/;
 
-/** Header names that map to a contact field. Mirrors KNOWN_COLUMNS in apps/web/src/lib/csv-column-mapping.ts. */
+/**
+ * Header names that map to a contact field. Mirrors KNOWN_COLUMNS in
+ * apps/web/src/lib/csv-column-mapping.ts; baseline/csv-column-aliases.test.ts
+ * fails when the two differ.
+ */
 const KNOWN_COLUMNS = {
   email: ["email", "email_address", "e-mail", "mail", "email address"],
   phone: [
@@ -105,6 +109,8 @@ const KNOWN_COLUMNS = {
     "joined",
     "joined_at",
   ],
+  // Not the bare alias "status": in other tools' files it means other things.
+  emailStatus: ["email_status", "emailstatus", "email status"],
   smsStatus: [
     "sms_status",
     "smsstatus",
@@ -198,6 +204,17 @@ const IMPORT_HINTS: Hints = {
   404: "The AWS account for --aws-account-id was not found in this organization, so nothing was imported. Run `wraps email health` to list the account ids, then re-run with --aws-account-id <id>.",
   409: "A row collided with an existing record during the write. Re-run the same file: with --duplicate-strategy skip (the default), rows already written are skipped.",
   429: "SES throttled the run. The message says how many contacts were written first. Wait a minute, then re-run the same file with --duplicate-strategy skip (the default), so written rows are skipped.",
+};
+
+/**
+ * After an `update` run, the advice is the same command: `skip` would leave
+ * every row not yet reached unchanged, including the contacts the file
+ * unsubscribes, and say nothing about it.
+ */
+const IMPORT_HINTS_AFTER_UPDATE: Hints = {
+  ...IMPORT_HINTS,
+  409: "A row collided with an existing record during the write. Re-run the same command: rows already written are applied again without harm. Do not switch to --duplicate-strategy skip, which leaves existing contacts unchanged.",
+  429: "SES throttled the run. The message says how many contacts were written first. Wait a minute, then re-run the same command, so the rows not yet reached are updated too. Do not switch to --duplicate-strategy skip, which leaves existing contacts unchanged.",
 };
 
 const EXPORT_HINTS: Hints = {
@@ -756,13 +773,23 @@ type LocalSummary = {
   invalidLocally: number;
 };
 
-/** The checks the API makes before it writes, done locally: a well-formed email, or a phone, or both. */
+/**
+ * The checks the API makes before it writes, done locally: a well-formed
+ * email, or a phone, or both, and an email status that is one of the six.
+ */
 function summarize(rows: ImportRow[]): LocalSummary {
   let withEmail = 0;
   let phoneOnly = 0;
   let invalidLocally = 0;
   for (const row of rows) {
-    if (row.email !== undefined && !EMAIL_SHAPE.test(row.email)) {
+    if (
+      row.emailStatus !== undefined &&
+      !(EMAIL_STATUSES as readonly string[]).includes(
+        row.emailStatus.trim().toLowerCase()
+      )
+    ) {
+      invalidLocally++;
+    } else if (row.email !== undefined && !EMAIL_SHAPE.test(row.email)) {
       invalidLocally++;
     } else if (row.email !== undefined) {
       withEmail++;
@@ -894,7 +921,7 @@ export async function contactsImport(
 
   const result = await callApi(target, "POST", "/v1/contacts/import", {
     body,
-    hints: IMPORT_HINTS,
+    hints: strategy === "update" ? IMPORT_HINTS_AFTER_UPDATE : IMPORT_HINTS,
   });
   if (!result.ok) {
     fail(command, result.failure);
