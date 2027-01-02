@@ -131,7 +131,7 @@ wraps email destroy           Remove all email infrastructure
 ### Email Domains
 
 ```
-wraps email domains add       Add domain to SES (configures DKIM; opens and clicks tracked for marketing and notifications only, --yes means not tracked)
+wraps email domains add       Add domain to SES (configures DKIM; for a new domain, opens and clicks are tracked for marketing and notifications only, --yes means not tracked)
 wraps email domains list      List all domains with status
 wraps email domains get-dkim  Get DKIM tokens for DNS
 wraps email domains verify    Verify DKIM, SPF, DMARC

@@ -688,9 +688,13 @@ async function readExistingTracking(
     };
   } catch (error) {
     // Unreadable means unknown: the caller saves nothing and says so.
-    clack.log.warn(
-      `Could not read the event destination of ${configSetName}: ${sanitizeErrorMessage(error)}`
-    );
+    const message = `Could not read the event destination of ${configSetName}: ${sanitizeErrorMessage(error)}`;
+    // clack writes to stdout, which has to stay clean for `--json`.
+    if (isJsonMode()) {
+      console.error(message);
+    } else {
+      clack.log.warn(message);
+    }
     return;
   }
 }

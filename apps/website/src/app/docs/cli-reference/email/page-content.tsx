@@ -757,9 +757,9 @@ export default function CLIReferenceEmailPageContent() {
                     --opens / --no-opens
                   </code>{" "}
                   <span className="text-muted-foreground">
-                    Enable or disable open tracking. Leaves clicks as they are.
-                    Off leaves OPEN out of the domain&apos;s SES event
-                    destination.
+                    Enable or disable open tracking. Leaves clicks as they are,
+                    and off if you turned them off before. Off leaves OPEN out
+                    of the domain&apos;s SES event destination.
                   </span>
                 </li>
                 <li>
@@ -767,9 +767,9 @@ export default function CLIReferenceEmailPageContent() {
                     --clicks / --no-clicks
                   </code>{" "}
                   <span className="text-muted-foreground">
-                    Enable or disable click tracking. Leaves opens as they are.
-                    Off leaves CLICK out of the domain&apos;s SES event
-                    destination.
+                    Enable or disable click tracking. Leaves opens as they are,
+                    and off if you turned them off before. Off leaves CLICK out
+                    of the domain&apos;s SES event destination.
                   </span>
                 </li>
                 <li>

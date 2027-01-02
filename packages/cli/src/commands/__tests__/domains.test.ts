@@ -2624,6 +2624,34 @@ describe("Domain Management Commands", () => {
       }
     );
 
+    it("--json with an unreadable existing destination warns on stderr, not through clack", async () => {
+      setJsonMode(true);
+      const consoleError = vi
+        .spyOn(console, "error")
+        .mockImplementation(() => undefined);
+      const clack = await import("@clack/prompts");
+      vi.mocked(clack.log.warn).mockClear();
+      await addOverExistingDestination("fails", "transactional");
+
+      const mentions = (calls: unknown[][]) =>
+        calls.filter((c) =>
+          String(c[0]).includes("Could not read the event destination")
+        );
+      expect(mentions(consoleError.mock.calls)).toHaveLength(1);
+      expect(mentions(vi.mocked(clack.log.warn).mock.calls)).toHaveLength(0);
+      const out = mockConsoleLog.mock.calls
+        .map((c) => {
+          try {
+            return JSON.parse(String(c[0]));
+          } catch {
+            return undefined;
+          }
+        })
+        .find((o) => o?.command === "email.domains.add");
+      expect(out?.data.trackingConfig).toBeNull();
+      consoleError.mockRestore();
+    });
+
     it("--json carries the tracking choice", async () => {
       setJsonMode(true);
       const notFoundError = new Error("Not found");

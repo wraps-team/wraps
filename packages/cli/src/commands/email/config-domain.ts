@@ -552,7 +552,9 @@ function persistCandidateField<K extends keyof DomainCandidate>(
 
 /**
  * Set open and click tracking. A flag that isn't given keeps what the live
- * event destination has, so `--no-opens` alone leaves clicks as they are.
+ * event destination has, so `--no-opens` alone leaves clicks as they are. A
+ * saved "off" wins over a live "on": the destination may not have it yet, and
+ * the live value must not overwrite it.
  * Returns the choice that was applied.
  */
 async function applyTracking(
@@ -588,8 +590,11 @@ async function applyTracking(
   }
 
   const currentTypes = dest.MatchingEventTypes ?? [];
-  const opens = opensFlag ?? currentTypes.includes("OPEN");
-  const clicks = clicksFlag ?? currentTypes.includes("CLICK");
+  const saved = ctx.candidate.trackingConfig;
+  const opens =
+    opensFlag ?? (saved?.opens !== false && currentTypes.includes("OPEN"));
+  const clicks =
+    clicksFlag ?? (saved?.clicks !== false && currentTypes.includes("CLICK"));
   const newTypes = [
     ...currentTypes.filter((t) => t !== "OPEN" && t !== "CLICK"),
     ...(opens ? (["OPEN"] as const) : []),

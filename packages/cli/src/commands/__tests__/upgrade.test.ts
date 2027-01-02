@@ -553,7 +553,7 @@ describe("upgrade command", () => {
       );
     });
 
-    it("says that opens and clicks are now tracked when a tracking domain turns tracking on", async () => {
+    it("says that opens and clicks will be tracked when a tracking domain turns tracking on", async () => {
       await setupPulumiMock();
       vi.mocked(metadata.loadConnectionMetadata).mockResolvedValue({
         accountId: "123456789012",
@@ -579,7 +579,7 @@ describe("upgrade command", () => {
         .mocked(prompts.log.info)
         .mock.calls.map((c) => String(c[0]));
       expect(
-        lines.some((l) => /opens and clicks are now tracked/i.test(l))
+        lines.some((l) => /opens and clicks will be tracked/i.test(l))
       ).toBe(true);
     });
 
@@ -596,7 +596,7 @@ describe("upgrade command", () => {
       const lines = vi
         .mocked(prompts.log.info)
         .mock.calls.map((c) => String(c[0]));
-      expect(lines.some((l) => /now tracked/i.test(l))).toBe(false);
+      expect(lines.some((l) => /will be tracked/i.test(l))).toBe(false);
     });
 
     it("should validate tracking domain format", async () => {

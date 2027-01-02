@@ -1305,6 +1305,56 @@ describe("configDomain — tracking flags on the primary and additional domains"
     });
   });
 
+  it("--no-opens alone keeps a saved clicks off, although clicks are still live", async () => {
+    const metadata = await setup({
+      additionalTrackingConfig: { opens: false, clicks: false },
+      liveTypes: TEN,
+    });
+    await configDomain({ domain: "test.com", opens: false });
+    expect([...sentTypes()].sort()).toEqual(
+      [...without("OPEN", "CLICK")].sort()
+    );
+    const saved = vi
+      .mocked(metadata.saveConnectionMetadata)
+      .mock.calls.at(-1)![0] as any;
+    expect(
+      saved.services.email.config.additionalDomains[0].trackingConfig
+    ).toEqual({ opens: false, clicks: false });
+  });
+
+  it("--no-clicks alone keeps a saved opens off, although opens are still live", async () => {
+    await setup({
+      additionalTrackingConfig: { opens: false, clicks: false },
+      liveTypes: TEN,
+    });
+    await configDomain({ domain: "test.com", clicks: false });
+    expect([...sentTypes()].sort()).toEqual(
+      [...without("OPEN", "CLICK")].sort()
+    );
+  });
+
+  it.each([{ enabled: true, opens: false, clicks: false }, { enabled: false }])(
+    "primary: --no-opens alone keeps saved clicks off (%j)",
+    async (tracking) => {
+      const metadata = await setup({
+        primary: { tracking, events: [...TEN] },
+        liveTypes: TEN,
+      });
+      await configDomain({ domain: "primary.com", opens: false });
+      expect([...sentTypes()].sort()).toEqual(
+        [...without("OPEN", "CLICK")].sort()
+      );
+      const saved = vi
+        .mocked(metadata.saveConnectionMetadata)
+        .mock.calls.at(-1)![0] as any;
+      expect(saved.services.email.config.tracking).toMatchObject({
+        enabled: tracking.enabled,
+        opens: false,
+        clicks: false,
+      });
+    }
+  );
+
   it("--opens alone keeps clicks off when they are off live", async () => {
     await setup({ liveTypes: without("OPEN", "CLICK") });
     await configDomain({ domain: "test.com", opens: true });

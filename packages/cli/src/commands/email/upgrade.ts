@@ -848,7 +848,7 @@ export async function upgrade(options: UpgradeOptions): Promise<void> {
         updatedConfig.tracking?.clicks !== false
       ) {
         clack.log.info(
-          "Open and click tracking was off. A tracking domain turns it on: opens and clicks are now tracked."
+          "Open and click tracking was off. A tracking domain turns it on: opens and clicks will be tracked."
         );
       }
 
