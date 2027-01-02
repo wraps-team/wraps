@@ -65,6 +65,7 @@ const ses = vi.hoisted(() => ({
   calls: [] as string[],
   /** Runs before SES answers for an address. */
   before: async (_address: string) => {},
+  verdict: "HIGH",
 }));
 
 vi.mock("@aws-sdk/client-sesv2", async (importOriginal) => {
@@ -75,7 +76,7 @@ vi.mock("@aws-sdk/client-sesv2", async (importOriginal) => {
       ses.calls.push(address);
       await ses.before(address);
       return {
-        MailboxValidation: { IsValid: { ConfidenceVerdict: "HIGH" } },
+        MailboxValidation: { IsValid: { ConfidenceVerdict: ses.verdict } },
       };
     }
   }
@@ -230,6 +231,7 @@ beforeEach(async () => {
   await seed();
   ses.calls = [];
   ses.before = async () => {};
+  ses.verdict = "HIGH";
   vi.mocked(notifyUser).mockClear();
 }, 60_000);
 
@@ -758,40 +760,48 @@ describe("a tenant that is deleted while an import runs", () => {
     await expectNothingDone(before);
   }, 60_000);
 
-  it("is a 404 when it goes after the first 100 rows", async () => {
-    const emails = Array.from(
-      { length: 101 },
-      (_, n) => `many-${n}@${PREFIX}.example`
-    );
-    // SES is asked about a batch before the batch is written.
-    ses.before = async (address) => {
-      if (address !== emails[100]) return;
-      const gone = await db
-        .delete(contact)
-        .where(eq(contact.tenantId, A.tenantId as string))
-        .returning({ id: contact.id });
-      // The first batch is stored by now: 100 rows and the two seeded ones.
-      expect(gone).toHaveLength(102);
-      await softDeleteTenant(ids.org, A.tenantId as string, db);
-    };
-    const res = await sendFor(
-      A,
-      importOf(
-        emails.map((email) => ({ email })),
-        { sesValidation: { awsAccountId: ids.awsAccount } }
-      )
-    );
-    expect(res).toEqual({
-      status: DELETED_MEANWHILE.status,
-      body: DELETED_MEANWHILE.body,
-    });
-    const left = [...(await stored()).values()].filter(
-      (row) => row.tenantId === A.tenantId
-    );
-    expect(left).toEqual([]);
-    expect(await audits()).toEqual([]);
-    expect(notifyUser).not.toHaveBeenCalled();
-  }, 60_000);
+  it.each([
+    ["the next row is fine", "HIGH"],
+    ["no row is left to write", "LOW"],
+  ])(
+    "is a 404 when it goes after the first 100 rows and %s",
+    async (_, verdict) => {
+      const emails = Array.from(
+        { length: 101 },
+        (_, n) => `many-${n}@${PREFIX}.example`
+      );
+      // SES is asked about a batch before the batch is written.
+      ses.before = async (address) => {
+        if (address !== emails[100]) return;
+        const gone = await db
+          .delete(contact)
+          .where(eq(contact.tenantId, A.tenantId as string))
+          .returning({ id: contact.id });
+        // The first batch is stored by now: 100 rows and the two seeded ones.
+        expect(gone).toHaveLength(102);
+        await softDeleteTenant(ids.org, A.tenantId as string, db);
+        ses.verdict = verdict;
+      };
+      const res = await sendFor(
+        A,
+        importOf(
+          emails.map((email) => ({ email })),
+          { sesValidation: { awsAccountId: ids.awsAccount } }
+        )
+      );
+      expect(res).toEqual({
+        status: DELETED_MEANWHILE.status,
+        body: DELETED_MEANWHILE.body,
+      });
+      const left = [...(await stored()).values()].filter(
+        (row) => row.tenantId === A.tenantId
+      );
+      expect(left).toEqual([]);
+      expect(await audits()).toEqual([]);
+      expect(notifyUser).not.toHaveBeenCalled();
+    },
+    60_000
+  );
 });
 
 describe("what an import leaves for the organization", () => {

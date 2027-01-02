@@ -775,7 +775,12 @@ export async function importContactsForOrg(
       }
     }
 
-    await db.transaction(async (tx) => {
+    const live = await db.transaction(async (tx) => {
+      // Checked again, because a batch without a row to write skips the check
+      // above, and an import must not report contacts that are gone.
+      if (!(await holdLiveTenant(scope, tx))) {
+        return false;
+      }
       const allContactIds = [...allCreatedContactIds, ...allUpdatedContactIds];
       if (validatedTopicIds.length > 0 && allContactIds.length > 0) {
         // A contact who already has a row for a topic keeps it as it is,
@@ -824,7 +829,11 @@ export async function importContactsForOrg(
         ipAddress: input.ipAddress,
         userAgent: input.userAgent,
       });
+      return true;
     });
+    if (!live) {
+      return { ok: false, status: 404, error: TENANT_JUST_DELETED };
+    }
 
     // Post-processing: the notification is best-effort, as in the action.
     const [org] = await db
