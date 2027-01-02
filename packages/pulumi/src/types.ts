@@ -139,6 +139,10 @@ export type WrapsEmailArgs = {
 
   /**
    * Open/click tracking configuration.
+   *
+   * Pass a plain value, not a Pulumi Output: `opens` and `clicks` decide what
+   * the SES event destination subscribes to and can't be read from an Output.
+   * An Output counts as opens and clicks on, with a warning.
    * @default { enabled: true, opens: true, clicks: true }
    */
   tracking?: pulumi.Input<TrackingConfig>;
