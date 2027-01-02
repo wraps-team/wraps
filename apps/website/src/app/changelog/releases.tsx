@@ -124,8 +124,11 @@ export const releases: Release[] = [
     items: [
       <>
         Update the CLI to v3.26.0 or later everywhere it deploys, CI included,
-        then run <Code>wraps email config</Code> once per Region. Older versions
-        delete the reply signing secrets when they redeploy the email stack
+        then run <Code>wraps email config</Code>, once per Region with{" "}
+        <Code>--region</Code>. Older versions delete the reply signing secrets
+        when they redeploy the email stack. If one is already gone, this creates
+        a new one, and replies to addresses signed with the old one no longer
+        verify
       </>,
       <>
         Send with a <Code>conversationId</Code> from{" "}
@@ -157,22 +160,24 @@ export const releases: Release[] = [
         Compile affected templates again. With <Code>tailwindcss</Code> 4.3.3 or
         later, <Code>sm:</Code>, <Code>max-sm:</Code> and <Code>dark:</Code>{" "}
         classes applied at every screen size and in both color modes, and
-        published templates keep that HTML. In the dashboard, edit the source,
-        save, then publish: publishing alone sends the old HTML
+        published templates keep that HTML. For a template written in the
+        dashboard, edit the source, save, then publish: publishing alone sends
+        the old HTML
       </>,
       <>
-        Run <Code>wraps email templates push &lt;slug&gt; --force</Code> when
-        the file hasn&apos;t changed. It overwrites dashboard edits, so run{" "}
+        For a template you push, run{" "}
+        <Code>wraps email templates push &lt;slug&gt; --force</Code> with CLI
+        v3.26.1. It overwrites dashboard edits, so run{" "}
         <Code>wraps email templates pull</Code> first, and copy a changed
-        subject, preview text, email type or variable into the file by hand: a
-        pull brings back only the source
+        subject, preview text, email type or variable into the file by hand. If
+        the push warns about <Code>@react-email/tailwind</Code>, do what the
+        warning says and run it again
       </>,
       <>
         Move <Code>&lt;Head /&gt;</Code> inside <Code>&lt;Tailwind&gt;</Code> if
         a push now fails with a message about it
       </>,
     ],
-    docs: "/docs/guides/templates",
   },
   {
     slug: "imports-keep-topic-unsubscribes",
@@ -185,11 +190,17 @@ export const releases: Release[] = [
     items: [
       "Import contacts with topics, or bulk subscribe them in the dashboard. Anyone who unsubscribed from a topic stays unsubscribed",
       <>
+        Compare these topics with your own opt-out records before you send to
+        them or import into them again. Through December 30, an import that
+        updated existing contacts, or a bulk subscribe, could put people back on
+        a topic they had left. Through December 31, replacing a contact&apos;s
+        topics deleted the record for each topic you left out, so an import
+        could add the person back
+      </>,
+      <>
         Replace a contact&apos;s topics with{" "}
         <Code>PUT /v1/contacts/:id/topics</Code>. A topic you leave out becomes{" "}
-        <Code>unsubscribed</Code>, and the response lists it with that status.
-        Through December 31 its record was deleted, so check your own opt-out
-        records before you import contacts you changed this way
+        <Code>unsubscribed</Code>, and the response lists it with that status
       </>,
       <>
         Filter <Code>GET /v1/topics/:id/subscribers</Code> by{" "}
@@ -296,17 +307,23 @@ export const releases: Release[] = [
         Mark a variable required by declaring it non-optional in the
         template&apos;s <Code>Props</Code> type, then push the template, or save
         and publish it. Make it optional, wrap it in an <Code>{"{{#if}}"}</Code>{" "}
-        on its own name or give it a fallback to keep sending without it.
-        Subject lines and the contact fields Wraps fills in, such as{" "}
-        <Code>contactFirstName</Code>, aren&apos;t checked
+        on its own name or give it a fallback to keep sending without it
       </>,
       "Open the Skipped recipients tab on the broadcast page to see who was skipped and which variable was missing",
       <>
         List them with <Code>GET /v1/batch/:id/recipients?status=skipped</Code>{" "}
         or <Code>wraps broadcasts recipients &lt;id&gt; --status skipped</Code>
       </>,
+      <>
+        Compile a template again if it was last compiled before December 5: use{" "}
+        <Code>wraps email templates push &lt;slug&gt; --force</Code>, which
+        overwrites dashboard edits, or edit, save and publish it. Subject lines,
+        the contact fields Wraps fills in (such as <Code>contactFirstName</Code>
+        ), workflow steps with their own subject and CLI pushes whose HTML
+        differs from the server&apos;s aren&apos;t checked
+      </>,
     ],
-    docs: "/docs/guides/templates",
+    docs: "/docs/reference/api",
   },
   {
     slug: "hosted-mcp-endpoint",

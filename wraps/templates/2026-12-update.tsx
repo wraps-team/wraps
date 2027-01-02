@@ -1,4 +1,5 @@
 import {
+  A,
   Code,
   DarkCta,
   Figure,
@@ -18,7 +19,7 @@ import {
 // -- Metadata --
 
 export const subject =
-  "December — three things to check, and Wraps over MCP with nothing to install";
+  "December — four things to check, and Wraps over MCP with nothing to install";
 export const emailType = "marketing" as const;
 export const previewText =
   "API keys need a scope for every route now, event tracking included. Reply threading needs CLI v3.26.0. And an MCP client can connect with a URL and a key.";
@@ -53,12 +54,12 @@ export default function DecemberUpdateEmail({
         src="https://wraps.dev/email/2026-12-hosted-mcp.png"
       />
 
-      <H1>Three checks, then the new things.</H1>
+      <H1>Four checks, then the new things.</H1>
 
       <P>
         December was 7 CLI releases, v3.22.1 through v3.26.1, and 7 releases of{" "}
-        <Code>@wraps.dev/mcp</Code>. Three of the changes may need something
-        from you, so those come first.
+        <Code>@wraps.dev/mcp</Code>. Four of the changes may need something from
+        you, so those come first.
       </P>
 
       <StatGrid
@@ -73,67 +74,61 @@ export default function DecemberUpdateEmail({
 
       <Kicker>Check these first</Kicker>
 
-      <H2>API keys, reply threading, responsive templates.</H2>
+      <H2>Keys, reply threading, templates, unsubscribes.</H2>
 
       <Panel label="If your app or agent uses an API key">
         <P>
           Every API route now needs a scope. That includes event tracking, which
-          took any key when I wrote to you in November. It needs{" "}
-          <Code>events:write</Code> now. Inbound email needs{" "}
-          <Code>inbound:read</Code>, domains and account health need{" "}
-          <Code>connections:read</Code>, connecting an AWS account needs{" "}
-          <Code>connections:write</Code>, and agents need{" "}
-          <Code>agents:read</Code> or <Code>agents:write</Code>.
-        </P>
-        <P>
-          Full-access keys got all of these automatically. Read-only keys got
-          the new read scopes, but not <Code>events:write</Code>, so a read-only
-          key that tracks events now returns 403. Keys with a hand-picked list
-          got nothing new. To fix either one, edit the key in your organization
-          settings and add the scope.
+          took any key when I wrote to you in November and needs{" "}
+          <Code>events:write</Code> now. Full-access keys are fine. A read-only
+          key that tracks events gets a 403 until you add the scope in your
+          organization settings.{" "}
+          <A href="https://wraps.dev/changelog/api-keys-need-a-scope-for-every-route">
+            Scopes by route
+          </A>
         </P>
       </Panel>
 
       <Panel label="If you use reply threading">
         <P>
-          Update the CLI to v3.26.0 or later everywhere it deploys, CI included,
-          then run <Code>wraps email config</Code>, once per Region if you
-          deploy to more than one. Older versions delete the reply signing
-          secrets when they redeploy the email stack. The new one keeps them,
-          and lets <Code>wraps-email-role</Code> read them. If your app sends
-          with a role you manage yourself, add <Code>ssm:GetParameter</Code> by
-          hand.
-        </P>
-        <P>
-          If a secret is already gone, this creates a new one, and replies to
-          addresses signed with the old one no longer verify.
+          CLI versions before v3.26.0 delete the reply signing secrets when they
+          redeploy the email stack. Update the CLI everywhere it deploys, CI
+          included, before your next deploy.{" "}
+          <A href="https://wraps.dev/changelog/reply-threading-secrets-survive-redeploys">
+            Steps to upgrade
+          </A>
         </P>
       </Panel>
 
       <Panel label="If your templates use classes such as sm: or dark:">
         <P>
-          With <Code>tailwindcss</Code> 4.3.3 or later, those classes applied at
-          every screen size and in both color modes. CLI v3.26.1 and the
-          dashboard keep them conditional, but a template you already published
-          keeps the old HTML until it is compiled again.
-        </P>
-        <P>
-          In the dashboard, make a small edit to the source, save, then publish.
-          Publishing without an edit sends the old HTML.
-        </P>
-        <P>
-          From the CLI, update to v3.26.1 and run{" "}
-          <Code>wraps email templates push</Code> with the template&rsquo;s slug
-          and <Code>--force</Code>. This replaces the dashboard&rsquo;s version.
-          If anyone edited the template there, pull first, and copy a changed
-          subject, preview text, email type or variable into your file by hand,
-          because a pull brings back only the source.
+          With <Code>tailwindcss</Code> 4.3.3 or later, those classes could
+          apply at every screen size and in both color modes. That is fixed, but
+          templates you already published keep the old HTML until they are
+          compiled again.{" "}
+          <A href="https://wraps.dev/changelog/responsive-and-dark-mode-classes-apply-conditionally">
+            How to fix a template
+          </A>
         </P>
       </Panel>
 
-      <SecondaryButton href="https://wraps.dev/docs/guides/reply-threading">
-        Reply threading guide
-      </SecondaryButton>
+      <Panel label="If you import contacts or set their topics over the API">
+        <P>
+          Imports and bulk subscribes now skip anyone who unsubscribed from the
+          topic. Two older cases need a check. Through December 30, an import
+          that updated existing contacts, or a bulk subscribe, could put people
+          back on a topic they had left. Through December 31, replacing a
+          contact&rsquo;s topics over the API or MCP deleted the record for each
+          topic you left out, so a later import could add those people back.
+        </P>
+        <P>
+          If you did either, compare those topics with your own opt-out records
+          before you send to them or import again.{" "}
+          <A href="https://wraps.dev/changelog/imports-keep-topic-unsubscribes">
+            What changed
+          </A>
+        </P>
+      </Panel>
 
       <Rule />
 
@@ -190,16 +185,12 @@ export default function DecemberUpdateEmail({
 
       <P>
         A variable is required when your template&rsquo;s <Code>Props</Code>{" "}
-        type says so. The subject line isn&rsquo;t checked, and neither are the
-        contact fields Wraps fills in itself, such as{" "}
-        <Code>contactFirstName</Code>, so give those a fallback. To keep sending
-        without a required variable, make the prop optional, wrap it in an{" "}
-        <Code>{"{{#if}}"}</Code> on its own name, or give it a fallback.
-      </P>
-
-      <P>
-        Templates last compiled before early December aren&rsquo;t checked until
-        you push them again, or edit, save and publish them in the dashboard.
+        type says so. Subject lines and the contact fields Wraps fills in
+        itself, such as <Code>contactFirstName</Code>, aren&rsquo;t checked, so
+        give those a fallback.{" "}
+        <A href="https://wraps.dev/changelog/sends-skip-contacts-missing-a-required-variable">
+          Which templates are checked
+        </A>
       </P>
 
       <Rule />
@@ -207,36 +198,11 @@ export default function DecemberUpdateEmail({
       <Kicker>Also shipped</Kicker>
 
       <P>
-        Unsubscribes now survive imports. Importing contacts with topics, bulk
-        subscribing, or replacing a contact&rsquo;s topics over the API keeps
-        the record of who opted out, and an import or bulk subscribe skips
-        anyone with that record.
-      </P>
-
-      <P>
-        Two older cases need a check. Before December 30, an import that updated
-        existing contacts, or a bulk subscribe, could put people back on a topic
-        they had left. Through December 31, replacing a contact&rsquo;s topics
-        with <Code>PUT /v1/contacts/:id/topics</Code> deleted the record for
-        each topic you left out, so your next import could still add those
-        people back. If you did either, compare the topic with your own opt-out
-        records before you import again.
-      </P>
-
-      <P>
         Creating an API key, inviting a teammate, and changing SSO, SCIM or your
         email address now ask you to verify it&rsquo;s you if you signed in more
         than 10 minutes ago. On the CLI, run <Code>wraps auth login</Code> and
         retry. Changing your password signs out your other sessions, the CLI
         included.
-      </P>
-
-      <P>
-        Publishing from the dashboard or the API updates an SES template only if
-        Wraps created it. If the name is already taken in your account, you get
-        an error and your own template stays as it was.{" "}
-        <Code>wraps email templates push</Code> doesn&rsquo;t check this yet: it
-        updates whatever SES template has the slug&rsquo;s name.
       </P>
 
       <DarkCta
