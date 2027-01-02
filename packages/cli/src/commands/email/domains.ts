@@ -689,7 +689,7 @@ async function readExistingTracking(
   } catch (error) {
     // Unreadable means unknown: the caller saves nothing and says so.
     const message = `Could not read the event destination of ${configSetName}: ${sanitizeErrorMessage(error)}`;
-    // clack writes to stdout, which has to stay clean for `--json`.
+    // clack writes to stdout, so with `--json` this warning goes to stderr.
     if (isJsonMode()) {
       console.error(message);
     } else {

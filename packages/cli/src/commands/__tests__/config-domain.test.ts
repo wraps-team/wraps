@@ -1355,6 +1355,15 @@ describe("configDomain — tracking flags on the primary and additional domains"
     }
   );
 
+  it("--opens alone keeps a saved clicks off, although clicks are still live", async () => {
+    await setup({
+      additionalTrackingConfig: { opens: false, clicks: false },
+      liveTypes: TEN,
+    });
+    await configDomain({ domain: "test.com", opens: true });
+    expect([...sentTypes()].sort()).toEqual([...without("CLICK")].sort());
+  });
+
   it("--opens alone keeps clicks off when they are off live", async () => {
     await setup({ liveTypes: without("OPEN", "CLICK") });
     await configDomain({ domain: "test.com", opens: true });
