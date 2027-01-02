@@ -125,12 +125,11 @@ export function existingContactEmailStatusUpdate(
 }
 
 /**
- * The first status in a file that is not sendable, for each address that the
- * file lists more than once. A file is a master list with an unsubscribe list
- * pasted under it as often as not, and only the first row of an address is
- * imported: without this, `active` in row 2 would hide `unsubscribed` in row
- * 900. Only recognized values count; the key is the lower-cased, trimmed
- * address.
+ * The first status in a file that is not sendable, for each address. A file is
+ * a master list with an unsubscribe list pasted under it as often as not, and
+ * only the first row of an address is imported: without this, `active` in row 2
+ * would hide `unsubscribed` in row 900. Only recognized values count; the key
+ * is the lower-cased, trimmed address.
  */
 export function firstBlockingStatusByEmail(
   rows: Iterable<{ email?: string | null; emailStatus?: string | null }>
