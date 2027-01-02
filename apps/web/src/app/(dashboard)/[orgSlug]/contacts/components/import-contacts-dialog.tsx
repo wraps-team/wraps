@@ -576,6 +576,7 @@ export function ImportContactsDialog({
       "Company",
       "Job Title",
       "Created At",
+      "Email Status",
       "SMS Status",
       "SMS Consent Date",
     ];
@@ -589,6 +590,7 @@ export function ImportContactsDialog({
           company: "Acme Inc",
           jobTitle: "Engineer",
           createdAt: "2024-01-15T00:00:00.000Z",
+          emailStatus: "active",
           smsStatus: "opted_in",
           smsConsentedAt: "2024-01-15T00:00:00.000Z",
         },
@@ -606,6 +608,9 @@ export function ImportContactsDialog({
   const updateMapping = useCallback((header: string, value: ColumnMapping) => {
     setColumnMappings((prev) => ({ ...prev, [header]: value }));
   }, []);
+
+  const hasEmailStatusMapped =
+    Object.values(columnMappings).includes("emailStatus");
 
   const hasIdentifierMapped = Object.values(columnMappings).some(
     (v) => v === "email" || v === "phone"
@@ -1075,6 +1080,13 @@ export function ImportContactsDialog({
                   </Label>
                 </div>
               </RadioGroup>
+              {hasEmailStatusMapped && duplicateStrategy === "skip" && (
+                <p className="text-muted-foreground text-xs">
+                  Contacts you already have keep their status, even if this file
+                  says they unsubscribed. Choose &quot;Update existing
+                  contacts&quot; to stop emailing them.
+                </p>
+              )}
             </div>
 
             {/* Topic subscriptions */}

@@ -13,6 +13,7 @@ export type ContactField =
   | "company"
   | "jobTitle"
   | "createdAt"
+  | "emailStatus"
   | "smsStatus"
   | "smsConsentedAt";
 
@@ -60,6 +61,8 @@ export const KNOWN_COLUMNS: Record<ContactField, string[]> = {
     "joined",
     "joined_at",
   ],
+  // Not the bare alias "status": in other tools' files it means other things.
+  emailStatus: ["email_status", "emailstatus", "email status"],
   smsStatus: [
     "sms_status",
     "smsstatus",
@@ -95,6 +98,7 @@ export const FIELD_LABELS: Record<ContactField, string> = {
   company: "Company",
   jobTitle: "Job Title",
   createdAt: "Created At",
+  emailStatus: "Email Status",
   smsStatus: "SMS Status",
   smsConsentedAt: "SMS Consent Date",
 };

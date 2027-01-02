@@ -111,6 +111,16 @@ export { assertPostgresUrl, normalizeDatabaseUrl } from "./connection-url";
 export function escapeIlike(value: string): string {
   return value.replace(/%/g, "\\%").replace(/_/g, "\\_");
 }
+// Re-export what a contact import may do to an email status
+export {
+  effectiveEmailStatus,
+  existingContactEmailStatusUpdate,
+  firstBlockingStatusByEmail,
+  type ImportEmailStatusParse,
+  invalidImportEmailStatusMessage,
+  newContactEmailFields,
+  parseImportEmailStatus,
+} from "./import-email-status";
 // Re-export repositories
 export * from "./repositories";
 // Re-export all schemas for use elsewhere

@@ -27,6 +27,14 @@ const importRow = t.Object({
       description: "Any date string the row carries as its creation time",
     })
   ),
+  emailStatus: t.Optional(
+    t.Nullable(
+      t.String({
+        description:
+          "active | unsubscribed | bounced | soft_bounced | complained | suppressed. Without it a new contact is active. An existing contact changes only with duplicateStrategy update, only when the row matched by email, and only toward less mailable: a status that is not sendable is written over an active, soft_bounced or unset one (and unsubscribed or complained over suppressed), and active never brings anyone back. null or blank means no status.",
+      })
+    )
+  ),
   smsStatus: t.Optional(
     t.String({
       description: "pending_consent | opted_in | opted_out | invalid",
@@ -228,7 +236,7 @@ export const contactsBulkRoutes = createAuthenticatedRoutes("/v1/contacts")
       detail: {
         tags: ["contacts"],
         summary: "Import contacts",
-        description: `Imports up to ${MAX_IMPORT_SIZE} contacts in one synchronous call and returns the counts (created, updated, skipped, invalid) plus per-row errors and duplicates. Rows match existing contacts by email or phone hash; duplicateStrategy decides whether a match is skipped or updated (update fills blank fields and merges properties, never overwrites consent). Optional sesValidation runs SES Email Address Insights and drops LOW-confidence addresses. Requires contacts:import. Returns 402 when the plan's contact limit is reached.`,
+        description: `Imports up to ${MAX_IMPORT_SIZE} contacts in one synchronous call and returns the counts (created, updated, skipped, invalid) plus per-row errors and duplicates. Rows match existing contacts by email or phone hash; duplicateStrategy decides whether a match is skipped or updated (update overwrites a name, company or job title the row carries, merges properties, and only fills in consent that was undecided). A row's emailStatus can block an address and never unblock one: a new contact gets it (active without it), a match by email changes only with update and only to a status that is not sendable, and a repeated address takes the first blocking status among its rows. A wrong emailStatus is a row error. Optional sesValidation runs SES Email Address Insights and drops LOW-confidence addresses, except rows whose emailStatus is not sendable, which are not sent to SES. Requires contacts:import. Returns 402 when the plan's contact limit is reached.`,
       },
     }
   )

@@ -10,14 +10,22 @@ import {
   contact,
   contactUniqueFieldForConstraint,
   db,
+  type EmailStatus,
+  effectiveEmailStatus,
+  existingContactEmailStatusUpdate,
   fetchTopicsForSubscription,
   findContactIdsByEmailHashes,
   findContactIdsByPhoneHashes,
+  firstBlockingStatusByEmail,
   hashContactValue,
   hashPhone,
   insertContacts,
   insertContactTopics,
+  invalidImportEmailStatusMessage,
+  isEmailSendable,
+  newContactEmailFields,
   ownScope,
+  parseImportEmailStatus,
   updateContactFields,
 } from "@wraps/db";
 import { and, eq, sql } from "drizzle-orm";
@@ -129,6 +137,8 @@ export type ImportContactInput = {
   company?: string;
   jobTitle?: string;
   createdAt?: string;
+  /** Raw CSV value; validated against EMAIL_STATUSES in the row loop. */
+  emailStatus?: string;
   /** Raw CSV value; validated against SMS_STATUSES in the row loop. */
   smsStatus?: string;
   /** Raw CSV value; the date consent was given, not the date of the import. */
@@ -308,6 +318,11 @@ export async function importContacts(
     const seenPhoneHashes = new Map<string, number>();
     const duplicates: ImportDuplicateRow[] = [];
 
+    // The dashboard's `splitRepeats` folds a repeated address's status into
+    // its first row before anything is sent; this covers a caller that sends
+    // the repeat itself, so the rule holds wherever the rows come from.
+    const blockingByEmail = firstBlockingStatusByEmail(data.contacts);
+
     // Process in batches
     for (let i = 0; i < data.contacts.length; i += BATCH_SIZE) {
       const batch = data.contacts.slice(i, i + BATCH_SIZE);
@@ -324,6 +339,7 @@ export async function importContacts(
         company: string | null;
         jobTitle: string | null;
         createdAt: Date | null;
+        emailStatus: EmailStatus | null;
         smsStatus: (typeof SMS_STATUSES)[number] | null;
         smsConsentedAt: Date | null;
         properties: Record<string, string>;
@@ -347,6 +363,18 @@ export async function importContacts(
 
         if (email && !isValidEmail(email)) {
           errors.push({ row: rowIndex, error: `Invalid email: ${email}` });
+          continue;
+        }
+
+        // The email status the file carries. A bad value is one bad row,
+        // never a silent `active`; a readable one on a row without an email is
+        // ignored, as `smsStatus` is without a phone.
+        const parsedEmailStatus = parseImportEmailStatus(row.emailStatus);
+        if (!parsedEmailStatus.ok) {
+          errors.push({
+            row: rowIndex,
+            error: invalidImportEmailStatusMessage(row.emailStatus as string),
+          });
           continue;
         }
 
@@ -443,6 +471,12 @@ export async function importContacts(
           company: row.company?.trim() || null,
           jobTitle: row.jobTitle?.trim() || null,
           createdAt: row.createdAt ? parseDate(row.createdAt) : null,
+          emailStatus: email
+            ? effectiveEmailStatus(
+                parsedEmailStatus.status,
+                blockingByEmail.get(email)
+              )
+            : null,
           smsStatus,
           smsConsentedAt,
           properties: row.properties ?? {},
@@ -454,9 +488,12 @@ export async function importContacts(
       // verdict removes the row from this batch's import and reports it the
       // same way any other row failure is reported; MEDIUM/HIGH import as
       // today. Nothing new is stored on the contact — the verdict is used
-      // once, here.
+      // once, here. A row whose status blocks mail is not checked: AWS bills
+      // per address, and the row exists to record that nobody mails it, so no
+      // verdict may drop it.
       if (validationSesClient && validRows.length > 0) {
         const emailsToCheck = validRows
+          .filter((row) => isEmailSendable(row.emailStatus))
           .map((row) => row.email)
           .filter((email): email is string => email !== null);
 
@@ -488,7 +525,11 @@ export async function importContacts(
 
           if (lowConfidenceEmails.size > 0) {
             validRows = validRows.filter((row) => {
-              if (row.email && lowConfidenceEmails.has(row.email)) {
+              if (
+                row.email &&
+                isEmailSendable(row.emailStatus) &&
+                lowConfidenceEmails.has(row.email)
+              ) {
                 errors.push({ row: row.index, error: "Failed SES validation" });
                 return false;
               }
@@ -545,17 +586,25 @@ export async function importContacts(
       const duplicateRows: Array<{
         row: ValidatedRow;
         existingContactId: string;
+        matchedByEmail: boolean;
       }> = [];
 
       for (const row of validRows) {
+        const existingByEmailId = row.emailHash
+          ? existingEmailHashMap.get(row.emailHash)
+          : undefined;
         const existingId =
-          (row.emailHash && existingEmailHashMap.get(row.emailHash)) ||
+          existingByEmailId ||
           (row.phoneHash && existingPhoneHashMap.get(row.phoneHash)) ||
           null;
 
         if (existingId) {
           if (data.duplicateStrategy === "update") {
-            duplicateRows.push({ row, existingContactId: existingId });
+            duplicateRows.push({
+              row,
+              existingContactId: existingId,
+              matchedByEmail: Boolean(existingByEmailId),
+            });
           } else {
             skipped++;
           }
@@ -577,6 +626,7 @@ export async function importContacts(
       }
 
       // Batch INSERT new contacts + UPDATE duplicates in one transaction per batch
+      const now = new Date();
       await db.transaction(async (tx) => {
         // Batch INSERT new contacts
         if (newRows.length > 0) {
@@ -586,8 +636,11 @@ export async function importContacts(
               tenantId: null,
               email: row.email,
               emailHash: row.emailHash,
-              emailStatus: row.email ? ("active" as const) : null,
-              emailVerifiedAt: row.email ? new Date() : null,
+              ...newContactEmailFields({
+                hasEmail: Boolean(row.email),
+                status: row.emailStatus,
+                now,
+              }),
               phone: row.phone,
               phoneHash: row.phoneHash,
               smsStatus: row.phone
@@ -616,7 +669,11 @@ export async function importContacts(
         }
 
         // UPDATE duplicate contacts (individual updates for varied data)
-        for (const { row, existingContactId } of duplicateRows) {
+        for (const {
+          row,
+          existingContactId,
+          matchedByEmail,
+        } of duplicateRows) {
           try {
             const updateData: ContactUpdate = {};
             if (row.firstName) {
@@ -639,6 +696,16 @@ export async function importContacts(
               // `properties` is a `json` column and `||` is jsonb-only, so the
               // merge round-trips through jsonb.
               updateData.properties = sql`(COALESCE(${contact.properties}, '{}'::json)::jsonb || ${JSON.stringify(row.properties)}::jsonb)::json`;
+            }
+
+            // A status can only make an existing contact less mailable, and
+            // only from a row that matched by address: a row that matched by
+            // phone may carry another address, and its status is about that.
+            if (matchedByEmail) {
+              Object.assign(
+                updateData,
+                existingContactEmailStatusUpdate(row.emailStatus, now)
+              );
             }
 
             // Consent a re-import carries is only ever *filled in*, never
