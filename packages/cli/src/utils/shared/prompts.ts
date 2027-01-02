@@ -871,8 +871,13 @@ export async function promptCustomConfig(existingConfig?: any): Promise<any> {
     tracking: trackingEnabled
       ? {
           enabled: true,
-          opens: selectedEventTypes.includes("OPEN"),
-          clicks: selectedEventTypes.includes("CLICK"),
+          // Without the picker there is no new choice: keep the earlier one.
+          opens: eventTrackingEnabled
+            ? selectedEventTypes.includes("OPEN")
+            : (existingConfig?.tracking?.opens ?? true),
+          clicks: eventTrackingEnabled
+            ? selectedEventTypes.includes("CLICK")
+            : (existingConfig?.tracking?.clicks ?? true),
         }
       : { enabled: false },
     tlsRequired,
