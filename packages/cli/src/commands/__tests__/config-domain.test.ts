@@ -1206,3 +1206,224 @@ describe("configDomain — tracking choice survives a redeploy of the primary do
     expect(types).toHaveLength(8);
   });
 });
+
+describe("configDomain — tracking flags on the primary and additional domains", () => {
+  const TEN = [
+    "SEND",
+    "DELIVERY",
+    "OPEN",
+    "CLICK",
+    "BOUNCE",
+    "COMPLAINT",
+    "REJECT",
+    "RENDERING_FAILURE",
+    "DELIVERY_DELAY",
+    "SUBSCRIPTION",
+  ];
+  const without = (...drop: string[]) => TEN.filter((t) => !drop.includes(t));
+
+  async function setup(opts: {
+    primary?: { tracking?: any; events?: string[] };
+    liveTypes: string[];
+    additionalTrackingConfig?: { opens: boolean; clicks: boolean };
+  }) {
+    sesClientMock.reset();
+    vi.clearAllMocks();
+    const meta = makeMetadata() as any;
+    const cfg = meta.services.email.config;
+    if (opts.primary?.tracking) cfg.tracking = opts.primary.tracking;
+    if (opts.primary?.events) {
+      cfg.eventTracking = { enabled: true, events: opts.primary.events };
+    }
+    if (opts.additionalTrackingConfig) {
+      cfg.additionalDomains[0].trackingConfig = opts.additionalTrackingConfig;
+    }
+    const metadata = await import("../../utils/shared/metadata");
+    vi.mocked(metadata.loadConnectionMetadata).mockResolvedValue(meta as never);
+    const clack = await import("@clack/prompts");
+    vi.mocked(clack.spinner).mockReturnValue({
+      start: vi.fn(),
+      stop: vi.fn(),
+      message: vi.fn(),
+    } as never);
+    vi.mocked(clack.log).info = vi.fn();
+    vi.mocked(clack.log).warn = vi.fn();
+    vi.mocked(clack.log).error = vi.fn();
+    vi.mocked(clack.log).success = vi.fn();
+    vi.mocked(clack.isCancel).mockReturnValue(false);
+    sesClientMock.on(GetConfigurationSetCommand).resolves({});
+    sesClientMock.on(GetConfigurationSetEventDestinationsCommand).resolves({
+      EventDestinations: [
+        {
+          Name: "wraps-email-eventbridge",
+          Enabled: true,
+          MatchingEventTypes: opts.liveTypes,
+          EventBridgeDestination: {
+            EventBusArn:
+              "arn:aws:events:us-east-1:123456789012:event-bus/default",
+          },
+        },
+      ],
+    } as never);
+    sesClientMock
+      .on(UpdateConfigurationSetEventDestinationCommand)
+      .resolves({});
+    return metadata;
+  }
+
+  const sentTypes = () =>
+    sesClientMock.commandCalls(UpdateConfigurationSetEventDestinationCommand)[0]
+      .args[0].input.EventDestination?.MatchingEventTypes;
+
+  it("--no-opens alone leaves clicks as they are live", async () => {
+    const metadata = await setup({ liveTypes: TEN });
+    await configDomain({ domain: "test.com", opens: false });
+    expect(sentTypes()).toEqual(without("OPEN"));
+    const saved = vi
+      .mocked(metadata.saveConnectionMetadata)
+      .mock.calls.at(-1)![0] as any;
+    expect(
+      saved.services.email.config.additionalDomains[0].trackingConfig
+    ).toEqual({
+      opens: false,
+      clicks: true,
+    });
+  });
+
+  it("--no-clicks alone leaves opens as they are live", async () => {
+    const metadata = await setup({ liveTypes: TEN });
+    await configDomain({ domain: "test.com", clicks: false });
+    expect(sentTypes()).toEqual(without("CLICK"));
+    const saved = vi
+      .mocked(metadata.saveConnectionMetadata)
+      .mock.calls.at(-1)![0] as any;
+    expect(
+      saved.services.email.config.additionalDomains[0].trackingConfig
+    ).toEqual({
+      opens: true,
+      clicks: false,
+    });
+  });
+
+  it("--opens alone keeps clicks off when they are off live", async () => {
+    await setup({ liveTypes: without("OPEN", "CLICK") });
+    await configDomain({ domain: "test.com", opens: true });
+    expect(sentTypes()).toEqual(without("CLICK"));
+  });
+
+  it("primary: --opens --clicks from { enabled: false } turns tracking on in the metadata, and the deploy keeps both", async () => {
+    const { resolveMatchingEventTypes } = await import(
+      "../../infrastructure/resources/ses"
+    );
+    const metadata = await setup({
+      primary: { tracking: { enabled: false }, events: [...TEN] },
+      liveTypes: without("OPEN", "CLICK"),
+    });
+    await configDomain({ domain: "primary.com", opens: true, clicks: true });
+    const saved = JSON.parse(
+      JSON.stringify(
+        vi.mocked(metadata.saveConnectionMetadata).mock.calls.at(-1)![0]
+      )
+    ).services.email.config;
+    expect(saved.tracking).toMatchObject({
+      enabled: true,
+      opens: true,
+      clicks: true,
+    });
+    const list = resolveMatchingEventTypes(
+      saved.eventTracking.events,
+      saved.tracking
+    );
+    expect(list).toContain("OPEN");
+    expect(list).toContain("CLICK");
+  });
+
+  it("primary: --opens --clicks adds the missing types to a non-empty events list", async () => {
+    const { resolveMatchingEventTypes } = await import(
+      "../../infrastructure/resources/ses"
+    );
+    const metadata = await setup({
+      primary: {
+        tracking: { enabled: true, opens: false, clicks: false },
+        events: ["SEND", "DELIVERY", "BOUNCE", "COMPLAINT"],
+      },
+      liveTypes: ["SEND", "DELIVERY", "BOUNCE", "COMPLAINT"],
+    });
+    await configDomain({ domain: "primary.com", opens: true, clicks: true });
+    const saved = JSON.parse(
+      JSON.stringify(
+        vi.mocked(metadata.saveConnectionMetadata).mock.calls.at(-1)![0]
+      )
+    ).services.email.config;
+    expect(saved.eventTracking.events).toEqual([
+      "SEND",
+      "DELIVERY",
+      "OPEN",
+      "CLICK",
+      "BOUNCE",
+      "COMPLAINT",
+    ]);
+    const list = resolveMatchingEventTypes(
+      saved.eventTracking.events,
+      saved.tracking
+    );
+    expect(list).toContain("OPEN");
+    expect(list).toContain("CLICK");
+  });
+
+  it("primary: --no-opens does not touch the events list", async () => {
+    const metadata = await setup({
+      primary: {
+        tracking: { enabled: true, opens: true, clicks: true },
+        events: [...TEN],
+      },
+      liveTypes: TEN,
+    });
+    await configDomain({ domain: "primary.com", opens: false });
+    const saved = JSON.parse(
+      JSON.stringify(
+        vi.mocked(metadata.saveConnectionMetadata).mock.calls.at(-1)![0]
+      )
+    ).services.email.config;
+    expect(saved.eventTracking.events).toEqual(TEN);
+    expect(saved.tracking).toMatchObject({ opens: false, clicks: true });
+  });
+
+  it("primary menu shows the saved choice, and both prompts start from it", async () => {
+    await setup({
+      primary: {
+        tracking: { enabled: true, opens: false, clicks: false },
+        events: [...TEN],
+      },
+      liveTypes: without("OPEN", "CLICK"),
+    });
+    const clack = await import("@clack/prompts");
+    vi.mocked(clack.select)
+      .mockResolvedValueOnce("tracking" as never)
+      .mockResolvedValueOnce("done" as never);
+    vi.mocked(clack.confirm).mockResolvedValue(false as never);
+    await configDomain({ domain: "primary.com" });
+    const menu = vi.mocked(clack.select).mock.calls[0][0] as any;
+    const hint = menu.options.find((o: any) => o.value === "tracking").hint;
+    expect(hint).toBe("opens off · clicks off");
+    const confirms = vi
+      .mocked(clack.confirm)
+      .mock.calls.map((c) => c[0] as any);
+    expect(confirms[0].initialValue).toBe(false);
+    expect(confirms[1].initialValue).toBe(false);
+  });
+
+  it("primary menu shows off for { enabled: false }", async () => {
+    await setup({
+      primary: { tracking: { enabled: false }, events: [...TEN] },
+      liveTypes: without("OPEN", "CLICK"),
+    });
+    const clack = await import("@clack/prompts");
+    vi.mocked(clack.select).mockResolvedValueOnce("done" as never);
+    await configDomain({ domain: "primary.com" });
+    const menu = vi.mocked(clack.select).mock.calls[0][0] as any;
+    expect(menu.options.find((o: any) => o.value === "tracking").hint).toBe(
+      "opens off · clicks off"
+    );
+  });
+});

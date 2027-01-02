@@ -1,5 +1,5 @@
 import * as pulumi from "@pulumi/pulumi";
-import { beforeAll, describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 import { applyDefaults } from "../defaults.js";
 import { createSESResources } from "./ses.js";
 
@@ -83,5 +83,37 @@ describe("createSESResources: tracking choice reaches the event destination", ()
     expect(() =>
       deployedTypes({ tracking: { opens: false }, events: { types: ["OPEN"] } })
     ).toThrow(/tracking\.opens/);
+  });
+});
+
+describe("tracking given as an Output", () => {
+  it("does not throw, warns once that opens and clicks count as on, and keeps OPEN and CLICK", async () => {
+    const warn = vi.spyOn(pulumi.log, "warn").mockImplementation(() => {});
+    try {
+      const types = await deployedTypes({
+        tracking: pulumi.output({ opens: false, clicks: false }),
+        events: { types: ALL },
+      });
+      expect(types).toEqual(ALL);
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(String(warn.mock.calls[0][0])).toMatch(
+        /tracking.*Output.*(opens|clicks).*on/is
+      );
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it("does not warn for a plain value", async () => {
+    const warn = vi.spyOn(pulumi.log, "warn").mockImplementation(() => {});
+    try {
+      await deployedTypes({
+        tracking: { opens: false },
+        events: { types: ALL },
+      });
+      expect(warn).not.toHaveBeenCalled();
+    } finally {
+      warn.mockRestore();
+    }
   });
 });

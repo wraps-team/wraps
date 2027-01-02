@@ -138,6 +138,36 @@ describe("every real config path resolves to all ten event types by default", ()
     expect(opts.initialValues).toContain("SEND");
   });
 
+  it("promptCustomConfig() with event storage off keeps the earlier opens and clicks", async () => {
+    const clack = await import("@clack/prompts");
+    vi.mocked(clack.confirm)
+      .mockResolvedValueOnce(true as never) // reputation
+      .mockResolvedValueOnce(true as never) // tracking
+      .mockResolvedValueOnce(false as never); // store events
+    const config = await promptCustomConfig({
+      tracking: { enabled: true, opens: false, clicks: true },
+    });
+    expect(config.tracking).toEqual({
+      enabled: true,
+      opens: false,
+      clicks: true,
+    });
+  });
+
+  it("promptCustomConfig() with event storage off and no earlier choice tracks both", async () => {
+    const clack = await import("@clack/prompts");
+    vi.mocked(clack.confirm)
+      .mockResolvedValueOnce(true as never)
+      .mockResolvedValueOnce(true as never)
+      .mockResolvedValueOnce(false as never);
+    const config = await promptCustomConfig();
+    expect(config.tracking).toEqual({
+      enabled: true,
+      opens: true,
+      clicks: true,
+    });
+  });
+
   it("promptCustomConfig() leaves tracking disabled when the person turned it off", async () => {
     const clack = await import("@clack/prompts");
     vi.mocked(clack.confirm)
