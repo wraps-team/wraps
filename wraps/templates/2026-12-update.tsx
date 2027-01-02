@@ -18,11 +18,10 @@ import {
 
 // -- Metadata --
 
-export const subject =
-  "December — four things to check, and Wraps over MCP with nothing to install";
+export const subject = "December and the year at Wraps: four checks, then 2026";
 export const emailType = "marketing" as const;
 export const previewText =
-  "API keys need a scope for every route now, event tracking included. Reply threading needs CLI v3.26.0. And an MCP client can connect with a URL and a key.";
+  "API keys need a scope for every route now, and reply threading needs CLI v3.26.0. Then what shipped in December, and 2026 by quarter.";
 
 // -- Test Data (for preview) --
 
@@ -49,24 +48,24 @@ export default function DecemberUpdateEmail({
       unsubscribeUrl={unsubscribeUrl}
     >
       <Figure
-        alt="A dark Wraps card reading: Wraps MCP, nothing to install. Point an MCP client at api.wraps.dev/mcp with a Wraps API key."
+        alt="A dark Wraps card for 2026 in review reading: Wraps, wrapped. CLI v1.6.3 to v3.26.1, in 202 releases."
         height={240}
-        src="https://wraps.dev/email/2026-12-hosted-mcp.png"
+        src="https://wraps.dev/email/2026-12-year-in-review.png"
       />
 
-      <H1>Four checks, then the new things.</H1>
+      <H1>Four checks, December, and the year.</H1>
 
       <P>
-        December was 7 CLI releases, v3.22.1 through v3.26.1, and 7 releases of{" "}
-        <Code>@wraps.dev/mcp</Code>. Four of the changes may need something from
-        you, so those come first.
+        This one covers December and all of 2026. Four of December&rsquo;s
+        changes may need something from you, so those come first. Then
+        what&rsquo;s new, then the year by quarter.
       </P>
 
       <StatGrid
         stats={[
-          { value: "7", label: "CLI releases in December" },
-          { value: "v3.26.1", label: "where the CLI landed" },
-          { value: "v0.16.0", label: "where the MCP server landed" },
+          { value: "202", label: "CLI releases in 2026" },
+          { value: "29", label: "MCP server releases since May" },
+          { value: "69", label: "docs pages, up from 12" },
         ]}
       />
 
@@ -205,17 +204,92 @@ export default function DecemberUpdateEmail({
         included.
       </P>
 
+      <Rule />
+
+      <Kicker>2026</Kicker>
+
+      <H2>The year by quarter.</H2>
+
+      <P>
+        <strong>January to March.</strong> Broadcasts, topics with double
+        opt-in, the workflow builder, the CDK and Pulumi packages, and the Free
+        plan. Then inbound email, event webhooks, workflows defined in code, and
+        SMS for everyone.
+      </P>
+
+      <P>
+        <strong>April to June.</strong> Okta SSO, SCIM, role-based permissions
+        and signed reply threading. In May each sending domain could have its
+        own configuration set, and the first <Code>@wraps.dev/mcp</Code> went to
+        npm.
+      </P>
+
+      <P>
+        <strong>July to September.</strong> Test sends, a list of which
+        recipients failed and why, and a way to resume a stuck broadcast. In
+        September you could request SES production access from the terminal.
+      </P>
+
+      <P>
+        <strong>October to December.</strong> The Deliverability tab shows what
+        is behind your bounces and complaints. Broadcasts came to the Free plan.
+        Contacts, broadcasts, workflows and inbound email came to the CLI and
+        the API.
+      </P>
+
+      <Rule />
+
+      <Kicker>Your AWS bill</Kicker>
+
+      <H2>AWS changed the price of SES.</H2>
+
+      <P>
+        On July 21 AWS split SES into pricing plans. New accounts now start on
+        Essentials at $0.16 per 1,000 emails. À la carte is still $0.10. The
+        plan is set per account and per Region, and your bill doesn&rsquo;t
+        point out the difference.
+      </P>
+
+      <Panel label="If you send through SES">
+        <P>
+          Run <Code>wraps email plan</Code>. It reads the plan in each Region
+          you deployed to and names the cheaper one for your volume. It changes
+          nothing unless you pass <Code>--set</Code>.
+        </P>
+      </Panel>
+
+      <Terminal lines={[{ kind: "command", text: "wraps email plan" }]} />
+
+      <Rule />
+
+      <Kicker>Thank you</Kicker>
+
+      <P>
+        Three people outside Wraps landed code in the repo this year. feelepxyz
+        opened inbound email to every region with an SES receiving endpoint,
+        rallisf1 cleaned up the DNS blocklists we check against, and AlexikM
+        made a dashboard test catch what it was missing. Thank you.
+      </P>
+
+      <Rule />
+
+      <Kicker>Next</Kicker>
+
+      <P>
+        We&rsquo;re testing a visual template editor. Reply if you want to try
+        it early.
+      </P>
+
       <DarkCta
         ctaHref="https://wraps.dev/changelog"
         ctaText="Read the changelog"
-        description="Seven new entries from December, plus hosted MCP."
-        title="Everything from December"
+        description="December's entries are at the top."
+        title="Everything from 2026"
       />
 
       <Small>
-        If a key started returning 403 in December and the scope list
-        doesn&rsquo;t explain it, reply with the route and I will look. &mdash;
-        Jarod
+        What should Wraps do in 2027 that it doesn&rsquo;t do today? Reply and
+        tell me. I read every one. &mdash; Jarod
       </Small>
     </Shell>
   );
