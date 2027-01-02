@@ -773,6 +773,19 @@ type LocalSummary = {
   invalidLocally: number;
 };
 
+/** Statuses that do not stop mail: a row with one of them blocks nobody. */
+const MAILABLE_EMAIL_STATUSES: readonly string[] = ["active", "soft_bounced"];
+
+/** Whether a row carries a status that stops mail (an unknown value does not count). */
+function blocksMail(row: ImportRow): boolean {
+  const status = row.emailStatus?.trim().toLowerCase();
+  return (
+    status !== undefined &&
+    (EMAIL_STATUSES as readonly string[]).includes(status) &&
+    !MAILABLE_EMAIL_STATUSES.includes(status)
+  );
+}
+
 /**
  * The checks the API makes before it writes, done locally: a well-formed
  * email, or a phone, or both, and an email status that is one of the six.
@@ -965,6 +978,14 @@ export async function contactsImport(
   if (first !== undefined) {
     log.warn(
       `${invalid} row(s) were not imported. First: row ${first.row}: ${first.error}. Re-run with --json to list every row error.`
+    );
+  }
+  // With skip, a contact you already have keeps its status whatever the file
+  // says, and "N skipped" alone doesn't tell you that an unsubscribe was one
+  // of them.
+  if (strategy === "skip" && skipped > 0 && rows.some(blocksMail)) {
+    log.warn(
+      "Contacts you already have kept their status, even where this file says they unsubscribed or bounced. Re-run with --duplicate-strategy update to stop emailing them."
     );
   }
 }

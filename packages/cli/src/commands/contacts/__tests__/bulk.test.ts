@@ -454,6 +454,92 @@ describe("contacts import, export and validate", () => {
         }
       });
 
+      describe("the warning after skip ignored a block", () => {
+        const WARNING = expect.stringContaining(
+          "--duplicate-strategy update to stop emailing them"
+        );
+        const FILE =
+          "email,Email Status\na@x.com,unsubscribed\nb@x.com,active\n";
+
+        it("is printed once, after the result, when skip left a contact with a blocking status alone", async () => {
+          setJsonMode(false);
+          fetchMock.mockResolvedValue(res(200, { ...IMPORT_OK, skipped: 1 }));
+
+          await contactsImport({ file: fileWith("warn.csv", FILE) });
+
+          const warnings = vi
+            .mocked(log.warn)
+            .mock.calls.filter(([message]) =>
+              String(message).includes("update")
+            );
+          expect(warnings).toEqual([[WARNING]]);
+        });
+
+        it("is not printed when nothing was skipped", async () => {
+          setJsonMode(false);
+          fetchMock.mockResolvedValue(res(200, IMPORT_OK));
+
+          await contactsImport({ file: fileWith("noskip.csv", FILE) });
+
+          expect(log.warn).not.toHaveBeenCalled();
+        });
+
+        it("is not printed when no row has a status that blocks mail", async () => {
+          setJsonMode(false);
+          fetchMock.mockResolvedValue(res(200, { ...IMPORT_OK, skipped: 2 }));
+
+          await contactsImport({
+            file: fileWith(
+              "mailable.csv",
+              "email,Email Status\na@x.com,active\nb@x.com,soft_bounced\nc@x.com,nonsense\nd@x.com,\n"
+            ),
+          });
+
+          expect(log.warn).not.toHaveBeenCalled();
+        });
+
+        it("is not printed after update, which carries the block over", async () => {
+          setJsonMode(false);
+          fetchMock.mockResolvedValue(res(200, { ...IMPORT_OK, updated: 1 }));
+
+          await contactsImport({
+            file: fileWith("update.csv", FILE),
+            duplicateStrategy: "update",
+          });
+
+          expect(log.warn).not.toHaveBeenCalled();
+        });
+
+        it("leaves the --json output as it is", async () => {
+          fetchMock.mockResolvedValue(res(200, { ...IMPORT_OK, skipped: 1 }));
+
+          await contactsImport({
+            file: fileWith("json.csv", FILE),
+            json: true,
+          });
+
+          expect(log.warn).not.toHaveBeenCalled();
+          const env = onlyEnvelope(logSpy);
+          expect(Object.keys(env.data ?? {}).sort()).toEqual(
+            [
+              "created",
+              "dryRun",
+              "duplicateStrategy",
+              "duplicates",
+              "errors",
+              "file",
+              "format",
+              "invalid",
+              "rows",
+              "sesValidation",
+              "skipped",
+              "topicIds",
+              "updated",
+            ].sort()
+          );
+        });
+      });
+
       it("after the default skip, a 409 keeps its advice to re-run with skip", async () => {
         fetchMock.mockResolvedValue(res(409, { error: "collided" }));
         const path = fileWith("skip-409.csv", "email\na@x.com\n");
