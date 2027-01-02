@@ -80,6 +80,7 @@ describe("importContactsForOrg: unique index errors", () => {
         try {
           const result = await importContactsForOrg({
             scope: ownScope(ids.org),
+            tenant: null,
             userId: ids.user,
             contacts: [{ email: `${PREFIX}-${constraint}@example.com` }],
             duplicateStrategy: "skip",

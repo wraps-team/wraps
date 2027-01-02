@@ -1,8 +1,10 @@
-import { EMAIL_STATUSES, ownScope } from "@wraps/db";
+import { EMAIL_STATUSES } from "@wraps/db";
 import { t } from "elysia";
 import { auditIp } from "../lib/audit-ip";
+import { requestScope } from "../lib/request-scope";
 import { requirePermission } from "../lib/require-permission";
 import { createAuthenticatedRoutes, getAuth } from "../middleware/auth";
+import { tenantParam } from "../middleware/tenant-param";
 import {
   contactsToCsv,
   exportContactsForOrg,
@@ -104,6 +106,7 @@ const verdictLiteral = t.Union([
 ]);
 
 export const contactsBulkRoutes = createAuthenticatedRoutes("/v1/contacts")
+  .use(tenantParam)
   // Static paths. Registered before any `/:id` sibling in the same prefix; see
   // registration.md for the mount order that the route test pins.
   .get(
@@ -114,25 +117,26 @@ export const contactsBulkRoutes = createAuthenticatedRoutes("/v1/contacts")
       if (!gate.ok) {
         return gate.body;
       }
+      const requested = await requestScope(ctx);
+      if (!requested.ok) {
+        return requested.body;
+      }
 
-      const authContext = getAuth(ctx);
-      const result = await exportContactsForOrg(
-        ownScope(authContext.organizationId),
-        {
-          search: query.search || undefined,
-          emailStatus: query.emailStatus,
-          topicId: query.topicId || undefined,
-        }
-      );
+      const result = await exportContactsForOrg(requested.scope, {
+        search: query.search || undefined,
+        emailStatus: query.emailStatus,
+        topicId: query.topicId || undefined,
+      });
 
       set.headers["x-export-total"] = String(result.total);
       set.headers["x-export-truncated"] = String(result.truncated);
 
       if (query.format === "csv") {
         const date = new Date().toISOString().slice(0, 10);
+        const list = requested.tenant ? `${requested.tenant.name}-` : "";
         set.headers["content-type"] = "text/csv; charset=utf-8";
         set.headers["content-disposition"] =
-          `attachment; filename="contacts-${date}.csv"`;
+          `attachment; filename="contacts-${list}${date}.csv"`;
         return contactsToCsv(result.contacts);
       }
 
@@ -175,9 +179,14 @@ export const contactsBulkRoutes = createAuthenticatedRoutes("/v1/contacts")
       if (!gate.ok) {
         return gate.body;
       }
+      const requested = await requestScope(ctx);
+      if (!requested.ok) {
+        return requested.body;
+      }
 
       const result = await importContactsForOrg({
-        scope: ownScope(getAuth(ctx).organizationId),
+        scope: requested.scope,
+        tenant: requested.tenant,
         userId: gate.userId,
         contacts: body.contacts,
         topicIds: body.topicIds,
@@ -247,6 +256,10 @@ export const contactsBulkRoutes = createAuthenticatedRoutes("/v1/contacts")
       const gate = await requirePermission(ctx, "contacts", ["import"]);
       if (!gate.ok) {
         return gate.body;
+      }
+      const requested = await requestScope(ctx);
+      if (!requested.ok) {
+        return requested.body;
       }
 
       if (body.emails.length > MAX_VALIDATE_ADDRESSES) {

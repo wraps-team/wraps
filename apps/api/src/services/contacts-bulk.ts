@@ -32,6 +32,7 @@ import {
   firstBlockingStatusByEmail,
   hashContactValue,
   hashPhone,
+  holdLiveTenant,
   insertContacts,
   insertContactTopics,
   invalidImportEmailStatusMessage,
@@ -41,6 +42,7 @@ import {
   newContactEmailFields,
   organization,
   parseImportEmailStatus,
+  type Tenant,
   type TenantScope,
   updateContactFields,
   user,
@@ -54,6 +56,7 @@ import {
   SesValidationAccessDeniedError,
   validateEmailAddressesWithSes,
 } from "./ses-email-validation";
+import { TENANT_JUST_DELETED, tenantMetadata } from "./tenants";
 
 /** Same cap the dashboard action enforces per import call. */
 export const MAX_IMPORT_SIZE = 10_000;
@@ -313,6 +316,8 @@ export type ImportResult = {
 
 export type ImportInput = {
   scope: TenantScope;
+  /** The tenant that `scope` is for, or null for the own list. */
+  tenant: Tenant | null;
   /** For an API key, its creator (null once gone). */
   userId: string | null;
   contacts: ImportContactRow[];
@@ -327,7 +332,7 @@ export type ImportInput = {
 export async function importContactsForOrg(
   input: ImportInput
 ): Promise<ImportResult | ServiceFailure> {
-  const { scope, userId } = input;
+  const { scope, tenant, userId } = input;
   const { organizationId } = scope;
 
   if (input.contacts.length === 0) {
@@ -664,7 +669,10 @@ export async function importContactsForOrg(
       }
 
       const now = new Date();
-      await db.transaction(async (tx) => {
+      const live = await db.transaction(async (tx) => {
+        if (!(await holdLiveTenant(scope, tx))) {
+          return false;
+        }
         if (newRows.length > 0) {
           const insertedContacts = await insertContacts(
             newRows.map((row) => ({
@@ -758,7 +766,13 @@ export async function importContactsForOrg(
             });
           }
         }
+        return true;
       });
+      // A tenant with contacts can't be deleted, so the rows of earlier batches
+      // are gone too and there is nothing to undo.
+      if (!live) {
+        return { ok: false, status: 404, error: TENANT_JUST_DELETED };
+      }
     }
 
     await db.transaction(async (tx) => {
@@ -806,7 +820,7 @@ export async function importContactsForOrg(
         action: "contact.imported",
         resource: "contact",
         resourceId: null,
-        metadata: { count: created, updated },
+        metadata: { count: created, updated, ...tenantMetadata(tenant) },
         ipAddress: input.ipAddress,
         userAgent: input.userAgent,
       });
@@ -825,17 +839,19 @@ export async function importContactsForOrg(
           userId,
           organizationId,
           type: "contact.imported",
-          title: `Contact import finished: ${created} created, ${updated} updated`,
+          title: `Contact import ${tenant ? `for ${tenant.name} ` : ""}finished: ${created} created, ${updated} updated`,
           body:
             skipped > 0 || errors.length > 0
               ? `${skipped} skipped, ${errors.length} rows had errors.`
               : undefined,
-          href: `/${org?.slug ?? ""}/contacts`,
+          // The dashboard's contact page shows only the organization's own list.
+          href: tenant ? undefined : `/${org?.slug ?? ""}/contacts`,
           data: {
             created,
             updated,
             skipped,
             errorCount: errors.length,
+            ...tenantMetadata(tenant),
           },
         });
       }
