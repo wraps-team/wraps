@@ -90,4 +90,45 @@ describe("every real config path resolves to all ten event types by default", ()
     expect(resolved).toEqual(ALL_EVENT_TYPES);
     expect(() => validateEventTypes(config.eventTracking.events)).not.toThrow();
   });
+  it("promptCustomConfig() turns opens and clicks off when OPEN and CLICK are not picked", async () => {
+    const clack = await import("@clack/prompts");
+    vi.mocked(clack.multiselect).mockResolvedValueOnce(["SEND"] as never);
+    const config = await promptCustomConfig();
+    expect(config.tracking).toMatchObject({
+      enabled: true,
+      opens: false,
+      clicks: false,
+    });
+    const list = resolveMatchingEventTypes(
+      config.eventTracking.events,
+      config.tracking
+    );
+    expect(list).not.toContain("OPEN");
+    expect(list).not.toContain("CLICK");
+  });
+
+  it("promptCustomConfig() turns only clicks on when only CLICK is picked", async () => {
+    const clack = await import("@clack/prompts");
+    vi.mocked(clack.multiselect).mockResolvedValueOnce(["CLICK"] as never);
+    const config = await promptCustomConfig();
+    expect(config.tracking).toMatchObject({ opens: false, clicks: true });
+  });
+
+  it("promptCustomConfig() keeps opens and clicks on when both are picked", async () => {
+    const config = await promptCustomConfig();
+    expect(config.tracking).toMatchObject({
+      enabled: true,
+      opens: true,
+      clicks: true,
+    });
+  });
+
+  it("promptCustomConfig() leaves tracking disabled when the person turned it off", async () => {
+    const clack = await import("@clack/prompts");
+    vi.mocked(clack.confirm)
+      .mockResolvedValueOnce(true as never) // reputation
+      .mockResolvedValueOnce(false as never); // tracking
+    const config = await promptCustomConfig();
+    expect(config.tracking).toEqual({ enabled: false });
+  });
 });

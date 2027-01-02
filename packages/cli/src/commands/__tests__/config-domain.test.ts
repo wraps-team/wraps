@@ -1136,3 +1136,73 @@ describe("configDomain — extended config set options", () => {
     ).toHaveLength(0);
   });
 });
+
+describe("configDomain — tracking choice survives a redeploy of the primary domain", () => {
+  it("applyTracking(false, false) then a deploy from the saved metadata has no OPEN or CLICK", async () => {
+    const { ALL_EVENT_TYPES } = await import("@wraps/core");
+    const { resolveMatchingEventTypes } = await import(
+      "../../infrastructure/resources/ses"
+    );
+    sesClientMock.reset();
+    vi.clearAllMocks();
+    const primaryMeta = makeMetadata({ primaryOnly: true }) as any;
+    primaryMeta.services.email.config.tracking = {
+      enabled: true,
+      opens: true,
+      clicks: true,
+    };
+    primaryMeta.services.email.config.eventTracking = {
+      enabled: true,
+      events: [...ALL_EVENT_TYPES],
+    };
+    const metadata = await import("../../utils/shared/metadata");
+    vi.mocked(metadata.loadConnectionMetadata).mockResolvedValue(
+      primaryMeta as never
+    );
+    const clack = await import("@clack/prompts");
+    vi.mocked(clack.spinner).mockReturnValue({
+      start: vi.fn(),
+      stop: vi.fn(),
+      message: vi.fn(),
+    } as never);
+    vi.mocked(clack.log).info = vi.fn();
+    vi.mocked(clack.log).warn = vi.fn();
+    vi.mocked(clack.log).error = vi.fn();
+    vi.mocked(clack.log).success = vi.fn();
+    vi.mocked(clack.isCancel).mockReturnValue(false);
+    sesClientMock.on(GetConfigurationSetCommand).resolves({});
+    sesClientMock.on(GetConfigurationSetEventDestinationsCommand).resolves({
+      EventDestinations: [
+        {
+          Name: "wraps-email-eventbridge",
+          Enabled: true,
+          MatchingEventTypes: [...ALL_EVENT_TYPES],
+          EventBridgeDestination: {
+            EventBusArn:
+              "arn:aws:events:us-east-1:123456789012:event-bus/default",
+          },
+        },
+      ],
+    } as never);
+    sesClientMock
+      .on(UpdateConfigurationSetEventDestinationCommand)
+      .resolves({});
+
+    await configDomain({ domain: "primary.com", opens: false, clicks: false });
+
+    const saved = JSON.parse(
+      JSON.stringify(
+        vi.mocked(metadata.saveConnectionMetadata).mock.calls.at(-1)![0]
+      )
+    ).services.email.config;
+    expect(saved.tracking).toMatchObject({ opens: false, clicks: false });
+
+    const types = resolveMatchingEventTypes(
+      saved.eventTracking.events,
+      saved.tracking
+    );
+    expect(types).not.toContain("OPEN");
+    expect(types).not.toContain("CLICK");
+    expect(types).toHaveLength(8);
+  });
+});

@@ -2392,4 +2392,109 @@ describe("Domain Management Commands", () => {
       );
     });
   });
+  describe("addDomain - the saved tracking choice reaches the event destination", () => {
+    async function addWith(purpose: string | undefined) {
+      const notFoundError = new Error("Not found");
+      notFoundError.name = "NotFoundException";
+      sesClientMock
+        .on(GetEmailIdentityCommand)
+        .rejectsOnce(notFoundError)
+        .resolvesOnce({
+          DkimAttributes: { Tokens: ["tok1"], Status: "PENDING" },
+        });
+      sesClientMock.on(CreateConfigurationSetCommand).resolves({});
+      sesClientMock
+        .on(CreateConfigurationSetEventDestinationCommand)
+        .resolves({});
+      sesClientMock.on(CreateEmailIdentityCommand).resolves({});
+
+      const prompts = await import("../../utils/shared/prompts");
+      const clack = await import("@clack/prompts");
+      vi.mocked(clack.confirm).mockResolvedValue(false as never);
+      if (purpose) {
+        vi.mocked(prompts.promptDomainPurpose).mockResolvedValueOnce(
+          purpose as never
+        );
+      }
+      await addDomain({ domain: "test.com", yes: purpose === undefined });
+
+      const destCalls = sesClientMock.commandCalls(
+        CreateConfigurationSetEventDestinationCommand
+      );
+      expect(destCalls).toHaveLength(1);
+      const types: string[] =
+        destCalls[0].args[0].input.EventDestination?.MatchingEventTypes ?? [];
+      const metadata = await import("../../utils/shared/metadata");
+      const saved = vi.mocked(metadata.addDomainToMetadata).mock.calls[0]?.[1];
+      return { types, saved };
+    }
+
+    it.each([
+      ["transactional", false],
+      ["other", false],
+      ["marketing", true],
+      ["notifications", true],
+    ])("%s purpose: OPEN and CLICK present is %s", async (purpose, tracked) => {
+      const { types, saved } = await addWith(purpose);
+      expect(types.includes("OPEN")).toBe(tracked);
+      expect(types.includes("CLICK")).toBe(tracked);
+      expect(saved?.trackingConfig).toEqual({
+        opens: tracked,
+        clicks: tracked,
+      });
+      expect(types).toContain("BOUNCE");
+      expect(types).toContain("COMPLAINT");
+      expect(types).toHaveLength(tracked ? 10 : 8);
+    });
+
+    it("--yes saves tracking off and deploys no OPEN or CLICK", async () => {
+      const { types, saved } = await addWith(undefined);
+      expect(saved?.trackingConfig).toEqual({ opens: false, clicks: false });
+      expect(types).not.toContain("OPEN");
+      expect(types).not.toContain("CLICK");
+      expect(types).toHaveLength(8);
+    });
+
+    it("says in one line whether opens and clicks are tracked and how to change it", async () => {
+      await addWith(undefined);
+      const clack = await import("@clack/prompts");
+      const lines = [
+        ...vi.mocked(clack.log.info).mock.calls,
+        ...vi.mocked(clack.log.success).mock.calls,
+        ...vi.mocked(clack.log.step).mock.calls,
+      ].map((c) => String(c[0]));
+      const hint = lines.find((l) =>
+        l.includes("wraps email domains config --domain test.com")
+      );
+      expect(hint).toBeDefined();
+      expect(hint).toMatch(/not tracked/i);
+      expect(hint).toContain("--opens --clicks");
+    });
+
+    it("leaves an existing event destination as it is", async () => {
+      const notFoundError = new Error("Not found");
+      notFoundError.name = "NotFoundException";
+      sesClientMock
+        .on(GetEmailIdentityCommand)
+        .rejectsOnce(notFoundError)
+        .resolvesOnce({
+          DkimAttributes: { Tokens: ["tok1"], Status: "PENDING" },
+        });
+      const exists = new Error("exists");
+      exists.name = "AlreadyExistsException";
+      sesClientMock.on(CreateConfigurationSetCommand).rejects(exists);
+      sesClientMock
+        .on(CreateConfigurationSetEventDestinationCommand)
+        .rejects(exists);
+      sesClientMock.on(CreateEmailIdentityCommand).resolves({});
+      await expect(
+        addDomain({ domain: "test.com", yes: true })
+      ).resolves.not.toThrow();
+      expect(
+        sesClientMock.commandCalls(
+          UpdateConfigurationSetEventDestinationCommand
+        )
+      ).toHaveLength(0);
+    });
+  });
 });
