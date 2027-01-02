@@ -301,7 +301,7 @@ export async function importContacts(
     // the row that claimed them. The duplicate lookups below only compare a row
     // against contacts already in the database, so two rows sharing an email or
     // phone both landed in the INSERT and tripped
-    // contact_unique_org_{email,phone}_idx — aborting the whole batch
+    // contact_unique_own_{email,phone}_idx — aborting the whole batch
     // transaction and importing nothing. Held across batches, not per batch, so
     // the guard holds no matter how the rows are chunked.
     const seenEmailHashes = new Map<string, number>();

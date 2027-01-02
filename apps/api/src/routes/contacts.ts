@@ -486,7 +486,7 @@ export const contactsRoutes = createAuthenticatedRoutes("/v1/contacts")
       }
 
       // Create contact — onConflictDoNothing covers both unique constraints
-      // (contact_unique_org_email_idx and contact_unique_org_phone_idx)
+      // (contact_unique_own_email_idx and contact_unique_own_phone_idx)
       // so concurrent requests that pass the SELECT checks above won't 500.
       // Hoisted so the timestamp and the status it describes are computed from
       // the same value — the dashboard's create action does the same
@@ -725,7 +725,7 @@ export const contactsRoutes = createAuthenticatedRoutes("/v1/contacts")
       }
 
       // Reassigning an externalId already held by a sibling contact would
-      // trip contact_unique_org_external_id_idx. Reject it up front so the
+      // trip contact_unique_own_external_id_idx. Reject it up front so the
       // rest of the patch is not applied either.
       if (body.externalId) {
         const holder = await findContactByExternalId(

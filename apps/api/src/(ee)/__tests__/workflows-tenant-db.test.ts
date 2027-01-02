@@ -171,7 +171,7 @@ beforeAll(async () => {
     .values({ id: TENANT, organizationId: ids.org, name: TENANT });
   const tenantRow = { organizationId: ids.org, tenantId: TENANT };
   await db.insert(contact).values([
-    // No `emailHash`: a hash is still unique in the organization.
+    // No `emailHash`: it keeps the row clear of the unique indexes.
     { ...tenantRow, id: TENANT_CONTACT, email: sharedEmail },
     { ...tenantRow, id: TENANT_ONLY_CONTACT, email: TENANT_ONLY_EMAIL },
   ]);

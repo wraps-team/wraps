@@ -1,0 +1,11 @@
+-- NOTE: the four CREATE UNIQUE INDEX statements drizzle generated for
+-- contact_unique_own_email_idx, contact_unique_own_phone_idx,
+-- contact_unique_own_external_id_idx and topic_unique_own_slug_idx are
+-- stripped, and so are the four DROP INDEX statements for
+-- contact_unique_org_email_idx, contact_unique_org_phone_idx,
+-- contact_unique_org_external_id_idx and topic_unique_org_slug_idx. A drizzle
+-- migration runs in one transaction, which rejects CREATE INDEX CONCURRENTLY
+-- and would hold a SHARE lock on contact for a plain build. They run
+-- out-of-band, CONCURRENTLY, from packages/db/scripts/index-manifest.ts
+-- (CONCURRENT_INDEXES, then DROPPED_INDEXES once every create is valid) via
+-- `pnpm --filter @wraps/db db:migrate-indexes`, after this migration.

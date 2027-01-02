@@ -53,6 +53,9 @@ values never block another's. Real exceptions today:
 
 A tenant's unique index also includes `tenant_id`, e.g.
 `contact_unique_tenant_email_idx` on (`organizationId`, `tenantId`, `emailHash`).
+The organization's own rows have their own unique indexes, `contact_unique_own_*` and
+`topic_unique_own_slug_idx`. An own lookup by email, phone, external id or slug uses one
+only because its `WHERE` is the same expression as `inScope`; change one, change the other.
 
 ### 3. Tenant-Owned Tables Take a TenantScope
 

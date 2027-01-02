@@ -603,7 +603,7 @@ describe("importContacts — emailStatus and emailVerifiedAt on new contacts", (
 // The duplicate-handling block above only ever compares a row against a
 // contact already in the database. A customer's first real import repeated a
 // phone number inside one file: both rows reached the INSERT, tripped
-// contact_unique_org_phone_idx, aborted the batch transaction and imported
+// contact_unique_own_phone_idx, aborted the batch transaction and imported
 // nothing behind a generic "Failed to import contacts".
 
 describe("importContacts — duplicates within one file", () => {

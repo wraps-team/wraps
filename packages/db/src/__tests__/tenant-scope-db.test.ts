@@ -95,8 +95,8 @@ type Rows = ReturnType<typeof rowsFor>;
 
 function rowsFor(label: string, eventCount: number) {
   const name = `${label.toLowerCase()}-${suffix}`;
-  // The old unique indexes still refuse one address twice in an organization,
-  // so each scope gets its own address, phone, external id and topic slug.
+  // Each scope gets its own address, phone, external id and topic slug, so a
+  // row never depends on another scope's values.
   const email = `person-${name}@example.com`;
   const suppressedEmail = `suppressed-${name}@example.com`;
   const phone = `+1555${name}`;

@@ -7,7 +7,7 @@ import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { importContacts } from "../import-contacts";
 
-const PREFIX = "import-unique-msg";
+const PREFIX = `import-unique-msg-${crypto.randomUUID().slice(0, 8)}`;
 
 const testUser = {
   id: `${PREFIX}-user-1`,

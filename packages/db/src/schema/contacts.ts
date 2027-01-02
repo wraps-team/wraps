@@ -231,9 +231,11 @@ export const contact = pgTable(
 
     // Email indexes
     emailIdx: index("contact_email_idx").on(table.email),
-    uniqueOrgEmail: uniqueIndex("contact_unique_org_email_idx")
+    uniqueOwnEmail: uniqueIndex("contact_unique_own_email_idx")
       .on(table.organizationId, table.emailHash)
-      .where(sql`email_hash IS NOT NULL`),
+      .where(
+        sql`(case when tenant_id is null then true else false end) AND email_hash IS NOT NULL`
+      ),
     emailStatusIdx: index("contact_email_status_idx").on(
       table.organizationId,
       table.emailStatus
@@ -241,18 +243,22 @@ export const contact = pgTable(
 
     // Phone/SMS indexes
     phoneIdx: index("contact_phone_idx").on(table.phone),
-    uniqueOrgPhone: uniqueIndex("contact_unique_org_phone_idx")
+    uniqueOwnPhone: uniqueIndex("contact_unique_own_phone_idx")
       .on(table.organizationId, table.phoneHash)
-      .where(sql`phone_hash IS NOT NULL`),
+      .where(
+        sql`(case when tenant_id is null then true else false end) AND phone_hash IS NOT NULL`
+      ),
     smsStatusIdx: index("contact_sms_status_idx").on(
       table.organizationId,
       table.smsStatus
     ),
 
-    // External ID index (unique per org, sparse)
-    uniqueOrgExternalId: uniqueIndex("contact_unique_org_external_id_idx")
+    // External ID index (unique among the organization's own contacts, sparse)
+    uniqueOwnExternalId: uniqueIndex("contact_unique_own_external_id_idx")
       .on(table.organizationId, table.externalId)
-      .where(sql`external_id IS NOT NULL`),
+      .where(
+        sql`(case when tenant_id is null then true else false end) AND external_id IS NOT NULL`
+      ),
 
     // Legacy status index (deprecated)
     statusIdx: index("contact_status_idx").on(
@@ -283,8 +289,9 @@ export const contact = pgTable(
       foreignColumns: [tenant.organizationId, tenant.id],
     }),
 
-    // Per-tenant uniqueness. The unique indexes above stay until contacts are
-    // keyed by tenant. Created CONCURRENTLY via packages/db/scripts/migrate-indexes.ts.
+    // Uniqueness among the organization's own contacts is the `unique_own`
+    // indexes above; each tenant's is below. Created CONCURRENTLY via
+    // packages/db/scripts/migrate-indexes.ts.
     uniqueTenantEmail: uniqueIndex("contact_unique_tenant_email_idx")
       .on(table.organizationId, table.tenantId, table.emailHash)
       .where(sql`tenant_id IS NOT NULL AND email_hash IS NOT NULL`),
@@ -332,10 +339,10 @@ export const topic = pgTable(
   },
   (table) => ({
     orgIdx: index("topic_org_idx").on(table.organizationId),
-    uniqueOrgSlug: uniqueIndex("topic_unique_org_slug_idx").on(
-      table.organizationId,
-      table.slug
-    ),
+    // Created CONCURRENTLY via packages/db/scripts/migrate-indexes.ts.
+    uniqueOwnSlug: uniqueIndex("topic_unique_own_slug_idx")
+      .on(table.organizationId, table.slug)
+      .where(sql`case when tenant_id is null then true else false end`),
     tenantFk: foreignKey({
       name: "topic_org_tenant_fk",
       columns: [table.organizationId, table.tenantId],
