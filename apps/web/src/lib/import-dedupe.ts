@@ -82,6 +82,10 @@ function blockingStatusByEmail(
  * The first row to claim an email or phone wins; every later row carrying
  * either is reported against it. A row is reported once, even when it repeats
  * both fields, because it is one row the operator has to go and look at.
+ * One kind of row is never reported this way: a status that isn't blank and
+ * isn't one of the six. That row is kept and claims nothing, so the server
+ * refuses it as a row error, and a later row of the same address can still be
+ * the one that is imported.
  *
  * The kept row of an address takes the first status that is not sendable among
  * all the rows with that address, when its own is missing or sendable: `active`
@@ -105,6 +109,17 @@ export function splitRepeats(contacts: ImportContactInput[]): DedupeResult {
     const row = index + 1;
     const email = normalizeEmail(contact.email);
     const phone = normalizePhone(contact.phone);
+
+    // A status that isn't blank and isn't one of the six is an error the
+    // server reports for that row. It has to reach the server whatever else
+    // the row repeats, and it claims neither its email nor its phone, as on
+    // the server: dropping it as a repeat would lose the error, and the person
+    // would be imported as whatever the first row said.
+    const own = recognizedStatus(contact.emailStatus);
+    if (contact.emailStatus?.trim() && own === null) {
+      kept.push({ contact, row });
+      continue;
+    }
 
     const firstEmailRow = email ? emailFirstSeen.get(email) : undefined;
     const firstPhoneRow = phone ? phoneFirstSeen.get(phone) : undefined;
@@ -134,13 +149,10 @@ export function splitRepeats(contacts: ImportContactInput[]): DedupeResult {
     if (phone) {
       phoneFirstSeen.set(phone, row);
     }
-    const own = recognizedStatus(contact.emailStatus);
     const blockingStatus = email ? blocking.get(email) : undefined;
-    // Its own status stands when it blocks mail, and when it is a value the
-    // server will refuse (that row is an error whatever a later row says).
-    const ownYields =
-      !contact.emailStatus?.trim() ||
-      (own !== null && isEmailStatusSendable(own));
+    // Its own status stands when it blocks mail; a missing or sendable one
+    // takes a later row's block.
+    const ownYields = own === null || isEmailStatusSendable(own);
     kept.push({
       contact:
         blockingStatus !== undefined && ownYields

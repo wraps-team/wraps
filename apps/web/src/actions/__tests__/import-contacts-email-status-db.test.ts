@@ -41,7 +41,9 @@ import { parseCSV } from "@/lib/csv-parse";
 import { splitRepeats } from "@/lib/import-dedupe";
 import { type ImportContactInput, importContacts } from "../import-contacts";
 
-const PREFIX = "import-status";
+// Every id, email, slug and the user are namespaced per run, so a run that
+// dies before afterAll, or two runs at once, cannot collide.
+const PREFIX = `import-status-${crypto.randomUUID().slice(0, 8)}`;
 
 const sesState = vi.hoisted(() => ({
   calls: [] as string[],
@@ -491,6 +493,36 @@ describe("importContacts — an address the file lists twice, as the dialog send
       "update"
     );
     expect((await byEmail(addr("dup5")))?.emailStatus).toBe("unsubscribed");
+  });
+
+  it("reports a status that can't be read in a repeated address's later row, and imports the first row", async () => {
+    const result = await runFile([
+      { email: addr("dup7"), emailStatus: "active" },
+      { email: addr("dup7"), emailStatus: "opted out" },
+    ]);
+    expect(result.success && result.errors).toEqual([
+      {
+        row: 2,
+        error:
+          "Invalid email status: opted out. Use one of active, unsubscribed, bounced, soft_bounced, complained, suppressed.",
+      },
+    ]);
+    expect((await byEmail(addr("dup7")))?.emailStatus).toBe("active");
+  });
+
+  it("reports a status that can't be read in the first row, and imports the later row that blocks", async () => {
+    const result = await runFile([
+      { email: addr("dup8"), emailStatus: "subscribed" },
+      { email: addr("dup8"), emailStatus: "unsubscribed" },
+    ]);
+    expect(result.success && result.errors).toEqual([
+      {
+        row: 1,
+        error:
+          "Invalid email status: subscribed. Use one of active, unsubscribed, bounced, soft_bounced, complained, suppressed.",
+      },
+    ]);
+    expect((await byEmail(addr("dup8")))?.emailStatus).toBe("unsubscribed");
   });
 
   it("holds when the repeat reaches the action itself, in one chunk", async () => {

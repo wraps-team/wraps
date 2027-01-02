@@ -207,17 +207,36 @@ describe("splitRepeats", () => {
       expect(kept[0].contact.emailStatus).toBe("complained");
     });
 
-    it("ignores a value that is not a status, and leaves a wrong first value for the server to refuse", () => {
-      const { kept } = splitRepeats([
+    it("keeps a row whose status can't be read, so the server reports it, and lets it claim nothing", () => {
+      const { kept, duplicates } = splitRepeats([
         { email: "a@example.com", emailStatus: "active" },
         { email: "a@example.com", emailStatus: "nonsense" },
         { email: "b@example.com", emailStatus: "subscribed" },
         { email: "b@example.com", emailStatus: "unsubscribed" },
       ]);
+      // Row 2 and row 3 go to the server, which refuses them. Row 3 claims
+      // nothing, so row 4 is the address's one imported row.
+      expect(kept.map((k) => k.row)).toEqual([1, 2, 3, 4]);
       expect(kept.map((k) => k.contact.emailStatus)).toEqual([
         "active",
+        "nonsense",
         "subscribed",
+        "unsubscribed",
       ]);
+      expect(duplicates).toEqual([]);
+    });
+
+    it("does not let a row whose status can't be read claim its phone either", () => {
+      const { kept, duplicates } = splitRepeats([
+        {
+          email: "a@example.com",
+          phone: "+15550000601",
+          emailStatus: "opted out",
+        },
+        { email: "b@example.com", phone: "+15550000601" },
+      ]);
+      expect(kept.map((k) => k.row)).toEqual([1, 2]);
+      expect(duplicates).toEqual([]);
     });
 
     it("does not change the rows it was given", () => {
