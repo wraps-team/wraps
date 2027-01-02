@@ -69,7 +69,7 @@ export const PAGE_DATES: Record<string, string> = {
   "/docs/cli-reference/auth": "2026-12-16T08:41:43-07:00",
   "/docs/cli-reference/aws": "2026-12-16T08:41:43-07:00",
   "/docs/cli-reference/cdn": "2026-12-16T08:41:43-07:00",
-  "/docs/cli-reference/email": "2027-01-01T23:34:27-07:00",
+  "/docs/cli-reference/email": "2027-01-01T23:58:46-07:00",
   "/docs/cli-reference/platform": "2026-12-16T08:41:43-07:00",
   "/docs/cli-reference/sms": "2026-12-16T08:41:43-07:00",
   "/docs/client-sdk-reference": "2026-12-16T08:41:43-07:00",
