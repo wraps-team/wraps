@@ -3,7 +3,9 @@ import type * as pulumi from "@pulumi/pulumi";
 import {
   ALL_EVENT_TYPES,
   DEFAULT_CONFIG_SET_NAME,
+  eventTypesForTracking,
   MANAGED_DEDICATED_IP_POOL_NAME,
+  type TrackingChoice,
 } from "@wraps/core";
 import type { SESEventType } from "../../types/index.js";
 import { domainToConfigSetName } from "../../utils/email/config-set-slug.js";
@@ -29,12 +31,16 @@ const REQUIRED_SUPPRESSION_EVENT_TYPES: SESEventType[] = [
  * from `eventTracking.events`. An empty array means "all", matching
  * `packages/pulumi`'s `eventTypes.length > 0 ? eventTypes : ALL_EVENT_TYPES`
  * — not "none", which would silently kill the customer's entire event
- * pipeline.
+ * pipeline. That is decided before the open and click tracking choice is
+ * applied, so a list emptied only by the choice never becomes "all".
  */
 export function resolveMatchingEventTypes(
-  eventTypes?: SESEventType[]
+  eventTypes?: SESEventType[],
+  tracking?: TrackingChoice
 ): SESEventType[] {
-  return eventTypes && eventTypes.length > 0 ? eventTypes : ALL_EVENT_TYPES;
+  const resolved =
+    eventTypes && eventTypes.length > 0 ? eventTypes : ALL_EVENT_TYPES;
+  return eventTypesForTracking(resolved, tracking);
 }
 
 /**
@@ -356,7 +362,10 @@ export async function createSESResources(
     const eventDestName = "wraps-email-eventbridge";
 
     validateEventTypes(config.eventTypes);
-    const matchingEventTypes = resolveMatchingEventTypes(config.eventTypes);
+    const matchingEventTypes = resolveMatchingEventTypes(
+      config.eventTypes,
+      config.trackingConfig
+    );
 
     new aws.sesv2.ConfigurationSetEventDestination(
       "wraps-email-all-events",

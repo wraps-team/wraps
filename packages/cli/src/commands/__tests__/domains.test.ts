@@ -1557,7 +1557,7 @@ describe("Domain Management Commands", () => {
       });
     });
 
-    it("Unit 9: all event types always forwarded to EventBridge regardless of purpose", async () => {
+    it("Unit 9: transactional purpose: event destination leaves out OPEN and CLICK", async () => {
       const notFoundError = new Error("Not found");
       notFoundError.name = "NotFoundException";
       sesClientMock
@@ -1586,8 +1586,8 @@ describe("Domain Management Commands", () => {
       expect(destCalls.length).toBeGreaterThanOrEqual(1);
       const eventTypes =
         destCalls[0].args[0].input.EventDestination?.MatchingEventTypes ?? [];
-      expect(eventTypes).toContain("OPEN");
-      expect(eventTypes).toContain("CLICK");
+      expect(eventTypes).not.toContain("OPEN");
+      expect(eventTypes).not.toContain("CLICK");
       expect(eventTypes).toContain("SEND");
       expect(eventTypes).toContain("BOUNCE");
     });
@@ -2463,11 +2463,10 @@ describe("Domain Management Commands", () => {
         ...vi.mocked(clack.log.success).mock.calls,
         ...vi.mocked(clack.log.step).mock.calls,
       ].map((c) => String(c[0]));
-      const hint = lines.find((l) =>
-        l.includes("wraps email domains config --domain test.com")
-      );
+      const hint = lines.find((l) => /Opens and clicks are/.test(l));
       expect(hint).toBeDefined();
       expect(hint).toMatch(/not tracked/i);
+      expect(hint).toContain("wraps email domains config --domain test.com");
       expect(hint).toContain("--opens --clicks");
     });
 

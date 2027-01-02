@@ -1,6 +1,11 @@
 import * as clack from "@clack/prompts";
 import * as pulumi from "@pulumi/pulumi";
-import { ALL_EVENT_TYPES } from "@wraps/core";
+import {
+  ALL_EVENT_TYPES,
+  dropUntrackedEventTypes,
+  eventTypesForTracking,
+} from "@wraps/core";
+import { DOMAIN_CONFIG_SET_EVENT_TYPES } from "@wraps/core/config-set-name";
 import pc from "picocolors";
 import { deployEmailStack } from "../../infrastructure/email-stack.js";
 import { trackError, trackServiceUpgrade } from "../../telemetry/events.js";
@@ -889,11 +894,16 @@ export async function upgrade(options: UpgradeOptions): Promise<void> {
           value: type,
           label: OPTIONAL_EVENT_TYPE_LABELS[type] ?? type,
         })),
-        initialValues: existingEventTypes
-          ? optionalEventTypes.filter((type) =>
-              existingEventTypes.includes(type)
-            )
-          : optionalEventTypes,
+        // OPEN and CLICK show as unpicked while tracking is off, so picking
+        // them is a visible choice to turn tracking on.
+        initialValues: dropUntrackedEventTypes(
+          existingEventTypes
+            ? optionalEventTypes.filter((type) =>
+                existingEventTypes.includes(type)
+              )
+            : optionalEventTypes,
+          config.tracking
+        ),
         required: false,
       });
 
@@ -914,8 +924,20 @@ export async function upgrade(options: UpgradeOptions): Promise<void> {
           (selectedEvents as string[]).includes(type)
       );
 
+      // Picking event types is also the tracking choice: SES tracks opens and
+      // clicks only while subscribed to OPEN and CLICK.
+      const opensPicked = events.includes("OPEN");
+      const clicksPicked = events.includes("CLICK");
+
       updatedConfig = {
         ...config,
+        tracking: {
+          ...config.tracking,
+          enabled:
+            opensPicked || clicksPicked || (config.tracking?.enabled ?? true),
+          opens: opensPicked,
+          clicks: clicksPicked,
+        },
         eventTracking: {
           ...config.eventTracking,
           enabled: true,
@@ -1686,7 +1708,6 @@ export async function upgrade(options: UpgradeOptions): Promise<void> {
         CreateConfigurationSetCommand,
         CreateConfigurationSetEventDestinationCommand,
         PutEmailIdentityConfigurationSetAttributesCommand,
-        EventType,
       } = await import("@aws-sdk/client-sesv2");
       const { domainToConfigSetName } = await import(
         "../../utils/email/config-set-slug.js"
@@ -1746,18 +1767,12 @@ export async function upgrade(options: UpgradeOptions): Promise<void> {
           }
         );
 
-        const matchingEventTypes = [
-          EventType.SEND,
-          EventType.DELIVERY,
-          EventType.OPEN,
-          EventType.CLICK,
-          EventType.BOUNCE,
-          EventType.COMPLAINT,
-          EventType.REJECT,
-          EventType.RENDERING_FAILURE,
-          EventType.DELIVERY_DELAY,
-          EventType.SUBSCRIPTION,
-        ];
+        // Follow the domain's saved choice: SES adds the open pixel and
+        // rewrites links only while subscribed to OPEN and CLICK.
+        const matchingEventTypes = eventTypesForTracking(
+          DOMAIN_CONFIG_SET_EVENT_TYPES,
+          d.trackingConfig
+        );
 
         await progress.execute(
           `Adding EventBridge destination for ${d.domain}`,

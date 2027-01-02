@@ -1,5 +1,5 @@
 import * as clack from "@clack/prompts";
-import { ALL_EVENT_TYPES } from "@wraps/core";
+import { ALL_EVENT_TYPES, dropUntrackedEventTypes } from "@wraps/core";
 import pc from "picocolors";
 import type {
   ArchiveRetention,
@@ -730,9 +730,14 @@ export async function promptCustomConfig(existingConfig?: any): Promise<any> {
         value: type,
         label: OPTIONAL_EVENT_TYPE_LABELS[type] ?? type,
       })),
-      initialValues: existingEventTypes
-        ? optionalEventTypes.filter((type) => existingEventTypes.includes(type))
-        : optionalEventTypes,
+      initialValues: dropUntrackedEventTypes(
+        existingEventTypes
+          ? optionalEventTypes.filter((type) =>
+              existingEventTypes.includes(type)
+            )
+          : optionalEventTypes,
+        { ...existingConfig?.tracking, enabled: trackingEnabled }
+      ),
       required: false,
     });
 
@@ -861,11 +866,13 @@ export async function promptCustomConfig(existingConfig?: any): Promise<any> {
   }
 
   return {
+    // Picking event types is also the tracking choice: SES tracks opens and
+    // clicks only while subscribed to OPEN and CLICK.
     tracking: trackingEnabled
       ? {
           enabled: true,
-          opens: true,
-          clicks: true,
+          opens: selectedEventTypes.includes("OPEN"),
+          clicks: selectedEventTypes.includes("CLICK"),
         }
       : { enabled: false },
     tlsRequired,

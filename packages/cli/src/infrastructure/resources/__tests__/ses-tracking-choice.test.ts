@@ -164,6 +164,16 @@ describe("createSESResources: the tracking choice reaches the SES event destinat
     );
   });
 
+  it("applies the saved choice to the event list platform connect writes for someone who had event tracking off", async () => {
+    // platform connect sets eventTracking.events to these six types and keeps
+    // the rest of the saved config, tracking included.
+    const types = await deployedTypes({
+      tracking: { enabled: true, opens: false, clicks: false },
+      events: ["SEND", "DELIVERY", "OPEN", "CLICK", "BOUNCE", "COMPLAINT"],
+    });
+    expect(types).toEqual(["SEND", "DELIVERY", "BOUNCE", "COMPLAINT"]);
+  });
+
   it("keeps BOUNCE and COMPLAINT when everything else is off", async () => {
     const types = await deployedTypes({
       tracking: { enabled: false, opens: false, clicks: false },

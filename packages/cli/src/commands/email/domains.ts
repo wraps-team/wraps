@@ -6,6 +6,7 @@ import {
   SESv2Client,
 } from "@aws-sdk/client-sesv2";
 import * as clack from "@clack/prompts";
+import { eventTypesForTracking } from "@wraps/core";
 import {
   DOMAIN_CONFIG_SET_EVENT_TYPES,
   DOMAIN_EVENT_DESTINATION_NAME,
@@ -793,7 +794,12 @@ export async function addDomain(options: {
       opens: purpose === "marketing" || purpose === "notifications",
       clicks: purpose === "marketing" || purpose === "notifications",
     };
-    const matchingEventTypes = [...DOMAIN_CONFIG_SET_EVENT_TYPES];
+    // The saved choice decides whether SES tracks opens and clicks: it adds the
+    // pixel and rewrites links only while subscribed to OPEN and CLICK.
+    const matchingEventTypes = eventTypesForTracking(
+      DOMAIN_CONFIG_SET_EVENT_TYPES,
+      trackingConfig
+    );
 
     const eventBusArn = `arn:aws:events:${region}:${identity.accountId}:event-bus/default`;
 
@@ -1178,6 +1184,12 @@ export async function addDomain(options: {
       });
       return;
     }
+
+    clack.log.info(
+      trackingConfig.opens && trackingConfig.clicks
+        ? `Opens and clicks are tracked for ${domain}. Turn that off with ${pc.cyan(`wraps email domains config --domain ${domain} --no-opens --no-clicks`)}`
+        : `Opens and clicks are not tracked for ${domain}. Turn that on with ${pc.cyan(`wraps email domains config --domain ${domain} --opens --clicks`)}`
+    );
 
     clack.outro(pc.green(`✓ Domain ${domain} added successfully!`));
 
