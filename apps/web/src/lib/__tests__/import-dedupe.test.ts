@@ -153,4 +153,93 @@ describe("splitRepeats", () => {
       { row: 2, firstRow: 1, field: "phone", value: "(1) 555-123-4567" },
     ]);
   });
+
+  describe("a status that blocks mail in a repeated row", () => {
+    it("moves to the kept row when it says active and a later row says unsubscribed", () => {
+      const { kept, duplicates } = splitRepeats([
+        { email: "ada@example.com", emailStatus: "active", firstName: "Ada" },
+        { email: "other@example.com" },
+        {
+          email: " ADA@example.com ",
+          emailStatus: " Unsubscribed",
+          firstName: "Later",
+        },
+      ]);
+
+      expect(kept.map((k) => k.row)).toEqual([1, 2]);
+      expect(kept[0].contact).toEqual({
+        email: "ada@example.com",
+        emailStatus: "unsubscribed",
+        firstName: "Ada",
+      });
+      expect(duplicates).toEqual([
+        { row: 3, firstRow: 1, field: "email", value: "ada@example.com" },
+      ]);
+    });
+
+    it("stays when the first row blocks and a later one says active", () => {
+      const { kept } = splitRepeats([
+        { email: "ada@example.com", emailStatus: "bounced" },
+        { email: "ada@example.com", emailStatus: "active" },
+      ]);
+      expect(kept[0].contact.emailStatus).toBe("bounced");
+    });
+
+    it("fills a missing status, and a soft_bounced one, from a later block", () => {
+      const { kept } = splitRepeats([
+        { email: "a@example.com" },
+        { email: "b@example.com", emailStatus: "soft_bounced" },
+        { email: "a@example.com", emailStatus: "bounced" },
+        { email: "b@example.com", emailStatus: "complained" },
+      ]);
+      expect(kept.map((k) => k.contact.emailStatus)).toEqual([
+        "bounced",
+        "complained",
+      ]);
+    });
+
+    it("takes the first blocking status when several rows block", () => {
+      const { kept } = splitRepeats([
+        { email: "a@example.com" },
+        { email: "a@example.com", emailStatus: "complained" },
+        { email: "a@example.com", emailStatus: "bounced" },
+      ]);
+      expect(kept[0].contact.emailStatus).toBe("complained");
+    });
+
+    it("ignores a value that is not a status, and leaves a wrong first value for the server to refuse", () => {
+      const { kept } = splitRepeats([
+        { email: "a@example.com", emailStatus: "active" },
+        { email: "a@example.com", emailStatus: "nonsense" },
+        { email: "b@example.com", emailStatus: "subscribed" },
+        { email: "b@example.com", emailStatus: "unsubscribed" },
+      ]);
+      expect(kept.map((k) => k.contact.emailStatus)).toEqual([
+        "active",
+        "subscribed",
+      ]);
+    });
+
+    it("does not change the rows it was given", () => {
+      const first = { email: "a@example.com", emailStatus: "active" };
+      splitRepeats([first, { email: "a@example.com", emailStatus: "bounced" }]);
+      expect(first.emailStatus).toBe("active");
+    });
+
+    it("changes nothing for a row left out only because its phone repeats", () => {
+      const { kept, duplicates } = splitRepeats([
+        { email: "a@example.com", phone: "+15550000501" },
+        {
+          email: "b@example.com",
+          phone: "+15550000501",
+          emailStatus: "unsubscribed",
+        },
+      ]);
+      expect(kept).toHaveLength(1);
+      expect(kept[0].contact.emailStatus).toBeUndefined();
+      expect(duplicates).toEqual([
+        { row: 2, firstRow: 1, field: "phone", value: "+15550000501" },
+      ]);
+    });
+  });
 });

@@ -127,4 +127,20 @@ describe("autoMapColumns", () => {
       opted_in_at: "smsConsentedAt",
     });
   });
+
+  it("maps each alias of the email status", () => {
+    for (const alias of ["email_status", "emailstatus", "Email Status"]) {
+      expect(autoMapColumns(["email", alias]), alias).toEqual({
+        email: "email",
+        [alias]: "emailStatus",
+      });
+    }
+  });
+
+  it("leaves a bare Status column a custom property: in other tools' files it means something else", () => {
+    expect(autoMapColumns(["email", "Status"])).toEqual({
+      email: "email",
+      Status: "property",
+    });
+  });
 });
