@@ -161,6 +161,15 @@ export default function YearInReview2026Email({
         If your CI still pins 1.x or 2.x, plan that upgrade for January.
       </P>
 
+      <Rule />
+
+      <Kicker>Next</Kicker>
+
+      <P>
+        We&rsquo;re testing a visual template editor. Reply if you want to try
+        it early.
+      </P>
+
       <DarkCta
         ctaHref="https://wraps.dev/changelog"
         ctaText="Read the changelog"
