@@ -175,7 +175,7 @@ export const releases: Release[] = [
       </>,
       <>
         Move <Code>&lt;Head /&gt;</Code> inside <Code>&lt;Tailwind&gt;</Code> if
-        a push now fails with a message about it
+        a save or a push now fails with a message about it
       </>,
     ],
   },
