@@ -167,14 +167,14 @@ export async function upgrade(options: UpgradeOptions): Promise<void> {
   const trackingLabel = trackingSummary(config.tracking);
   if (trackingLabel) {
     console.log(`  ${pc.green("✓")} ${trackingLabel}`);
-    if (config.tracking.customRedirectDomain) {
+    if (config.tracking?.customRedirectDomain) {
       if (hasHttpsTrackingPending) {
         console.log(
-          `    ${pc.dim("└─")} Custom domain: ${pc.cyan(config.tracking.customRedirectDomain)} ${pc.yellow("(HTTPS pending - certificate validation required)")}`
+          `    ${pc.dim("└─")} Custom domain: ${pc.cyan(config.tracking?.customRedirectDomain)} ${pc.yellow("(HTTPS pending - certificate validation required)")}`
         );
       } else {
         console.log(
-          `    ${pc.dim("└─")} Custom domain: ${pc.cyan(config.tracking.customRedirectDomain)}`
+          `    ${pc.dim("└─")} Custom domain: ${pc.cyan(config.tracking?.customRedirectDomain)}`
         );
       }
     }
