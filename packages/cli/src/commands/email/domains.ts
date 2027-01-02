@@ -52,6 +52,7 @@ import {
 import {
   classifyDNSError,
   isAWSNotFoundError,
+  sanitizeErrorMessage,
   WrapsError,
 } from "../../utils/shared/errors.js";
 import { isJsonMode, jsonSuccess } from "../../utils/shared/json-output.js";
@@ -685,7 +686,11 @@ async function readExistingTracking(
       opens: enabled && types.includes("OPEN"),
       clicks: enabled && types.includes("CLICK"),
     };
-  } catch {
+  } catch (error) {
+    // Unreadable means unknown: the caller saves nothing and says so.
+    clack.log.warn(
+      `Could not read the event destination of ${configSetName}: ${sanitizeErrorMessage(error)}`
+    );
     return;
   }
 }
