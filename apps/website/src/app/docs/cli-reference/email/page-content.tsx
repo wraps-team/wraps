@@ -518,7 +518,16 @@ export default function CLIReferenceEmailPageContent() {
             wraps email domains add
           </h3>
           <p className="mb-4 text-muted-foreground text-sm">
-            Add a new domain to AWS SES with DKIM signing enabled.
+            Add a new domain to AWS SES with DKIM signing enabled. The command
+            asks what the domain is for. Opens and clicks are tracked for
+            Marketing and Notifications, and not tracked for Transactional and
+            Other. With <code className="rounded bg-muted px-1">--yes</code> the
+            purpose is Other, so the domain is not tracked. Change it later with{" "}
+            <code className="rounded bg-muted px-1">
+              wraps email domains config --domain &lt;domain&gt; --opens
+              --clicks
+            </code>
+            .
           </p>
           <Card className="mb-4">
             <CardHeader>
@@ -744,7 +753,8 @@ export default function CLIReferenceEmailPageContent() {
                     --opens / --no-opens
                   </code>{" "}
                   <span className="text-muted-foreground">
-                    Enable or disable open tracking
+                    Enable or disable open tracking. Off leaves OPEN out of the
+                    domain&apos;s SES event destination.
                   </span>
                 </li>
                 <li>
@@ -752,7 +762,8 @@ export default function CLIReferenceEmailPageContent() {
                     --clicks / --no-clicks
                   </code>{" "}
                   <span className="text-muted-foreground">
-                    Enable or disable click tracking
+                    Enable or disable click tracking. Off leaves CLICK out of
+                    the domain&apos;s SES event destination.
                   </span>
                 </li>
                 <li>
