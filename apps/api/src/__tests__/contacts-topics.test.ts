@@ -487,6 +487,7 @@ describe("PUT /v1/contacts/:id/topics", () => {
 
       await importContactsForOrg({
         scope: { organizationId: testOrg.id, tenantId: null },
+        tenant: null,
         userId: testUser.id,
         contacts: [{ email: testContact.email }],
         topicIds: [normalTopic.id],

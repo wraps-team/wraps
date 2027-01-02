@@ -26,7 +26,7 @@ import {
   updateTopicFields,
 } from "@wraps/db";
 import { type AuditActor, audited } from "./audited";
-import { TENANT_JUST_DELETED } from "./tenants";
+import { TENANT_JUST_DELETED, tenantMetadata } from "./tenants";
 
 export type ServiceFailure = {
   ok: false;
@@ -112,11 +112,6 @@ function checkDoubleOptIn(
         `"doubleOptIn" needs a sender for the confirmation email. Set ${missing.join(" and ")} on the tenant first.`
       )
     : null;
-}
-
-/** Says whose topic an audit row is about: a slug alone can be in every list. */
-function tenantMetadata(tenant: Tenant | null) {
-  return tenant ? { tenant: tenant.name } : {};
 }
 
 function toView(

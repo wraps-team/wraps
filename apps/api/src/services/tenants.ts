@@ -53,6 +53,14 @@ function notFound(name: string): TenantFailure {
 export const TENANT_JUST_DELETED =
   "The tenant was deleted while this request was running.";
 
+/**
+ * Says whose list an audit row or a notification is about. Nothing for the
+ * organization's own.
+ */
+export function tenantMetadata(tenant: Tenant | null) {
+  return tenant ? { tenant: tenant.name } : {};
+}
+
 function nameWasDeleted(name: string): TenantFailure {
   return {
     ok: false,

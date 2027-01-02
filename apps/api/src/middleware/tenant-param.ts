@@ -6,10 +6,17 @@ export type TenantParam = {
   query: string[];
   /** The body is an object with a key that matches `LOOKS_LIKE_TENANT` at its top level. */
   inBody: boolean;
+  /** A row of a list at the body's top level has such a key itself. */
+  inRows: boolean;
 };
 
 /** `tenant` in another spelling: `Tenant`, `tenant[]`, `tenant[0]`. */
 const LOOKS_LIKE_TENANT = /^tenant(\[.*\])?$/i;
+
+const namesTenant = (value: unknown): boolean =>
+  typeof value === "object" &&
+  value !== null &&
+  Object.keys(value).some((key) => LOOKS_LIKE_TENANT.test(key));
 
 /**
  * Records `tenant` for `requestScope` (`lib/request-scope.ts`), which decides
@@ -28,10 +35,13 @@ export const tenantParam = new Elysia({ name: "tenant-param" }).derive(
       query: [...new URL(request.url).searchParams]
         .filter(([key]) => LOOKS_LIKE_TENANT.test(key))
         .map(([key, value]) => (key === "tenant" ? value : "")),
-      inBody:
+      inBody: namesTenant(body),
+      inRows:
         typeof body === "object" &&
         body !== null &&
-        Object.keys(body).some((key) => LOOKS_LIKE_TENANT.test(key)),
+        Object.values(body).some(
+          (rows) => Array.isArray(rows) && rows.some(namesTenant)
+        ),
     },
   })
 );

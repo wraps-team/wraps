@@ -290,6 +290,46 @@ describe("listChangeMarkerRows (DB)", () => {
     expect(batchIds).toContain(ids.batchEdgeEnd);
   });
 
+  it("leaves out a tenant's imports, which don't count toward the row limit", async () => {
+    const row = {
+      organizationId: ORG,
+      resource: "contact",
+      createdAt: new Date("2026-10-26T08:00:00.000Z"),
+    };
+    const kept = [
+      { action: "contact.imported", metadata: { count: 3 } },
+      { action: "contact.imported", metadata: null },
+      // Only an import is about one list of contacts.
+      { action: "workflow.enabled", metadata: { tenant: "tenant-a" } },
+    ].map((values, i) => ({
+      ...row,
+      ...values,
+      id: `cm-kept-${suffix}-${i}`,
+    }));
+    const tenantImports = Array.from({ length: 501 }, (_, i) => ({
+      ...row,
+      id: `cm-tenant-${suffix}-${i}`,
+      action: "contact.imported",
+      metadata: { count: 1, tenant: "tenant-a" },
+    }));
+    const inserted = [...kept, ...tenantImports];
+    await db.insert(auditLog).values(inserted);
+    try {
+      const result = await query();
+      expect(result.auditRows.map((a) => a.id).sort()).toEqual(
+        [ids.auditSuppression, ...kept.map((k) => k.id)].sort()
+      );
+      expect(result.truncated).toBe(false);
+    } finally {
+      await db.delete(auditLog).where(
+        inArray(
+          auditLog.id,
+          inserted.map((r) => r.id)
+        )
+      );
+    }
+  });
+
   it("reports truncated when a source returns 501 rows", async () => {
     const rows = Array.from({ length: 501 }, (_, i) => ({
       id: `cm-bulk-${suffix}-${i}`,

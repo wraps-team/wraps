@@ -1791,7 +1791,7 @@ const exempt: Record<string, string> = {
   countBroadcastSkipped: SCOPED_BROADCAST,
   getBroadcastClickBreakdown: SCOPED_BROADCAST,
   listChangeMarkerRows:
-    "its markers explain charts that count all the organization's mail",
+    "its markers explain charts that count all the organization's mail; only a tenant's imports are left out",
   findAwsAccountForOrg: OTHER_TABLE,
   findTemplateForValidation: OTHER_TABLE,
   findTemplateVariables: OTHER_TABLE,

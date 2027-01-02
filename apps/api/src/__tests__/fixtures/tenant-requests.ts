@@ -85,6 +85,9 @@ export const OUTSIDE_THE_ROLLOUT = badRequest(
 export const TENANT_IN_BODY = badRequest(
   'Pass "tenant" in the query string, not in the body.'
 );
+export const TENANT_IN_ROW = badRequest(
+  'Pass "tenant" in the query string, once for the whole request, not in a row.'
+);
 export const FORBIDDEN = {
   status: 403,
   body: {

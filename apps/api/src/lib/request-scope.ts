@@ -26,11 +26,12 @@ export type RequestScope =
  * sets the status on `ctx.set`; the caller returns `body`.
  */
 export async function requestScope(ctx: unknown): Promise<RequestScope> {
-  const { query, inBody } = getTenantParam(ctx);
+  const { query, inBody, inRows } = getTenantParam(ctx);
   const { organizationId } = getAuth(ctx);
   const inRollout = orgInRollout(organizationId, "tenants");
 
-  if (query.length === 0 && !inBody) {
+  // Outside the rollout a row may have any key, and an unknown one is ignored.
+  if (query.length === 0 && !inBody && !(inRollout && inRows)) {
     return {
       ok: true,
       scope: ownScope(organizationId),
@@ -51,6 +52,12 @@ export async function requestScope(ctx: unknown): Promise<RequestScope> {
   }
   if (inBody) {
     return refuse(400, `Pass "tenant" in the query string, not in the body.`);
+  }
+  if (inRows) {
+    return refuse(
+      400,
+      `Pass "tenant" in the query string, once for the whole request, not in a row.`
+    );
   }
   const name = nameSchema.safeParse(query[0]);
   if (query.length > 1 || !name.success) {
