@@ -484,6 +484,25 @@ describe("contacts import, export and validate", () => {
           expect(log.warn).not.toHaveBeenCalled();
         });
 
+        it("is not printed when the only skipped rows repeat an address in the file", async () => {
+          setJsonMode(false);
+          fetchMock.mockResolvedValue(
+            res(200, {
+              ...IMPORT_OK,
+              skipped: 1,
+              duplicates: [
+                { row: 3, firstRow: 1, field: "email", value: "a@x.com" },
+              ],
+            })
+          );
+
+          await contactsImport({
+            file: fileWith("repeat.csv", `${FILE}a@x.com,unsubscribed\n`),
+          });
+
+          expect(log.warn).not.toHaveBeenCalled();
+        });
+
         it("is not printed when no row has a status that blocks mail", async () => {
           setJsonMode(false);
           fetchMock.mockResolvedValue(res(200, { ...IMPORT_OK, skipped: 2 }));

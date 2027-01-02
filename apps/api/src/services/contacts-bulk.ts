@@ -437,8 +437,9 @@ export async function importContactsForOrg(
           continue;
         }
 
-        // A bad value is one bad row, never a silent `active`. A status on a
-        // row without an email is ignored, as `smsStatus` is without a phone.
+        // A bad value is one bad row, never a silent `active`. A readable
+        // status on a row without an email is ignored, as `smsStatus` is
+        // without a phone.
         const parsedEmailStatus = parseImportEmailStatus(row.emailStatus);
         if (!parsedEmailStatus.ok) {
           errors.push({

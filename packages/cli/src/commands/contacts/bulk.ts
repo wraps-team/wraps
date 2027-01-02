@@ -982,8 +982,10 @@ export async function contactsImport(
   }
   // With skip, a contact you already have keeps its status whatever the file
   // says, and "N skipped" alone doesn't tell you that an unsubscribe was one
-  // of them.
-  if (strategy === "skip" && skipped > 0 && rows.some(blocksMail)) {
+  // of them. `skipped` also counts the rows that repeat an address in the
+  // file, one per entry in `duplicates`: those are not contacts you have.
+  const alreadyThere = skipped - duplicates.length;
+  if (strategy === "skip" && alreadyThere > 0 && rows.some(blocksMail)) {
     log.warn(
       "Contacts you already have kept their status, even where this file says they unsubscribed or bounced. Re-run with --duplicate-strategy update to stop emailing them."
     );
