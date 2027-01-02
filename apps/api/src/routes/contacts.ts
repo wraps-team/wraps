@@ -19,6 +19,7 @@ import {
   type ContactRecord,
   contact,
   contactUniqueViolationField,
+  db,
   deleteContact,
   EMAIL_STATUSES,
   fetchContactSubscriptions,
@@ -29,13 +30,14 @@ import {
   findContactIdsByPhoneHashes,
   hashContactValue,
   hashPhone,
+  holdLiveTenant,
   insertContact,
   insertContactTopics,
   isContactTopicConflict,
   listContacts,
-  ownScope,
   resolveContactId,
   resolveTopicSlugs,
+  type TenantScope,
   updateContactFields,
   updateContactTopics,
 } from "@wraps/db";
@@ -45,8 +47,11 @@ import { t } from "elysia";
 
 import { log } from "../lib/logger";
 import { rejectApiKeyCaller } from "../lib/reject-api-key-caller";
+import { notInScope, requestScope } from "../lib/request-scope";
 import { requirePermission } from "../lib/require-permission";
 import { createAuthenticatedRoutes, getAuth } from "../middleware/auth";
+import { tenantParam } from "../middleware/tenant-param";
+import { TENANT_JUST_DELETED } from "../services/tenants";
 import {
   checkSegmentEntry,
   checkSegmentExit,
@@ -262,7 +267,7 @@ const DASHBOARD_ONLY =
   "Only the Wraps dashboard can report contact updates. API keys cannot call this route.";
 
 /**
- * Contacts in the organization that already hold this phone number.
+ * Contacts in the scope that already hold this phone number.
  *
  * Looks up both hashes: the digits hash we write now, and the hash of the
  * number as written. Contacts created or edited through this API before the
@@ -271,14 +276,15 @@ const DASHBOARD_ONLY =
  * hashed the digits, so only those API-written rows need it. Remove the second
  * form once those rows have been rehashed.
  */
-async function findPhoneHolders(organizationId: string, phone: string) {
+async function findPhoneHolders(scope: TenantScope, phone: string) {
   const hashes = [hashPhone(phone), hashContactValue(phone)].filter(
     (h): h is string => h !== null
   );
-  return await findContactIdsByPhoneHashes(ownScope(organizationId), hashes);
+  return await findContactIdsByPhoneHashes(scope, hashes);
 }
 
 export const contactsRoutes = createAuthenticatedRoutes("/v1/contacts")
+  .use(tenantParam)
   // List contacts
   .get(
     "/",
@@ -287,8 +293,12 @@ export const contactsRoutes = createAuthenticatedRoutes("/v1/contacts")
       if (!gate.ok) {
         return gate.body;
       }
+      const requested = await requestScope(ctx);
+      if (!requested.ok) {
+        return requested.body;
+      }
+      const { scope } = requested;
       const { query } = ctx;
-      const authContext = getAuth(ctx);
 
       const page = Number.parseInt(query.page || "1", 10);
       const pageSize = Math.min(
@@ -297,7 +307,7 @@ export const contactsRoutes = createAuthenticatedRoutes("/v1/contacts")
       );
 
       const { contacts, total } = await listContacts(
-        ownScope(authContext.organizationId),
+        scope,
         {
           emailStatus: query.emailStatus,
           smsStatus: query.smsStatus,
@@ -364,17 +374,18 @@ export const contactsRoutes = createAuthenticatedRoutes("/v1/contacts")
       if (!gate.ok) {
         return gate.body;
       }
+      const requested = await requestScope(ctx);
+      if (!requested.ok) {
+        return requested.body;
+      }
+      const { scope } = requested;
       const { params } = ctx;
-      const authContext = getAuth(ctx);
 
-      const result = await findContact(
-        params.id,
-        ownScope(authContext.organizationId)
-      );
+      const result = await findContact(params.id, scope);
 
       if (!result) {
         ctx.set.status = 404;
-        return { error: "Contact not found" };
+        return { error: notInScope(requested, "Contact not found") };
       }
 
       return {
@@ -439,6 +450,11 @@ export const contactsRoutes = createAuthenticatedRoutes("/v1/contacts")
       if (!gate.ok) {
         return gate.body;
       }
+      const requested = await requestScope(ctx);
+      if (!requested.ok) {
+        return requested.body;
+      }
+      const { scope } = requested;
       const { body } = ctx;
       const authContext = getAuth(ctx);
 
@@ -450,10 +466,7 @@ export const contactsRoutes = createAuthenticatedRoutes("/v1/contacts")
 
       // Check for duplicate externalId
       if (body.externalId) {
-        const existing = await findContactByExternalId(
-          body.externalId,
-          ownScope(authContext.organizationId)
-        );
+        const existing = await findContactByExternalId(body.externalId, scope);
         if (existing) {
           ctx.set.status = 409;
           return { error: "Contact with this externalId already exists" };
@@ -464,7 +477,7 @@ export const contactsRoutes = createAuthenticatedRoutes("/v1/contacts")
       if (body.email) {
         const existing = await findContactByEmailHash(
           hashContactValue(body.email),
-          ownScope(authContext.organizationId)
+          scope
         );
         if (existing) {
           ctx.set.status = 409;
@@ -475,10 +488,7 @@ export const contactsRoutes = createAuthenticatedRoutes("/v1/contacts")
       // Check for duplicate phone
       const phoneHash = body.phone ? hashPhone(body.phone) : null;
       if (body.phone) {
-        const holders = await findPhoneHolders(
-          authContext.organizationId,
-          body.phone
-        );
+        const holders = await findPhoneHolders(scope, body.phone);
         if (holders.length > 0) {
           ctx.set.status = 409;
           return { error: "Contact with this phone already exists" };
@@ -496,28 +506,46 @@ export const contactsRoutes = createAuthenticatedRoutes("/v1/contacts")
       const resolvedSmsStatus =
         body.smsStatus ?? (body.phone ? "pending_consent" : null);
 
-      const newContact = await insertContact({
-        organizationId: authContext.organizationId,
-        tenantId: null,
-        externalId: body.externalId ?? null,
-        email: body.email,
-        emailHash: body.email ? hashContactValue(body.email) : null,
-        emailStatus: resolvedEmailStatus,
-        emailVerifiedAt: resolvedEmailStatus === "active" ? new Date() : null,
-        phone: body.phone,
-        phoneHash,
-        smsStatus: resolvedSmsStatus,
-        smsConsentedAt: resolvedSmsStatus === "opted_in" ? new Date() : null,
-        smsOptedOutAt: resolvedSmsStatus === "opted_out" ? new Date() : null,
-        smsInvalidAt: resolvedSmsStatus === "invalid" ? new Date() : null,
-        firstName: body.firstName ?? null,
-        lastName: body.lastName ?? null,
-        company: body.company ?? null,
-        jobTitle: body.jobTitle ?? null,
-        preferredChannel: body.preferredChannel ?? null,
-        properties: body.properties ?? {},
-        createdBy: authContext.userId,
-      });
+      const created = await db.transaction(async (tx) =>
+        (await holdLiveTenant(scope, tx))
+          ? {
+              contact: await insertContact(
+                {
+                  organizationId: scope.organizationId,
+                  tenantId: scope.tenantId,
+                  externalId: body.externalId ?? null,
+                  email: body.email,
+                  emailHash: body.email ? hashContactValue(body.email) : null,
+                  emailStatus: resolvedEmailStatus,
+                  emailVerifiedAt:
+                    resolvedEmailStatus === "active" ? new Date() : null,
+                  phone: body.phone,
+                  phoneHash,
+                  smsStatus: resolvedSmsStatus,
+                  smsConsentedAt:
+                    resolvedSmsStatus === "opted_in" ? new Date() : null,
+                  smsOptedOutAt:
+                    resolvedSmsStatus === "opted_out" ? new Date() : null,
+                  smsInvalidAt:
+                    resolvedSmsStatus === "invalid" ? new Date() : null,
+                  firstName: body.firstName ?? null,
+                  lastName: body.lastName ?? null,
+                  company: body.company ?? null,
+                  jobTitle: body.jobTitle ?? null,
+                  preferredChannel: body.preferredChannel ?? null,
+                  properties: body.properties ?? {},
+                  createdBy: authContext.userId,
+                },
+                tx
+              ),
+            }
+          : null
+      );
+      if (!created) {
+        ctx.set.status = 404;
+        return { error: TENANT_JUST_DELETED };
+      }
+      const newContact = created.contact;
 
       if (!newContact) {
         // Race condition: another request created this contact between our
@@ -532,10 +560,7 @@ export const contactsRoutes = createAuthenticatedRoutes("/v1/contacts")
       // Resolve topic slugs to IDs if provided
       let topicIds = body.topicIds || [];
       if (body.topicSlugs && body.topicSlugs.length > 0) {
-        const resolvedIds = await resolveTopicSlugs(
-          body.topicSlugs,
-          ownScope(authContext.organizationId)
-        );
+        const resolvedIds = await resolveTopicSlugs(body.topicSlugs, scope);
         topicIds = [...topicIds, ...resolvedIds];
       }
       // contact_topic is keyed by (contactId, topicId), and every narrowing
@@ -550,10 +575,7 @@ export const contactsRoutes = createAuthenticatedRoutes("/v1/contacts")
       let ownedTopicIds: string[] = [];
       const immediateTopicNames = new Map<string, string>();
       if (topicIds.length > 0) {
-        const topicInfos = await fetchTopicsForSubscription(
-          topicIds,
-          ownScope(authContext.organizationId)
-        );
+        const topicInfos = await fetchTopicsForSubscription(topicIds, scope);
         const topicMap = new Map(topicInfos.map((t) => [t.id, t]));
         ownedTopicIds = topicIds.filter((id) => topicMap.has(id));
         for (const id of ownedTopicIds) {
@@ -562,7 +584,7 @@ export const contactsRoutes = createAuthenticatedRoutes("/v1/contacts")
         const now = new Date();
 
         await insertContactTopics(
-          ownScope(authContext.organizationId),
+          scope,
           ownedTopicIds.map((topicId) => {
             const topicInfo = topicMap.get(topicId)!;
             const requiresConfirmation = topicInfo.doubleOptIn;
@@ -609,7 +631,7 @@ export const contactsRoutes = createAuthenticatedRoutes("/v1/contacts")
       // Emit contact_created event to trigger workflows
       await emitContactCreated({
         contactId: newContact.id,
-        scope: ownScope(authContext.organizationId),
+        scope,
         contactData: {
           email: newContact.email,
           phone: newContact.phone,
@@ -628,7 +650,7 @@ export const contactsRoutes = createAuthenticatedRoutes("/v1/contacts")
       // Check segment entry triggers
       await checkSegmentEntry({
         contactId: newContact.id,
-        scope: ownScope(authContext.organizationId),
+        scope,
         previousSegmentIds: [],
       }).catch((err) => {
         log.error("Failed to check segment entry", err, {
@@ -645,7 +667,7 @@ export const contactsRoutes = createAuthenticatedRoutes("/v1/contacts")
           immediateTopics.map((topicId) =>
             emitTopicSubscribed({
               contactId: newContact.id,
-              scope: ownScope(authContext.organizationId),
+              scope,
               topicId,
               topicName: immediateTopicNames.get(topicId),
             }).catch((err) => {
@@ -711,27 +733,26 @@ export const contactsRoutes = createAuthenticatedRoutes("/v1/contacts")
       if (!gate.ok) {
         return gate.body;
       }
+      const requested = await requestScope(ctx);
+      if (!requested.ok) {
+        return requested.body;
+      }
+      const { scope } = requested;
       const { params, body } = ctx;
       const authContext = getAuth(ctx);
 
-      const contactId = await resolveContactId(
-        params.id,
-        ownScope(authContext.organizationId)
-      );
+      const contactId = await resolveContactId(params.id, scope);
 
       if (!contactId) {
         ctx.set.status = 404;
-        return { error: "Contact not found" };
+        return { error: notInScope(requested, "Contact not found") };
       }
 
       // Reassigning an externalId already held by a sibling contact would
       // trip contact_unique_own_external_id_idx. Reject it up front so the
       // rest of the patch is not applied either.
       if (body.externalId) {
-        const holder = await findContactByExternalId(
-          body.externalId,
-          ownScope(authContext.organizationId)
-        );
+        const holder = await findContactByExternalId(body.externalId, scope);
         if (holder && holder.id !== contactId) {
           ctx.set.status = 409;
           return { error: "Contact with this externalId already exists" };
@@ -753,10 +774,7 @@ export const contactsRoutes = createAuthenticatedRoutes("/v1/contacts")
           : null;
       }
       if (body.phone) {
-        const holders = await findPhoneHolders(
-          authContext.organizationId,
-          body.phone
-        );
+        const holders = await findPhoneHolders(scope, body.phone);
         if (holders.some((h) => h.id !== contactId)) {
           ctx.set.status = 409;
           return { error: "Contact with this phone already exists" };
@@ -821,7 +839,7 @@ export const contactsRoutes = createAuthenticatedRoutes("/v1/contacts")
       // only. null = snapshot failed: skip segment triggers rather than guess.
       const previousSegmentIds = await getSegmentMembership({
         contactId,
-        scope: ownScope(authContext.organizationId),
+        scope,
       }).catch((err) => {
         log.error("Failed to snapshot segment membership", err, {
           organizationId: authContext.organizationId,
@@ -832,11 +850,7 @@ export const contactsRoutes = createAuthenticatedRoutes("/v1/contacts")
       // Update contact (scoped by org for defense-in-depth)
       let updated: ContactRecord;
       try {
-        updated = await updateContactFields(
-          contactId,
-          ownScope(authContext.organizationId),
-          updateValues
-        );
+        updated = await updateContactFields(contactId, scope, updateValues);
       } catch (err) {
         // Race: a concurrent write claimed the value between the check above
         // and this update. Anything that is not a contact uniqueness
@@ -854,10 +868,7 @@ export const contactsRoutes = createAuthenticatedRoutes("/v1/contacts")
       if (body.topicIds !== undefined || body.topicSlugs !== undefined) {
         let topicIds = body.topicIds || [];
         if (body.topicSlugs && body.topicSlugs.length > 0) {
-          const resolvedIds = await resolveTopicSlugs(
-            body.topicSlugs,
-            ownScope(authContext.organizationId)
-          );
+          const resolvedIds = await resolveTopicSlugs(body.topicSlugs, scope);
           topicIds = [...topicIds, ...resolvedIds];
         }
         // contact_topic is keyed by (contactId, topicId): a repeat reaching the
@@ -893,7 +904,7 @@ export const contactsRoutes = createAuthenticatedRoutes("/v1/contacts")
           const now = new Date();
           const topicInfosForResub = await fetchTopicsForSubscription(
             resubscribeTopicIds,
-            ownScope(authContext.organizationId)
+            scope
           );
           const resubTopicMap = new Map(
             topicInfosForResub.map((t) => [t.id, t])
@@ -919,7 +930,7 @@ export const contactsRoutes = createAuthenticatedRoutes("/v1/contacts")
           }
 
           await updateContactTopics(
-            ownScope(authContext.organizationId),
+            scope,
             { contactIds: [contactId], topicIds: directResubscribeIds },
             { status: "subscribed", subscribedAt: now, unsubscribedAt: null }
           );
@@ -928,7 +939,7 @@ export const contactsRoutes = createAuthenticatedRoutes("/v1/contacts")
             directResubscribeIds.map((topicId) =>
               emitTopicSubscribed({
                 contactId,
-                scope: ownScope(authContext.organizationId),
+                scope,
                 topicId,
                 topicName: resubTopicMap.get(topicId)?.name,
               }).catch((err) => {
@@ -940,7 +951,7 @@ export const contactsRoutes = createAuthenticatedRoutes("/v1/contacts")
           );
 
           await updateContactTopics(
-            ownScope(authContext.organizationId),
+            scope,
             { contactIds: [contactId], topicIds: pendingResubscribeIds },
             { status: "pending", subscribedAt: null }
           );
@@ -976,7 +987,7 @@ export const contactsRoutes = createAuthenticatedRoutes("/v1/contacts")
         if (newTopicIds.length > 0) {
           const topicInfos = await fetchTopicsForSubscription(
             newTopicIds,
-            ownScope(authContext.organizationId)
+            scope
           );
           const topicMap = new Map(topicInfos.map((t) => [t.id, t]));
           const ownedNewTopicIds = newTopicIds.filter((id) => topicMap.has(id));
@@ -1005,11 +1016,7 @@ export const contactsRoutes = createAuthenticatedRoutes("/v1/contacts")
           });
 
           try {
-            await insertContactTopics(
-              ownScope(authContext.organizationId),
-              rows,
-              "throw"
-            );
+            await insertContactTopics(scope, rows, "throw");
           } catch (err) {
             // Race: a concurrent request subscribed this contact to one of
             // these topics between the read above and this insert. Anything
@@ -1059,7 +1066,7 @@ export const contactsRoutes = createAuthenticatedRoutes("/v1/contacts")
               const topicInfo = topicMap.get(topicId);
               return emitTopicSubscribed({
                 contactId,
-                scope: ownScope(authContext.organizationId),
+                scope,
                 topicId,
                 topicName: topicInfo?.name,
               }).catch((err) => {
@@ -1078,7 +1085,7 @@ export const contactsRoutes = createAuthenticatedRoutes("/v1/contacts")
       );
       await emitContactUpdated({
         contactId,
-        scope: ownScope(authContext.organizationId),
+        scope,
         updatedFields,
         contactData: {
           email: updated.email,
@@ -1101,7 +1108,7 @@ export const contactsRoutes = createAuthenticatedRoutes("/v1/contacts")
       if (previousSegmentIds) {
         await checkSegmentEntry({
           contactId,
-          scope: ownScope(authContext.organizationId),
+          scope,
           previousSegmentIds,
         }).catch((err) => {
           log.error("Failed to check segment entry", err, {
@@ -1111,7 +1118,7 @@ export const contactsRoutes = createAuthenticatedRoutes("/v1/contacts")
 
         await checkSegmentExit({
           contactId,
-          scope: ownScope(authContext.organizationId),
+          scope,
           previousSegmentIds,
         }).catch((err) => {
           log.error("Failed to check segment exit", err, {
@@ -1179,20 +1186,21 @@ export const contactsRoutes = createAuthenticatedRoutes("/v1/contacts")
       if (!gate.ok) {
         return gate.body;
       }
+      const requested = await requestScope(ctx);
+      if (!requested.ok) {
+        return requested.body;
+      }
+      const { scope } = requested;
       const { params } = ctx;
-      const authContext = getAuth(ctx);
 
-      const resolvedId = await resolveContactId(
-        params.id,
-        ownScope(authContext.organizationId)
-      );
+      const resolvedId = await resolveContactId(params.id, scope);
 
       if (!resolvedId) {
         ctx.set.status = 404;
-        return { error: "Contact not found" };
+        return { error: notInScope(requested, "Contact not found") };
       }
 
-      await deleteContact(resolvedId, ownScope(authContext.organizationId));
+      await deleteContact(resolvedId, scope);
 
       return { success: true };
     },
@@ -1225,8 +1233,12 @@ export const contactsRoutes = createAuthenticatedRoutes("/v1/contacts")
       if (!gate.ok) {
         return gate.body;
       }
+      const requested = await requestScope(ctx);
+      if (!requested.ok) {
+        return requested.body;
+      }
+      const { scope } = requested;
       const { body } = ctx;
-      const authContext = getAuth(ctx);
 
       if (!body.ids || body.ids.length === 0) {
         ctx.set.status = 400;
@@ -1238,10 +1250,7 @@ export const contactsRoutes = createAuthenticatedRoutes("/v1/contacts")
         return { error: "Maximum 100 contacts can be deleted at once" };
       }
 
-      const deleted = await bulkDeleteContacts(
-        body.ids,
-        ownScope(authContext.organizationId)
-      );
+      const deleted = await bulkDeleteContacts(body.ids, scope);
 
       return { success: true, deleted };
     },
@@ -1280,7 +1289,16 @@ export const contactsRoutes = createAuthenticatedRoutes("/v1/contacts")
       if (!gate.ok) {
         return gate.body;
       }
-      const authContext = getAuth(ctx);
+      const requested = await requestScope(ctx);
+      if (!requested.ok) {
+        return requested.body;
+      }
+      // The dashboard shows only the organization's own contacts.
+      if (requested.tenant) {
+        ctx.set.status = 400;
+        return { error: `This route doesn't take "tenant".` };
+      }
+      const { scope } = requested;
 
       // One event per contact: a repeated id merges its fields.
       const fieldsById = new Map<string, Set<string>>();
@@ -1294,7 +1312,7 @@ export const contactsRoutes = createAuthenticatedRoutes("/v1/contacts")
 
       // Ids outside the organization's own contacts are dropped by the emitter.
       const { contactsFound } = await emitContactsUpdated(
-        ownScope(authContext.organizationId),
+        scope,
         [...fieldsById].map(([contactId, fields]) => ({
           contactId,
           updatedFields: [...fields],

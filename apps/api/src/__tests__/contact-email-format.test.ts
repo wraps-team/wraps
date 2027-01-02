@@ -77,7 +77,9 @@ vi.mock("@wraps/db", async () => ({
     sql: strings,
     values,
   })),
+  db: { transaction: (run: (tx: unknown) => unknown) => run({}) },
   // repository functions
+  holdLiveTenant: async () => true,
   hashContactValue: vi.fn((v: string) => `hash-${v}`),
   findContactByExternalId: vi.fn().mockResolvedValue(null),
   findContactByEmailHash: vi.fn().mockResolvedValue(null),
