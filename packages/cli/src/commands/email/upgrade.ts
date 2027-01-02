@@ -33,6 +33,7 @@ import {
 } from "../../utils/email/inbound-trigger-switch.js";
 import { confirmManagedDedicatedIps } from "../../utils/email/managed-dedicated-ips.js";
 import { getAllPresetInfo, getPreset } from "../../utils/email/presets.js";
+import { trackingSummary } from "../../utils/email/tracking-summary.js";
 import { resolveDashboardUrl } from "../../utils/selfhost/dashboard-url.js";
 import { validateAWSCredentials } from "../../utils/shared/aws.js";
 import {
@@ -163,8 +164,9 @@ export async function upgrade(options: UpgradeOptions): Promise<void> {
   const hasHttpsTrackingPending =
     config.tracking?.httpsEnabled && config.tracking?.customRedirectDomain;
 
-  if (config.tracking?.enabled) {
-    console.log(`  ${pc.green("✓")} Open & Click Tracking`);
+  const trackingLabel = trackingSummary(config.tracking);
+  if (trackingLabel) {
+    console.log(`  ${pc.green("✓")} ${trackingLabel}`);
     if (config.tracking.customRedirectDomain) {
       if (hasHttpsTrackingPending) {
         console.log(
@@ -463,6 +465,23 @@ export async function upgrade(options: UpgradeOptions): Promise<void> {
 
       // Apply preset updates to existing config (preserves user customizations)
       updatedConfig = applyConfigUpdates(config, presetConfig);
+
+      // A preset never overrides a saved tracking choice: moving to a bigger
+      // preset must not turn opens and clicks back on for someone who turned
+      // them off. `applyConfigUpdates` keeps its own order (the update wins),
+      // which the custom flow needs.
+      if (config.tracking && updatedConfig.tracking) {
+        const saved = config.tracking;
+        updatedConfig = {
+          ...updatedConfig,
+          tracking: {
+            ...updatedConfig.tracking,
+            ...(saved.enabled !== undefined && { enabled: saved.enabled }),
+            ...(saved.opens !== undefined && { opens: saved.opens }),
+            ...(saved.clicks !== undefined && { clicks: saved.clicks }),
+          },
+        };
+      }
       newPreset = selectedPreset as EmailConfigPreset;
       break;
     }
@@ -820,6 +839,17 @@ export async function upgrade(options: UpgradeOptions): Promise<void> {
             httpsEnabled: false,
           },
         };
+      }
+
+      // A redirect domain implies tracking. Say so when that turns it on.
+      if (
+        config.tracking?.enabled === false &&
+        updatedConfig.tracking?.opens !== false &&
+        updatedConfig.tracking?.clicks !== false
+      ) {
+        clack.log.info(
+          "Open and click tracking was off. A tracking domain turns it on: opens and clicks are now tracked."
+        );
       }
 
       newPreset = undefined; // Custom config

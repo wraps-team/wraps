@@ -4,6 +4,7 @@ import pc from "picocolors";
 import { deployEmailStack } from "../../infrastructure/email-stack.js";
 import { trackCommand, trackError } from "../../telemetry/events.js";
 import type { EmailConfigOptions } from "../../types/index.js";
+import { trackingSummary } from "../../utils/email/tracking-summary.js";
 import { resolveDashboardUrl } from "../../utils/selfhost/dashboard-url.js";
 import {
   getAWSRegion,
@@ -114,8 +115,9 @@ export async function config(options: EmailConfigOptions): Promise<void> {
     console.log(`  Sending Domain: ${pc.cyan(config.domain)}`);
   }
 
-  if (config.tracking?.enabled) {
-    console.log(`  ${pc.green("✓")} Open & Click Tracking`);
+  const trackingLabel = trackingSummary(config.tracking);
+  if (trackingLabel) {
+    console.log(`  ${pc.green("✓")} ${trackingLabel}`);
   }
 
   if (config.suppressionList?.enabled) {
