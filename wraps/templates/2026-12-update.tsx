@@ -233,8 +233,8 @@ export default function DecemberUpdateEmail({
       <P>
         <strong>October to December.</strong> The Deliverability tab shows what
         is behind your bounces and complaints. Broadcasts came to the Free plan.
-        Contacts, broadcasts, workflows and inbound email came to the CLI and
-        the API.
+        Most of the rest went to agents: contacts, broadcasts, workflows and
+        inbound email from the CLI and the API.
       </P>
 
       <Rule />
