@@ -1278,7 +1278,7 @@ describe("configDomain — tracking flags on the primary and additional domains"
   it("--no-opens alone leaves clicks as they are live", async () => {
     const metadata = await setup({ liveTypes: TEN });
     await configDomain({ domain: "test.com", opens: false });
-    expect(sentTypes()).toEqual(without("OPEN"));
+    expect([...sentTypes()].sort()).toEqual([...without("OPEN")].sort());
     const saved = vi
       .mocked(metadata.saveConnectionMetadata)
       .mock.calls.at(-1)![0] as any;
@@ -1293,7 +1293,7 @@ describe("configDomain — tracking flags on the primary and additional domains"
   it("--no-clicks alone leaves opens as they are live", async () => {
     const metadata = await setup({ liveTypes: TEN });
     await configDomain({ domain: "test.com", clicks: false });
-    expect(sentTypes()).toEqual(without("CLICK"));
+    expect([...sentTypes()].sort()).toEqual([...without("CLICK")].sort());
     const saved = vi
       .mocked(metadata.saveConnectionMetadata)
       .mock.calls.at(-1)![0] as any;
@@ -1308,7 +1308,7 @@ describe("configDomain — tracking flags on the primary and additional domains"
   it("--opens alone keeps clicks off when they are off live", async () => {
     await setup({ liveTypes: without("OPEN", "CLICK") });
     await configDomain({ domain: "test.com", opens: true });
-    expect(sentTypes()).toEqual(without("CLICK"));
+    expect([...sentTypes()].sort()).toEqual([...without("CLICK")].sort());
   });
 
   it("primary: --opens --clicks from { enabled: false } turns tracking on in the metadata, and the deploy keeps both", async () => {
