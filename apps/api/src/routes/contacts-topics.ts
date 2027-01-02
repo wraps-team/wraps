@@ -12,7 +12,6 @@ import {
   insertContactTopics,
   listContactTopics,
   lockContactEmailStatus,
-  ownScope,
   resolveTopicSlugs,
   updateContactTopics,
 } from "@wraps/db";
@@ -20,8 +19,10 @@ import { sendTopicConfirmationEmail } from "@wraps/email";
 import { t } from "elysia";
 
 import { log } from "../lib/logger";
+import { notInScope, requestScope } from "../lib/request-scope";
 import { requirePermission } from "../lib/require-permission";
 import { createAuthenticatedRoutes, getAuth } from "../middleware/auth";
+import { tenantParam } from "../middleware/tenant-param";
 import {
   checkSegmentEntry,
   checkSegmentExit,
@@ -36,6 +37,7 @@ const errorResponse = t.Object({
 });
 
 export const contactsTopicsRoutes = createAuthenticatedRoutes("/v1/contacts")
+  .use(tenantParam)
   // Replace topic subscriptions
   .put(
     "/:id/topics",
@@ -44,17 +46,20 @@ export const contactsTopicsRoutes = createAuthenticatedRoutes("/v1/contacts")
       if (!gate.ok) {
         return gate.body;
       }
+      const requested = await requestScope(ctx);
+      if (!requested.ok) {
+        return requested.body;
+      }
+      const { scope } = requested;
       const { params, body } = ctx;
       const authContext = getAuth(ctx);
-
-      const scope = ownScope(authContext.organizationId);
 
       // Check contact exists
       const existing = await findContactById(params.id, scope);
 
       if (!existing) {
         ctx.set.status = 404;
-        return { error: "Contact not found" };
+        return { error: notInScope(requested, "Contact not found") };
       }
 
       // Membership before the write, so segment triggers fire on transitions
@@ -203,7 +208,7 @@ export const contactsTopicsRoutes = createAuthenticatedRoutes("/v1/contacts")
 
       if (!decided) {
         ctx.set.status = 404;
-        return { error: "Contact not found" };
+        return { error: notInScope(requested, "Contact not found") };
       }
       const pendingTopics = decided.pending;
 

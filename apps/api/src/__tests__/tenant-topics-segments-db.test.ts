@@ -10,7 +10,6 @@
  *
  * File suffix `-db.test.ts` = real Neon test branch (no `@wraps/db` mocks).
  */
-import { createHash, randomBytes } from "node:crypto";
 import { DynamoDBClient } from "@aws-sdk/client-dynamodb";
 import { resetRolloutCacheForTests } from "@wraps/auth/rollout";
 import {
@@ -24,15 +23,12 @@ import {
   type FilterCondition,
   hashContactValue,
   holdLiveTenant,
-  lockTenantByName,
   segment,
-  softDeleteTenant,
   subscription,
   tenant,
   topic,
 } from "@wraps/db";
-import { inArray, sql } from "drizzle-orm";
-import { Client } from "pg";
+import { inArray } from "drizzle-orm";
 import {
   afterAll,
   beforeAll,
@@ -46,7 +42,23 @@ import {
   cleanupBaseOrg,
   seedBaseOrg,
 } from "../(ee)/__tests__/fixtures/real-db";
-import { FULL_ACCESS_PERMISSIONS } from "../services/api-keys";
+import {
+  BODY_REFUSALS,
+  badRequest,
+  type Call,
+  changedIds,
+  DELETED_MEANWHILE,
+  FORBIDDEN,
+  HINT,
+  insertKey,
+  join,
+  OUTSIDE_THE_ROLLOUT,
+  queryRefusals,
+  request,
+  TENANT_IN_BODY,
+  tenantQuery,
+  whileTenantIsDeleted,
+} from "./fixtures/tenant-requests";
 
 // index.ts starts a local server unless it thinks it runs on Lambda.
 vi.stubEnv("AWS_LAMBDA_FUNCTION_NAME", "tenant-topics-segments-db-test");
@@ -109,22 +121,6 @@ let orgIds: string[] = [];
 let key = "";
 let outsideKey = "";
 let noAccessKey = "";
-
-async function insertKey(
-  organizationId: string,
-  permissions: readonly string[] = FULL_ACCESS_PERMISSIONS
-): Promise<string> {
-  const secret = `wraps_live_${randomBytes(20).toString("hex")}`;
-  await db.insert(apiKey).values({
-    organizationId,
-    name: PREFIX,
-    keyHash: createHash("sha256").update(secret).digest("hex"),
-    prefix: secret.slice(0, 14),
-    permissions: [...permissions],
-    createdBy: ids.user,
-  });
-  return secret;
-}
 
 async function clear() {
   await db.delete(batchSend).where(inArray(batchSend.organizationId, orgIds));
@@ -195,9 +191,10 @@ beforeAll(async () => {
     .update(subscription)
     .set({ plan: "pro" })
     .where(inArray(subscription.referenceId, orgIds));
-  key = await insertKey(ids.org);
-  outsideKey = await insertKey(ids.otherOrg);
-  noAccessKey = await insertKey(ids.org, ["campaigns:read"]);
+  const inOrg = { organizationId: ids.org, createdBy: ids.user, name: PREFIX };
+  key = await insertKey(inOrg);
+  outsideKey = await insertKey({ ...inOrg, organizationId: ids.otherOrg });
+  noAccessKey = await insertKey(inOrg, ["campaigns:read"]);
   vi.stubEnv("WRAPS_ROLLOUT_TENANTS_ORGS", ids.org);
   resetRolloutCacheForTests();
 }, 120_000);
@@ -216,32 +213,7 @@ beforeEach(async () => {
   await seed();
 }, 60_000);
 
-type Call = {
-  method: string;
-  path: string;
-  query?: string;
-  body?: Record<string, unknown>;
-};
-
-async function send({ method, path, query, body }: Call, bearer = key) {
-  const res = await app.handle(
-    new Request(`http://localhost${path}${query ? `?${query}` : ""}`, {
-      method,
-      headers: {
-        authorization: `Bearer ${bearer}`,
-        ...(body ? { "content-type": "application/json" } : {}),
-      },
-      body: body && JSON.stringify(body),
-    })
-  );
-  const text = await res.text();
-  // biome-ignore lint/suspicious/noExplicitAny: test reads of JSON bodies
-  return { status: res.status, body: (text ? JSON.parse(text) : null) as any };
-}
-
-const tenantQuery = (name: string | null) => (name ? `tenant=${name}` : "");
-const join = (...queries: (string | undefined)[]) =>
-  queries.filter(Boolean).join("&");
+const send = (call: Call, bearer = key) => request(app, call, bearer);
 /** `call` for one owner's list. */
 const sendFor = (owner: Pick<Owner, "name">, call: Call) =>
   send({ ...call, query: join(call.query, tenantQuery(owner.name)) });
@@ -258,14 +230,6 @@ async function stored() {
     .where(inArray(segment.organizationId, orgIds));
   return new Map<string, Record<string, unknown>>(
     [...topics, ...segments].map((row) => [row.id, row])
-  );
-}
-
-type Rows = Awaited<ReturnType<typeof stored>>;
-/** The rows that are not in `before`, or are different there, or are gone. */
-function changedIds(before: Rows, after: Rows): string[] {
-  return [...new Set([...before.keys(), ...after.keys()])].filter(
-    (id) => JSON.stringify(before.get(id)) !== JSON.stringify(after.get(id))
   );
 }
 
@@ -431,12 +395,6 @@ const routeFor = (name: string, owner: Owner): RouteCase => {
 const ID_ROUTES = ROUTE_NAMES.filter((name) => name.includes("/:id"));
 const BODY_ROUTES = ROUTE_NAMES.filter((name) => !name.startsWith("GET"));
 
-const HINT = ' If it belongs to a tenant, pass "tenant".';
-const badRequest = (error: string) => ({
-  status: 400,
-  body: { error, code: "BAD_REQUEST" },
-});
-
 describe("each route works on one list", () => {
   it.each(
     ROUTE_NAMES.flatMap((name) => [
@@ -511,37 +469,13 @@ describe("deleting a segment that a tenant's broadcast targets", () => {
 });
 
 describe("a tenant that can't be used is refused, never ignored", () => {
-  const ONE_NAME = badRequest(
-    '"tenant" must be one tenant\'s name: 1 to 64 letters, digits, hyphens or underscores.'
-  );
-  const unknown = (name: string) => ({
-    status: 404,
-    body: {
-      error: `Tenant "${name}" not found. Register it with POST /v1/tenants.`,
-      code: "NOT_FOUND",
-    },
-  });
-  const OUTSIDE = badRequest(
-    "Tenants aren't enabled for this organization, so \"tenant\" can't be used."
-  );
-
   it.each(ROUTE_NAMES)("%s, in the query string", async (name) => {
     const before = await stored();
     const own = routeFor(name, OWN);
-    for (const [query, answer] of [
-      ["tenant=nobody", unknown("nobody")],
-      [`tenant=${DELETED}`, unknown(DELETED)],
-      ["tenant=tenant-c", unknown("tenant-c")],
-      ["tenant=tenant-a&tenant=tenant-a", ONE_NAME],
-      ["tenant=tenant-a&tenant=tenant-b", ONE_NAME],
-      ["tenant=", ONE_NAME],
-      ["tenant", ONE_NAME],
-      ["tenant=not%20a%20name", ONE_NAME],
-      ["Tenant=tenant-a", ONE_NAME],
-      ["tenant[]=tenant-a", ONE_NAME],
-      ["%74enant=nobody", unknown("nobody")],
-      [`tenant=${"a".repeat(65)}`, ONE_NAME],
-    ] as const) {
+    for (const [query, answer] of queryRefusals({
+      deleted: DELETED,
+      elsewhere: "tenant-c",
+    })) {
       expect(await send({ ...own, query: join(own.query, query) })).toEqual(
         answer
       );
@@ -552,7 +486,7 @@ describe("a tenant that can't be used is refused, never ignored", () => {
         { ...theirs, query: join(theirs.query, "tenant=tenant-a") },
         outsideKey
       )
-    ).toEqual(OUTSIDE);
+    ).toEqual(OUTSIDE_THE_ROLLOUT);
     expect(changedIds(before, await stored())).toEqual([]);
   });
 
@@ -560,21 +494,13 @@ describe("a tenant that can't be used is refused, never ignored", () => {
     const before = await stored();
     const own = routeFor(name, OWN);
     const inBody = { ...own, body: { ...own.body, tenant: "tenant-a" } };
-    const refused = badRequest(
-      'Pass "tenant" in the query string, not in the body.'
-    );
-    expect(await send(inBody)).toEqual(refused);
-    expect(await sendFor(A, inBody)).toEqual(refused);
-    for (const other of [
-      { tenant: null },
-      { Tenant: "tenant-a" },
-      { "tenant[]": "tenant-a" },
-    ]) {
-      expect(await send({ ...own, body: { ...own.body, ...other } })).toEqual(
-        refused
+    expect(await sendFor(A, inBody)).toEqual(TENANT_IN_BODY);
+    for (const field of BODY_REFUSALS) {
+      expect(await send({ ...own, body: { ...own.body, ...field } })).toEqual(
+        TENANT_IN_BODY
       );
     }
-    expect(await send(inBody, outsideKey)).toEqual(OUTSIDE);
+    expect(await send(inBody, outsideKey)).toEqual(OUTSIDE_THE_ROLLOUT);
     expect(changedIds(before, await stored())).toEqual([]);
   });
 });
@@ -589,13 +515,7 @@ describe("a caller without the permission", () => {
           { ...own, query: join(own.query, tenantQuery(tenantName)) },
           noAccessKey
         );
-        expect(res).toEqual({
-          status: 403,
-          body: {
-            error: "You don't have permission to perform this action",
-            code: "FORBIDDEN",
-          },
-        });
+        expect(res).toEqual(FORBIDDEN);
       }
     }
   );
@@ -662,57 +582,11 @@ describe("a tenant that is deleted while a row is being added", () => {
     "%s waits for the delete, then is a 404",
     async (name) => {
       const before = await stored();
-      const watcher = new Client({
-        connectionString: process.env.DATABASE_URL,
-      });
-      await watcher.connect();
-      let release = () => {};
-      const released = new Promise<void>((resolve) => {
-        release = resolve;
-      });
-      let started = (_pid: number) => {};
-      const holding = new Promise<number>((resolve) => {
-        started = resolve;
-      });
-      const deleting = db.transaction(async (tx) => {
-        const locked = await lockTenantByName(ids.org, "tenant-a", tx);
-        if (!locked) throw new Error("no tenant to delete");
-        await softDeleteTenant(ids.org, locked.id, tx);
-        const { rows } = await tx.execute<{ pid: number }>(
-          sql`select pg_backend_pid() as pid`
-        );
-        started(rows[0]?.pid ?? 0);
-        await released;
-      });
-      try {
-        const pid = await Promise.race([holding, deleting.then(() => 0)]);
-        let answered = false;
-        const creating = sendFor(A, routeFor(name, A)).finally(() => {
-          answered = true;
-        });
-        let waiting = 0;
-        const deadline = Date.now() + 20_000;
-        while (waiting === 0 && !answered && Date.now() < deadline) {
-          const { rows } = await watcher.query<{ n: number }>(
-            "SELECT count(*)::int AS n FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid))",
-            [pid]
-          );
-          waiting = rows[0]?.n ?? 0;
-        }
-        release();
-        await deleting;
-        expect({ waiting, ...(await creating) }).toEqual({
-          waiting: 1,
-          status: 404,
-          body: {
-            error: "The tenant was deleted while this request was running.",
-            code: "NOT_FOUND",
-          },
-        });
-      } finally {
-        release();
-        await watcher.end();
-      }
+      expect(
+        await whileTenantIsDeleted(ids.org, "tenant-a", () =>
+          sendFor(A, routeFor(name, A))
+        )
+      ).toEqual(DELETED_MEANWHILE);
       expect(changedIds(before, await stored())).toEqual([]);
       expect(
         await db.$count(auditLog, eq(auditLog.organizationId, ids.org))

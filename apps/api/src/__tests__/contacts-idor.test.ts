@@ -62,6 +62,8 @@ vi.mock("@wraps/db", async () => ({
   CONTACT_UPDATED_FIELDS: (
     await vi.importActual<typeof import("@wraps/db")>("@wraps/db")
   ).CONTACT_UPDATED_FIELDS,
+  db: { transaction: (run: (tx: unknown) => unknown) => run({}) },
+  holdLiveTenant: async () => true,
   listContacts: mockListContacts,
   findContact: mockFindContact,
   findContactByEmailHash: mockFindContactByEmailHash,
