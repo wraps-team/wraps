@@ -730,8 +730,8 @@ export async function findContactById(
 /**
  * All tenants: finds the contact whatever tenant it belongs to, and returns
  * that tenant, so the caller can build the scope for every later query. Only
- * for a contact id from a signed token or a row already loaded, never for an
- * id from an authenticated request.
+ * for a contact id from a signed token, from a row already loaded, or from a
+ * scoped lookup in the same request, never for an id a request names.
  */
 export async function findContactWithTenant(
   contactId: string,
