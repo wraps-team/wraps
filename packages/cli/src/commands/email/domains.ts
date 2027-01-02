@@ -2,6 +2,7 @@ import { Resolver } from "node:dns/promises";
 import {
   CreateConfigurationSetCommand,
   CreateConfigurationSetEventDestinationCommand,
+  GetConfigurationSetEventDestinationsCommand,
   GetEmailIdentityCommand,
   SESv2Client,
 } from "@aws-sdk/client-sesv2";
@@ -658,6 +659,74 @@ export async function verifyDomain(options: EmailVerifyOptions): Promise<void> {
 }
 
 /**
+ * Read which of OPEN and CLICK an existing event destination is subscribed to.
+ * Returns undefined when it can't be read or isn't there: then nothing is
+ * known, and nothing is saved.
+ */
+async function readExistingTracking(
+  sesClient: SESv2Client,
+  configSetName: string
+): Promise<{ opens: boolean; clicks: boolean } | undefined> {
+  try {
+    const response = await sesClient.send(
+      new GetConfigurationSetEventDestinationsCommand({
+        ConfigurationSetName: configSetName,
+      })
+    );
+    const destination = response.EventDestinations?.find(
+      (d) => d.Name === DOMAIN_EVENT_DESTINATION_NAME
+    );
+    if (!destination) {
+      return;
+    }
+    const types: string[] = destination.MatchingEventTypes ?? [];
+    const enabled = destination.Enabled !== false;
+    return {
+      opens: enabled && types.includes("OPEN"),
+      clicks: enabled && types.includes("CLICK"),
+    };
+  } catch {
+    return;
+  }
+}
+
+/**
+ * One line on whether opens and clicks are tracked for a domain just added,
+ * naming the `domains config` command that changes it (or, for an existing
+ * destination that differs from the purpose, the one that applies the purpose).
+ */
+function describeTracking(
+  domain: string,
+  actual: { opens: boolean; clicks: boolean } | undefined,
+  chosen: { opens: boolean; clicks: boolean }
+): string {
+  const base = `wraps email domains config --domain ${domain}`;
+  const flagsFor = (t: { opens: boolean; clicks: boolean }) =>
+    `${t.opens ? "--opens" : "--no-opens"} ${t.clicks ? "--clicks" : "--no-clicks"}`;
+  const apply = (t: { opens: boolean; clicks: boolean }) =>
+    pc.cyan(`${base} ${flagsFor(t)}`);
+
+  if (!actual) {
+    return `Opens and clicks for ${domain}: unknown. Its event destination already exists and could not be read, so Wraps saved no tracking setting. Set it with ${apply(chosen)}`;
+  }
+  const state =
+    actual.opens && actual.clicks
+      ? "Opens and clicks are tracked"
+      : actual.opens || actual.clicks
+        ? actual.opens
+          ? "Opens are tracked and clicks are not"
+          : "Clicks are tracked and opens are not"
+        : "Opens and clicks are not tracked";
+  const differs =
+    actual.opens !== chosen.opens || actual.clicks !== chosen.clicks;
+  if (differs) {
+    return `${state} for ${domain}. Its event destination already existed and was left as it is. To apply what you chose, run ${apply(chosen)}`;
+  }
+  const opposite = { opens: !actual.opens, clicks: !actual.clicks };
+  return `${state} for ${domain}. Change it with ${apply(opposite)}`;
+}
+
+/**
  * Add a domain to SES for email sending.
  *
  * Enhanced flow:
@@ -790,7 +859,9 @@ export async function addDomain(options: {
 
     // 4. Create per-domain config set + event destination, then create/associate the SES identity
     const configSetName = domainToConfigSetName(domain);
-    const trackingConfig = {
+    // What the purpose asks for. It is applied to a new event destination; an
+    // existing one is left as it is and read back below.
+    const chosenTracking = {
       opens: purpose === "marketing" || purpose === "notifications",
       clicks: purpose === "marketing" || purpose === "notifications",
     };
@@ -798,11 +869,12 @@ export async function addDomain(options: {
     // pixel and rewrites links only while subscribed to OPEN and CLICK.
     const matchingEventTypes = eventTypesForTracking(
       DOMAIN_CONFIG_SET_EVENT_TYPES,
-      trackingConfig
+      chosenTracking
     );
 
     const eventBusArn = `arn:aws:events:${region}:${identity.accountId}:event-bus/default`;
 
+    let destinationAlreadyExisted = false;
     await progress.execute("Creating tracking configuration", async () => {
       try {
         await sesClient.send(
@@ -830,8 +902,17 @@ export async function addDomain(options: {
       } catch (err) {
         if ((err as { name?: string }).name !== "AlreadyExistsException")
           throw err;
+        destinationAlreadyExisted = true;
       }
     });
+
+    // An existing destination is left as it is, so what it has is what the
+    // domain tracks. Read it, so what is saved and printed is true.
+    let trackingConfig: { opens: boolean; clicks: boolean } | undefined =
+      chosenTracking;
+    if (destinationAlreadyExisted) {
+      trackingConfig = await readExistingTracking(sesClient, configSetName);
+    }
 
     if (domainAlreadyExists) {
       const { PutEmailIdentityConfigurationSetAttributesCommand } =
@@ -1178,6 +1259,7 @@ export async function addDomain(options: {
         mailFromDomain,
         purpose,
         dnsAutoCreated,
+        trackingConfig: trackingConfig ?? null,
         trackingDomain,
         trackingDomainApplied: !!trackingDomainAppliedAt,
         trackingHttps: trackingHttpsResult?.trackingHttps.status ?? null,
@@ -1185,11 +1267,7 @@ export async function addDomain(options: {
       return;
     }
 
-    clack.log.info(
-      trackingConfig.opens && trackingConfig.clicks
-        ? `Opens and clicks are tracked for ${domain}. Turn that off with ${pc.cyan(`wraps email domains config --domain ${domain} --no-opens --no-clicks`)}`
-        : `Opens and clicks are not tracked for ${domain}. Turn that on with ${pc.cyan(`wraps email domains config --domain ${domain} --opens --clicks`)}`
-    );
+    clack.log.info(describeTracking(domain, trackingConfig, chosenTracking));
 
     clack.outro(pc.green(`✓ Domain ${domain} added successfully!`));
 
