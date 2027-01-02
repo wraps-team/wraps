@@ -1,4 +1,16 @@
-import { and, desc, eq, gte, inArray, isNotNull, lte, sql } from "drizzle-orm";
+import {
+  and,
+  desc,
+  eq,
+  gte,
+  inArray,
+  isNotNull,
+  isNull,
+  lte,
+  ne,
+  or,
+  sql,
+} from "drizzle-orm";
 import { db } from "../index";
 import { auditLog } from "../schema/app";
 import { batchSend } from "../schema/batch";
@@ -80,8 +92,10 @@ export type ChangeMarkerRowQuery = {
  * `truncated`, and its rows are cut to MAX_SOURCE_ROWS.
  *
  * All tenants: the markers explain charts that count all the organization's
- * mail, tenants' broadcasts and workflows included. A chart for one tenant
- * will need a scope here.
+ * mail, tenants' broadcasts and workflows included. Imports are the exception:
+ * their marker links to the contact page, which shows only the organization's
+ * own list, so a tenant's import has none. A chart for one tenant will need a
+ * scope here.
  */
 export async function listChangeMarkerRows(
   query: ChangeMarkerRowQuery,
@@ -143,6 +157,10 @@ export async function listChangeMarkerRows(
         and(
           eq(auditLog.organizationId, organizationId),
           inArray(auditLog.action, [...MARKER_AUDIT_ACTIONS]),
+          or(
+            ne(auditLog.action, "contact.imported"),
+            isNull(sql`${auditLog.metadata} ->> 'tenant'`)
+          ),
           gte(auditLog.createdAt, auditLower),
           lte(auditLog.createdAt, endTime)
         )
