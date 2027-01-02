@@ -88,6 +88,12 @@ export {
   getSMTPEndpoint,
   type SMTPConnectionDetails,
 } from "./smtp.js";
+// Open/click tracking choice applied to SES event types
+export {
+  dropUntrackedEventTypes,
+  eventTypesForTracking,
+  type TrackingChoice,
+} from "./tracking-event-types.js";
 // Types
 export type {
   ArchiveRetention,
