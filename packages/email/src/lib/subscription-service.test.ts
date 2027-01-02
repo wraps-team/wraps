@@ -67,6 +67,7 @@ type MockTable = {
 
 const mockState = vi.hoisted(() => {
   const state = {
+    contact: { tenantId: null } as { tenantId: string | null } | null,
     organization: { name: "Wraps" } as { name: string } | null,
     account: {
       id: "acct_123",
@@ -194,6 +195,7 @@ vi.mock("@wraps/db", () => {
       select: vi.fn(() => createSelectQuery()),
     },
     eq: mockState.eq,
+    findContactWithTenant: async () => mockState.state.contact,
     organization: organizationTable,
     template: templateTable,
     topicSettings: topicSettingsTable,
@@ -265,6 +267,7 @@ const createParams = () => ({
 });
 
 beforeEach(() => {
+  mockState.state.contact = { tenantId: null };
   mockState.state.organization = { name: "Wraps" };
   mockState.state.account = {
     id: "acct_123",
@@ -370,6 +373,30 @@ describe("determineSubscriptionStatus", () => {
 });
 
 describe("sendTopicConfirmationEmail", () => {
+  it.each([
+    ["contact belongs to a tenant", { tenantId: "tenant_123" }],
+    ["contact not found", null],
+  ])("sends nothing and returns false: %s", async (reason, contact) => {
+    mockState.state.contact = contact;
+    mockState.state.settings = { confirmationFromEmail: "updates@wraps.dev" };
+    const info = vi.spyOn(console, "info");
+
+    expect(await sendTopicConfirmationEmail(createParams())).toBe(false);
+
+    expect(mockState.stsSend).not.toHaveBeenCalled();
+    expect(mockState.wrapsEmailSend).not.toHaveBeenCalled();
+    expect(info.mock.calls).toEqual([
+      [
+        JSON.stringify({
+          msg: "confirmation email skipped",
+          reason,
+          contactId: "contact_123",
+        }),
+      ],
+    ]);
+    info.mockRestore();
+  });
+
   it("scopes custom confirmation templates to the organization and substitutes variables", async () => {
     mockState.state.settings = {
       organizationId: "org_123",

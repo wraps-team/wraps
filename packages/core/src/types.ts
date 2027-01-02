@@ -69,11 +69,22 @@ export type OIDCConfig = {
  * Open/click tracking configuration
  */
 export type TrackingConfig = {
-  /** Enable tracking (creates SES configuration set) @default true */
+  /**
+   * Enable tracking (creates SES configuration set). `false` leaves OPEN and
+   * CLICK out of the SES event destination, so SES adds no open pixel and
+   * rewrites no links.
+   * @default true
+   */
   enabled?: boolean;
-  /** Track email opens @default true */
+  /**
+   * Track email opens. `false` leaves OPEN out of the SES event destination.
+   * @default true
+   */
   opens?: boolean;
-  /** Track link clicks @default true */
+  /**
+   * Track link clicks. `false` leaves CLICK out of the SES event destination.
+   * @default true
+   */
   clicks?: boolean;
   /**
    * Custom redirect domain for tracking links (e.g., "track.example.com").
@@ -101,7 +112,12 @@ export type TrackingConfig = {
  * Event tracking and history storage configuration
  */
 export type EventsConfig = {
-  /** Event types to track @default ["SEND", "DELIVERY", "BOUNCE", "COMPLAINT", "OPEN", "CLICK"] */
+  /**
+   * Event types to track. OPEN and CLICK are left out while `tracking.opens`
+   * or `tracking.clicks` is `false`, and it is an error for that to leave no
+   * type at all.
+   * @default ["SEND", "DELIVERY", "BOUNCE", "COMPLAINT", "OPEN", "CLICK"]
+   */
   types?: SESEventType[];
   /** Store events in DynamoDB for history queries @default true */
   storeHistory?: boolean;

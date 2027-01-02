@@ -1,3 +1,4 @@
+import * as pulumi from "@pulumi/pulumi";
 import {
   type ArchiveRetention,
   type AutoValidationConfig,
@@ -24,6 +25,15 @@ export function applyDefaults(args: WrapsEmailArgs): ResolvedConfig {
     | { providerUrl: string; audience: string; subjectPattern: string }
     | undefined;
   const domain = args.domain as string | undefined;
+  // `tracking.opens` and `tracking.clicks` decide what the SES event
+  // destination subscribes to at deploy time, so they must be plain values. An
+  // Output can't be read here and counts as "on". Warn rather than throw: a
+  // program that worked before keeps working.
+  if (pulumi.Output.isInstance(args.tracking)) {
+    pulumi.log.warn(
+      "tracking was given as a Pulumi Output. opens and clicks can't be read from an Output, so they count as on and OPEN and CLICK stay in the SES event destination. Pass tracking as a plain value to turn them off."
+    );
+  }
   const tracking = args.tracking as
     | {
         enabled?: boolean;

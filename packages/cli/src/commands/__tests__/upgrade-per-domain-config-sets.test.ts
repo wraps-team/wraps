@@ -436,6 +436,65 @@ describe("upgrade per-domain-config-sets migration", () => {
       ).toContain("event-bus/default");
     });
 
+    async function destTypesFor(trackingConfig?: {
+      opens: boolean;
+      clicks: boolean;
+    }): Promise<string[]> {
+      await setupPulumiMock();
+      vi.mocked(metadataUtils.loadConnectionMetadata).mockResolvedValue(
+        baseMetadata({
+          emailConfig: {
+            additionalDomains: [
+              {
+                domain: "app.example.com",
+                addedAt: "2024-01-01T00:00:00.000Z",
+                ...(trackingConfig ? { trackingConfig } : {}),
+              },
+            ],
+          },
+        }) as any
+      );
+      vi.mocked(clack.select).mockResolvedValueOnce(
+        "per-domain-config-sets" as never
+      );
+      vi.mocked(clack.confirm).mockResolvedValue(true as never);
+      await upgrade({ yes: true });
+      const destCalls = mockSesClientSend.mock.calls.filter(
+        (call: any[]) =>
+          call[0] instanceof CreateConfigurationSetEventDestinationCommand
+      );
+      expect(destCalls).toHaveLength(1);
+      return destCalls[0][0].input.EventDestination.MatchingEventTypes;
+    }
+
+    it("leaves OPEN and CLICK out for a domain whose saved choice is off", async () => {
+      const types = await destTypesFor({ opens: false, clicks: false });
+      expect(types).not.toContain("OPEN");
+      expect(types).not.toContain("CLICK");
+      expect(types).toHaveLength(8);
+    });
+
+    it("leaves out only the one that is off", async () => {
+      const types = await destTypesFor({ opens: true, clicks: false });
+      expect(types).toContain("OPEN");
+      expect(types).not.toContain("CLICK");
+    });
+
+    it("keeps all ten, in order, for a domain with no saved choice", async () => {
+      expect(await destTypesFor()).toEqual([
+        "SEND",
+        "DELIVERY",
+        "OPEN",
+        "CLICK",
+        "BOUNCE",
+        "COMPLAINT",
+        "REJECT",
+        "RENDERING_FAILURE",
+        "DELIVERY_DELAY",
+        "SUBSCRIPTION",
+      ]);
+    });
+
     it("should call PutEmailIdentityConfigurationSetAttributesCommand to reassign identity", async () => {
       await setupPulumiMock();
 

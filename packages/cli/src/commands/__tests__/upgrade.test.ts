@@ -553,6 +553,52 @@ describe("upgrade command", () => {
       );
     });
 
+    it("says that opens and clicks will be tracked when a tracking domain turns tracking on", async () => {
+      await setupPulumiMock();
+      vi.mocked(metadata.loadConnectionMetadata).mockResolvedValue({
+        accountId: "123456789012",
+        region: "us-east-1",
+        provider: "vercel",
+        timestamp: new Date().toISOString(),
+        services: {
+          email: {
+            config: createStarterConfig({ tracking: { enabled: false } }),
+            preset: "starter",
+          },
+        },
+      } as any);
+      vi.mocked(prompts.select).mockResolvedValueOnce(
+        "tracking-domain" as never
+      );
+      vi.mocked(prompts.text).mockResolvedValue("track.example.com" as never);
+      vi.mocked(prompts.confirm).mockResolvedValue(true as never);
+
+      await upgrade({});
+
+      const lines = vi
+        .mocked(prompts.log.info)
+        .mock.calls.map((c) => String(c[0]));
+      expect(
+        lines.some((l) => /opens and clicks will be tracked/i.test(l))
+      ).toBe(true);
+    });
+
+    it("does not say so when opens and clicks were already on", async () => {
+      await setupPulumiMock();
+      vi.mocked(prompts.select).mockResolvedValueOnce(
+        "tracking-domain" as never
+      );
+      vi.mocked(prompts.text).mockResolvedValue("track.example.com" as never);
+      vi.mocked(prompts.confirm).mockResolvedValue(true as never);
+
+      await upgrade({});
+
+      const lines = vi
+        .mocked(prompts.log.info)
+        .mock.calls.map((c) => String(c[0]));
+      expect(lines.some((l) => /will be tracked/i.test(l))).toBe(false);
+    });
+
     it("should validate tracking domain format", async () => {
       await setupPulumiMock();
       vi.mocked(prompts.select).mockResolvedValueOnce(
@@ -675,6 +721,218 @@ describe("upgrade command", () => {
   });
 
   describe("Event Type Customization Tests", () => {
+    async function loadWithTrackingOff(tracking: Record<string, unknown>) {
+      vi.mocked(metadata.loadConnectionMetadata).mockResolvedValue({
+        accountId: "123456789012",
+        region: "us-east-1",
+        provider: "vercel",
+        timestamp: new Date().toISOString(),
+        services: {
+          email: {
+            config: createStarterConfig({
+              tracking,
+              eventTracking: {
+                enabled: true,
+                eventBridge: true,
+                events: [
+                  "SEND",
+                  "DELIVERY",
+                  "OPEN",
+                  "CLICK",
+                  "BOUNCE",
+                  "COMPLAINT",
+                  "REJECT",
+                  "RENDERING_FAILURE",
+                  "DELIVERY_DELAY",
+                  "SUBSCRIPTION",
+                ],
+                dynamoDBHistory: true,
+                archiveRetention: "90days",
+              },
+            }),
+            preset: "starter",
+          },
+        },
+      } as any);
+    }
+
+    it("picking OPEN while tracking was off turns it on, in the metadata and in the list", async () => {
+      await setupPulumiMock();
+      await loadWithTrackingOff({ enabled: true, opens: false, clicks: false });
+      vi.mocked(prompts.select).mockResolvedValueOnce("events" as never);
+      vi.mocked(prompts.multiselect).mockResolvedValue([
+        "SEND",
+        "OPEN",
+      ] as never);
+      vi.mocked(prompts.confirm).mockResolvedValue(true as never);
+
+      await upgrade({});
+
+      const call = vi.mocked(deployEmailStack).mock.calls.at(-1)![0] as any;
+      expect(call.emailConfig.tracking.opens).toBe(true);
+      expect(call.emailConfig.tracking.clicks).toBe(false);
+      const { resolveMatchingEventTypes } = await import(
+        "../../infrastructure/resources/ses.js"
+      );
+      const list = resolveMatchingEventTypes(
+        call.emailConfig.eventTracking.events,
+        call.emailConfig.tracking
+      );
+      expect(list).toContain("OPEN");
+      expect(list).not.toContain("CLICK");
+    });
+
+    it("not picking OPEN or CLICK turns them off in the metadata", async () => {
+      await setupPulumiMock();
+      vi.mocked(prompts.select).mockResolvedValueOnce("events" as never);
+      vi.mocked(prompts.multiselect).mockResolvedValue(["SEND"] as never);
+      vi.mocked(prompts.confirm).mockResolvedValue(true as never);
+
+      await upgrade({});
+
+      const call = vi.mocked(deployEmailStack).mock.calls.at(-1)![0] as any;
+      expect(call.emailConfig.tracking.opens).toBe(false);
+      expect(call.emailConfig.tracking.clicks).toBe(false);
+    });
+
+    async function upgradeToProductionWith(
+      tracking: Record<string, unknown>,
+      options: Record<string, unknown> = {}
+    ) {
+      await setupPulumiMock();
+      await loadWithTrackingOff(tracking);
+      vi.mocked(prompts.select).mockResolvedValueOnce("preset" as never);
+      if (!options.preset) {
+        vi.mocked(prompts.select).mockResolvedValueOnce("production" as never);
+      }
+      vi.mocked(prompts.confirm).mockResolvedValue(true as never);
+      await upgrade(options);
+      const deployed = vi.mocked(deployEmailStack).mock.calls.at(-1)![0] as any;
+      const saved = vi
+        .mocked(metadata.saveConnectionMetadata)
+        .mock.calls.at(-1)![0] as any;
+      const { resolveMatchingEventTypes } = await import(
+        "../../infrastructure/resources/ses.js"
+      );
+      return {
+        deployedTracking: deployed.emailConfig.tracking,
+        savedTracking: saved.services.email.config.tracking,
+        list: resolveMatchingEventTypes(
+          deployed.emailConfig.eventTracking.events,
+          deployed.emailConfig.tracking
+        ),
+      };
+    }
+
+    it("a preset upgrade keeps saved opens and clicks off", async () => {
+      const r = await upgradeToProductionWith({
+        enabled: true,
+        opens: false,
+        clicks: false,
+      });
+      expect(r.deployedTracking).toMatchObject({ opens: false, clicks: false });
+      expect(r.savedTracking).toMatchObject({ opens: false, clicks: false });
+      expect(r.list).not.toContain("OPEN");
+      expect(r.list).not.toContain("CLICK");
+    });
+
+    it("a preset upgrade keeps tracking disabled", async () => {
+      const r = await upgradeToProductionWith({ enabled: false });
+      expect(r.deployedTracking.enabled).toBe(false);
+      expect(r.savedTracking.enabled).toBe(false);
+      expect(r.list).not.toContain("OPEN");
+      expect(r.list).not.toContain("CLICK");
+    });
+
+    it("a preset upgrade with --preset keeps saved opens and clicks off", async () => {
+      const r = await upgradeToProductionWith(
+        { enabled: true, opens: false, clicks: false },
+        { preset: "production" }
+      );
+      expect(r.savedTracking).toMatchObject({ opens: false, clicks: false });
+      expect(r.list).not.toContain("OPEN");
+      expect(r.list).not.toContain("CLICK");
+    });
+
+    it("a preset upgrade keeps only the one that was off", async () => {
+      const r = await upgradeToProductionWith({
+        enabled: true,
+        opens: true,
+        clicks: false,
+      });
+      expect(r.list).toContain("OPEN");
+      expect(r.list).not.toContain("CLICK");
+    });
+
+    it("a preset upgrade with no saved choice still gets the preset's tracking", async () => {
+      await setupPulumiMock();
+      vi.mocked(prompts.select)
+        .mockResolvedValueOnce("preset" as never)
+        .mockResolvedValueOnce("production" as never);
+      vi.mocked(prompts.confirm).mockResolvedValue(true as never);
+      await upgrade({});
+      const deployed = vi.mocked(deployEmailStack).mock.calls.at(-1)![0] as any;
+      expect(deployed.emailConfig.tracking).toMatchObject({
+        enabled: true,
+        opens: true,
+        clicks: true,
+      });
+    });
+
+    it("does not list Open & Click Tracking as on when both are off", async () => {
+      await setupPulumiMock();
+      await loadWithTrackingOff({ enabled: true, opens: false, clicks: false });
+      const log = vi.spyOn(console, "log").mockImplementation(() => {});
+      vi.mocked(prompts.select).mockResolvedValueOnce("events" as never);
+      vi.mocked(prompts.multiselect).mockResolvedValue(["SEND"] as never);
+      vi.mocked(prompts.confirm).mockResolvedValue(true as never);
+      try {
+        await upgrade({});
+        const first = log.mock.calls.map((c) => String(c[0]));
+        expect(first.some((l) => l.includes("Open & Click Tracking"))).toBe(
+          false
+        );
+      } finally {
+        log.mockRestore();
+      }
+    });
+
+    it("lists Open & Click Tracking when both are on", async () => {
+      await setupPulumiMock();
+      const log = vi.spyOn(console, "log").mockImplementation(() => {});
+      vi.mocked(prompts.select).mockResolvedValueOnce("events" as never);
+      vi.mocked(prompts.multiselect).mockResolvedValue([
+        "SEND",
+        "OPEN",
+        "CLICK",
+      ] as never);
+      vi.mocked(prompts.confirm).mockResolvedValue(true as never);
+      try {
+        await upgrade({});
+        const first = log.mock.calls.map((c) => String(c[0]));
+        expect(first.some((l) => l.includes("Open & Click Tracking"))).toBe(
+          true
+        );
+      } finally {
+        log.mockRestore();
+      }
+    });
+
+    it("shows OPEN and CLICK as unpicked when tracking is off", async () => {
+      await setupPulumiMock();
+      await loadWithTrackingOff({ enabled: true, opens: false, clicks: false });
+      vi.mocked(prompts.select).mockResolvedValueOnce("events" as never);
+      vi.mocked(prompts.multiselect).mockResolvedValue(["SEND"] as never);
+      vi.mocked(prompts.confirm).mockResolvedValue(true as never);
+
+      await upgrade({});
+
+      const opts = vi.mocked(prompts.multiselect).mock.calls[0][0] as any;
+      expect(opts.initialValues).not.toContain("OPEN");
+      expect(opts.initialValues).not.toContain("CLICK");
+      expect(opts.initialValues).toContain("SEND");
+    });
+
     it("should customize tracked event types", async () => {
       await setupPulumiMock();
       vi.mocked(prompts.select).mockResolvedValueOnce("events" as never);

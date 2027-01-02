@@ -20,10 +20,12 @@ import {
 } from "@aws-sdk/client-sesv2";
 import * as clack from "@clack/prompts";
 import {
+  ALL_EVENT_TYPES,
   AUTO_VALIDATION_THRESHOLDS,
   type AutoValidationThreshold,
   buildSuppressionOptions,
   DEFAULT_AUTO_VALIDATION_THRESHOLD,
+  type TrackingChoice,
 } from "@wraps/core";
 import {
   getSesFeatureEntitlement,
@@ -217,6 +219,9 @@ export async function configDomain(
               autoValidation: metadata.services.email.config.autoValidation,
               trackingDomain:
                 metadata.services.email.config.tracking?.customRedirectDomain,
+              trackingConfig: savedTrackingChoice(
+                metadata.services.email.config.tracking
+              ),
             },
           ]
         : []),
@@ -430,6 +435,23 @@ async function saveMetadata(ctx: ApplyContext): Promise<void> {
   await saveConnectionMetadata(ctx.metadata);
 }
 
+/**
+ * The primary domain's saved tracking choice as the `{ opens, clicks }` pair
+ * the menu and prompts show. `enabled: false` means both are off.
+ */
+function savedTrackingChoice(
+  tracking?: TrackingChoice
+): { opens: boolean; clicks: boolean } | undefined {
+  if (!tracking) {
+    return;
+  }
+  const off = tracking.enabled === false;
+  return {
+    opens: !off && tracking.opens !== false,
+    clicks: !off && tracking.clicks !== false,
+  };
+}
+
 function persistCandidateField<K extends keyof DomainCandidate>(
   ctx: ApplyContext,
   field: K,
@@ -482,6 +504,21 @@ function persistCandidateField<K extends keyof DomainCandidate>(
         if (!emailConfig.tracking) emailConfig.tracking = { enabled: true };
         emailConfig.tracking.opens = tc.opens;
         emailConfig.tracking.clicks = tc.clicks;
+        // `enabled: false` drops both types at every deploy, so turning one
+        // on has to turn tracking on, and a non-empty `events` list has to
+        // carry the type: the redeploy only removes types, it never adds them.
+        if (tc.opens || tc.clicks) {
+          emailConfig.tracking.enabled = true;
+          const events = emailConfig.eventTracking?.events;
+          if (events && events.length > 0) {
+            const wanted = new Set<string>(events);
+            if (tc.opens) wanted.add("OPEN");
+            if (tc.clicks) wanted.add("CLICK");
+            emailConfig.eventTracking!.events = ALL_EVENT_TYPES.filter((t) =>
+              wanted.has(t)
+            );
+          }
+        }
         break;
       }
       case "vdmEngagement":
@@ -513,11 +550,18 @@ function persistCandidateField<K extends keyof DomainCandidate>(
 
 // --- Group handlers ---
 
+/**
+ * Set open and click tracking. A flag that isn't given keeps what the live
+ * event destination has, so `--no-opens` alone leaves clicks as they are. A
+ * saved "off" wins over a live "on": the destination may not have it yet, and
+ * the live value must not overwrite it.
+ * Returns the choice that was applied.
+ */
 async function applyTracking(
   ctx: ApplyContext,
-  opens: boolean,
-  clicks: boolean
-): Promise<void> {
+  opensFlag: boolean | undefined,
+  clicksFlag: boolean | undefined
+): Promise<{ opens: boolean; clicks: boolean }> {
   const destResponse = await ctx.sesClient.send(
     new GetConfigurationSetEventDestinationsCommand({
       ConfigurationSetName: ctx.candidate.configSetName,
@@ -546,6 +590,11 @@ async function applyTracking(
   }
 
   const currentTypes = dest.MatchingEventTypes ?? [];
+  const saved = ctx.candidate.trackingConfig;
+  const opens =
+    opensFlag ?? (saved?.opens !== false && currentTypes.includes("OPEN"));
+  const clicks =
+    clicksFlag ?? (saved?.clicks !== false && currentTypes.includes("CLICK"));
   const newTypes = [
     ...currentTypes.filter((t) => t !== "OPEN" && t !== "CLICK"),
     ...(opens ? (["OPEN"] as const) : []),
@@ -566,6 +615,7 @@ async function applyTracking(
 
   persistCandidateField(ctx, "trackingConfig", { opens, clicks });
   await saveMetadata(ctx);
+  return { opens, clicks };
 }
 
 async function applyDelivery(
@@ -1004,12 +1054,13 @@ async function applyFlagMode(
   const ctx: ApplyContext = args;
 
   if (opensFlag !== undefined || clicksFlag !== undefined) {
-    const opens = opensFlag ?? false;
-    const clicks = clicksFlag ?? false;
+    let opens: boolean;
+    let clicks: boolean;
     try {
-      await args.progress.execute("Updating tracking configuration", async () =>
-        applyTracking(ctx, opens, clicks)
-      );
+      ({ opens, clicks } = await args.progress.execute(
+        "Updating tracking configuration",
+        async () => applyTracking(ctx, opensFlag, clicksFlag)
+      ));
     } catch (error) {
       args.progress.stop();
       if (error instanceof WrapsError) {

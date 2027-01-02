@@ -13,6 +13,7 @@ import {
   awsAccount,
   db,
   eq,
+  findContactWithTenant,
   organization,
   template,
   topicSettings,
@@ -175,6 +176,11 @@ type SendConfirmationParams = {
 /**
  * Send topic subscription confirmation email via the organization's SES
  * using the @wraps.dev/email SDK
+ *
+ * The email goes out in the organization's name, so it is only for the
+ * organization's own contacts. For a tenant's contact, and for one that no
+ * longer exists, it sends nothing and returns false: the subscription stays
+ * pending.
  */
 export async function sendTopicConfirmationEmail(
   params: SendConfirmationParams
@@ -187,6 +193,15 @@ export async function sendTopicConfirmationEmail(
     topicDescription,
     organizationId,
   } = params;
+
+  const recipient = await findContactWithTenant(contactId, organizationId);
+  if (!recipient || recipient.tenantId !== null) {
+    structuredLog("confirmation email skipped", {
+      reason: recipient ? "contact belongs to a tenant" : "contact not found",
+      contactId,
+    });
+    return false;
+  }
 
   structuredLog("Confirmation email: starting", {
     contactId,
