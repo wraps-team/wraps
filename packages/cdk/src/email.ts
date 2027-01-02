@@ -3,6 +3,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   buildSuppressionOptions,
+  eventTypesForTracking,
   MANAGED_DEDICATED_IP_POOL_NAME,
 } from "@wraps/core";
 import * as cdk from "aws-cdk-lib";
@@ -429,7 +430,12 @@ export class WrapsEmail extends Construct {
 
       // SES event destination to publish events to EventBridge
       // Maps event types from config (e.g., "SEND") to SES format (e.g., "send")
-      const eventTypes = config.events.types ?? [];
+      // The tracking choice decides whether OPEN and CLICK reach SES: it adds
+      // the open pixel and rewrites links only while subscribed to them.
+      const eventTypes = eventTypesForTracking(
+        config.events.types ?? [],
+        config.tracking
+      );
       // CloudFormation expects camelCase event types (e.g., "renderingFailure", "deliveryDelay")
       const sesEventTypes = eventTypes.map((type) =>
         type.toLowerCase().replace(/_([a-z])/g, (_, c) => c.toUpperCase())

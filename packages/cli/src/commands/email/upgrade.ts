@@ -1,6 +1,11 @@
 import * as clack from "@clack/prompts";
 import * as pulumi from "@pulumi/pulumi";
-import { ALL_EVENT_TYPES } from "@wraps/core";
+import {
+  ALL_EVENT_TYPES,
+  dropUntrackedEventTypes,
+  eventTypesForTracking,
+} from "@wraps/core";
+import { DOMAIN_CONFIG_SET_EVENT_TYPES } from "@wraps/core/config-set-name";
 import pc from "picocolors";
 import { deployEmailStack } from "../../infrastructure/email-stack.js";
 import { trackError, trackServiceUpgrade } from "../../telemetry/events.js";
@@ -28,6 +33,7 @@ import {
 } from "../../utils/email/inbound-trigger-switch.js";
 import { confirmManagedDedicatedIps } from "../../utils/email/managed-dedicated-ips.js";
 import { getAllPresetInfo, getPreset } from "../../utils/email/presets.js";
+import { trackingSummary } from "../../utils/email/tracking-summary.js";
 import { resolveDashboardUrl } from "../../utils/selfhost/dashboard-url.js";
 import { validateAWSCredentials } from "../../utils/shared/aws.js";
 import {
@@ -158,16 +164,17 @@ export async function upgrade(options: UpgradeOptions): Promise<void> {
   const hasHttpsTrackingPending =
     config.tracking?.httpsEnabled && config.tracking?.customRedirectDomain;
 
-  if (config.tracking?.enabled) {
-    console.log(`  ${pc.green("✓")} Open & Click Tracking`);
-    if (config.tracking.customRedirectDomain) {
+  const trackingLabel = trackingSummary(config.tracking);
+  if (trackingLabel) {
+    console.log(`  ${pc.green("✓")} ${trackingLabel}`);
+    if (config.tracking?.customRedirectDomain) {
       if (hasHttpsTrackingPending) {
         console.log(
-          `    ${pc.dim("└─")} Custom domain: ${pc.cyan(config.tracking.customRedirectDomain)} ${pc.yellow("(HTTPS pending - certificate validation required)")}`
+          `    ${pc.dim("└─")} Custom domain: ${pc.cyan(config.tracking?.customRedirectDomain)} ${pc.yellow("(HTTPS pending - certificate validation required)")}`
         );
       } else {
         console.log(
-          `    ${pc.dim("└─")} Custom domain: ${pc.cyan(config.tracking.customRedirectDomain)}`
+          `    ${pc.dim("└─")} Custom domain: ${pc.cyan(config.tracking?.customRedirectDomain)}`
         );
       }
     }
@@ -458,6 +465,23 @@ export async function upgrade(options: UpgradeOptions): Promise<void> {
 
       // Apply preset updates to existing config (preserves user customizations)
       updatedConfig = applyConfigUpdates(config, presetConfig);
+
+      // A preset never overrides a saved tracking choice: moving to a bigger
+      // preset must not turn opens and clicks back on for someone who turned
+      // them off. `applyConfigUpdates` keeps its own order (the update wins),
+      // which the custom flow needs.
+      if (config.tracking && updatedConfig.tracking) {
+        const saved = config.tracking;
+        updatedConfig = {
+          ...updatedConfig,
+          tracking: {
+            ...updatedConfig.tracking,
+            ...(saved.enabled !== undefined && { enabled: saved.enabled }),
+            ...(saved.opens !== undefined && { opens: saved.opens }),
+            ...(saved.clicks !== undefined && { clicks: saved.clicks }),
+          },
+        };
+      }
       newPreset = selectedPreset as EmailConfigPreset;
       break;
     }
@@ -817,6 +841,17 @@ export async function upgrade(options: UpgradeOptions): Promise<void> {
         };
       }
 
+      // A redirect domain implies tracking. Say so when that turns it on.
+      if (
+        config.tracking?.enabled === false &&
+        updatedConfig.tracking?.opens !== false &&
+        updatedConfig.tracking?.clicks !== false
+      ) {
+        clack.log.info(
+          "Open and click tracking was off. A tracking domain turns it on: opens and clicks will be tracked."
+        );
+      }
+
       newPreset = undefined; // Custom config
       break;
     }
@@ -889,11 +924,16 @@ export async function upgrade(options: UpgradeOptions): Promise<void> {
           value: type,
           label: OPTIONAL_EVENT_TYPE_LABELS[type] ?? type,
         })),
-        initialValues: existingEventTypes
-          ? optionalEventTypes.filter((type) =>
-              existingEventTypes.includes(type)
-            )
-          : optionalEventTypes,
+        // OPEN and CLICK show as unpicked while tracking is off, so picking
+        // them is a visible choice to turn tracking on.
+        initialValues: dropUntrackedEventTypes(
+          existingEventTypes
+            ? optionalEventTypes.filter((type) =>
+                existingEventTypes.includes(type)
+              )
+            : optionalEventTypes,
+          config.tracking
+        ),
         required: false,
       });
 
@@ -914,8 +954,20 @@ export async function upgrade(options: UpgradeOptions): Promise<void> {
           (selectedEvents as string[]).includes(type)
       );
 
+      // Picking event types is also the tracking choice: SES tracks opens and
+      // clicks only while subscribed to OPEN and CLICK.
+      const opensPicked = events.includes("OPEN");
+      const clicksPicked = events.includes("CLICK");
+
       updatedConfig = {
         ...config,
+        tracking: {
+          ...config.tracking,
+          enabled:
+            opensPicked || clicksPicked || (config.tracking?.enabled ?? true),
+          opens: opensPicked,
+          clicks: clicksPicked,
+        },
         eventTracking: {
           ...config.eventTracking,
           enabled: true,
@@ -1686,7 +1738,6 @@ export async function upgrade(options: UpgradeOptions): Promise<void> {
         CreateConfigurationSetCommand,
         CreateConfigurationSetEventDestinationCommand,
         PutEmailIdentityConfigurationSetAttributesCommand,
-        EventType,
       } = await import("@aws-sdk/client-sesv2");
       const { domainToConfigSetName } = await import(
         "../../utils/email/config-set-slug.js"
@@ -1746,18 +1797,12 @@ export async function upgrade(options: UpgradeOptions): Promise<void> {
           }
         );
 
-        const matchingEventTypes = [
-          EventType.SEND,
-          EventType.DELIVERY,
-          EventType.OPEN,
-          EventType.CLICK,
-          EventType.BOUNCE,
-          EventType.COMPLAINT,
-          EventType.REJECT,
-          EventType.RENDERING_FAILURE,
-          EventType.DELIVERY_DELAY,
-          EventType.SUBSCRIPTION,
-        ];
+        // Follow the domain's saved choice: SES adds the open pixel and
+        // rewrites links only while subscribed to OPEN and CLICK.
+        const matchingEventTypes = eventTypesForTracking(
+          DOMAIN_CONFIG_SET_EVENT_TYPES,
+          d.trackingConfig
+        );
 
         await progress.execute(
           `Adding EventBridge destination for ${d.domain}`,

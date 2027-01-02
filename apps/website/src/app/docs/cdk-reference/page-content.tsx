@@ -236,7 +236,7 @@ ${fullConfigCode}
 | \`domain\` | string | Primary sending domain with DKIM |
 | \`hostedZoneId\` | string | Route53 zone ID for automatic DNS records |
 | \`mailFromSubdomain\` | string | MAIL FROM subdomain (default: "mail") |
-| \`tracking\` | TrackingConfig | Open/click tracking configuration |
+| \`tracking\` | TrackingConfig | Open/click tracking. \`opens: false\`, \`clicks: false\` or \`enabled: false\` leaves OPEN / CLICK out of the SES event destination, and \`events.types\` must keep at least one other type |
 | \`events\` | EventsConfig | Event tracking and history storage |
 | \`archiving\` | ArchivingConfig | Email archiving via Mail Manager |
 | \`smtp\` | SMTPConfig | SMTP credentials for legacy systems |

@@ -3,7 +3,9 @@ import * as pulumi from "@pulumi/pulumi";
 import {
   ALL_EVENT_TYPES,
   DEFAULT_CONFIG_SET_NAME,
+  eventTypesForTracking,
   MANAGED_DEDICATED_IP_POOL_NAME,
+  type TrackingChoice,
 } from "@wraps/core";
 import type {
   ResolvedConfig,
@@ -116,10 +118,13 @@ export function createConfigSetV2(
  * single pure function, testable without constructing any Pulumi resource.
  */
 export function resolveMatchingEventTypes(
-  eventTypes?: SESEventType[]
+  eventTypes?: SESEventType[],
+  tracking?: TrackingChoice
 ): SESEventType[] {
   const provided = eventTypes || ALL_EVENT_TYPES;
-  return provided.length > 0 ? provided : ALL_EVENT_TYPES;
+  const resolved = provided.length > 0 ? provided : ALL_EVENT_TYPES;
+  // "Empty means all" is decided above, before the tracking choice is applied.
+  return eventTypesForTracking(resolved, tracking);
 }
 
 /**
@@ -274,7 +279,7 @@ export function createSESResources(
     eventDestination = createEventDestination(
       name,
       configSet.configurationSetName,
-      resolveMatchingEventTypes(config.events.types),
+      resolveMatchingEventTypes(config.events.types, config.tracking),
       opts
     );
   }

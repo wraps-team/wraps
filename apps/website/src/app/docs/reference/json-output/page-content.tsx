@@ -121,7 +121,7 @@ ${usageExamplesCode}
 | \`email destroy\` | \`email.destroy\` | \`destroyed\`, \`region\` |
 | \`email config\` | \`email.config\` | \`updated\`, \`region\` |
 | \`email restore\` | \`email.restore\` | \`restored\`, \`region\` |
-| \`email domains add\` | \`email.domains.add\` | \`domain\`, \`dkimTokens\`, \`trackingDomain\`, \`trackingDomainApplied\` |
+| \`email domains add\` | \`email.domains.add\` | \`domain\`, \`dkimTokens\`, \`trackingConfig\`, \`trackingDomain\`, \`trackingDomainApplied\` |
 | \`email domains list\` | \`email.domains.list\` | \`domains[]\` |
 | \`email domains verify\` | \`email.domains.verify\` | \`domain\`, \`verified\` |
 | \`email domains get-dkim\` | \`email.domains.get-dkim\` | \`domain\`, \`dkimTokens\` |
@@ -584,7 +584,7 @@ export default function PageContent() {
                   {
                     cli: "email domains add",
                     command: "email.domains.add",
-                    dataFields: "domain, dkimTokens",
+                    dataFields: "domain, dkimTokens, trackingConfig",
                   },
                   {
                     cli: "email domains list",

@@ -110,9 +110,17 @@ customer's own SQS target — it does not narrow what SES publishes.
 
 What SES publishes is controlled separately, by `matchingEventTypes` on the SES
 configuration set (`resources/ses.ts`, `ALL_EVENT_TYPES` constant — all ten
-types by default, customer-configurable via `eventTracking.events`). So "Wraps
-only handles bounces and complaints" is wrong on both counts: SES emits all ten
-types by default, and none of them are filtered out before reaching Wraps.
+types by default, customer-configurable via `eventTracking.events`). The open
+and click tracking choice (`tracking.enabled`, `opens`, `clicks`) narrows that
+list at every deploy with `eventTypesForTracking` from `@wraps/core`: `opens:
+false` removes `OPEN`, `clicks: false` removes `CLICK`, `enabled: false`
+removes both, because SES adds the open pixel and rewrites links only while the
+destination is subscribed to them. Any code that rebuilds `tracking` between a
+saved config and a deploy must keep a saved choice: a preset upgrade does, and
+`domains config --opens/--clicks` turns `enabled` back on and adds the missing
+types to `events`. So "Wraps only handles bounces and complaints" is wrong on
+both counts: with no tracking choice SES emits all ten types, and none of them
+are filtered out before reaching Wraps.
 
 ## Selfhost Surface
 

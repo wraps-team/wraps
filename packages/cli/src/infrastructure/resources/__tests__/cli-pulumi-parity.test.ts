@@ -67,6 +67,61 @@ describe("resolveMatchingEventTypes: cli and pulumi agree on the default-set der
   });
 });
 
+describe("resolveMatchingEventTypes with a tracking choice: cli and pulumi agree", () => {
+  const trackingCases = [
+    { label: "no choice", tracking: undefined },
+    { label: "opens off", tracking: { opens: false } },
+    { label: "clicks off", tracking: { clicks: false } },
+    { label: "both off", tracking: { opens: false, clicks: false } },
+    { label: "tracking disabled", tracking: { enabled: false } },
+    {
+      label: "both on",
+      tracking: { enabled: true, opens: true, clicks: true },
+    },
+  ];
+  const typeCases = [
+    { label: "unset", input: undefined },
+    { label: "empty", input: [] },
+    { label: "full set", input: [...ALL_EVENT_TYPES] },
+    {
+      label: "subset with OPEN",
+      input: ["SEND", "OPEN", "BOUNCE", "COMPLAINT"] as typeof ALL_EVENT_TYPES,
+    },
+  ];
+
+  for (const t of trackingCases) {
+    for (const c of typeCases) {
+      it(`${t.label} / ${c.label}`, () => {
+        const cli = cliResolveMatchingEventTypes(c.input, t.tracking);
+        expect(cli).toEqual(
+          pulumiResolveMatchingEventTypes(c.input, t.tracking)
+        );
+        if (t.tracking?.opens === false || t.tracking?.enabled === false) {
+          expect(cli).not.toContain("OPEN");
+        }
+        if (t.tracking?.clicks === false || t.tracking?.enabled === false) {
+          expect(cli).not.toContain("CLICK");
+        }
+      });
+    }
+  }
+
+  it("an empty list means all before the filter, so opens off leaves nine types", () => {
+    expect(cliResolveMatchingEventTypes([], { opens: false }).length).toBe(
+      ALL_EVENT_TYPES.length - 1
+    );
+  });
+
+  it("both throw when the filter empties a non-empty list", () => {
+    expect(() =>
+      cliResolveMatchingEventTypes(["OPEN"], { opens: false })
+    ).toThrow(/tracking\.opens/);
+    expect(() =>
+      pulumiResolveMatchingEventTypes(["OPEN"], { opens: false })
+    ).toThrow(/tracking\.opens/);
+  });
+});
+
 describe("buildDeliveryOptions: cli and pulumi agree", () => {
   const cases: {
     label: string;

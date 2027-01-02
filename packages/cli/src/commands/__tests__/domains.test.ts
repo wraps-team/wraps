@@ -1557,7 +1557,7 @@ describe("Domain Management Commands", () => {
       });
     });
 
-    it("Unit 9: all event types always forwarded to EventBridge regardless of purpose", async () => {
+    it("Unit 9: transactional purpose: event destination leaves out OPEN and CLICK", async () => {
       const notFoundError = new Error("Not found");
       notFoundError.name = "NotFoundException";
       sesClientMock
@@ -1586,8 +1586,8 @@ describe("Domain Management Commands", () => {
       expect(destCalls.length).toBeGreaterThanOrEqual(1);
       const eventTypes =
         destCalls[0].args[0].input.EventDestination?.MatchingEventTypes ?? [];
-      expect(eventTypes).toContain("OPEN");
-      expect(eventTypes).toContain("CLICK");
+      expect(eventTypes).not.toContain("OPEN");
+      expect(eventTypes).not.toContain("CLICK");
       expect(eventTypes).toContain("SEND");
       expect(eventTypes).toContain("BOUNCE");
     });
@@ -2390,6 +2390,296 @@ describe("Domain Management Commands", () => {
           }),
         })
       );
+    });
+  });
+  describe("addDomain - the saved tracking choice reaches the event destination", () => {
+    async function addWith(purpose: string | undefined) {
+      const notFoundError = new Error("Not found");
+      notFoundError.name = "NotFoundException";
+      sesClientMock
+        .on(GetEmailIdentityCommand)
+        .rejectsOnce(notFoundError)
+        .resolvesOnce({
+          DkimAttributes: { Tokens: ["tok1"], Status: "PENDING" },
+        });
+      sesClientMock.on(CreateConfigurationSetCommand).resolves({});
+      sesClientMock
+        .on(CreateConfigurationSetEventDestinationCommand)
+        .resolves({});
+      sesClientMock.on(CreateEmailIdentityCommand).resolves({});
+
+      const prompts = await import("../../utils/shared/prompts");
+      const clack = await import("@clack/prompts");
+      vi.mocked(clack.confirm).mockResolvedValue(false as never);
+      if (purpose) {
+        vi.mocked(prompts.promptDomainPurpose).mockResolvedValueOnce(
+          purpose as never
+        );
+      }
+      await addDomain({ domain: "test.com", yes: purpose === undefined });
+
+      const destCalls = sesClientMock.commandCalls(
+        CreateConfigurationSetEventDestinationCommand
+      );
+      expect(destCalls).toHaveLength(1);
+      const types: string[] =
+        destCalls[0].args[0].input.EventDestination?.MatchingEventTypes ?? [];
+      const metadata = await import("../../utils/shared/metadata");
+      const saved = vi.mocked(metadata.addDomainToMetadata).mock.calls[0]?.[1];
+      return { types, saved };
+    }
+
+    it.each([
+      ["transactional", false],
+      ["other", false],
+      ["marketing", true],
+      ["notifications", true],
+    ])("%s purpose: OPEN and CLICK present is %s", async (purpose, tracked) => {
+      const { types, saved } = await addWith(purpose);
+      expect(types.includes("OPEN")).toBe(tracked);
+      expect(types.includes("CLICK")).toBe(tracked);
+      expect(saved?.trackingConfig).toEqual({
+        opens: tracked,
+        clicks: tracked,
+      });
+      expect(types).toContain("BOUNCE");
+      expect(types).toContain("COMPLAINT");
+      expect(types).toHaveLength(tracked ? 10 : 8);
+    });
+
+    it("--yes saves tracking off and deploys no OPEN or CLICK", async () => {
+      const { types, saved } = await addWith(undefined);
+      expect(saved?.trackingConfig).toEqual({ opens: false, clicks: false });
+      expect(types).not.toContain("OPEN");
+      expect(types).not.toContain("CLICK");
+      expect(types).toHaveLength(8);
+    });
+
+    it("says in one line whether opens and clicks are tracked and how to change it", async () => {
+      await addWith(undefined);
+      const clack = await import("@clack/prompts");
+      const lines = [
+        ...vi.mocked(clack.log.info).mock.calls,
+        ...vi.mocked(clack.log.success).mock.calls,
+        ...vi.mocked(clack.log.step).mock.calls,
+      ].map((c) => String(c[0]));
+      const hint = lines.find((l) => /Opens and clicks are/.test(l));
+      expect(hint).toBeDefined();
+      expect(hint).toMatch(/not tracked/i);
+      expect(hint).toContain("wraps email domains config --domain test.com");
+      expect(hint).toContain("--opens --clicks");
+    });
+
+    it("leaves an existing event destination as it is", async () => {
+      const notFoundError = new Error("Not found");
+      notFoundError.name = "NotFoundException";
+      sesClientMock
+        .on(GetEmailIdentityCommand)
+        .rejectsOnce(notFoundError)
+        .resolvesOnce({
+          DkimAttributes: { Tokens: ["tok1"], Status: "PENDING" },
+        });
+      const exists = new Error("exists");
+      exists.name = "AlreadyExistsException";
+      sesClientMock.on(CreateConfigurationSetCommand).rejects(exists);
+      sesClientMock
+        .on(CreateConfigurationSetEventDestinationCommand)
+        .rejects(exists);
+      sesClientMock.on(CreateEmailIdentityCommand).resolves({});
+      await expect(
+        addDomain({ domain: "test.com", yes: true })
+      ).resolves.not.toThrow();
+      expect(
+        sesClientMock.commandCalls(
+          UpdateConfigurationSetEventDestinationCommand
+        )
+      ).toHaveLength(0);
+    });
+
+    async function addOverExistingDestination(
+      read: { types: string[]; enabled?: boolean } | "fails" | "no-destination",
+      purpose: "marketing" | "transactional"
+    ) {
+      const notFoundError = new Error("Not found");
+      notFoundError.name = "NotFoundException";
+      sesClientMock
+        .on(GetEmailIdentityCommand)
+        .rejectsOnce(notFoundError)
+        .resolvesOnce({
+          DkimAttributes: { Tokens: ["tok1"], Status: "PENDING" },
+        });
+      const exists = new Error("exists");
+      exists.name = "AlreadyExistsException";
+      sesClientMock.on(CreateConfigurationSetCommand).rejects(exists);
+      sesClientMock
+        .on(CreateConfigurationSetEventDestinationCommand)
+        .rejects(exists);
+      sesClientMock.on(CreateEmailIdentityCommand).resolves({});
+      if (read === "fails") {
+        sesClientMock
+          .on(GetConfigurationSetEventDestinationsCommand)
+          .rejects(new Error("AccessDenied"));
+      } else if (read === "no-destination") {
+        sesClientMock
+          .on(GetConfigurationSetEventDestinationsCommand)
+          .resolves({ EventDestinations: [] });
+      } else {
+        sesClientMock.on(GetConfigurationSetEventDestinationsCommand).resolves({
+          EventDestinations: [
+            {
+              Name: "wraps-email-eventbridge",
+              Enabled: read.enabled ?? true,
+              MatchingEventTypes: read.types,
+            },
+          ],
+        } as never);
+      }
+
+      const prompts = await import("../../utils/shared/prompts");
+      const clack = await import("@clack/prompts");
+      vi.mocked(clack.confirm).mockResolvedValue(false as never);
+      vi.mocked(prompts.promptDomainPurpose).mockResolvedValueOnce(purpose);
+      await addDomain({ domain: "test.com", yes: false });
+
+      const metadata = await import("../../utils/shared/metadata");
+      const saved = vi.mocked(metadata.addDomainToMetadata).mock.calls[0]?.[1];
+      const line = vi
+        .mocked(clack.log.info)
+        .mock.calls.map((c) => String(c[0]))
+        .find((l) => /Opens and clicks/.test(l));
+      expect(
+        sesClientMock.commandCalls(
+          UpdateConfigurationSetEventDestinationCommand
+        )
+      ).toHaveLength(0);
+      return { saved, line };
+    }
+
+    const TEN = [
+      "SEND",
+      "DELIVERY",
+      "OPEN",
+      "CLICK",
+      "BOUNCE",
+      "COMPLAINT",
+      "REJECT",
+      "RENDERING_FAILURE",
+      "DELIVERY_DELAY",
+      "SUBSCRIPTION",
+    ];
+    const EIGHT = TEN.filter((t) => t !== "OPEN" && t !== "CLICK");
+
+    it("existing tracked destination, purpose says not tracked: saves and prints what it has, names the command", async () => {
+      const { saved, line } = await addOverExistingDestination(
+        { types: TEN },
+        "transactional"
+      );
+      expect(saved?.trackingConfig).toEqual({ opens: true, clicks: true });
+      expect(line).toMatch(/are tracked/);
+      expect(line).not.toMatch(/not tracked/);
+      expect(line).toContain(
+        "wraps email domains config --domain test.com --no-opens --no-clicks"
+      );
+    });
+
+    it("existing untracked destination, purpose says tracked: saves and prints what it has, names the command", async () => {
+      const { saved, line } = await addOverExistingDestination(
+        { types: EIGHT },
+        "marketing"
+      );
+      expect(saved?.trackingConfig).toEqual({ opens: false, clicks: false });
+      expect(line).toMatch(/not tracked/);
+      expect(line).toContain(
+        "wraps email domains config --domain test.com --opens --clicks"
+      );
+    });
+
+    it("existing destination that matches the purpose: no disagreement", async () => {
+      const { saved, line } = await addOverExistingDestination(
+        { types: EIGHT },
+        "transactional"
+      );
+      expect(saved?.trackingConfig).toEqual({ opens: false, clicks: false });
+      expect(line).toMatch(/not tracked/);
+    });
+
+    it("existing destination that is disabled counts as not tracked", async () => {
+      const { saved } = await addOverExistingDestination(
+        { types: TEN, enabled: false },
+        "marketing"
+      );
+      expect(saved?.trackingConfig).toEqual({ opens: false, clicks: false });
+    });
+
+    it.each(["fails", "no-destination"] as const)(
+      "existing destination that cannot be read (%s): saves no tracking choice and says it is unknown",
+      async (read) => {
+        const { saved, line } = await addOverExistingDestination(
+          read,
+          "transactional"
+        );
+        expect(saved?.trackingConfig).toBeUndefined();
+        expect(line).toMatch(/unknown/i);
+        expect(line).not.toMatch(/are tracked|not tracked/);
+      }
+    );
+
+    it("--json with an unreadable existing destination warns on stderr, not through clack", async () => {
+      setJsonMode(true);
+      const consoleError = vi
+        .spyOn(console, "error")
+        .mockImplementation(() => undefined);
+      const clack = await import("@clack/prompts");
+      vi.mocked(clack.log.warn).mockClear();
+      await addOverExistingDestination("fails", "transactional");
+
+      const mentions = (calls: unknown[][]) =>
+        calls.filter((c) =>
+          String(c[0]).includes("Could not read the event destination")
+        );
+      expect(mentions(consoleError.mock.calls)).toHaveLength(1);
+      expect(mentions(vi.mocked(clack.log.warn).mock.calls)).toHaveLength(0);
+      const out = mockConsoleLog.mock.calls
+        .map((c) => {
+          try {
+            return JSON.parse(String(c[0]));
+          } catch {
+            return undefined;
+          }
+        })
+        .find((o) => o?.command === "email.domains.add");
+      expect(out?.data.trackingConfig).toBeNull();
+      consoleError.mockRestore();
+    });
+
+    it("--json carries the tracking choice", async () => {
+      setJsonMode(true);
+      const notFoundError = new Error("Not found");
+      notFoundError.name = "NotFoundException";
+      sesClientMock
+        .on(GetEmailIdentityCommand)
+        .rejectsOnce(notFoundError)
+        .resolvesOnce({
+          DkimAttributes: { Tokens: ["tok1"], Status: "PENDING" },
+        });
+      sesClientMock.on(CreateConfigurationSetCommand).resolves({});
+      sesClientMock
+        .on(CreateConfigurationSetEventDestinationCommand)
+        .resolves({});
+      sesClientMock.on(CreateEmailIdentityCommand).resolves({});
+
+      await addDomain({ domain: "test.com", yes: true });
+
+      const out = mockConsoleLog.mock.calls
+        .map((c) => {
+          try {
+            return JSON.parse(String(c[0]));
+          } catch {
+            return undefined;
+          }
+        })
+        .find((o) => o?.command === "email.domains.add");
+      expect(out?.data.trackingConfig).toEqual({ opens: false, clicks: false });
     });
   });
 });
