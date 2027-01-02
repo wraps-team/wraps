@@ -495,8 +495,8 @@ export const contactsRoutes = createAuthenticatedRoutes("/v1/contacts")
         }
       }
 
-      // Create contact — onConflictDoNothing covers both unique constraints
-      // (contact_unique_own_email_idx and contact_unique_own_phone_idx)
+      // Create contact — onConflictDoNothing covers every unique index of
+      // the scope (email, phone, external id)
       // so concurrent requests that pass the SELECT checks above won't 500.
       // Hoisted so the timestamp and the status it describes are computed from
       // the same value — the dashboard's create action does the same
@@ -749,7 +749,7 @@ export const contactsRoutes = createAuthenticatedRoutes("/v1/contacts")
       }
 
       // Reassigning an externalId already held by a sibling contact would
-      // trip contact_unique_own_external_id_idx. Reject it up front so the
+      // trip the scope's unique index on external id. Reject it up front so the
       // rest of the patch is not applied either.
       if (body.externalId) {
         const holder = await findContactByExternalId(body.externalId, scope);
@@ -847,7 +847,7 @@ export const contactsRoutes = createAuthenticatedRoutes("/v1/contacts")
         return null;
       });
 
-      // Update contact (scoped by org for defense-in-depth)
+      // Update contact (in the scope, for defense-in-depth)
       let updated: ContactRecord;
       try {
         updated = await updateContactFields(contactId, scope, updateValues);
