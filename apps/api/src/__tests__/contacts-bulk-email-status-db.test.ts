@@ -247,6 +247,18 @@ describe("a new contact", () => {
     expect((await byEmail(addr("blank")))?.emailStatus).toBe("active");
   });
 
+  it("refuses the whole request for a status that is not a string, as for the other fields", async () => {
+    for (const emailStatus of [true, 1]) {
+      const { status } = await importRows([
+        { email: addr("not-a-string"), emailStatus },
+        { email: addr("fine") },
+      ]);
+      expect(status).toBe(422);
+    }
+    expect(await byEmail(addr("fine"))).toBeUndefined();
+    expect(await byEmail(addr("not-a-string"))).toBeUndefined();
+  });
+
   it("makes a wrong value one row error, creates nothing for it and imports the other rows", async () => {
     const { status, body } = await importRows([
       { email: addr("good-1") },
@@ -479,7 +491,7 @@ describe("an address the file lists twice", () => {
     expect((await byEmail(addr("dup8")))?.emailStatus).toBe("bounced");
   });
 
-  it("ignores a wrong value in a later row, and an existing contact with update takes the later block", async () => {
+  it("reports a wrong value in a later row, and an existing contact with update takes the later block", async () => {
     await seedContact(addr("dup5"), "active");
     await seedContact(addr("dup6"), "active");
     const { body } = await importRows(
@@ -493,6 +505,13 @@ describe("an address the file lists twice", () => {
       { duplicateStrategy: "update" }
     );
     expect(body.updated).toBe(2);
+    expect(body.errors).toEqual([
+      {
+        row: 124,
+        error:
+          "Invalid email status: nonsense. Use one of active, unsubscribed, bounced, soft_bounced, complained, suppressed.",
+      },
+    ]);
     expect((await byEmail(addr("dup5")))?.emailStatus).toBe("unsubscribed");
     expect((await byEmail(addr("dup6")))?.emailStatus).toBe("active");
   });
