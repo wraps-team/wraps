@@ -113,6 +113,202 @@ export const Code = ({ children }: { children: ReactNode }) => (
 
 export const releases: Release[] = [
   {
+    slug: "reply-threading-secrets-survive-redeploys",
+    title: "Reply threading secrets survive redeploys",
+    date: "2026-12-31",
+    tags: ["cli"],
+    summary:
+      "Update the CLI to v3.26.0 if you use reply threading: redeploys keep the signing secrets, and wraps-email-role can read them.",
+    icon: MessageSquare,
+    versions: ["CLI v3.26.0"],
+    items: [
+      <>
+        Update the CLI to v3.26.0 or later everywhere it deploys, CI included,
+        then run <Code>wraps email config</Code> once per Region. Older versions
+        delete the reply signing secrets when they redeploy the email stack
+      </>,
+      <>
+        Send with a <Code>conversationId</Code> from{" "}
+        <Code>wraps-email-role</Code>. It now has <Code>ssm:GetParameter</Code>{" "}
+        on the reply secrets. Add the statement by hand to a role or user you
+        manage yourself
+      </>,
+      <>
+        Run <Code>wraps email reply init --domain &lt;domain&gt;</Code> again to
+        finish a domain whose first setup stopped partway
+      </>,
+    ],
+    docs: "/docs/guides/reply-threading",
+    alsoFixed: [
+      "email destroy, email restore, email domains remove and email doctor --cleanup stop before the first change when an SES tenant still uses the domain or configuration set.",
+    ],
+  },
+  {
+    slug: "responsive-and-dark-mode-classes-apply-conditionally",
+    title: "Responsive and dark mode classes apply conditionally",
+    date: "2026-12-31",
+    tags: ["cli", "dashboard"],
+    summary:
+      "Compile templates again if they use sm:, max-sm: or dark: classes, so the classes apply only at their screen size or color mode.",
+    icon: LayoutTemplate,
+    versions: ["CLI v3.26.1"],
+    items: [
+      <>
+        Compile affected templates again. With <Code>tailwindcss</Code> 4.3.3 or
+        later, <Code>sm:</Code>, <Code>max-sm:</Code> and <Code>dark:</Code>{" "}
+        classes applied at every screen size and in both color modes, and
+        published templates keep that HTML. In the dashboard, edit the source,
+        save, then publish: publishing alone sends the old HTML
+      </>,
+      <>
+        Run <Code>wraps email templates push &lt;slug&gt; --force</Code> when
+        the file hasn&apos;t changed. It overwrites dashboard edits, so run{" "}
+        <Code>wraps email templates pull</Code> first, and copy a changed
+        subject, preview text, email type or variable into the file by hand: a
+        pull brings back only the source
+      </>,
+      <>
+        Move <Code>&lt;Head /&gt;</Code> inside <Code>&lt;Tailwind&gt;</Code> if
+        a push now fails with a message about it
+      </>,
+    ],
+    docs: "/docs/guides/templates",
+  },
+  {
+    slug: "imports-keep-topic-unsubscribes",
+    title: "Imports keep topic unsubscribes",
+    date: "2026-12-31",
+    tags: ["api", "dashboard", "cli"],
+    summary:
+      "Import contacts into a topic or bulk subscribe them without resubscribing anyone who unsubscribed from it.",
+    icon: Users,
+    items: [
+      "Import contacts with topics, or bulk subscribe them in the dashboard. Anyone who unsubscribed from a topic stays unsubscribed",
+      <>
+        Replace a contact&apos;s topics with{" "}
+        <Code>PUT /v1/contacts/:id/topics</Code>. A topic you leave out becomes{" "}
+        <Code>unsubscribed</Code>, and the response lists it with that status.
+        Through December 31 its record was deleted, so check your own opt-out
+        records before you import contacts you changed this way
+      </>,
+      <>
+        Filter <Code>GET /v1/topics/:id/subscribers</Code> by{" "}
+        <Code>status</Code> if you count subscribers from <Code>total</Code>.
+        Without the filter it includes contacts who unsubscribed
+      </>,
+    ],
+    docs: "/docs/reference/api",
+    alsoFixed: [
+      "The Topics column of a contacts CSV export lists only subscribed topics.",
+      "A phone number matches an existing contact however it is punctuated.",
+    ],
+  },
+  {
+    slug: "broadcast-content-and-send-logs-over-mcp",
+    title: "Broadcast content and send logs over MCP",
+    date: "2026-12-15",
+    tags: ["api", "agents"],
+    summary:
+      "Let an agent read exactly what a broadcast will send, and search the send log, before it acts.",
+    icon: Bot,
+    versions: ["MCP v0.15.0"],
+    items: [
+      <>
+        Read a broadcast&apos;s subject, sender, body or template, audience and
+        schedule with <Code>get_broadcast_content</Code> or{" "}
+        <Code>GET /v1/batch/:id/content</Code>, whatever its status
+      </>,
+      <>
+        Search the send log with <Code>list_email_logs</Code> and{" "}
+        <Code>get_email_log</Code>, and list AWS accounts, domains and account
+        suppressions
+      </>,
+      <>
+        Delete contacts, track events or trigger a workflow for up to 100
+        contacts per call, with <Code>confirm: true</Code>
+      </>,
+    ],
+    docs: "/docs/mcp-reference",
+  },
+  {
+    slug: "api-keys-need-a-scope-for-every-route",
+    title: "API keys need a scope for every route",
+    date: "2026-12-07",
+    tags: ["api", "cli", "agents"],
+    summary:
+      "Check your API keys: every route names a scope now, and tracking events needs events:write.",
+    icon: Lock,
+    versions: ["CLI v3.25.0"],
+    items: [
+      <>
+        Add the missing scope to a key that returns 403: edit it in your
+        organization settings. Tracking events needs <Code>events:write</Code>,
+        inbound email <Code>inbound:read</Code>, and domains and account health{" "}
+        <Code>connections:read</Code>
+      </>,
+      <>
+        Give a key <Code>agents:read</Code> to list agents, or{" "}
+        <Code>agents:write</Code> to create, change or kill one.{" "}
+        <Code>connections:write</Code> connects and disconnects AWS accounts
+      </>,
+      <>
+        Keep using full-access keys as they are. Read-only keys received the new
+        read scopes, but not <Code>events:write</Code>: add it if one tracks
+        events
+      </>,
+    ],
+    docs: "/docs/cli-reference",
+    alsoFixed: [
+      "Publishing from the dashboard or the API updates an SES template only if Wraps created it, and returns an error if another template has the name. wraps email templates push doesn't check, and still overwrites an SES template with the same name.",
+    ],
+  },
+  {
+    slug: "verify-its-you-before-sensitive-changes",
+    title: "Verify it's you before sensitive changes",
+    date: "2026-12-05",
+    tags: ["dashboard", "api", "cli"],
+    summary:
+      "Creating an API key, inviting a teammate and changing SSO, SCIM or your email address need a sign-in from the last 10 minutes.",
+    icon: ShieldCheck,
+    versions: ["CLI v3.24.0"],
+    items: [
+      "Confirm it's you in the dashboard when it asks, and the action continues",
+      <>
+        Run <Code>wraps auth login</Code> and retry when{" "}
+        <Code>wraps api-keys create</Code> returns <Code>REAUTH_REQUIRED</Code>.
+        Verifying in the dashboard doesn&apos;t refresh the CLI session
+      </>,
+      "Sign in again on your other devices, the CLI included, after you change your password",
+    ],
+    docs: "/docs/cli-reference",
+  },
+  {
+    slug: "sends-skip-contacts-missing-a-required-variable",
+    title: "Sends skip contacts missing a required variable",
+    date: "2026-12-05",
+    tags: ["api", "dashboard", "cli", "agents"],
+    summary:
+      "A broadcast or workflow skips a contact with no value for a required template variable instead of sending a blank.",
+    icon: Send,
+    versions: ["CLI v3.23.0", "MCP v0.13.0"],
+    items: [
+      <>
+        Mark a variable required by declaring it non-optional in the
+        template&apos;s <Code>Props</Code> type, then push the template, or save
+        and publish it. Make it optional, wrap it in an <Code>{"{{#if}}"}</Code>{" "}
+        on its own name or give it a fallback to keep sending without it.
+        Subject lines and the contact fields Wraps fills in, such as{" "}
+        <Code>contactFirstName</Code>, aren&apos;t checked
+      </>,
+      "Open the Skipped recipients tab on the broadcast page to see who was skipped and which variable was missing",
+      <>
+        List them with <Code>GET /v1/batch/:id/recipients?status=skipped</Code>{" "}
+        or <Code>wraps broadcasts recipients &lt;id&gt; --status skipped</Code>
+      </>,
+    ],
+    docs: "/docs/guides/templates",
+  },
+  {
     slug: "hosted-mcp-endpoint",
     title: "Hosted MCP endpoint",
     date: "2026-12-02",
