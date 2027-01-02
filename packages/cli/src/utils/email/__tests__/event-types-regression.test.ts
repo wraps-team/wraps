@@ -123,6 +123,21 @@ describe("every real config path resolves to all ten event types by default", ()
     });
   });
 
+  it("promptCustomConfig() shows OPEN and CLICK as unpicked when tracking was off", async () => {
+    const clack = await import("@clack/prompts");
+    vi.mocked(clack.multiselect).mockClear();
+    await promptCustomConfig({
+      tracking: { enabled: true, opens: false, clicks: false },
+      eventTracking: { enabled: true, events: [...ALL_EVENT_TYPES] },
+    });
+    const opts = vi.mocked(clack.multiselect).mock.calls[0][0] as {
+      initialValues: string[];
+    };
+    expect(opts.initialValues).not.toContain("OPEN");
+    expect(opts.initialValues).not.toContain("CLICK");
+    expect(opts.initialValues).toContain("SEND");
+  });
+
   it("promptCustomConfig() leaves tracking disabled when the person turned it off", async () => {
     const clack = await import("@clack/prompts");
     vi.mocked(clack.confirm)
