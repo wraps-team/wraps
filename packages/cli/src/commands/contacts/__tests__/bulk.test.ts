@@ -500,7 +500,9 @@ describe("contacts import, export and validate", () => {
 
         it("is not printed after update, which carries the block over", async () => {
           setJsonMode(false);
-          fetchMock.mockResolvedValue(res(200, { ...IMPORT_OK, updated: 1 }));
+          fetchMock.mockResolvedValue(
+            res(200, { ...IMPORT_OK, updated: 1, skipped: 1 })
+          );
 
           await contactsImport({
             file: fileWith("update.csv", FILE),
